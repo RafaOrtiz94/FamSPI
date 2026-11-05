@@ -47,6 +47,7 @@ router.post("/standalone/request-client-assignment", verifyToken, requireRole(["
 router.post("/:id/standalone-documents", verifyToken, requireRole(editRoles), ctrl.uploadStandaloneDocument);
 router.post("/:id/standalone-business-case", verifyToken, requireRole(editRoles), ctrl.importStandaloneBusinessCase);
 router.post("/from-purchase", verifyToken, requireRole(editRoles), ctrl.createFromPurchase);
+router.get("/:id/export", verifyToken, requireRole(viewerRoles), ctrl.exportXlsx);
 router.get("/:id", verifyToken, requireRole(viewerRoles), ctrl.getOne);
 router.patch("/:id", verifyToken, requireRole(editRoles), ctrl.updateHeader);
 router.post("/:id/sections", verifyToken, requireRole(editRoles), ctrl.createSection);

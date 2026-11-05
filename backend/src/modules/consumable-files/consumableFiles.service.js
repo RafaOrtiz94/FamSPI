@@ -25,10 +25,12 @@ const FILE_EDIT_ROLES = new Set([
   "gerencia_general",
 ]);
 
-const ORDER_REVIEW_ROLES = new Set(["jefe_operaciones", "gerencia", "gerencia_general"]);
-const DISPATCH_ROLES = new Set(["jefe_logistica", "logistica", "gerencia", "gerencia_general"]);
+// Decision de negocio (nov-2026): pedidos = comercial, despacho = solo jefe_logistica,
+// administracion (excedentes y cancelaciones) = operaciones.
+const ORDER_REVIEW_ROLES = new Set(["jefe_operaciones"]);
+const DISPATCH_ROLES = new Set(["jefe_logistica"]);
 const ORDER_NOTIFICATION_ROLES = ["jefe_operaciones", "jefe_logistica"];
-const LIFECYCLE_ROLES = new Set(["jefe_operaciones", "jefe_logistica", "gerencia", "gerencia_general"]);
+const LIFECYCLE_ROLES = new Set(["jefe_operaciones"]);
 const STANDALONE_ADVISOR_ROLES = new Set([
   "comercial",
   "asesor_comercial",
@@ -73,8 +75,8 @@ function buildWorkspacePath(file) {
   const purchaseRequestId = purchaseType === "public"
     ? file?.equipment_purchase_request_id
     : file?.private_purchase_request_id;
-  if (!purchaseType || !purchaseRequestId) return "/workspace/compras";
-  return `/workspace/compras/${purchaseType}/${purchaseRequestId}`;
+  if (!purchaseType || !purchaseRequestId) return "/dashboard/purchases/workspace?tab=standalone";
+  return `/dashboard/purchases/workspace?requestId=${purchaseRequestId}&requestType=${purchaseType}`;
 }
 
 function buildError(message, { status = 400, code = "CONSUMABLE_FILES_ERROR", details = null } = {}) {
@@ -1152,10 +1154,11 @@ async function getFileDetail(fileId, client = null) {
   const { rows: dispatchLines } = orderIds.length
     ? await queryWithClient(
       client,
-      `SELECT *
-         FROM public.consumable_dispatch_lines
-        WHERE consumable_order_id = ANY($1::bigint[])
-        ORDER BY dispatched_at DESC, id DESC`,
+      `SELECT dl.*, u.fullname AS dispatched_by_name
+         FROM public.consumable_dispatch_lines dl
+         LEFT JOIN public.users u ON u.id = dl.dispatched_by
+        WHERE dl.consumable_order_id = ANY($1::bigint[])
+        ORDER BY dl.dispatched_at DESC, dl.id DESC`,
       [orderIds],
     )
     : { rows: [] };
@@ -1199,6 +1202,7 @@ async function getFileDetail(fileId, client = null) {
 
   const orderLinesByOrder = new Map();
   const dispatchedTotalsByOrderLine = new Map();
+  const carriedTotalsByOrderLine = new Map();
   for (const row of orderLines) {
     const orderId = Number(row.consumable_order_id);
     if (!orderLinesByOrder.has(orderId)) orderLinesByOrder.set(orderId, []);
@@ -1218,6 +1222,7 @@ async function getFileDetail(fileId, client = null) {
     };
     orderLinesByOrder.get(orderId).push(enrichedLine);
     dispatchedTotalsByOrderLine.set(enrichedLine.id, 0);
+    carriedTotalsByOrderLine.set(enrichedLine.id, 0);
   }
 
   const dispatchByOrder = new Map();
@@ -1234,12 +1239,22 @@ async function getFileDetail(fileId, client = null) {
       dispatched_at: row.dispatched_at,
       carried_forward_order_id: row.carried_forward_order_id || null,
       carried_forward_at: row.carried_forward_at || null,
+      dispatch_date: toDateOnly(row.dispatch_date),
+      egreso_number: row.egreso_number || null,
+      dispatch_batch_id: row.dispatch_batch_id || null,
+      dispatched_by_name: row.dispatched_by_name || null,
     });
     const orderLineId = Number(row.consumable_order_line_id);
     dispatchedTotalsByOrderLine.set(
       orderLineId,
       Number((Number(dispatchedTotalsByOrderLine.get(orderLineId) || 0) + Number(row.sent_units || 0)).toFixed(3)),
     );
+    if (row.carried_forward_order_id) {
+      carriedTotalsByOrderLine.set(
+        orderLineId,
+        Number((Number(carriedTotalsByOrderLine.get(orderLineId) || 0) + Number(row.pending_units || 0)).toFixed(3)),
+      );
+    }
   }
 
   for (const linesForOrder of orderLinesByOrder.values()) {
@@ -1250,12 +1265,20 @@ async function getFileDetail(fileId, client = null) {
       const approvedUnits = Number((Number(line.carryover_units || 0) + Number(line.base_requested_units || 0) + approvedExtra).toFixed(3));
       const dispatchedUnits = Number(dispatchedTotalsByOrderLine.get(Number(line.id)) || 0);
       line.approved_units = approvedUnits;
+      const carriedUnits = Number(carriedTotalsByOrderLine.get(Number(line.id)) || 0);
       line.dispatched_units = dispatchedUnits;
-      line.remaining_dispatch_units = Math.max(0, Number((approvedUnits - dispatchedUnits).toFixed(3)));
+      line.carried_forward_units = carriedUnits;
+      line.remaining_dispatch_units = Math.max(0, Number((approvedUnits - dispatchedUnits - carriedUnits).toFixed(3)));
     }
   }
 
+  const control = buildControlLines(
+    sections.map((section) => ({ label: section.label, lines: linesBySection.get(Number(section.id)) || [] })),
+    orders.map((order) => ({ status: order.status, lines: orderLinesByOrder.get(Number(order.id)) || [] })),
+  );
+
   return {
+    control,
     file: {
       ...file,
       summary,
@@ -1286,6 +1309,97 @@ async function getFileDetail(fileId, client = null) {
       lines: orderLinesByOrder.get(Number(order.id)) || [],
       dispatches: dispatchByOrder.get(Number(order.id)) || [],
     })),
+  };
+}
+
+// pg entrega DATE como Date en hora local; se normaliza a AAAA-MM-DD sin desfase de zona.
+function toDateOnly(value) {
+  if (!value) return null;
+  if (typeof value === "string") return value.slice(0, 10);
+  const d = new Date(value);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+const CONTROL_ALERT_RATIO = 0.8;
+const round3 = (value) => Number(Number(value || 0).toFixed(3));
+
+// Control por item (reemplaza la hoja del Apps Script): cuanto del maximo ya se pidio,
+// cuanto salio fisicamente, cuanto falta despachar y el saldo libre. Una sola fuente para UI y Excel.
+function buildControlLines(sections, orders) {
+  const byFileLine = new Map();
+  for (const order of orders) {
+    if (order.status === "cancelled") continue;
+    for (const line of order.lines) {
+      const key = Number(line.consumable_file_line_id);
+      const acc = byFileLine.get(key) || { approvedExtra: 0, dispatched: 0, pending: 0 };
+      if (line.extra_status === "approved") acc.approvedExtra += Number(line.approved_extra_units || 0);
+      acc.dispatched += Number(line.dispatched_units || 0);
+      acc.pending += Number(line.remaining_dispatch_units || 0);
+      byFileLine.set(key, acc);
+    }
+  }
+  return sections.flatMap((section) => section.lines.map((line) => {
+    const acc = byFileLine.get(Number(line.id)) || { approvedExtra: 0, dispatched: 0, pending: 0 };
+    const maxUnits = Number(line.max_units || 0);
+    const orderedUnits = round3(Number(line.base_consumed_units || 0) + acc.approvedExtra);
+    const usage = maxUnits > 0 ? orderedUnits / maxUnits : 0;
+    const status = maxUnits > 0 && Number(line.available_units || 0) <= 0
+      ? "agotado"
+      : usage >= CONTROL_ALERT_RATIO ? "alerta" : "ok";
+    return {
+      file_line_id: Number(line.id),
+      section_label: section.label,
+      item_name: line.item_name,
+      item_type: line.item_type,
+      max_units: maxUnits,
+      ordered_units: orderedUnits,
+      extra_units: round3(acc.approvedExtra),
+      dispatched_units: round3(acc.dispatched),
+      pending_dispatch_units: round3(acc.pending),
+      available_units: Number(line.available_units || 0),
+      usage_pct: Math.round(usage * 1000) / 10,
+      status,
+    };
+  }));
+}
+
+async function exportFileXlsx(fileId) {
+  const detail = await getFileDetail(fileId);
+  const linesById = new Map(detail.sections.flatMap((s) => s.lines).map((l) => [l.id, l]));
+  const control = detail.control.map((row) => ({
+    Area: row.section_label,
+    Item: row.item_name,
+    Tipo: row.item_type,
+    Maximo: row.max_units,
+    Pedido: row.ordered_units,
+    "Extra aprobado": row.extra_units,
+    Enviado: row.dispatched_units,
+    "Pendiente por enviar": row.pending_dispatch_units,
+    "Saldo disponible": row.available_units,
+    "% uso": row.usage_pct,
+    Estado: row.status.toUpperCase(),
+  }));
+  const despachos = detail.orders.flatMap((order) => {
+    const fileLineByOrderLine = new Map(order.lines.map((l) => [l.id, l.consumable_file_line_id]));
+    return order.dispatches
+      .filter((d) => Number(d.sent_units) > 0)
+      .map((d) => ({
+        Pedido: order.id,
+        Periodo: order.period,
+        "Fecha envio": d.dispatch_date || toDateOnly(d.dispatched_at) || "",
+        Egreso: d.egreso_number || "",
+        Item: linesById.get(fileLineByOrderLine.get(d.consumable_order_line_id))?.item_name || "",
+        Enviado: d.sent_units,
+        "Registrado por": d.dispatched_by_name || "",
+        Notas: d.notes || "",
+      }));
+  });
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(control), "Control");
+  XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(despachos), "Despachos");
+  return {
+    buffer: XLSX.write(book, { type: "buffer", bookType: "xlsx" }),
+    filename: `control-consumibles-${String(detail.file.process_name || fileId).replace(/[^\w-]+/g, "_").slice(0, 60)}.xlsx`,
   };
 }
 
@@ -1446,21 +1560,27 @@ async function importBusinessCaseLines({ sectionId, user }) {
       });
     }
 
+    // Maximo = cajas x unidades por caja, igual que una linea agregada a mano (buildLinePayload).
+    // Cajas = planned_qty (kits planificados por el motor del BC); annual_qty mezcla unidades
+    // segun el item (ml, determinaciones o kits con decimales) y solo queda de respaldo.
     const { rows: items } = await client.query(
       `SELECT
-         item_key,
-         item_id,
-         name,
-         item_type,
-         source,
-         catalog_id,
-         annual_qty,
-         equipment_id,
-         equipment_name
-       FROM public.bc_consumption_items
-       WHERE business_case_id = $1
-         AND COALESCE(annual_qty, 0) > 0
-       ORDER BY name ASC`,
+         bci.item_key,
+         bci.item_id,
+         bci.name,
+         bci.item_type,
+         bci.source,
+         bci.catalog_id,
+         bci.annual_qty,
+         COALESCE(NULLIF(bci.planned_qty, 0), bci.annual_qty) AS box_qty,
+         COALESCE(NULLIF(bci.units_per_pack, 0), NULLIF(cc.units_per_kit, 0), 1) AS units_per_box,
+         bci.equipment_id,
+         bci.equipment_name
+       FROM public.bc_consumption_items bci
+       LEFT JOIN public.catalog_consumables cc ON cc.id = bci.catalog_id
+       WHERE bci.business_case_id = $1
+         AND COALESCE(NULLIF(bci.planned_qty, 0), bci.annual_qty, 0) > 0
+       ORDER BY bci.name ASC`,
       [file.business_case_id],
     );
     if (!items.length) {
@@ -1471,13 +1591,16 @@ async function importBusinessCaseLines({ sectionId, user }) {
     }
 
     for (const item of items) {
-      const maxUnits = Number(item.annual_qty || 0);
+      const boxQty = Number(item.box_qty || 0);
+      const unitsPerBox = Number(item.units_per_box || 1);
+      const maxUnits = Number((boxQty * unitsPerBox).toFixed(3));
       const snapshot = {
         imported_from: "business_case",
         business_case_id: file.business_case_id,
         source: item.source || "business_case",
         item_id: item.item_id || null,
         equipment_name: item.equipment_name || null,
+        annual_qty: item.annual_qty !== null ? Number(item.annual_qty) : null,
         imported_at: new Date().toISOString(),
       };
       await client.query(
@@ -1500,7 +1623,7 @@ async function importBusinessCaseLines({ sectionId, user }) {
            created_at,
            updated_at
          ) VALUES (
-           $1, $2, $3, $4, 'business_case', $5, $6, 'unidad', $7, 1, $7, NULL, $8, $9::jsonb, $10, NOW(), NOW()
+           $1, $2, $3, $4, 'business_case', $5, $6, 'unidad', $11, $12, $7, NULL, $8, $9::jsonb, $10, NOW(), NOW()
          )
          ON CONFLICT (consumable_file_section_id, item_key)
          DO UPDATE SET
@@ -1526,6 +1649,8 @@ async function importBusinessCaseLines({ sectionId, user }) {
           item.item_key,
           JSON.stringify(snapshot),
           user.id,
+          unitsPerBox,
+          boxQty,
         ],
       );
     }
@@ -2560,8 +2685,8 @@ async function createOrder({ fileId, period, notes = null, lines = [], user }) {
       });
     }
     const normalizedPeriod = normalizeText(period);
-    if (!normalizedPeriod) {
-      throw buildError("period es requerido", {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(normalizedPeriod || "")) {
+      throw buildError("El periodo debe tener formato AAAA-MM", {
         code: "ORDER_PERIOD_REQUIRED",
       });
     }
@@ -2676,7 +2801,8 @@ async function createOrder({ fileId, period, notes = null, lines = [], user }) {
           availableBefore,
           Number(baseRequested.toFixed(3)),
           extraRequested,
-          hasExtra ? null : 0,
+          // Por linea: hasExtra se acumula en el bucle y dejaba pendientes las lineas sin excedente.
+          extraRequested > 0 ? null : 0,
           extraRequested > 0 ? "pending" : null,
         ],
       );
@@ -2690,6 +2816,20 @@ async function createOrder({ fileId, period, notes = null, lines = [], user }) {
           WHERE id = ANY($2::bigint[])`,
         [order.id, carryoverRows.map((row) => Number(row.dispatch_line_id))],
       );
+      // El pendiente ya vive en el pedido nuevo: el pedido origen se cierra para que no
+      // pueda despacharse dos veces el mismo faltante.
+      await client.query(
+        `UPDATE public.consumable_orders o
+            SET status = 'dispatched',
+                updated_at = NOW()
+          WHERE o.status = 'partially_dispatched'
+            AND o.id IN (
+              SELECT DISTINCT dl.consumable_order_id
+                FROM public.consumable_dispatch_lines dl
+               WHERE dl.id = ANY($1::bigint[])
+            )`,
+        [carryoverRows.map((row) => Number(row.dispatch_line_id))],
+      );
     }
 
     const nextStatus = hasExtra ? "extra_pending" : "approved";
@@ -2697,7 +2837,7 @@ async function createOrder({ fileId, period, notes = null, lines = [], user }) {
       `UPDATE public.consumable_orders
           SET status = $2,
               approved_at = CASE WHEN $2 = 'approved' THEN NOW() ELSE NULL END,
-              approved_by = CASE WHEN $2 = 'approved' THEN $3 ELSE NULL END,
+              approved_by = CASE WHEN $2 = 'approved' THEN $3::integer ELSE NULL END,
               updated_at = NOW()
         WHERE id = $1`,
       [order.id, nextStatus, hasExtra ? null : user.id],
@@ -2812,7 +2952,7 @@ async function reviewExtra({ orderId, decision, lines = [], user }) {
   }
 }
 
-async function dispatchOrder({ orderId, lines = [], notes = null, user }) {
+async function dispatchOrder({ orderId, lines = [], notes = null, dispatchDate = null, egresoNumber = null, user }) {
   if (!hasAnyRole(user, DISPATCH_ROLES)) {
     throw buildError("Tu rol no puede registrar despachos", {
       status: 403,
@@ -2842,11 +2982,25 @@ async function dispatchOrder({ orderId, lines = [], notes = null, user }) {
         code: "ORDER_NOT_DISPATCHABLE",
       });
     }
-    const customByLine = new Map(
-      (Array.isArray(lines) ? lines : [])
-        .map((row) => [Number(row.order_line_id || row.id), Number(row.sent_units || 0)])
-        .filter(([lineId, sentUnits]) => Number.isFinite(lineId) && Number.isFinite(sentUnits) && sentUnits >= 0),
-    );
+    const egreso = normalizeText(egresoNumber);
+    if (!egreso) {
+      throw buildError("Debes registrar el numero de egreso", { status: 400, code: "DISPATCH_EGRESO_REQUIRED" });
+    }
+    const dispatchDay = String(dispatchDate || "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dispatchDay) || Number.isNaN(Date.parse(dispatchDay))) {
+      throw buildError("Debes registrar una fecha de envio valida", { status: 400, code: "DISPATCH_DATE_REQUIRED" });
+    }
+    // Solo se despacha lo que llega explicitamente; una linea ausente cuenta como 0 (antes se despachaba completa).
+    const customByLine = new Map();
+    for (const row of Array.isArray(lines) ? lines : []) {
+      const lineId = Number(row.order_line_id || row.id);
+      const sentUnits = Number(row.sent_units || 0);
+      if (!Number.isFinite(lineId) || !Number.isFinite(sentUnits) || sentUnits < 0) {
+        throw buildError("Cantidad enviada invalida", { status: 400, code: "DISPATCH_INVALID_UNITS" });
+      }
+      customByLine.set(lineId, sentUnits);
+    }
+    const batchId = uuidv4();
     const { rows: orderLines } = await client.query(
       `SELECT *
          FROM public.consumable_order_lines
@@ -2858,14 +3012,15 @@ async function dispatchOrder({ orderId, lines = [], notes = null, user }) {
     const { rows: dispatchSums } = await client.query(
       `SELECT
          consumable_order_line_id,
-         COALESCE(SUM(sent_units), 0)::numeric AS sent_units
+         COALESCE(SUM(sent_units), 0)::numeric AS sent_units,
+         COALESCE(SUM(pending_units) FILTER (WHERE carried_forward_order_id IS NOT NULL), 0)::numeric AS carried_units
        FROM public.consumable_dispatch_lines
        WHERE consumable_order_id = $1
        GROUP BY consumable_order_line_id`,
       [orderId],
     );
     const sentByLine = new Map(
-      dispatchSums.map((row) => [Number(row.consumable_order_line_id), Number(row.sent_units || 0)]),
+      dispatchSums.map((row) => [Number(row.consumable_order_line_id), Number(row.sent_units || 0) + Number(row.carried_units || 0)]),
     );
     let hasPending = false;
     let dispatchedAnyUnits = false;
@@ -2876,9 +3031,14 @@ async function dispatchOrder({ orderId, lines = [], notes = null, user }) {
       const approvedTotal = Number((Number(line.carryover_units || 0) + Number(line.base_requested_units || 0) + approvedExtra).toFixed(3));
       const alreadySent = Number(sentByLine.get(Number(line.id)) || 0);
       const remainingBeforeDispatch = Math.max(0, Number((approvedTotal - alreadySent).toFixed(3)));
-      const sentUnits = customByLine.has(Number(line.id))
-        ? Math.min(remainingBeforeDispatch, Number(customByLine.get(Number(line.id)) || 0))
-        : remainingBeforeDispatch;
+      const sentUnits = Number(customByLine.get(Number(line.id)) || 0);
+      if (sentUnits > remainingBeforeDispatch + 0.0005) {
+        throw buildError("No puedes enviar mas de lo pendiente en una linea del pedido", {
+          status: 409,
+          code: "DISPATCH_EXCEEDS_REMAINING",
+        });
+      }
+      if (remainingBeforeDispatch <= 0) continue;
       const pendingUnits = Math.max(0, Number((remainingBeforeDispatch - sentUnits).toFixed(3)));
       if (sentUnits > 0) dispatchedAnyUnits = true;
       if (pendingUnits > 0) hasPending = true;
@@ -2887,7 +3047,8 @@ async function dispatchOrder({ orderId, lines = [], notes = null, user }) {
             SET pending_units = 0
           WHERE consumable_order_id = $1
             AND consumable_order_line_id = $2
-            AND pending_units > 0`,
+            AND pending_units > 0
+            AND carried_forward_order_id IS NULL`,
         [orderId, line.id],
       );
       await client.query(
@@ -2899,9 +3060,12 @@ async function dispatchOrder({ orderId, lines = [], notes = null, user }) {
            notes,
            dispatched_by,
            dispatched_at,
-           created_at
-         ) VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())`,
-        [orderId, line.id, sentUnits, pendingUnits, normalizeText(notes), user.id],
+           created_at,
+           dispatch_date,
+           egreso_number,
+           dispatch_batch_id
+         ) VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW(), $7, $8, $9)`,
+        [orderId, line.id, sentUnits, pendingUnits, normalizeText(notes), user.id, dispatchDay, egreso, batchId],
       );
     }
     if (!dispatchedAnyUnits) {
@@ -2921,11 +3085,13 @@ async function dispatchOrder({ orderId, lines = [], notes = null, user }) {
     await client.query("COMMIT");
     const detail = await getFileDetail(order.consumable_file_id);
     const refreshedOrder = detail.orders.find((row) => row.id === Number(orderId)) || { id: Number(orderId), status: hasPending ? "partially_dispatched" : "dispatched", requested_by: order.requested_by };
+    // El despacho ya quedo confirmado: un fallo de notificacion no debe reportarse como error
+    // (el usuario reintentaria y duplicaria el envio).
     await notifyDispatchRegistered({
       file: detail.file,
       order: refreshedOrder,
       detail,
-    });
+    }).catch((notifyError) => logger.error({ err: notifyError }, "[consumable-files] notifyDispatchRegistered"));
     return detail;
   } catch (error) {
     await client.query("ROLLBACK");
@@ -3015,6 +3181,8 @@ module.exports = {
   createOrder,
   reviewExtra,
   dispatchOrder,
+  exportFileXlsx,
+  buildControlLines,
   uploadStandaloneDocument,
   importStandaloneBusinessCaseFile,
   previewStandaloneBusinessCaseFile,

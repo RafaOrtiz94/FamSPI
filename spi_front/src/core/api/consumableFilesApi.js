@@ -164,3 +164,15 @@ export const cancelConsumableOrder = async (orderId, payload = {}) => {
   const { data } = await api.post(`/consumable-files/orders/${orderId}/cancel`, payload);
   return data.data;
 };
+
+export const downloadConsumableFileExport = async (fileId, fallbackName = "") => {
+  const response = await api.get(`/consumable-files/${fileId}/export`, { responseType: "blob" });
+  const disposition = response.headers?.["content-disposition"] || "";
+  const filename = /filename="([^"]+)"/.exec(disposition)?.[1] || `control-consumibles-${String(fallbackName || fileId).replace(/[^\w-]+/g, "_").slice(0, 60)}.xlsx`;
+  const url = URL.createObjectURL(response.data);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+};

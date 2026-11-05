@@ -306,6 +306,8 @@ exports.dispatchOrder = async (req, res, next) => {
       orderId: req.params.orderId,
       lines: req.body?.lines || [],
       notes: req.body?.notes,
+      dispatchDate: req.body?.dispatch_date,
+      egresoNumber: req.body?.egreso_number,
       user: req.user,
     });
     res.json({ ok: true, data: detail });
@@ -322,6 +324,17 @@ exports.cancelOrder = async (req, res, next) => {
       reason: req.body?.reason,
     });
     res.json({ ok: true, data: detail });
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.exportXlsx = async (req, res, next) => {
+  try {
+    const { buffer, filename } = await service.exportFileXlsx(req.params.id);
+    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    res.send(buffer);
   } catch (error) {
     next(error);
   }

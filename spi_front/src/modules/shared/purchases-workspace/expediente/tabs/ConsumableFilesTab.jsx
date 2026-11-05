@@ -29,6 +29,7 @@ import {
   createConsumableOrder,
   deleteConsumableFileLine,
   dispatchConsumableOrder,
+  downloadConsumableFileExport,
   getConsumableFile,
   getConsumableFileByPurchase,
   importConsumableFileBusinessCase,
@@ -43,6 +44,9 @@ import {
 import { buildStandaloneFormStateFromFile } from "../../components/StandaloneConsumableForm";
 import TabBadge from "../../components/TabBadge";
 import Modal from "../../../../../core/ui/components/Modal";
+import ConsumableDispatchModal from "../components/ConsumableDispatchModal";
+import ConsumableDispatchHistory from "../components/ConsumableDispatchHistory";
+import ConsumableControlPanel from "../components/ConsumableControlPanel";
 
 const ELEVATED_CARD = "rounded-2xl border border-soft-border bg-white shadow-ambient";
 
@@ -179,8 +183,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
   const [orderPeriod, setOrderPeriod] = useState(currentPeriod);
   const [orderNotes, setOrderNotes] = useState("");
   const [orderDrafts, setOrderDrafts] = useState({});
-  const [dispatchDrafts, setDispatchDrafts] = useState({});
-  const [dispatchNotesDrafts, setDispatchNotesDrafts] = useState({});
+  const [dispatchModalOrder, setDispatchModalOrder] = useState(null);
   const [sectionLabelDraft, setSectionLabelDraft] = useState("");
   const [extraApprovalDrafts, setExtraApprovalDrafts] = useState({});
   const [standaloneDraft, setStandaloneDraft] = useState(() => buildStandaloneFormStateFromFile(null));
@@ -188,9 +191,10 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
   const [orderModalOpen, setOrderModalOpen] = useState(false);
 
   const equipmentOptions = useMemo(() => extractEquipmentOptions(purchase), [purchase]);
-  const isOpsReviewer = userRoles.some((role) => ["jefe_operaciones", "gerencia", "gerencia_general"].includes(role));
-  const isLogisticsReviewer = userRoles.some((role) => ["jefe_logistica", "logistica", "gerencia", "gerencia_general"].includes(role));
-  const canManageLifecycle = userRoles.some((role) => ["jefe_operaciones", "jefe_logistica", "gerencia", "gerencia_general"].includes(role));
+  // Mismo criterio que el backend: excedentes/cancelacion = jefe_operaciones, despacho = jefe_logistica.
+  const isOpsReviewer = userRoles.includes("jefe_operaciones");
+  const isLogisticsReviewer = userRoles.includes("jefe_logistica");
+  const canManageLifecycle = isOpsReviewer;
 
   const purchaseLink = useMemo(() => ({
     purchaseType: type,
@@ -529,18 +533,13 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
     }
   };
 
-  const handleDispatch = async (order) => {
-    const lines = (order.lines || []).map((line) => ({
-      order_line_id: line.id,
-      sent_units: Number(dispatchDrafts[`${order.id}:${line.id}`] ?? line.remaining_dispatch_units ?? 0),
-    }));
+  const handleDispatch = async (payload) => {
+    if (!dispatchModalOrder) return;
     setSubmitting(true);
     try {
-      const nextDetail = await dispatchConsumableOrder(order.id, {
-        lines,
-        notes: dispatchNotesDrafts[order.id] || "",
-      });
+      const nextDetail = await dispatchConsumableOrder(dispatchModalOrder.id, payload);
       refreshDetailState(nextDetail);
+      setDispatchModalOrder(null);
       showToast("Despacho registrado", "success");
     } catch (dispatchError) {
       showToast(dispatchError?.response?.data?.message || dispatchError?.message || "No se pudo registrar el despacho", "error");
@@ -612,6 +611,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
   ].includes(role));
   const canEditFile = fileStatus === "draft" && isFileEditor;
   const allLines = (detail?.sections || []).flatMap((section) => section.lines || []);
+  const linesById = new Map(allLines.map((line) => [line.id, line]));
   const operationalInsights = useMemo(() => {
     const sectionById = new Map((detail?.sections || []).map((section) => [section.id, section.label]));
     const maxedLines = allLines
@@ -1222,6 +1222,14 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
       </div>
       </Modal>
 
+      {fileStatus === "registered" && (
+        <ConsumableControlPanel
+          control={detail.control || []}
+          onExport={() => downloadConsumableFileExport(detail.file.id, detail.file.process_name)
+            .catch(() => showToast("No se pudo exportar el control", "error"))}
+        />
+      )}
+
       {(isOpsReviewer || isLogisticsReviewer) && (
         <section className={`${ELEVATED_CARD} p-5`}>
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -1347,6 +1355,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
             <label className="space-y-2">
               <span className="text-xs font-medium text-ink-slate">Periodo</span>
               <input
+                type="month"
                 value={orderPeriod}
                 onChange={(event) => setOrderPeriod(event.target.value)}
                 className="min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-ink-slate focus:border-action-blue focus:outline-none focus:ring-2 focus:ring-sky-signal/20"
@@ -1409,6 +1418,14 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
         </div>
       </Modal>
 
+      <ConsumableDispatchModal
+        order={dispatchModalOrder}
+        linesById={linesById}
+        submitting={submitting}
+        onClose={() => setDispatchModalOrder(null)}
+        onSubmit={handleDispatch}
+      />
+
       <section className={`${ELEVATED_CARD} p-5`}>
         <div className="mb-4 flex items-center gap-2">
           <FiClock className="text-action-blue" size={16} />
@@ -1454,7 +1471,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
                     {isLogisticsReviewer && ["approved", "partially_dispatched"].includes(order.status) && (
                       <button
                         type="button"
-                        onClick={() => handleDispatch(order)}
+                        onClick={() => setDispatchModalOrder(order)}
                         disabled={submitting}
                         className="inline-flex min-h-10 items-center gap-2 rounded-2xl bg-action-blue px-4 text-xs font-semibold text-white hover:bg-blue-700 active:scale-[0.97] disabled:opacity-60"
                       >
@@ -1487,7 +1504,6 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
                         <th className="px-4 py-3 text-right font-semibold">Enviado</th>
                         <th className="px-4 py-3 text-right font-semibold">Restante</th>
                         {isOpsReviewer && order.status === "extra_pending" && <th className="px-4 py-3 text-right font-semibold">Aprobar extra</th>}
-                        {isLogisticsReviewer && ["approved", "partially_dispatched"].includes(order.status) && <th className="px-4 py-3 text-right font-semibold">Enviar ahora</th>}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-soft-border">
@@ -1504,7 +1520,12 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
                             <td className="px-4 py-3 text-right font-mono text-alert-red">{formatNumber(line.extra_requested_units)}</td>
                             <td className="px-4 py-3 text-right font-mono text-ink-slate">{formatNumber(line.approved_units)}</td>
                             <td className="px-4 py-3 text-right font-mono text-teal-700">{formatNumber(line.dispatched_units)}</td>
-                            <td className="px-4 py-3 text-right font-mono text-caution-amber">{formatNumber(line.remaining_dispatch_units)}</td>
+                            <td className="px-4 py-3 text-right font-mono text-caution-amber">
+                              {formatNumber(line.remaining_dispatch_units)}
+                              {Number(line.carried_forward_units || 0) > 0 && (
+                                <div className="text-[11px] font-sans text-warm-ash">{formatNumber(line.carried_forward_units)} trasladado</div>
+                              )}
+                            </td>
                             {isOpsReviewer && order.status === "extra_pending" && (
                               <td className="px-4 py-3 text-right">
                                 {Number(line.extra_requested_units || 0) > 0 ? (
@@ -1525,40 +1546,13 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
                                 )}
                               </td>
                             )}
-                            {isLogisticsReviewer && ["approved", "partially_dispatched"].includes(order.status) && (
-                              <td className="px-4 py-3 text-right">
-                                <input
-                                  type="number"
-                                  min="0"
-                                  step="0.001"
-                                  max={line.remaining_dispatch_units}
-                                  value={dispatchDrafts[`${order.id}:${line.id}`] ?? line.remaining_dispatch_units}
-                                  onChange={(event) => setDispatchDrafts((prev) => ({
-                                    ...prev,
-                                    [`${order.id}:${line.id}`]: event.target.value,
-                                  }))}
-                                  className="min-h-11 w-28 rounded-xl border border-slate-300 px-3 text-right font-mono text-sm text-ink-slate focus:border-action-blue focus:outline-none focus:ring-2 focus:ring-sky-signal/20"
-                                />
-                              </td>
-                            )}
                           </tr>
                         );
                       })}
                     </tbody>
                   </table>
                 </div>
-                {isLogisticsReviewer && ["approved", "partially_dispatched"].includes(order.status) && (
-                  <div className="border-t border-soft-border px-4 py-4">
-                    <label className="space-y-2">
-                      <span className="text-xs font-medium text-ink-slate">Notas del despacho</span>
-                      <input
-                        value={dispatchNotesDrafts[order.id] || ""}
-                        onChange={(event) => setDispatchNotesDrafts((prev) => ({ ...prev, [order.id]: event.target.value }))}
-                        className="min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-ink-slate focus:border-action-blue focus:outline-none focus:ring-2 focus:ring-sky-signal/20"
-                      />
-                    </label>
-                  </div>
-                )}
+                <ConsumableDispatchHistory dispatches={order.dispatches} orderLines={order.lines} linesById={linesById} />
               </div>
             ))}
           </div>
