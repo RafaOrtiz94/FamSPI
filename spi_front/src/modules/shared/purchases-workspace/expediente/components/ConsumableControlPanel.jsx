@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { FiAlertTriangle, FiDownload, FiLoader, FiPieChart, FiSearch } from "react-icons/fi";
+import { FiAlertTriangle, FiCheck, FiDownload, FiLoader, FiPieChart, FiSearch } from "react-icons/fi";
 
 const fmt = (value) => Number(value || 0).toLocaleString("es-EC", { maximumFractionDigits: 3 });
 
@@ -16,13 +16,48 @@ const FILTERS = [
   { id: "pending", label: "Por enviar" },
 ];
 
+const money = (value) => Number(value || 0).toLocaleString("es-EC", { style: "currency", currency: "USD" });
+
+// Carga de precio contractual (solo jefe_operaciones). El valor ya despachado no cambia.
+const PriceEditor = ({ row, onSetPrice }) => {
+  const [value, setValue] = useState(row.unit_price ?? "");
+  const [saving, setSaving] = useState(false);
+  const dirty = String(value) !== String(row.unit_price ?? "") && value !== "";
+  const save = async () => {
+    setSaving(true);
+    try {
+      await onSetPrice(row.file_line_id, Number(value));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <span className="inline-flex items-center gap-1">
+      <input
+        type="number"
+        min="0"
+        step="0.01"
+        value={value}
+        placeholder="Sin precio"
+        onChange={(e) => setValue(e.target.value)}
+        className="h-7 w-24 rounded-lg border border-slate-300 px-2 text-right font-mono text-xs focus:border-action-blue focus:outline-none"
+      />
+      {dirty && (
+        <button type="button" onClick={save} disabled={saving} className="rounded-lg bg-action-blue p-1 text-white disabled:opacity-60" aria-label="Guardar precio">
+          {saving ? <FiLoader className="animate-spin" size={12} /> : <FiCheck size={12} />}
+        </button>
+      )}
+    </span>
+  );
+};
+
 const pct = (part, total) => (total > 0 ? Math.min(100, (part / total) * 100) : 0);
 
 /**
  * Control de consumo por item (solo lectura): maximo contratado vs pedido, enviado y saldo.
  * Reemplaza el seguimiento por colores del Sheets de Logistica.
  */
-const ConsumableControlPanel = ({ control = [], onExport }) => {
+const ConsumableControlPanel = ({ control = [], onExport, canEditPrice = false, onSetPrice }) => {
   const [filter, setFilter] = useState("all");
   const [query, setQuery] = useState("");
   const [exporting, setExporting] = useState(false);
@@ -32,7 +67,9 @@ const ConsumableControlPanel = ({ control = [], onExport }) => {
     alerta: control.filter((row) => row.status === "alerta").length,
     agotado: control.filter((row) => row.status === "agotado").length,
     pending: control.filter((row) => row.pending_dispatch_units > 0).length,
+    noPrice: control.filter((row) => row.price_status !== "con_precio" && row.dispatched_units > 0).length,
   }), [control]);
+  const totalValue = useMemo(() => control.reduce((sum, row) => sum + Number(row.dispatched_value || 0), 0), [control]);
 
   const groups = useMemo(() => {
     const term = query.trim().toLowerCase();
@@ -70,6 +107,10 @@ const ConsumableControlPanel = ({ control = [], onExport }) => {
             <h4 className="text-base font-semibold text-ink-slate">Control de consumo</h4>
           </div>
           <p className="mt-1 text-sm text-warm-ash">Maximo contratado frente a lo pedido, enviado y saldo libre por item.</p>
+          <p className="mt-2 text-sm text-ink-slate">
+            Valor enviado: <strong className="font-mono">{money(totalValue)}</strong>
+            {counts.noPrice > 0 && <span className="ml-2 text-xs text-caution-amber">{counts.noPrice} item(s) enviados sin precio</span>}
+          </p>
         </div>
         <button
           type="button"
@@ -148,12 +189,25 @@ const ConsumableControlPanel = ({ control = [], onExport }) => {
                       <div className="bg-teal-500" style={{ width: `${sentPct}%` }} />
                       <div className="bg-amber-400" style={{ width: `${pendingPct}%` }} />
                     </div>
-                    <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-xs sm:grid-cols-5">
+                    <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-xs sm:grid-cols-7">
                       <div><dt className="text-warm-ash">Maximo</dt><dd className="font-mono text-ink-slate">{fmt(row.max_units)}</dd></div>
                       <div><dt className="text-warm-ash">Pedido</dt><dd className="font-mono text-ink-slate">{fmt(row.ordered_units)}{row.extra_units > 0 && <span className="text-alert-red"> (+{fmt(row.extra_units)} extra)</span>}</dd></div>
                       <div><dt className="text-warm-ash">Enviado</dt><dd className="font-mono text-teal-700">{fmt(row.dispatched_units)}</dd></div>
                       <div><dt className="text-warm-ash">Por enviar</dt><dd className="font-mono text-caution-amber">{fmt(row.pending_dispatch_units)}</dd></div>
                       <div><dt className="text-warm-ash">Saldo libre</dt><dd className={`font-mono ${row.available_units > 0 ? "text-operative-green" : "text-alert-red"}`}>{fmt(row.available_units)}</dd></div>
+                      <div>
+                        <dt className="text-warm-ash">Precio unit.</dt>
+                        <dd className="font-mono text-ink-slate">
+                          {canEditPrice ? <PriceEditor row={row} onSetPrice={onSetPrice} /> : (row.unit_price !== null ? money(row.unit_price) : <span className="text-caution-amber">Sin precio</span>)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-warm-ash">Valor enviado</dt>
+                        <dd className="font-mono text-ink-slate">
+                          {money(row.dispatched_value)}
+                          {row.unpriced_dispatched_units > 0 && <span className="block text-[10px] text-caution-amber">{fmt(row.unpriced_dispatched_units)} ud sin precio</span>}
+                        </dd>
+                      </div>
                     </dl>
                   </li>
                 );

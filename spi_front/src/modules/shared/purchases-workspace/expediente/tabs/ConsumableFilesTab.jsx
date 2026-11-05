@@ -30,6 +30,7 @@ import {
   deleteConsumableFileLine,
   dispatchConsumableOrder,
   downloadConsumableFileExport,
+  setConsumableLinePrice,
   getConsumableFile,
   getConsumableFileByPurchase,
   importConsumableFileBusinessCase,
@@ -1227,6 +1228,15 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
           control={detail.control || []}
           onExport={() => downloadConsumableFileExport(detail.file.id, detail.file.process_name)
             .catch(() => showToast("No se pudo exportar el control", "error"))}
+          canEditPrice={isOpsReviewer}
+          onSetPrice={async (lineId, price) => {
+            try {
+              refreshDetailState(await setConsumableLinePrice(lineId, price));
+              showToast("Precio actualizado", "success");
+            } catch (priceError) {
+              showToast(priceError?.response?.data?.message || "No se pudo guardar el precio", "error");
+            }
+          }}
         />
       )}
 

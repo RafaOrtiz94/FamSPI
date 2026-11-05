@@ -7,6 +7,7 @@ import {
   FiDollarSign,
   FiClipboard,
   FiShoppingCart,
+  FiPackage,
   FiFileText,
   FiTool,
   FiList,
@@ -193,6 +194,13 @@ const purchasesWorkspaceLink = {
   name: "Workspace de Compras",
   icon: FiShoppingCart,
   path: "/dashboard/purchases/workspace",
+  category: "compras-equipos",
+};
+
+const consumablesControlLink = {
+  name: "Control de Consumibles",
+  icon: FiPackage,
+  path: "/dashboard/purchases/workspace/consumibles",
   category: "compras-equipos",
 };
 
@@ -508,6 +516,7 @@ export const getPriorityGroups = (scope, role, auditActive, extraRoles = []) => 
     groups.primary.push(
       businessCaseLink,
       purchasesWorkspaceLink,
+      consumablesControlLink,
       equipmentWorkspaceLink,
       workManagementLink,
       ...crmFamLinks,
@@ -530,7 +539,7 @@ export const getPriorityGroups = (scope, role, auditActive, extraRoles = []) => 
   // muerta y se deja la asignacion directa.
   else if (comercialScopes.includes(scope)) {
     groups.critical.push(...comercialLinks); // Solicitudes y clientes (clientes tab incluye planificacion)
-    groups.primary.unshift(purchasesWorkspaceLink); // Workspace primero en primary
+    groups.primary.unshift(purchasesWorkspaceLink, consumablesControlLink); // Workspace primero en primary
     groups.primary.push(equipmentWorkspaceLink);
     groups.primary.push(deliveryCeilingsLink);
     groups.primary.push(workManagementLink);
@@ -622,7 +631,7 @@ export const getPriorityGroups = (scope, role, auditActive, extraRoles = []) => 
     if (isOperationsChief) {
       groups.critical.push(clientsManagementLink);
     }
-    groups.primary.push(purchasesWorkspaceLink, permisosLink, pruebasTecnicasLink);
+    groups.primary.push(purchasesWorkspaceLink, consumablesControlLink, permisosLink, pruebasTecnicasLink);
     groups.primary.push(equipmentWorkspaceLink);
     groups.secondary.push(workManagementLink);
     groups.secondary.push(capacitacionesLink, firmaLink, businessCaseLink);
@@ -631,7 +640,7 @@ export const getPriorityGroups = (scope, role, auditActive, extraRoles = []) => 
 
   // LOGISTICA - Despachos y actas
   else if (["logistica", "jefe_logistica"].includes(scope)) {
-    groups.primary.push(purchasesWorkspaceLink);
+    groups.primary.push(purchasesWorkspaceLink, consumablesControlLink);
     groups.primary.push(equipmentWorkspaceLink);
     groups.primary.push(permisosLink);
     groups.secondary.push(workManagementLink);
@@ -651,7 +660,7 @@ export const getPriorityGroups = (scope, role, auditActive, extraRoles = []) => 
 
   // 🏢 BACKOFFICE - Soporte administrativo
   else if (role.includes("backoffice")) {
-    groups.primary.push(purchasesWorkspaceLink);
+    groups.primary.push(purchasesWorkspaceLink, consumablesControlLink);
     groups.secondary.push(...comercialLinks, capacitacionesLink, firmaLink);
   }
 

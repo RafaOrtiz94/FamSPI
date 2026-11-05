@@ -18,8 +18,8 @@ const buildClient = () => {
       if (text.includes("FROM public.consumable_order_lines")) {
         return {
           rows: [
-            { id: 1, base_requested_units: 10, carryover_units: 0, extra_status: null },
-            { id: 2, base_requested_units: 10, carryover_units: 0, extra_status: null },
+            { id: 1, base_requested_units: 10, carryover_units: 0, extra_status: null, current_unit_price: "12.5000" },
+            { id: 2, base_requested_units: 10, carryover_units: 0, extra_status: null, current_unit_price: null },
           ],
         };
       }
@@ -53,10 +53,10 @@ describe("consumable-files – dispatchOrder", () => {
   test("una linea ausente no se despacha y se guarda egreso/fecha", async () => {
     const { inserts } = buildClient();
     await dispatchOrder({ ...base, lines: [{ order_line_id: 1, sent_units: 3 }] }).catch(() => null);
-    // params: [order, line, sent, pending, notes, user, date, egreso, batch]
-    expect(inserts.map((p) => ({ line: p[1], sent: p[2], pending: p[3], date: p[6], egreso: p[7] }))).toEqual([
-      { line: 1, sent: 3, pending: 7, date: "2026-11-05", egreso: "EG-1" },
-      { line: 2, sent: 0, pending: 6, date: "2026-11-05", egreso: "EG-1" },
+    // params: [order, line, sent, pending, notes, user, date, egreso, batch, price congelado]
+    expect(inserts.map((p) => ({ line: p[1], sent: p[2], pending: p[3], date: p[6], egreso: p[7], price: p[9] }))).toEqual([
+      { line: 1, sent: 3, pending: 7, date: "2026-11-05", egreso: "EG-1", price: 12.5 },
+      { line: 2, sent: 0, pending: 6, date: "2026-11-05", egreso: "EG-1", price: null },
     ]);
   });
 

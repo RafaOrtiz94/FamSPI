@@ -176,3 +176,13 @@ export const downloadConsumableFileExport = async (fileId, fallbackName = "") =>
   link.click();
   URL.revokeObjectURL(url);
 };
+
+export const listConsumableEconomics = async () => {
+  const { data } = await api.get("/consumable-files/economics");
+  return data.data;
+};
+
+export const setConsumableLinePrice = async (lineId, unitPrice) => {
+  const { data } = await api.patch(`/consumable-files/lines/${lineId}/price`, { unit_price: unitPrice });
+  return data.data;
+};

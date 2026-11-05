@@ -8,7 +8,7 @@ describe("consumable-files – buildControlLines", () => {
   const sections = [{
     label: "Hematologia",
     lines: [
-      { id: 1, item_name: "A", item_type: "reactivo", max_units: 10, base_consumed_units: 5, available_units: 5 },
+      { id: 1, item_name: "A", item_type: "reactivo", max_units: 10, base_consumed_units: 5, available_units: 5, unit_price: 2.5 },
       { id: 2, item_name: "B", item_type: "reactivo", max_units: 10, base_consumed_units: 8, available_units: 2 },
       { id: 3, item_name: "C", item_type: "control", max_units: 4, base_consumed_units: 4, available_units: 0 },
     ],
@@ -17,7 +17,7 @@ describe("consumable-files – buildControlLines", () => {
     {
       status: "partially_dispatched",
       lines: [
-        { consumable_file_line_id: 1, dispatched_units: 3, remaining_dispatch_units: 2 },
+        { consumable_file_line_id: 1, dispatched_units: 3, remaining_dispatch_units: 2, dispatched_value: 7.5, unpriced_dispatched_units: 0 },
         { consumable_file_line_id: 3, extra_status: "approved", approved_extra_units: 2, dispatched_units: 6, remaining_dispatch_units: 0 },
       ],
     },
@@ -31,6 +31,11 @@ describe("consumable-files – buildControlLines", () => {
       ["A", 5, 3, 2, 50, "ok"],
       ["B", 8, 0, 0, 80, "alerta"],
       ["C", 6, 6, 0, 150, "agotado"],
+    ]);
+    expect(rows.map((r) => [r.item_name, r.dispatched_value, r.price_status])).toEqual([
+      ["A", 7.5, "con_precio"],
+      ["B", 0, "sin_precio"],
+      ["C", 0, "sin_precio"],
     ]);
   });
 });

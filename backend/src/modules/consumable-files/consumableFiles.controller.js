@@ -339,3 +339,24 @@ exports.exportXlsx = async (req, res, next) => {
     next(error);
   }
 };
+
+exports.getEconomics = async (req, res, next) => {
+  try {
+    res.json({ ok: true, data: await service.listEconomics() });
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.setLinePrice = async (req, res, next) => {
+  try {
+    const detail = await service.setLinePrice({
+      lineId: req.params.lineId,
+      unitPrice: req.body?.unit_price,
+      user: req.user,
+    });
+    res.json({ ok: true, data: detail });
+  } catch (error) {
+    next(error);
+  }
+};

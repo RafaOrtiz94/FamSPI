@@ -34,11 +34,12 @@ const editRoles = [
   "gerencia_general",
 ];
 
-const reviewRoles = ["jefe_operaciones", "gerencia", "gerencia_general"];
-const dispatchRoles = ["jefe_logistica", "logistica", "gerencia", "gerencia_general"];
+const reviewRoles = ["jefe_operaciones"];
+const dispatchRoles = ["jefe_logistica"];
 
 router.get("/by-purchase", verifyToken, requireRole(viewerRoles), ctrl.getByPurchase);
 router.get("/overview", verifyToken, requireRole(viewerRoles), ctrl.getOverview);
+router.get("/economics", verifyToken, requireRole(viewerRoles), ctrl.getEconomics);
 router.get("/catalog/search", verifyToken, requireRole(viewerRoles), ctrl.searchCatalog);
 router.post("/catalog/standalone-preview", verifyToken, requireRole(viewerRoles), ctrl.previewStandaloneCatalog);
 router.post("/standalone", verifyToken, requireRole(["comercial"]), ctrl.createStandalone);
@@ -53,6 +54,7 @@ router.patch("/:id", verifyToken, requireRole(editRoles), ctrl.updateHeader);
 router.post("/:id/sections", verifyToken, requireRole(editRoles), ctrl.createSection);
 router.post("/sections/:sectionId/import-business-case", verifyToken, requireRole(editRoles), ctrl.importBusinessCase);
 router.post("/sections/:sectionId/lines", verifyToken, requireRole(editRoles), ctrl.addLine);
+router.patch("/lines/:lineId/price", verifyToken, requireRole(reviewRoles), ctrl.setLinePrice);
 router.patch("/lines/:lineId", verifyToken, requireRole(editRoles), ctrl.updateLine);
 router.delete("/lines/:lineId", verifyToken, requireRole(editRoles), ctrl.deleteLine);
 router.post("/sections/:sectionId/import-equipment", verifyToken, requireRole(editRoles), ctrl.importEquipment);

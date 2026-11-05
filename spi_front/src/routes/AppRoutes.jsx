@@ -38,6 +38,7 @@ import SignatureDashboard from "../modules/signature/pages/SignatureDashboard";
 import SignatureWorkflowVerificationPage from "../modules/signature/pages/SignatureWorkflowVerificationPage";
 
 const PurchasesWorkspace = lazy(() => import("../modules/shared/purchases-workspace/PurchasesWorkspace"));
+const ConsumablesControlPage = lazy(() => import("../modules/shared/consumables/ConsumablesControlPage"));
 const DashboardGerencia = lazy(() => import("../modules/gerencia/Dashboard"));
 const PurchasesAlbumPage = lazy(() => import("../modules/gerencia/PurchasesAlbumPage"));
 const DashboardFinanzas = lazy(() => import("../modules/finanzas/Dashboard"));
@@ -880,6 +881,8 @@ const AppRoutes = () => {
               />
             )}
           >
+            {/* Control de Consumibles: hereda el acceso de modulo workspace_compras por prefijo. */}
+            <Route path="/dashboard/purchases/workspace/consumibles" element={<ConsumablesControlPage />} />
             <Route path="/dashboard/purchases/workspace" element={<PurchasesWorkspace />} />
           </Route>
 
