@@ -40,8 +40,8 @@ const COMMERCIAL_FOLDER_NAME = "Comercial";
 const PURCHASE_FOLDER_NAME = "Compras";
 const CONTRACT_MAX_DAYS = 110;
 const CONTRACT_REMINDER_DAYS_BEFORE = 15;
-const RESERVATION_VALIDITY_DAYS       = 15; // Reserva vÃ¡lida por 15 dÃ­as
-const RESERVATION_REMINDER_DAYS_BEFORE = 3;  // Recordatorio de Calendar 3 dÃ­as antes del vencimiento
+const RESERVATION_VALIDITY_DAYS       = 15; // Reserva válida por 15 días
+const RESERVATION_REMINDER_DAYS_BEFORE = 3;  // Recordatorio de Calendar 3 días antes del vencimiento
 const RESERVATION_REMINDER_OFFSET_DAYS = RESERVATION_VALIDITY_DAYS - RESERVATION_REMINDER_DAYS_BEFORE; // = 12
 const CONTRACT_REMINDER_MINUTES_BEFORE = CONTRACT_REMINDER_DAYS_BEFORE * 24 * 60;
 const PROFORMA_REQUEST_COOLDOWN_MS = 4 * 60 * 60 * 1000; // 4 horas
@@ -55,67 +55,67 @@ const SITE_INSPECTION_STATUS = {
 const FST07_CHECKLIST_QUESTIONS = [
   {
     key: "area_min_space",
-    label: "El Ã¡rea cumple los requerimientos mÃ­nimos de espacio requeridos por el equipo",
+    label: "El área cumple los requerimientos mínimos de espacio requeridos por el equipo",
     allows_na: false,
   },
   {
     key: "area_pressure_temperature",
-    label: "El Ã¡rea cumple con las condiciones de presiÃ³n y temperatura requeridas por el equipo",
+    label: "El área cumple con las condiciones de presión y temperatura requeridas por el equipo",
     allows_na: false,
   },
   {
     key: "area_humidity",
-    label: "La humedad del ambiente es la mÃ¡xima permitida por el equipo",
+    label: "La humedad del ambiente es la máxima permitida por el equipo",
     allows_na: false,
   },
   {
     key: "area_free_dust",
-    label: "El Ã¡rea se encuentra libre de polvo y/o contaminaciÃ³n para el buen funcionamiento del equipo",
+    label: "El área se encuentra libre de polvo y/o contaminación para el buen funcionamiento del equipo",
     allows_na: false,
   },
   {
     key: "electrical_dedicated_outlets",
-    label: "El Ã¡rea posee tomas elÃ©ctricas dedicadas",
+    label: "El área posee tomas eléctricas dedicadas",
     allows_na: false,
   },
   {
     key: "electrical_polarized_outlets",
-    label: "El Ã¡rea posee tomas elÃ©ctricas polarizadas",
+    label: "El área posee tomas eléctricas polarizadas",
     allows_na: false,
   },
   {
     key: "electrical_breakers",
-    label: "Las tomas elÃ©ctricas estÃ¡n protegidas por brakers adecuados para la carga del equipo",
+    label: "Las tomas eléctricas están protegidas por brakers adecuados para la carga del equipo",
     allows_na: false,
   },
   {
     key: "electrical_power_capacity",
-    label: "La conexiÃ³n elÃ©ctrica garantiza el consumo de potencia del equipo",
+    label: "La conexión eléctrica garantiza el consumo de potencia del equipo",
     allows_na: false,
   },
   {
     key: "electrical_ups",
-    label: "Posee el Ã¡rea una toma protegida por un UPS central",
+    label: "Posee el área una toma protegida por un UPS central",
     allows_na: true,
   },
   {
     key: "electrical_grounding",
-    label: "El Ã¡rea posee conexiÃ³n a tierra que garantice un voltaje menor a 1 V entre neutro tierra",
+    label: "El área posee conexión a tierra que garantice un voltaje menor a 1 V entre neutro tierra",
     allows_na: false,
   },
   {
     key: "water_intake",
-    label: "El Ã¡rea tiene las tomas de agua requeridas",
+    label: "El área tiene las tomas de agua requeridas",
     allows_na: true,
   },
   {
     key: "water_pressure",
-    label: "La presiÃ³n de agua es adecuada (mÃ­n. 30 PSI)",
+    label: "La presión de agua es adecuada (mín. 30 PSI)",
     allows_na: true,
   },
   {
     key: "water_drain",
-    label: "El Ã¡rea tiene los desagÃ¼es necesarios",
+    label: "El área tiene los desagües necesarios",
     allows_na: true,
   },
   {
@@ -125,12 +125,12 @@ const FST07_CHECKLIST_QUESTIONS = [
   },
   {
     key: "remote_network_points",
-    label: "Tiene el laboratorio puntos de red en las cercanÃ­as de la ubicaciÃ³n del equipo",
+    label: "Tiene el laboratorio puntos de red en las cercanías de la ubicación del equipo",
     allows_na: false,
   },
   {
     key: "remote_internet",
-    label: "Tiene el laboratorio conexiÃ³n a internet para acceso remoto",
+    label: "Tiene el laboratorio conexión a internet para acceso remoto",
     allows_na: false,
   },
 ];
@@ -151,7 +151,7 @@ const STATUS = {
   WAITING_DISPATCH:           "waiting_dispatch",
   DISPATCH_READY:             "dispatch_ready",
   COMPLETED:                  "completed",
-  /* CU: equipo disponible solo en condiciÃ³n de uso â€” pendiente aprobaciÃ³n del comercial */
+  /* CU: equipo disponible solo en condición de uso â€” pendiente aprobación del comercial */
   WAITING_CLIENT_CU_APPROVAL:        "waiting_client_cu_approval",
   WAITING_ACP_IMPORT_CONFIRMATION:   "waiting_acp_import_confirmation",
 };
@@ -220,17 +220,17 @@ const CHECKLIST_ITEMS = {
     validator: (request) => getAcceptedItems(request).length > 0,
   },
   proforma_terms_validated: {
-    label: "TÃ©rminos de proforma validados",
+    label: "Términos de proforma validados",
     auto: true,
     validator: (request) => Boolean(request?.proforma_file_id || request?.proforma_uploaded_at),
   },
   inspection_date_coordinated: {
-    label: "Fecha de inspecciÃ³n coordinada (comercial+tÃ©cnico)",
+    label: "Fecha de inspección coordinada (comercial+técnico)",
     auto: true,
     validator: (request) => Boolean(request?.inspection_min_date && request?.inspection_max_date),
   },
   technical_window_confirmed: {
-    label: "Ventana tÃ©cnica confirmada",
+    label: "Ventana técnica confirmada",
     auto: true,
     validator: (request) => Boolean(request?.inspection_min_date && request?.inspection_max_date),
   },
@@ -250,7 +250,7 @@ const CHECKLIST_ITEMS = {
     validator: (request) => Boolean(request?.auto_business_case_resolved_factible),
   },
   public_portal_awarded: {
-    label: "Proceso ganado en portal de compras pÃºblicas",
+    label: "Proceso ganado en portal de compras públicas",
     auto: true,
     validator: (request) =>
       String(request?.public_portal_outcome || request?.extra?.public_portal_outcome?.outcome || "")
@@ -267,17 +267,17 @@ const CHECKLIST_ITEMS = {
     validator: (request) => Boolean(request?.client_id),
   },
   inspection_date_confirmed: {
-    label: "Fecha de inspecciÃ³n coordinada",
+    label: "Fecha de inspección coordinada",
     auto: true,
     validator: (request) => Boolean(request?.inspection_scheduled_date),
   },
   inspection_requested: {
-    label: "InspecciÃ³n de ambiente solicitada",
+    label: "Inspección de ambiente solicitada",
     auto: true,
     validator: (request) => Boolean(request?.inspection_request_id),
   },
   inspection_site_ready: {
-    label: "InspecciÃ³n en sitio F.ST-07 completada",
+    label: "Inspección en sitio F.ST-07 completada",
     auto: true,
     validator: (request) =>
       Boolean(
@@ -351,11 +351,11 @@ const ACTION_ALLOWED_STATUSES = {
 const PURCHASE_PROCESS_TEMPLATE_ID =
   process.env.PURCHASE_PROCESS_TEMPLATE_ID || process.env.EQUIPMENT_PURCHASE_PROCESS_TEMPLATE_ID || null;
 const CLIENT_DOCUMENT_FIELDS = [
-  { key: "id_file_id", label: "Documento de identificaciÃ³n del cliente" },
+  { key: "id_file_id", label: "Documento de identificación del cliente" },
   { key: "ruc_file_id", label: "RUC" },
   { key: "legal_rep_appointment_file_id", label: "Nombramiento representante legal" },
   { key: "consent_evidence_file_id", label: "Evidencia de consentimiento LOPDP" },
-  { key: "approval_letter_file_id", label: "Oficio de aprobaciÃ³n" },
+  { key: "approval_letter_file_id", label: "Oficio de aprobación" },
   { key: "consent_record_file_id", label: "Registro de consentimiento" },
 ];
 
@@ -490,7 +490,7 @@ function assertActionStatus(request, action) {
   const allowed = ACTION_ALLOWED_STATUSES[action] || [];
   if (!allowed.length) return;
   if (allowed.includes(request?.status)) return;
-  throw createAppError("La solicitud no estÃ¡ en el estado requerido para esta acciÃ³n", {
+  throw createAppError("La solicitud no está en el estado requerido para esta acción", {
     status: 409,
     code: "INVALID_TRANSITION",
     details: {
@@ -507,16 +507,16 @@ function assertNoStaleWrite(request, expectedUpdatedAt) {
   const expectedMs = new Date(expectedUpdatedAt).getTime();
   const currentMs = new Date(request?.updated_at).getTime();
   if (!Number.isFinite(expectedMs) || !Number.isFinite(currentMs)) {
-    throw createAppError("Marca de versiÃ³n invÃ¡lida para control de concurrencia", {
+    throw createAppError("Marca de versión inválida para control de concurrencia", {
       status: 400,
       code: "INVALID_CONCURRENCY_TOKEN",
     });
   }
 
-  // Tolerancia de 1 segundo para diferencias de serializaciÃ³n.
+  // Tolerancia de 1 segundo para diferencias de serialización.
   if (Math.abs(expectedMs - currentMs) <= 1000) return;
 
-  throw createAppError("La solicitud cambiÃ³ en otra sesiÃ³n. Refresca e intenta nuevamente.", {
+  throw createAppError("La solicitud cambió en otra sesión. Refresca e intenta nuevamente.", {
     status: 409,
     code: "STALE_REQUEST_STATE",
     details: {
@@ -695,7 +695,7 @@ function normalizeFst07Checklist(input = {}) {
       });
     }
     if (answer === "N/A" && !question.allows_na) {
-      throw createAppError(`La opciÃ³n N/A no aplica para '${question.key}'`, {
+      throw createAppError(`La opción N/A no aplica para '${question.key}'`, {
         status: 400,
         code: "SITE_INSPECTION_CHECKLIST_INVALID",
         details: { key: question.key, reason: "na_not_allowed" },
@@ -971,7 +971,7 @@ async function enrichRequestsWithClientDocuments(requests = []) {
     );
     clientRows = rows || [];
   } catch (error) {
-    logger.warn({ error }, "No se pudieron cargar documentos del cliente para compras pÃºblicas");
+    logger.warn({ error }, "No se pudieron cargar documentos del cliente para compras públicas");
   }
 
   const docsByClientId = new Map(
@@ -1025,7 +1025,7 @@ async function enrichRequestsWithAutoBusinessCaseStatus(requests = []) {
     );
     rows = queryResult.rows || [];
   } catch (error) {
-    logger.warn({ error }, "No se pudo cargar estado de Business Case automÃ¡tico");
+    logger.warn({ error }, "No se pudo cargar estado de Business Case automático");
     rows = [];
   }
 
@@ -1081,7 +1081,7 @@ function assertSiteReadyForInstallation(request) {
       request?.extra?.inspection_site?.ready_for_installation,
   );
   if (ready) return;
-  throw createAppError("El sitio inspeccionado no estÃ¡ conforme para instalar el equipo", {
+  throw createAppError("El sitio inspeccionado no está conforme para instalar el equipo", {
     status: 409,
     code: "SITE_NOT_READY_FOR_INSTALLATION",
     details: {
@@ -1109,7 +1109,7 @@ function formatEquipmentList(items) {
     const label = item.available_type === "cu"
       ? "CU"
       : item.available_type === "new_import"
-        ? "Nuevo para importaciÃ³n"
+        ? "Nuevo para importación"
         : item.available_type === "installed_client"
           ? "Instalado en cliente"
           : "Nuevo disponible";
@@ -1164,7 +1164,7 @@ async function buildReport({ subject, html, request, actionLabel, user }) {
         const label = item.available_type === "cu"
           ? "CU"
           : item.available_type === "new_import"
-            ? "Nuevo para importaciÃ³n"
+            ? "Nuevo para importación"
             : item.available_type === "installed_client"
               ? "Instalado en cliente"
               : "Nuevo disponible";
@@ -1184,7 +1184,7 @@ async function buildReport({ subject, html, request, actionLabel, user }) {
         const label = item.type === "cu"
           ? "CU"
           : item.type === "new_import"
-            ? "Nuevo para importaciÃ³n"
+            ? "Nuevo para importación"
             : item.type === "installed_client"
               ? "Instalado en cliente"
               : "Nuevo disponible";
@@ -1432,20 +1432,20 @@ async function ensureTables() {
   await db.query(`
     UPDATE equipment_purchase_requests
        SET availability_status = CASE
-             -- Proveedor respondiÃ³ y el flujo avanzÃ³ â†’ disponibilidad confirmada
+             -- Proveedor respondió y el flujo avanzó â†’ disponibilidad confirmada
              WHEN provider_response_at IS NOT NULL
               AND status NOT IN ('no_stock', 'waiting_client_cu_approval', 'waiting_acp_import_confirmation', 'cancelled', 'rejected')
              THEN 'availability_confirmed'
-             -- Sin stock (proveedor rechazÃ³)
+             -- Sin stock (proveedor rechazó)
              WHEN status = 'no_stock' AND provider_response_at IS NOT NULL
              THEN 'supplier_rejected'
-             -- CU pendiente de aprobaciÃ³n cliente
+             -- CU pendiente de aprobación cliente
              WHEN status = 'waiting_client_cu_approval'
              THEN 'cu_available_pending_approval'
-             -- ImportaciÃ³n pendiente de confirmaciÃ³n ACP
+             -- Importación pendiente de confirmación ACP
              WHEN status = 'waiting_acp_import_confirmation'
              THEN 'import_pending_acp_confirmation'
-             -- Email enviado al proveedor pero aÃºn sin respuesta
+             -- Email enviado al proveedor pero aún sin respuesta
              WHEN availability_email_sent_at IS NOT NULL AND provider_response_at IS NULL
              THEN 'supplier_requested'
              ELSE NULL
@@ -1762,12 +1762,12 @@ async function ensureActaForInspection({ inspectionRequest, user }) {
     const document = await generateActa(requestId, user.id, "inspection");
     await markRequestActaGenerated(requestId);
     if (document?.source !== "local_pdf_template") {
-      throw new Error("El acta F.ST-20 no se generÃ³ desde la plantilla PDF local");
+      throw new Error("El acta F.ST-20 no se generó desde la plantilla PDF local");
     }
     return { ...inspectionRequest, document };
   } catch (error) {
     logger.error(
-      "No se pudo generar acta de inspecciÃ³n automÃ¡tica para solicitud %s: %s",
+      "No se pudo generar acta de inspección automática para solicitud %s: %s",
       requestId,
       error.message,
     );
@@ -1879,7 +1879,7 @@ async function generateFst07InspectionDocument({
     doc.text(`Responsable: ${responsible}`);
     doc.text(`Representante cliente: ${clientSigner}`);
     doc.moveDown(0.6);
-    doc.font("Helvetica-Bold").text("Checklist de inspecciÃ³n");
+    doc.font("Helvetica-Bold").text("Checklist de inspección");
     doc.moveDown(0.3);
     doc.font("Helvetica");
 
@@ -1895,7 +1895,7 @@ async function generateFst07InspectionDocument({
     doc.moveDown(0.2);
     doc.text(recommendations || "Sin recomendaciones");
     doc.moveDown(0.6);
-    doc.font("Helvetica-Bold").text("Resultado de inspecciÃ³n");
+    doc.font("Helvetica-Bold").text("Resultado de inspección");
     doc.font("Helvetica").text(resultLabel);
 
     if (result !== "compliant") {
@@ -1928,12 +1928,12 @@ async function generateFst07InspectionDocument({
       await addDriveAttachment({
         request_id: request.inspection_request_id,
         drive_file_id: fileId,
-        title: "F.ST-07 InspecciÃ³n de Ambiente",
+        title: "F.ST-07 Inspección de Ambiente",
       });
     } catch (attachmentError) {
       logger.warn(
         { attachmentError, purchaseRequestId: request?.id, inspectionRequestId: request?.inspection_request_id },
-        "No se pudo adjuntar F.ST-07 a la solicitud tÃ©cnica",
+        "No se pudo adjuntar F.ST-07 a la solicitud técnica",
       );
     }
   }
@@ -1949,8 +1949,8 @@ async function upsertReinspectionTechnicalActivity({ request, followUpDate, user
   if (!request?.id || !followUpDate) return;
   const sourceType = "public_purchase_reinspection";
   const sourceId = String(request.id);
-  const title = `ReinspecciÃ³n de ambiente - ${request.client_name || "cliente"}`;
-  const notes = `ReinspecciÃ³n F.ST-07 para compra pÃºblica #${request.id}`;
+  const title = `Reinspección de ambiente - ${request.client_name || "cliente"}`;
+  const notes = `Reinspección F.ST-07 para compra pública #${request.id}`;
   const { rows } = await db.query(
     `SELECT id
        FROM servicio.cronograma_actividades_tecnicas
@@ -2321,7 +2321,7 @@ async function listByUser(user) {
   // procesos de compra reales en el workspace de compras publicas.
   let query = `SELECT * FROM equipment_purchase_requests WHERE COALESCE(request_type, 'purchase') <> 'business_case'`;
   if (!canManageAll(user) && canCoordinateInspection(user)) {
-    // BUG-05 (CP-04): jefe_tecnico ve toda la cola de inspecciÃ³n
+    // BUG-05 (CP-04): jefe_tecnico ve toda la cola de inspección
     query += ` AND status = ANY($1::text[])
       AND (
         status = $2
@@ -2382,7 +2382,7 @@ async function listTechnicalSchedule({ from, to, excludePublicRequestId = null, 
       SELECT
         a.activity_date::date AS activity_date,
         'actividad_tecnica'::text AS source_type,
-        COALESCE(a.title, 'Actividad tÃ©cnica') AS summary
+        COALESCE(a.title, 'Actividad técnica') AS summary
       FROM servicio.cronograma_actividades_tecnicas a
       WHERE a.activity_date BETWEEN $1::date AND $2::date
         AND COALESCE(lower(a.status), 'programado') IN ('programado', 'confirmado', 'en_proceso')
@@ -2406,7 +2406,7 @@ async function listTechnicalSchedule({ from, to, excludePublicRequestId = null, 
       SELECT
         c.fecha::date AS activity_date,
         'capacitacion'::text AS source_type,
-        COALESCE(c.titulo, 'CapacitaciÃ³n tÃ©cnica') AS summary
+        COALESCE(c.titulo, 'Capacitación técnica') AS summary
       FROM servicio.cronograma_capacitacion c
       WHERE c.fecha BETWEEN $1::date AND $2::date
         AND COALESCE(lower(c.estado), 'programado') NOT IN ('cancelada', 'cancelado')
@@ -2418,7 +2418,7 @@ async function listTechnicalSchedule({ from, to, excludePublicRequestId = null, 
       SELECT
         epr.inspection_scheduled_date::date AS activity_date,
         'inspeccion_compra_publica'::text AS source_type,
-        COALESCE(epr.client_name, 'InspecciÃ³n compra pÃºblica') AS summary
+        COALESCE(epr.client_name, 'Inspección compra pública') AS summary
       FROM equipment_purchase_requests epr
       WHERE epr.inspection_scheduled_date BETWEEN $1::date AND $2::date
         AND ($3::uuid IS NULL OR epr.id <> $3::uuid)
@@ -2435,7 +2435,7 @@ async function listTechnicalSchedule({ from, to, excludePublicRequestId = null, 
           to_jsonb(ppr)->>'client_name',
           to_jsonb(ppr)->'client_snapshot'->>'commercial_name',
           to_jsonb(ppr)->'client_snapshot'->>'client_name',
-          'InspecciÃ³n compra privada'
+          'Inspección compra privada'
         ) AS summary
       FROM private_purchase_requests ppr
       WHERE ppr.inspection_scheduled_date BETWEEN $1::date AND $2::date
@@ -2448,7 +2448,7 @@ async function listTechnicalSchedule({ from, to, excludePublicRequestId = null, 
       SELECT
         (r.payload->>'fecha_instalacion')::date AS activity_date,
         'solicitud_inspeccion'::text AS source_type,
-        COALESCE(r.payload->>'nombre_cliente', 'Solicitud de inspecciÃ³n') AS summary
+        COALESCE(r.payload->>'nombre_cliente', 'Solicitud de inspección') AS summary
       FROM requests r
       JOIN request_types rt ON rt.id = r.request_type_id
       WHERE rt.code = 'F.ST-20'
@@ -2495,7 +2495,7 @@ function groupTechnicalScheduleByDate(rows = []) {
 
 async function getTechnicalScheduleCalendar({ user, from, to }) {
   if (!canViewInspectionQueue(user) && !canCoordinateInspection(user) && !canManageAll(user)) {
-    throw createAppError("No autorizado para consultar cronograma tÃ©cnico", {
+    throw createAppError("No autorizado para consultar cronograma técnico", {
       status: 403,
       code: "FORBIDDEN_ROLE_ACTION",
     });
@@ -2506,7 +2506,7 @@ async function getTechnicalScheduleCalendar({ user, from, to }) {
   } catch (error) {
     logger.error(
       { error: error?.message, from, to, user_id: user?.id },
-      "Error consultando cronograma tÃ©cnico. Se devuelve calendario vacÃ­o",
+      "Error consultando cronograma técnico. Se devuelve calendario vacío",
     );
     rows = [];
   }
@@ -2515,6 +2515,68 @@ async function getTechnicalScheduleCalendar({ user, from, to }) {
     to: String(to || "").slice(0, 10),
     days: groupTechnicalScheduleByDate(rows),
   };
+}
+
+// ── Registro del cliente en compra publica ────────────────────────────────
+// Igual que en compra privada, el cliente debe estar registrado (client_requests aprobado)
+// antes del contrato. Se vincula solo cuando el cliente ya existe; si no, queda solicitado.
+async function findApprovedClientForPurchase(row = {}) {
+  const { rows } = await db.query(
+    `SELECT id, commercial_name
+       FROM client_requests
+      WHERE status = 'approved'
+        AND (
+          ($1::int IS NOT NULL AND id = $1::int)
+          OR ($1::int IS NULL AND $2 <> '' AND lower(trim(commercial_name)) = lower(trim($2)))
+        )
+      ORDER BY created_at DESC
+      LIMIT 1`,
+    [row.client_id || null, row.client_name || ""],
+  );
+  return rows[0] || null;
+}
+
+async function autoResolvePublicClientRegistration(row) {
+  if (!row || row.client_registered_at || row.request_type === "business_case") return row;
+  const client = await findApprovedClientForPurchase(row);
+  if (!client) return row;
+  const { rows } = await db.query(
+    `UPDATE equipment_purchase_requests
+        SET client_id = $2,
+            client_request_id = $2,
+            client_registered_at = NOW(),
+            client_approved_at = COALESCE(client_approved_at, NOW()),
+            updated_at = NOW()
+      WHERE id = $1
+      RETURNING *`,
+    [row.id, client.id],
+  );
+  return rows[0] || row;
+}
+
+async function registerClient({ id, user }) {
+  await ensureTables();
+  const request = await getById(id, user); // getById ya vincula al cliente si esta aprobado
+  assertRequestExists(request);
+  if (request.client_registered_at) return request;
+
+  await db.query(
+    `UPDATE equipment_purchase_requests
+        SET client_registration_requested_at = COALESCE(client_registration_requested_at, NOW()),
+            updated_at = NOW()
+      WHERE id = $1`,
+    [id],
+  );
+  const recipients = await getUsersByRole("backoffice_comercial");
+  await Promise.all(recipients.map((recipient) => notificationManager.sendNotification({
+    userId: recipient.id,
+    customTitle: "Registro de cliente pendiente",
+    customMessage: `La compra publica de ${request.client_name || "un cliente"} necesita el cliente registrado antes del contrato.`,
+    type: "info",
+    source: "equipment_purchase_client_registration",
+    data: { purchase_id: id },
+  }).catch((error) => logger.warn({ error: error.message, id }, "No se pudo notificar registro de cliente"))));
+  return getById(id, user);
 }
 
 async function getById(id, user) {
@@ -2530,7 +2592,7 @@ async function getById(id, user) {
       (row?.inspection_min_date && row?.inspection_max_date),
     );
   if (!row || (!isCreator && !isAssignee && !canManageAll(user) && !isInspectionViewer)) return null;
-  let mapped = mapRequestRow(row);
+  let mapped = mapRequestRow(await autoResolvePublicClientRegistration(row));
 
   if (!mapped.process_doc_link && PURCHASE_PROCESS_TEMPLATE_ID) {
     const clientInfo = await getClientDetails(row.client_id);
@@ -2656,8 +2718,8 @@ async function createPurchaseRequest({
   try {
     await notifyUsers({
       userIds: [created.created_by, created.assigned_to].filter((id) => id && id !== created.created_by),
-      title: "Nueva solicitud de compra pÃºblica",
-      message: `${created.client_name || "Cliente"} Â· Solicitud creada`,
+      title: "Nueva solicitud de compra pública",
+      message: `${created.client_name || "Cliente"} · Solicitud creada`,
       type: "task",
       source: "equipment_purchases",
       priority: 1,
@@ -2672,7 +2734,7 @@ async function createPurchaseRequest({
     await notifyUsers({
       userIds: [created.created_by],
       title: "Solicitud enviada",
-      message: "Tu solicitud de compra pÃºblica fue enviada para aprobaciÃ³n.",
+      message: "Tu solicitud de compra pública fue enviada para aprobación.",
       type: "info",
       source: "equipment_purchases",
       priority: 0,
@@ -2685,7 +2747,7 @@ async function createPurchaseRequest({
       },
     });
   } catch (notifyError) {
-    logger.warn({ notifyError, requestId: created.id }, "No se pudieron enviar notificaciones de creaciÃ³n");
+    logger.warn({ notifyError, requestId: created.id }, "No se pudieron enviar notificaciones de creación");
   }
 
   try {
@@ -2697,7 +2759,10 @@ async function createPurchaseRequest({
   return created;
 }
 
-async function startAvailabilityRequest({ id, user, providerEmail, notes, expected_updated_at }) {
+// dryRun: solo valida (antes de enviar desde el chat del proceso). sentEmail: el correo ya salio
+// por el chat; se registra con sus datos y no se envia el correo fijo.
+async function startAvailabilityRequest({ id, user, providerEmail: providerEmailInput, notes, expected_updated_at, dryRun = false, sentEmail = null }) {
+  const providerEmail = (sentEmail?.to || []).join(", ") || providerEmailInput;
   await ensureTables();
   const request = await getById(id, user);
   assertRequestExists(request);
@@ -2709,21 +2774,21 @@ async function startAvailabilityRequest({ id, user, providerEmail, notes, expect
     });
   }
   assertNoStaleWrite(request, expected_updated_at);
-  if (!providerEmail) throw createAppError("El correo del proveedor es obligatorio", { code: "PROVIDER_EMAIL_REQUIRED" });
+  if (!providerEmail && !dryRun) throw createAppError("El correo del proveedor es obligatorio", { code: "PROVIDER_EMAIL_REQUIRED" });
   assertActionStatus(request, "start_availability");
 
   const equipment = Array.isArray(request.equipment) ? request.equipment : [];
   if (!equipment.length) throw createAppError("No hay equipos registrados para solicitar disponibilidad", {
     code: "EMPTY_EQUIPMENT_LIST",
   });
-  // Permite validar checklist con el correo/notas que ACP estÃ¡ ingresando en esta misma acciÃ³n.
+  // Permite validar checklist con el correo/notas que ACP está ingresando en esta misma acción.
   const requestForChecklist = {
     ...request,
     provider_email: providerEmail || request.provider_email,
     notes: notes || request.notes,
   };
   // Para iniciar disponibilidad ACP solo requiere datos base de solicitud + correo proveedor.
-  // No bloquear este paso por checklist dinÃ¡mico.
+  // No bloquear este paso por checklist dinámico.
   if (!requestForChecklist.client_name) {
     throw createAppError("La solicitud debe tener cliente para enviar disponibilidad", {
       status: 409,
@@ -2731,13 +2796,14 @@ async function startAvailabilityRequest({ id, user, providerEmail, notes, expect
       details: { action: "start_availability", pending: ["client_confirmed"] },
     });
   }
+  if (dryRun) return { ok: true };
 
   const equipmentList = equipment
     .map((item) => {
       const typeLabel = item.type === "cu"
         ? " (CU)"
         : item.type === "new_import"
-          ? " (Nuevo para importaciÃ³n)"
+          ? " (Nuevo para importación)"
           : item.type === "installed_client"
             ? " (Instalado en cliente)"
             : " (Nuevo disponible)";
@@ -2766,16 +2832,18 @@ async function startAvailabilityRequest({ id, user, providerEmail, notes, expect
     notes: notes || request.notes,
   };
 
-  const { fileId: emailFileId, threadId, lastMessageId } = await sendAndArchive({
-    user,
-    to: providerEmail,
-    subject: `Solicitud de equipos - ${request.client_name || "Cliente pendiente"} (#${String(request.id).slice(0, 8)})`,
-    html,
-    folderId: request.drive_folder_id,
-    prefix: "disponibilidad",
-    request: requestSnapshot,
-    actionLabel: "Informe de disponibilidad de equipos",
-  });
+  const { fileId: emailFileId, threadId, lastMessageId } = sentEmail
+    ? { fileId: null, threadId: sentEmail.threadId || null, lastMessageId: sentEmail.messageId || null }
+    : await sendAndArchive({
+      user,
+      to: providerEmail,
+      subject: `Solicitud de equipos - ${request.client_name || "Cliente pendiente"} (#${String(request.id).slice(0, 8)})`,
+      html,
+      folderId: request.drive_folder_id,
+      prefix: "disponibilidad",
+      request: requestSnapshot,
+      actionLabel: "Informe de disponibilidad de equipos",
+    });
 
   const { rows } = await db.query(
     `UPDATE equipment_purchase_requests
@@ -2793,11 +2861,9 @@ async function startAvailabilityRequest({ id, user, providerEmail, notes, expect
       RETURNING *`,
     [providerEmail, notes || request.notes || null, STATUS.WAITING_PROVIDER, emailFileId, id, threadId, lastMessageId, user?.email || null],
   );
-  await upsertProviderContact({
-    email: providerEmail,
-    user,
-    markUsed: true,
-  });
+  for (const email of (sentEmail?.to?.length ? sentEmail.to : [providerEmail])) {
+    await upsertProviderContact({ email, user, markUsed: true });
+  }
 
   try {
     await crmPurchaseSyncService.syncPublicPurchaseStage(id, crmPurchaseSyncService.STAGE_NAMES.NEEDS_ANALYSIS, user);
@@ -2825,7 +2891,7 @@ async function saveProviderResponse({ id, user, outcome, items = [], notes, expe
    * outcome values:
    *   'none' | 'unavailable' â†’ sin stock         â†’ NO_STOCK / supplier_rejected
    *   'cu_only'              â†’ solo en CU         â†’ WAITING_CLIENT_CU_APPROVAL / cu_available_pending_approval
-   *   'import_new'           â†’ solo vÃ­a importaciÃ³n â†’ WAITING_ACP_IMPORT_CONFIRMATION / import_pending_acp_confirmation
+   *   'import_new'           â†’ solo vía importación â†’ WAITING_ACP_IMPORT_CONFIRMATION / import_pending_acp_confirmation
    *   anything else ('new')  â†’ stock disponible  â†’ WAITING_PROFORMA / availability_confirmed
    */
   const isUnavailable = outcome === "none" || outcome === "unavailable";
@@ -2871,7 +2937,7 @@ async function saveProviderResponse({ id, user, outcome, items = [], notes, expe
     await notifyUsers({
       userIds: [updated.created_by, updated.assigned_to],
       title: "Respuesta de disponibilidad",
-      message: `Proveedor respondiÃ³ disponibilidad para ${updated.client_name || "cliente"}.`,
+      message: `Proveedor respondió disponibilidad para ${updated.client_name || "cliente"}.`,
       type: "info",
       source: "equipment_purchases",
       priority: 1,
@@ -2891,8 +2957,8 @@ async function saveProviderResponse({ id, user, outcome, items = [], notes, expe
 }
 
 /**
- * DecisiÃ³n del cliente (vÃ­a comercial) sobre disponibilidad en CU.
- *   decision === 'approve' â†’ availability_confirmed / WAITING_PROFORMA  (flujo continÃºa)
+ * Decisión del cliente (vía comercial) sobre disponibilidad en CU.
+ *   decision === 'approve' â†’ availability_confirmed / WAITING_PROFORMA  (flujo continúa)
  *   decision === 'reject'  â†’ supplier_rejected    / rejected            (flujo termina)
  */
 async function confirmCuAvailability({ id, user, decision, expected_updated_at }) {
@@ -2930,8 +2996,8 @@ async function confirmCuAvailability({ id, user, decision, expected_updated_at }
 
   try {
     const msgSuffix = approved
-      ? "El cliente aceptÃ³ disponibilidad en condiciÃ³n de uso. Registra la respuesta del proveedor para continuar."
-      : "El cliente rechazÃ³ la disponibilidad en condiciÃ³n de uso. Flujo finalizado.";
+      ? "El cliente aceptó disponibilidad en condición de uso. Registra la respuesta del proveedor para continuar."
+      : "El cliente rechazó la disponibilidad en condición de uso. Flujo finalizado.";
 
     // Notify the purchase creator + assigned user
     const baseUserIds = [updated.created_by, updated.assigned_to].filter(Boolean);
@@ -2944,8 +3010,8 @@ async function confirmCuAvailability({ id, user, decision, expected_updated_at }
         const allIds = Array.from(new Set([...baseUserIds, ...acpIds]));
         await notifyUsers({
           userIds: allIds,
-          title: "Cliente aceptÃ³ CU â€” acciÃ³n requerida",
-          message: `El cliente aprobÃ³ disponibilidad en condiciÃ³n de uso para ${updated.client_name || "un expediente"}. Registra la respuesta del proveedor para continuar con la proforma.`,
+          title: "Cliente aceptó CU â€” acción requerida",
+          message: `El cliente aprobó disponibilidad en condición de uso para ${updated.client_name || "un expediente"}. Registra la respuesta del proveedor para continuar con la proforma.`,
           type: "info",
           source: "equipment_purchases",
           priority: 2,
@@ -2957,7 +3023,7 @@ async function confirmCuAvailability({ id, user, decision, expected_updated_at }
     } else {
       await notifyUsers({
         userIds: baseUserIds,
-        title: "DecisiÃ³n disponibilidad CU",
+        title: "Decisión disponibilidad CU",
         message: msgSuffix,
         type: "warning",
         source: "equipment_purchases",
@@ -2966,16 +3032,16 @@ async function confirmCuAvailability({ id, user, decision, expected_updated_at }
       });
     }
   } catch (notifyError) {
-    logger.warn({ notifyError, requestId: updated.id }, "No se pudieron enviar notificaciones de decisiÃ³n CU");
+    logger.warn({ notifyError, requestId: updated.id }, "No se pudieron enviar notificaciones de decisión CU");
   }
 
   return updated;
 }
 
 /**
- * ACP confirma que es consciente del compromiso de importaciÃ³n y que tiene al cliente
+ * ACP confirma que es consciente del compromiso de importación y que tiene al cliente
  * suficientemente asegurado para proceder.
- * No hay "rechazo" â€” si ACP no estÃ¡ seguro simplemente no confirma.
+ * No hay "rechazo" â€” si ACP no está seguro simplemente no confirma.
  * Al confirmar â†’ WAITING_PROFORMA / availability_confirmed + flag extra.import_is_confirmed_by_acp
  */
 async function confirmAcpImportAwareness({ id, user, expected_updated_at }) {
@@ -3011,21 +3077,22 @@ async function confirmAcpImportAwareness({ id, user, expected_updated_at }) {
     const allIds   = Array.from(new Set([updated.created_by, updated.assigned_to, ...acpIds].filter(Boolean)));
     await notifyUsers({
       userIds: allIds,
-      title: "âš ï¸ ImportaciÃ³n confirmada â€” compromiso ACP",
-      message: `ACP confirmÃ³ proceder con importaciÃ³n para ${updated.client_name || "un expediente"}. Esta acciÃ³n es irreversible â€” se debe tener al cliente comprometido.`,
+      title: "âš ï¸ Importación confirmada â€” compromiso ACP",
+      message: `ACP confirmó proceder con importación para ${updated.client_name || "un expediente"}. Esta acción es irreversible â€” se debe tener al cliente comprometido.`,
       type: "warning",
       source: "equipment_purchases",
       priority: 3,
       meta: { request_id: updated.id },
     });
   } catch (notifyError) {
-    logger.warn({ notifyError, requestId: updated.id }, "No se pudo notificar confirmaciÃ³n de importaciÃ³n ACP");
+    logger.warn({ notifyError, requestId: updated.id }, "No se pudo notificar confirmación de importación ACP");
   }
 
   return updated;
 }
 
-async function requestProforma({ id, user, expected_updated_at }) {
+// dryRun / sentEmail: igual que startAvailabilityRequest (correo enviado desde el chat del proceso).
+async function requestProforma({ id, user, expected_updated_at, dryRun = false, sentEmail = null }) {
   await ensureTables();
   const request = await getById(id, user);
   assertRequestExists(request);
@@ -3060,6 +3127,7 @@ async function requestProforma({ id, user, expected_updated_at }) {
       );
     }
   }
+  if (dryRun) return { ok: true };
 
   const html = renderProviderEmail({
     title: "Solicitud de proforma",
@@ -3071,20 +3139,22 @@ async function requestProforma({ id, user, expected_updated_at }) {
     requestId: request.id,
   });
 
-  const { fileId: emailFileId, threadId, lastMessageId } = await sendAndArchive({
-    user,
-    to: request.provider_email,
-    subject: `${request.provider_email_thread_id ? "Re: " : ""}Solicitud de equipos - ${request.client_name || "Cliente pendiente"} (#${String(request.id).slice(0, 8)})`,
-    html,
-    folderId: request.drive_folder_id,
-    prefix: "proforma",
-    request,
-    actionLabel: "Solicitud de proforma",
-    threadContext: {
-      threadId: request.provider_email_thread_id,
-      lastMessageId: request.provider_email_last_message_id,
-    },
-  });
+  const { fileId: emailFileId, threadId, lastMessageId } = sentEmail
+    ? { fileId: null, threadId: sentEmail.threadId || request.provider_email_thread_id || null, lastMessageId: sentEmail.messageId || null }
+    : await sendAndArchive({
+      user,
+      to: request.provider_email,
+      subject: `${request.provider_email_thread_id ? "Re: " : ""}Solicitud de equipos - ${request.client_name || "Cliente pendiente"} (#${String(request.id).slice(0, 8)})`,
+      html,
+      folderId: request.drive_folder_id,
+      prefix: "proforma",
+      request,
+      actionLabel: "Solicitud de proforma",
+      threadContext: {
+        threadId: request.provider_email_thread_id,
+        lastMessageId: request.provider_email_last_message_id,
+      },
+    });
 
   const { rows } = await db.query(
     `UPDATE equipment_purchase_requests
@@ -3104,7 +3174,7 @@ async function requestProforma({ id, user, expected_updated_at }) {
     await notifyUsers({
       userIds: [updated.created_by, updated.assigned_to],
       title: "Proforma solicitada",
-      message: `Se solicitÃ³ la proforma para ${updated.client_name || "cliente"}.`,
+      message: `Se solicitó la proforma para ${updated.client_name || "cliente"}.`,
       type: "info",
       source: "equipment_purchases",
       priority: 1,
@@ -3129,7 +3199,7 @@ async function uploadProforma({ id, user, file, expected_updated_at }) {
   assertRequestExists(request);
   assertNoStaleWrite(request, expected_updated_at);
   assertActionStatus(request, "request_or_upload_proforma");
-  // La carga de proforma es precisamente la acciÃ³n que completa este paso.
+  // La carga de proforma es precisamente la acción que completa este paso.
   // No se debe bloquear por checklist previo en este punto.
 
   const fileId = await uploadDocument(file, request.drive_folder_id, "proforma");
@@ -3150,7 +3220,7 @@ async function uploadProforma({ id, user, file, expected_updated_at }) {
     await notifyUsers({
       userIds: [updated.created_by, updated.assigned_to],
       title: "Proforma recibida",
-      message: `Se recibiÃ³ la proforma para ${updated.client_name || "cliente"}.`,
+      message: `Se recibió la proforma para ${updated.client_name || "cliente"}.`,
       type: "info",
       source: "equipment_purchases",
       priority: 1,
@@ -3163,7 +3233,8 @@ async function uploadProforma({ id, user, file, expected_updated_at }) {
   return updated;
 }
 
-async function reserveEquipment({ id, user, expected_updated_at }) {
+// dryRun / sentEmail: igual que startAvailabilityRequest (correo enviado desde el chat del proceso).
+async function reserveEquipment({ id, user, expected_updated_at, dryRun = false, sentEmail = null }) {
   await ensureTables();
   const request = await getById(id, user);
   assertRequestExists(request);
@@ -3175,6 +3246,7 @@ async function reserveEquipment({ id, user, expected_updated_at }) {
     throw createAppError("No hay equipos aceptados para enviar reserva", { code: "NO_ACCEPTED_EQUIPMENT" });
   }
   assertChecklistReady(request, "reserve_equipment");
+  if (dryRun) return { ok: true };
 
   const html = renderProviderEmail({
     title: "Confirmación de reserva de equipos",
@@ -3187,20 +3259,22 @@ async function reserveEquipment({ id, user, expected_updated_at }) {
     requestId: request.id,
   });
 
-  const { fileId: emailFileId, threadId, lastMessageId } = await sendAndArchive({
-    user,
-    to: request.provider_email,
-    subject: `${request.provider_email_thread_id ? "Re: " : ""}Solicitud de equipos - ${request.client_name || "Cliente pendiente"} (#${String(request.id).slice(0, 8)})`,
-    html,
-    folderId: request.drive_folder_id,
-    prefix: "reserva",
-    request,
-    actionLabel: "ConfirmaciÃ³n de reserva",
-    threadContext: {
-      threadId: request.provider_email_thread_id,
-      lastMessageId: request.provider_email_last_message_id,
-    },
-  });
+  const { fileId: emailFileId, threadId, lastMessageId } = sentEmail
+    ? { fileId: null, threadId: sentEmail.threadId || request.provider_email_thread_id || null, lastMessageId: sentEmail.messageId || null }
+    : await sendAndArchive({
+      user,
+      to: request.provider_email,
+      subject: `${request.provider_email_thread_id ? "Re: " : ""}Solicitud de equipos - ${request.client_name || "Cliente pendiente"} (#${String(request.id).slice(0, 8)})`,
+      html,
+      folderId: request.drive_folder_id,
+      prefix: "reserva",
+      request,
+      actionLabel: "Confirmación de reserva",
+      threadContext: {
+        threadId: request.provider_email_thread_id,
+        lastMessageId: request.provider_email_last_message_id,
+      },
+    });
 
   const reservationExpiresAt = new Date();
   reservationExpiresAt.setDate(reservationExpiresAt.getDate() + RESERVATION_VALIDITY_DAYS);
@@ -3250,7 +3324,7 @@ async function reserveEquipment({ id, user, expected_updated_at }) {
     await notifyUsers({
       userIds: [updated.created_by, updated.assigned_to],
       title: "Reserva enviada",
-      message: `Se enviÃ³ la reserva para ${updated.client_name || "cliente"}.`,
+      message: `Se envió la reserva para ${updated.client_name || "cliente"}.`,
       type: "info",
       source: "equipment_purchases",
       priority: 1,
@@ -3365,7 +3439,7 @@ async function uploadSignedProforma({
     await notifyUsers({
       userIds: [updated.created_by, updated.assigned_to],
       title: "Proforma firmada",
-      message: `Se subiÃ³ la proforma firmada para ${updated.client_name || "cliente"}.`,
+      message: `Se subió la proforma firmada para ${updated.client_name || "cliente"}.`,
       type: "info",
       source: "equipment_purchases",
       priority: 1,
@@ -3423,7 +3497,7 @@ async function requestInspectionEnvironment({
 }) {
   await ensureTables();
   if (!inspection_min_date || !inspection_max_date) {
-    throw createAppError("Las fechas de inspecciÃ³n mÃ­nima y mÃ¡xima son obligatorias", {
+    throw createAppError("Las fechas de inspección mínima y máxima son obligatorias", {
       code: "INSPECTION_WINDOW_REQUIRED",
     });
   }
@@ -3550,15 +3624,15 @@ async function requestInspectionEnvironment({
   try {
     await notifyUsers({
       userIds: [updated?.created_by, updated?.assigned_to],
-      title: "InspecciÃ³n de ambiente solicitada",
-      message: `Se registrÃ³ solicitud de inspecciÃ³n para ${updated?.client_name || "cliente"}.`,
+      title: "Inspección de ambiente solicitada",
+      message: `Se registró solicitud de inspección para ${updated?.client_name || "cliente"}.`,
       type: "info",
       source: "equipment_purchases",
       priority: 1,
       meta: { request_id: updated?.id, inspection_id: inspectionId || null },
     });
   } catch (notifyError) {
-    logger.warn({ notifyError, requestId: updated?.id }, "No se pudieron enviar notificaciones de solicitud de inspecciÃ³n");
+    logger.warn({ notifyError, requestId: updated?.id }, "No se pudieron enviar notificaciones de solicitud de inspección");
   }
 
   try {
@@ -3571,7 +3645,7 @@ async function requestInspectionEnvironment({
       // La notificación de creación de BC se envía dentro de ensureAutoBusinessCaseForPurchase
     }
   } catch (bcError) {
-    logger.error({ bcError, requestId: updated?.id }, "No se pudo crear BC automÃ¡tico al solicitar inspecciÃ³n");
+    logger.error({ bcError, requestId: updated?.id }, "No se pudo crear BC automático al solicitar inspección");
   }
 
   return {
@@ -3591,7 +3665,7 @@ async function coordinateInspectionDate({
   await ensureTables();
 
   if (!canCoordinateInspection(user)) {
-    throw createAppError("No autorizado para coordinar fecha de inspecciÃ³n", {
+    throw createAppError("No autorizado para coordinar fecha de inspección", {
       status: 403,
       code: "FORBIDDEN_COORDINATION",
     });
@@ -3602,13 +3676,13 @@ async function coordinateInspectionDate({
   assertNoStaleWrite(request, expected_updated_at);
   assertActionStatus(request, "coordinate_inspection_date");
   if (!request.inspection_min_date || !request.inspection_max_date) {
-    throw createAppError("Primero define la ventana mÃ­nima y mÃ¡xima de inspecciÃ³n", {
+    throw createAppError("Primero define la ventana mínima y máxima de inspección", {
       status: 409,
       code: "INSPECTION_WINDOW_REQUIRED",
     });
   }
   if (!inspection_date) {
-    throw createAppError("La fecha coordinada de inspecciÃ³n es obligatoria", {
+    throw createAppError("La fecha coordinada de inspección es obligatoria", {
       status: 400,
       code: "INSPECTION_DATE_REQUIRED",
     });
@@ -3628,7 +3702,7 @@ async function coordinateInspectionDate({
     Number.isNaN(minDate.getTime()) ||
     Number.isNaN(maxDate.getTime())
   ) {
-    throw createAppError("Formato de fecha invÃ¡lido para coordinaciÃ³n", {
+    throw createAppError("Formato de fecha inválido para coordinación", {
       status: 400,
       code: "INVALID_DATE_FORMAT",
     });
@@ -3638,7 +3712,7 @@ async function coordinateInspectionDate({
   // <= max_date (incluida toda la ventana propuesta) pero nunca superarla.
   // min_date ya no bloquea -- solo se usa para mostrar la ventana propuesta.
   if (scheduled.getTime() > maxDate.getTime()) {
-    throw createAppError("La fecha coordinada no puede ser posterior a la ventana de inspecciÃ³n", {
+    throw createAppError("La fecha coordinada no puede ser posterior a la ventana de inspección", {
       status: 409,
       code: "INSPECTION_DATE_OUT_OF_WINDOW",
       details: {
@@ -3656,7 +3730,7 @@ async function coordinateInspectionDate({
   });
   if (conflictRows.length >= TECHNICAL_DAILY_CAPACITY) {
     throw createAppError(
-      "El cronograma tÃ©cnico estÃ¡ lleno para esa fecha. Selecciona otro dÃ­a.",
+      "El cronograma técnico está lleno para esa fecha. Selecciona otro día.",
       {
         status: 409,
         code: "TECHNICAL_SCHEDULE_FULL",
@@ -3675,7 +3749,7 @@ async function coordinateInspectionDate({
   }
 
   if (!request.inspection_request_id) {
-    throw createAppError("No existe solicitud de inspecciÃ³n asociada para coordinar la fecha", {
+    throw createAppError("No existe solicitud de inspección asociada para coordinar la fecha", {
       status: 409,
       code: "INSPECTION_REQUEST_REQUIRED",
     });
@@ -3687,14 +3761,14 @@ async function coordinateInspectionDate({
       ? parsedAssignedId
       : (Number.isFinite(Number(user?.id)) ? Number(user.id) : null);
   if (!resolvedAssignedId) {
-    throw createAppError("Debes asignar un tÃ©cnico para la visita de inspecciÃ³n", {
+    throw createAppError("Debes asignar un técnico para la visita de inspección", {
       status: 400,
       code: "TECHNICAL_ASSIGNEE_REQUIRED",
     });
   }
   const assignedTechnician = await getUserById(resolvedAssignedId);
   if (!assignedTechnician || !canRegisterSiteInspection(assignedTechnician)) {
-    throw createAppError("El usuario asignado no pertenece al equipo tÃ©cnico", {
+    throw createAppError("El usuario asignado no pertenece al equipo técnico", {
       status: 409,
       code: "TECHNICAL_ASSIGNEE_INVALID",
     });
@@ -3804,7 +3878,7 @@ async function coordinateInspectionDate({
   } catch (scheduleError) {
     logger.warn(
       { scheduleError, requestId: updated?.id },
-      "No se pudo registrar la inspecciÃ³n en cronograma tÃ©cnico",
+      "No se pudo registrar la inspección en cronograma técnico",
     );
   }
 
@@ -3815,12 +3889,12 @@ async function coordinateInspectionDate({
       updated?.created_by_email || commercialUser?.email || null,
     ].filter(Boolean);
     const calendarEvent = await createAllDayEvent({
-      summary: `InspecciÃ³n ambiente - ${updated.client_name || "cliente"}`,
+      summary: `Inspección ambiente - ${updated.client_name || "cliente"}`,
       description: [
-        `Compra pÃºblica #${updated.id}`,
+        `Compra pública #${updated.id}`,
         `Cliente: ${updated.client_name || "N/D"}`,
-        `Jefe tÃ©cnico: ${user?.fullname || user?.name || user?.email || "N/D"}`,
-        `TÃ©cnico asignado: ${assignedTechnician?.fullname || assignedTechnician?.name || assignedTechnician?.email || "N/D"}`,
+        `Jefe técnico: ${user?.fullname || user?.name || user?.email || "N/D"}`,
+        `Técnico asignado: ${assignedTechnician?.fullname || assignedTechnician?.name || assignedTechnician?.email || "N/D"}`,
         `Comercial: ${updated?.created_by_email || commercialUser?.email || "N/D"}`,
       ].join("\n"),
       date: normalizedInspectionDate,
@@ -3846,7 +3920,7 @@ async function coordinateInspectionDate({
   } catch (calendarError) {
     logger.warn(
       { calendarError, requestId: updated?.id },
-      "No se pudo crear evento de calendario para inspecciÃ³n",
+      "No se pudo crear evento de calendario para inspección",
     );
   }
 
@@ -3854,8 +3928,8 @@ async function coordinateInspectionDate({
     const recipientIds = [updated.created_by, updated.assigned_to, assignedTechnician?.id].filter(Boolean);
     await notifyUsers({
       userIds: recipientIds,
-      title: "Fecha de inspecciÃ³n coordinada",
-      message: `Jefe TÃ©cnico coordinÃ³ inspecciÃ³n para ${updated.client_name || "cliente"} el ${normalizedInspectionDate}.`,
+      title: "Fecha de inspección coordinada",
+      message: `Jefe Técnico coordinó inspección para ${updated.client_name || "cliente"} el ${normalizedInspectionDate}.`,
       type: "task",
       source: "equipment_purchases",
       priority: 1,
@@ -3866,7 +3940,7 @@ async function coordinateInspectionDate({
       },
     });
   } catch (notifyError) {
-    logger.warn({ notifyError, requestId: updated.id }, "No se pudieron enviar notificaciones de coordinaciÃ³n");
+    logger.warn({ notifyError, requestId: updated.id }, "No se pudieron enviar notificaciones de coordinación");
   }
 
   return updated;
@@ -3883,10 +3957,10 @@ async function upsertInspectionTechnicalActivity({
   const sourceType = "public_purchase_inspection";
   const sourceId = String(request.id);
   const techLabel = assignedTechnician?.name || assignedTechnician?.email || "Por definir";
-  const chiefLabel = chiefUser?.fullname || chiefUser?.name || chiefUser?.email || "Jefatura tÃ©cnica";
+  const chiefLabel = chiefUser?.fullname || chiefUser?.name || chiefUser?.email || "Jefatura técnica";
   const commercialLabel = commercialUser?.fullname || commercialUser?.name || commercialUser?.email || "Comercial";
-  const title = `InspecciÃ³n de ambiente - ${request.client_name || "cliente"}`;
-  const notes = `Compra pÃºblica #${request.id} Â· TÃ©cnico: ${techLabel} Â· Jefe tÃ©cnico: ${chiefLabel} Â· Comercial: ${commercialLabel}`;
+  const title = `Inspección de ambiente - ${request.client_name || "cliente"}`;
+  const notes = `Compra pública #${request.id} · Técnico: ${techLabel} · Jefe técnico: ${chiefLabel} · Comercial: ${commercialLabel}`;
 
   const { rows } = await db.query(
     `SELECT id
@@ -3961,7 +4035,7 @@ async function registerSiteInspection({
   assertNoStaleWrite(request, expected_updated_at);
 
   if (!request.inspection_request_id || !request.inspection_scheduled_date) {
-    throw createAppError("Primero se debe coordinar la fecha exacta de inspecciÃ³n (F.ST-20)", {
+    throw createAppError("Primero se debe coordinar la fecha exacta de inspección (F.ST-20)", {
       status: 409,
       code: "SITE_INSPECTION_NOT_COORDINATED",
     });
@@ -3970,7 +4044,7 @@ async function registerSiteInspection({
   const normalizedResult = String(result || "").trim().toLowerCase();
   const responsibleName = getInspectionResponsibleName(user);
   if (!["compliant", "non_compliant"].includes(normalizedResult)) {
-    throw createAppError("Debes indicar un resultado vÃ¡lido para la inspecciÃ³n en sitio", {
+    throw createAppError("Debes indicar un resultado válido para la inspección en sitio", {
       status: 400,
       code: "SITE_INSPECTION_RESULT_REQUIRED",
     });
@@ -3988,7 +4062,7 @@ async function registerSiteInspection({
   const normalizedFollowUpDate = normalizeDateOnlyInput(follow_up_date);
 
   if (normalizedResult === "non_compliant" && !normalizedFollowUpDate) {
-    throw createAppError("Debes registrar una fecha de reinspecciÃ³n cuando el Ã¡rea no cumple", {
+    throw createAppError("Debes registrar una fecha de reinspección cuando el área no cumple", {
       status: 400,
       code: "SITE_INSPECTION_FOLLOW_UP_REQUIRED",
     });
@@ -3998,7 +4072,7 @@ async function registerSiteInspection({
     const scheduledDateTs = new Date(`${scheduledDate}T00:00:00`).getTime();
     const followUpDateTs = new Date(`${normalizedFollowUpDate}T00:00:00`).getTime();
     if (!Number.isFinite(followUpDateTs) || followUpDateTs < scheduledDateTs) {
-      throw createAppError("La fecha de reinspecciÃ³n debe ser igual o posterior a la fecha de inspecciÃ³n", {
+      throw createAppError("La fecha de reinspección debe ser igual o posterior a la fecha de inspección", {
         status: 409,
         code: "INSPECTION_DATE_OUT_OF_WINDOW",
       });
@@ -4011,7 +4085,7 @@ async function registerSiteInspection({
       excludeInspectionRequestId: request.inspection_request_id || null,
     });
     if (conflicts.length >= TECHNICAL_DAILY_CAPACITY) {
-      throw createAppError("El cronograma tÃ©cnico estÃ¡ lleno para la reinspecciÃ³n en esa fecha", {
+      throw createAppError("El cronograma técnico está lleno para la reinspección en esa fecha", {
         status: 409,
         code: "TECHNICAL_SCHEDULE_FULL",
         details: {
@@ -4134,12 +4208,12 @@ async function registerSiteInspection({
       userIds: [updated.created_by, updated.assigned_to],
       title:
         normalizedResult === "compliant"
-          ? "InspecciÃ³n en sitio completada"
-          : "InspecciÃ³n en sitio con observaciones",
+          ? "Inspección en sitio completada"
+          : "Inspección en sitio con observaciones",
       message:
         normalizedResult === "compliant"
-          ? `Se completÃ³ F.ST-07 para ${updated.client_name || "cliente"}.`
-          : `F.ST-07 detectÃ³ pendientes para ${updated.client_name || "cliente"}. ReinspecciÃ³n requerida.`,
+          ? `Se completó F.ST-07 para ${updated.client_name || "cliente"}.`
+          : `F.ST-07 detectó pendientes para ${updated.client_name || "cliente"}. Reinspección requerida.`,
       type: "task",
       source: "equipment_purchases",
       priority: 1,
@@ -4256,7 +4330,7 @@ async function upsertInstallationWorkflow({
       );
     }
 
-    const installationFolder = await ensureFolder("InstalaciÃ³n y entrega", folderId);
+    const installationFolder = await ensureFolder("Instalación y entrega", folderId);
     const reportFolder = await ensureFolder("F.ST-14", installationFolder?.id || folderId);
     const photoPayload = Array.isArray(payload.photos) ? payload.photos : [];
     const storedPhotos = [];
@@ -4504,7 +4578,7 @@ async function upsertInstallationWorkflow({
 async function reviewInspectionDateProposal({ id, user, decision, review_notes, expected_updated_at }) {
   await ensureTables();
   if (!canReviewInspectionCoordination(user)) {
-    throw createAppError("No autorizado para revisar la coordinaciÃ³n de inspecciÃ³n", {
+    throw createAppError("No autorizado para revisar la coordinación de inspección", {
       status: 403,
       code: "FORBIDDEN_COORDINATION_REVIEW",
     });
@@ -4512,7 +4586,7 @@ async function reviewInspectionDateProposal({ id, user, decision, review_notes, 
 
   const normalizedDecision = String(decision || "").toLowerCase();
   if (!["accept", "reject"].includes(normalizedDecision)) {
-    throw createAppError("DecisiÃ³n invÃ¡lida. Usa 'accept' o 'reject'.", {
+    throw createAppError("Decisión inválida. Usa 'accept' o 'reject'.", {
       status: 400,
       code: "INVALID_REVIEW_DECISION",
     });
@@ -4523,7 +4597,7 @@ async function reviewInspectionDateProposal({ id, user, decision, review_notes, 
   assertNoStaleWrite(request, expected_updated_at);
   assertActionStatus(request, "coordinate_inspection_date");
   if (!request.inspection_request_id) {
-    throw createAppError("No existe solicitud de inspecciÃ³n asociada", {
+    throw createAppError("No existe solicitud de inspección asociada", {
       status: 409,
       code: "INSPECTION_REQUEST_REQUIRED",
     });
@@ -4578,7 +4652,7 @@ async function reviewInspectionDateProposal({ id, user, decision, review_notes, 
     excludeInspectionRequestId: request.inspection_request_id || null,
   });
   if (conflictRows.length >= TECHNICAL_DAILY_CAPACITY) {
-    throw createAppError("El cronograma tÃ©cnico estÃ¡ lleno para esa fecha.", {
+    throw createAppError("El cronograma técnico está lleno para esa fecha.", {
       status: 409,
       code: "TECHNICAL_SCHEDULE_FULL",
       details: {
@@ -4612,7 +4686,7 @@ async function reviewInspectionDateProposal({ id, user, decision, review_notes, 
   } catch (actaError) {
     logger.error(
       { actaError, purchaseRequestId: id, inspectionRequestId: request.inspection_request_id },
-      "No se pudo regenerar/actualizar el acta al aprobar inspecciÃ³n",
+      "No se pudo regenerar/actualizar el acta al aprobar inspección",
     );
   }
 
@@ -4678,7 +4752,7 @@ async function reviewInspectionDateProposal({ id, user, decision, review_notes, 
   } catch (scheduleError) {
     logger.warn(
       { scheduleError, requestId: updated?.id },
-      "No se pudo registrar la inspecciÃ³n aprobada en cronograma tÃ©cnico",
+      "No se pudo registrar la inspección aprobada en cronograma técnico",
     );
   }
 
@@ -4689,12 +4763,12 @@ async function reviewInspectionDateProposal({ id, user, decision, review_notes, 
       updated?.created_by_email || commercialUser?.email || null,
     ].filter(Boolean);
     const calendarEvent = await createAllDayEvent({
-      summary: `InspecciÃ³n ambiente - ${updated.client_name || "cliente"}`,
+      summary: `Inspección ambiente - ${updated.client_name || "cliente"}`,
       description: [
-        `Compra pÃºblica #${updated.id}`,
+        `Compra pública #${updated.id}`,
         `Cliente: ${updated.client_name || "N/D"}`,
-        `Jefe tÃ©cnico: ${user?.fullname || user?.name || user?.email || "N/D"}`,
-        `TÃ©cnico asignado: ${user?.fullname || user?.name || user?.email || "N/D"}`,
+        `Jefe técnico: ${user?.fullname || user?.name || user?.email || "N/D"}`,
+        `Técnico asignado: ${user?.fullname || user?.name || user?.email || "N/D"}`,
         `Comercial: ${updated?.created_by_email || commercialUser?.email || "N/D"}`,
       ].join("\n"),
       date: proposalDate,
@@ -4720,22 +4794,22 @@ async function reviewInspectionDateProposal({ id, user, decision, review_notes, 
   } catch (calendarError) {
     logger.warn(
       { calendarError, requestId: updated?.id },
-      "No se pudo crear evento calendario al aprobar la coordinaciÃ³n",
+      "No se pudo crear evento calendario al aprobar la coordinación",
     );
   }
 
   try {
     await notifyUsers({
       userIds: [updated.created_by, user?.id],
-      title: "Fecha de inspecciÃ³n aprobada",
-      message: `Jefe TÃ©cnico confirmÃ³ inspecciÃ³n para ${updated.client_name || "cliente"} el ${proposalDate}.`,
+      title: "Fecha de inspección aprobada",
+      message: `Jefe Técnico confirmó inspección para ${updated.client_name || "cliente"} el ${proposalDate}.`,
       type: "task",
       source: "equipment_purchases",
       priority: 1,
       meta: { request_id: updated.id, inspection_date: proposalDate },
     });
   } catch (notifyError) {
-    logger.warn({ notifyError, requestId: updated.id }, "No se pudieron enviar notificaciones de aprobaciÃ³n");
+    logger.warn({ notifyError, requestId: updated.id }, "No se pudieron enviar notificaciones de aprobación");
   }
 
   return updated;
@@ -4758,7 +4832,7 @@ async function registerPublicPortalOutcome({ id, user, outcome, notes, expected_
 
   const isAssignee = String(request?.assigned_to || "") === String(user?.id || "");
   if (!canManageAll(user) && !isAssignee) {
-    throw createAppError("Solo ACP Comercial asignado puede registrar resultado del portal pÃºblico", {
+    throw createAppError("Solo ACP Comercial asignado puede registrar resultado del portal público", {
       status: 403,
       code: "FORBIDDEN_ROLE_ACTION",
     });
@@ -4767,7 +4841,7 @@ async function registerPublicPortalOutcome({ id, user, outcome, notes, expected_
   const normalizedOutcome = String(outcome || "").trim().toLowerCase();
   // Outcomes del workflow: ganado=won, perdido=lost, desierto=deserted, cancelado=cancelled
   if (!["won", "lost", "deserted", "cancelled"].includes(normalizedOutcome)) {
-    throw createAppError("Resultado invÃ¡lido. Usa: won, lost, deserted o cancelled.", {
+    throw createAppError("Resultado inválido. Usa: won, lost, deserted o cancelled.", {
       status: 400,
       code: "INVALID_PORTAL_OUTCOME",
     });
@@ -4784,12 +4858,12 @@ async function registerPublicPortalOutcome({ id, user, outcome, notes, expected_
     } catch (bcCreateError) {
       logger.error(
         { bcCreateError, requestId: request?.id },
-        "No se pudo crear/enlazar BC automÃ¡tico al registrar resultado del portal",
+        "No se pudo crear/enlazar BC automático al registrar resultado del portal",
       );
     }
   }
   if (!autoBusinessCaseId) {
-    throw createAppError("No se encontrÃ³ el Business Case automÃ¡tico asociado", {
+    throw createAppError("No se encontró el Business Case automático asociado", {
       status: 409,
       code: "BUSINESS_CASE_REQUIRED",
     });
@@ -4805,7 +4879,7 @@ async function registerPublicPortalOutcome({ id, user, outcome, notes, expected_
   );
   const bc = bcRes.rows[0] || null;
   if (!bc) {
-    throw createAppError("El Business Case asociado no existe o no es vÃ¡lido", {
+    throw createAppError("El Business Case asociado no existe o no es válido", {
       status: 409,
       code: "BUSINESS_CASE_INVALID",
     });
@@ -4813,7 +4887,7 @@ async function registerPublicPortalOutcome({ id, user, outcome, notes, expected_
 
   if (!isResolvedBusinessCaseStage(bc.bc_stage)) {
     throw createAppError(
-      "Primero debes resolver el Business Case antes de registrar el resultado del portal pÃºblico",
+      "Primero debes resolver el Business Case antes de registrar el resultado del portal público",
       {
         status: 409,
         code: "BUSINESS_CASE_NOT_RESOLVED",
@@ -4828,7 +4902,7 @@ async function registerPublicPortalOutcome({ id, user, outcome, notes, expected_
 
   if (normalizedOutcome === "won" && String(bc.bc_stage || "").toLowerCase() !== "factible") {
     throw createAppError(
-      "No puedes marcar como ganado: el Business Case no estÃ¡ resuelto como factible",
+      "No puedes marcar como ganado: el Business Case no está resuelto como factible",
       {
         status: 409,
         code: "BUSINESS_CASE_NOT_READY",
@@ -4859,10 +4933,10 @@ async function registerPublicPortalOutcome({ id, user, outcome, notes, expected_
             reason:
               String(notes || "").trim() ||
               (normalizedOutcome === "deserted"
-                ? "Proceso desierto en portal de compras pÃºblicas"
+                ? "Proceso desierto en portal de compras públicas"
                 : normalizedOutcome === "cancelled"
-                  ? "Proceso cancelado en portal de compras pÃºblicas"
-                  : "Proceso no adjudicado en portal de compras pÃºblicas"),
+                  ? "Proceso cancelado en portal de compras públicas"
+                  : "Proceso no adjudicado en portal de compras públicas"),
             cancelled_at: nowIso,
           },
         }
@@ -4885,13 +4959,13 @@ async function registerPublicPortalOutcome({ id, user, outcome, notes, expected_
   const updated = mapRequestRow(rows[0]);
 
   const OUTCOME_LABELS = {
-    won: "Proceso ganado en portal pÃºblico",
-    lost: "Proceso perdido en portal pÃºblico",
+    won: "Proceso ganado en portal público",
+    lost: "Proceso perdido en portal público",
     deserted: "Proceso declarado desierto",
-    cancelled: "Proceso cancelado en portal pÃºblico",
+    cancelled: "Proceso cancelado en portal público",
   };
   const OUTCOME_MESSAGES = {
-    won: `ContinÃºa con contrato e inspecciÃ³n para ${updated.client_name || "cliente"}.`,
+    won: `Continúa con contrato e inspección para ${updated.client_name || "cliente"}.`,
     lost: `Solicitud cerrada para ${updated.client_name || "cliente"}: proceso perdido.`,
     deserted: `Solicitud cerrada para ${updated.client_name || "cliente"}: proceso desierto.`,
     cancelled: `Solicitud cerrada para ${updated.client_name || "cliente"}: proceso cancelado.`,
@@ -4901,7 +4975,7 @@ async function registerPublicPortalOutcome({ id, user, outcome, notes, expected_
     // Notificar con chat=true para resultados de portal (eventos clave del negocio).
     await notifyUsers({
       userIds: [updated.created_by, updated.assigned_to],
-      title: OUTCOME_LABELS[normalizedOutcome] || "Resultado del portal pÃºblico registrado",
+      title: OUTCOME_LABELS[normalizedOutcome] || "Resultado del portal público registrado",
       message: OUTCOME_MESSAGES[normalizedOutcome] || `Resultado: ${normalizedOutcome}`,
       type: normalizedOutcome === "won" ? "success" : "warning",
       source: "equipment_purchases_portal",
@@ -4943,6 +5017,12 @@ async function uploadContract({ id, user, file, expected_updated_at }) {
   assertNoStaleWrite(request, expected_updated_at);
   assertActionStatus(request, "upload_contract");
   assertChecklistReady(request, "upload_contract");
+  if (!request.client_registered_at) {
+    throw createAppError("Registra al cliente en el sistema antes de subir el contrato", {
+      status: 409,
+      code: "CLIENT_REGISTRATION_REQUIRED",
+    });
+  }
 
   let autoBusinessCaseId = request?.business_case_id || null;
   if (!autoBusinessCaseId) {
@@ -4955,12 +5035,12 @@ async function uploadContract({ id, user, file, expected_updated_at }) {
     } catch (bcCreateError) {
       logger.error(
         { bcCreateError, requestId: request?.id },
-        "No se pudo crear/enlazar BC automÃ¡tico al subir contrato",
+        "No se pudo crear/enlazar BC automático al subir contrato",
       );
     }
   }
   if (!autoBusinessCaseId) {
-    throw createAppError("No se encontrÃ³ el Business Case automÃ¡tico asociado", {
+    throw createAppError("No se encontró el Business Case automático asociado", {
       status: 409,
       code: "BUSINESS_CASE_REQUIRED",
     });
@@ -4976,14 +5056,14 @@ async function uploadContract({ id, user, file, expected_updated_at }) {
   );
   const bc = bcRes.rows[0] || null;
   if (!bc) {
-    throw createAppError("El Business Case asociado no existe o no es vÃ¡lido", {
+    throw createAppError("El Business Case asociado no existe o no es válido", {
       status: 409,
       code: "BUSINESS_CASE_INVALID",
     });
   }
   if (String(bc.bc_stage || "").toLowerCase() !== "factible") {
     throw createAppError(
-      "No puedes subir contrato: el Business Case aÃºn no estÃ¡ resuelto como factible",
+      "No puedes subir contrato: el Business Case aún no está resuelto como factible",
       {
         status: 409,
         code: "BUSINESS_CASE_NOT_READY",
@@ -5074,7 +5154,7 @@ async function markEquipmentArrived({ id, user, notes, expected_updated_at }) {
   await notifyDeliveryStage({
     request: updated,
     title: "Equipo arribado â€” registrar serial",
-    message: `Equipo de ${updated.client_name || "cliente"} recibido fÃ­sicamente. Procede a registrar el nÃºmero de serie (F.ST-14).`,
+    message: `Equipo de ${updated.client_name || "cliente"} recibido físicamente. Procede a registrar el número de serie (F.ST-14).`,
     meta: { status: updated.status, equipment_arrived_at: updated.equipment_arrived_at || null, form_reference: "F.ST-14" },
   });
   return updated;
@@ -5200,7 +5280,7 @@ async function markDispatchReady({ id, user, notes, expected_updated_at }) {
   await notifyDeliveryStage({
     request: updated,
     title: "Despacho listo",
-    message: `El despacho estÃ¡ listo para ${updated.client_name || "el cliente"}.`,
+    message: `El despacho está listo para ${updated.client_name || "el cliente"}.`,
     meta: { status: updated.status, dispatch_ready_at: updated.dispatch_ready_at || null },
   });
   return updated;
@@ -5252,7 +5332,7 @@ async function completeDelivery({ id, user, notes, expected_updated_at }) {
   await notifyDeliveryStage({
     request: updated,
     title: "Entrega completada",
-    message: `Se completÃ³ la entrega para ${updated.client_name || "el cliente"}.`,
+    message: `Se completó la entrega para ${updated.client_name || "el cliente"}.`,
     meta: { status: updated.status, delivered_at: updated.delivered_at || null },
     priority: 2,
   });
@@ -5335,7 +5415,7 @@ async function cancelOrder({ id, user, reason, expected_updated_at }) {
   assertNoStaleWrite(request, expected_updated_at);
 
   if ([STATUS.COMPLETED, STATUS.NO_STOCK].includes(request.status)) {
-    throw createAppError("La solicitud ya estÃ¡ cerrada", {
+    throw createAppError("La solicitud ya está cerrada", {
       status: 409,
       code: "INVALID_TRANSITION",
       details: {
@@ -5480,7 +5560,7 @@ async function transferReservation({ fromId, toId, user }) {
 
   const now = new Date();
   if (!sourceReq.reservation_expires_at || new Date(sourceReq.reservation_expires_at) <= now) {
-    throw createAppError("La reserva origen ya estÃ¡ vencida", {
+    throw createAppError("La reserva origen ya está vencida", {
       status: 409,
       code: "RESERVATION_EXPIRED",
     });
@@ -5561,7 +5641,7 @@ async function transferReservation({ fromId, toId, user }) {
     await notifyUsers({
       userIds: [updatedTarget.created_by, updatedTarget.assigned_to].filter(Boolean),
       title: "Reserva transferida",
-      message: `Se asignÃ³ una reserva existente (de ${sourceReq.client_name || "compra cancelada"}) a este expediente. Vence: ${new Date(sourceReq.reservation_expires_at).toLocaleDateString("es-EC")}.`,
+      message: `Se asignó una reserva existente (de ${sourceReq.client_name || "compra cancelada"}) a este expediente. Vence: ${new Date(sourceReq.reservation_expires_at).toLocaleDateString("es-EC")}.`,
       type: "info",
       source: "equipment_purchases",
       priority: 2,
@@ -5575,7 +5655,7 @@ async function transferReservation({ fromId, toId, user }) {
 }
 
 async function updateChecklistItem({ id, user, itemKey, checked, note }) {
-  throw createAppError("Checklist automÃ¡tico: no editable manualmente", {
+  throw createAppError("Checklist automático: no editable manualmente", {
     status: 409,
     code: "CHECKLIST_AUTO_ONLY",
   });
@@ -5662,7 +5742,7 @@ async function updateSercop({ id, user, fields = {} }) {
   if (fields.procedure_type !== undefined) {
     const pt = String(fields.procedure_type || "").trim().toLowerCase();
     if (pt && !SERCOP_PROCEDURE_TYPES.has(pt)) {
-      throw createAppError(`Tipo de procedimiento invÃ¡lido: ${pt}`, { status: 400, code: "INVALID_PROCEDURE_TYPE" });
+      throw createAppError(`Tipo de procedimiento inválido: ${pt}`, { status: 400, code: "INVALID_PROCEDURE_TYPE" });
     }
     updates.procedure_type = pt || null;
   }
@@ -5756,37 +5836,37 @@ async function getTimeline({ id, user }) {
   push("PROFORMA_RECEIVED", "Proforma recibida/subida", request.proforma_uploaded_at);
   push("RESERVATION_MADE", "Equipos reservados", request.reserved_at);
   push("SIGNED_PROFORMA_UPLOADED", "Proforma firmada cargada", request.signed_proforma_uploaded_at);
-  push("PORTAL_OUTCOME_REGISTERED", "Resultado portal pÃºblico registrado", request.public_portal_outcome_at, {
+  push("PORTAL_OUTCOME_REGISTERED", "Resultado portal público registrado", request.public_portal_outcome_at, {
     outcome: request.public_portal_outcome,
   });
-  push("INSPECTION_REQUESTED", "InspecciÃ³n de ambiente solicitada (F.ST-20)", request.inspection_requested_at);
-  push("INSPECTION_SCHEDULED", "Fecha de inspecciÃ³n coordinada", request.inspection_scheduled_date);
+  push("INSPECTION_REQUESTED", "Inspección de ambiente solicitada (F.ST-20)", request.inspection_requested_at);
+  push("INSPECTION_SCHEDULED", "Fecha de inspección coordinada", request.inspection_scheduled_date);
   push("CONTRACT_UPLOADED", "Contrato subido", request.contract_uploaded_at);
-  push("SERCOP_OFERTA_SUBMITTED", "Oferta tÃ©cnica enviada al SOCE", request.oferta_tecnica_submitted_at);
-  push("SERCOP_PUJA", "SesiÃ³n de puja SOCE", request.puja_date);
-  push("SERCOP_ADJUDICACION", "ResoluciÃ³n de adjudicaciÃ³n", request.adjudicacion_resolution_date, {
+  push("SERCOP_OFERTA_SUBMITTED", "Oferta técnica enviada al SOCE", request.oferta_tecnica_submitted_at);
+  push("SERCOP_PUJA", "Sesión de puja SOCE", request.puja_date);
+  push("SERCOP_ADJUDICACION", "Resolución de adjudicación", request.adjudicacion_resolution_date, {
     resolution_number: request.adjudicacion_resolution_number,
   });
-  push("EQUIPMENT_ARRIVED", "Equipo llegÃ³ a bodega", request.equipment_arrived_at);
+  push("EQUIPMENT_ARRIVED", "Equipo llegó a bodega", request.equipment_arrived_at);
   push("DISPATCH_READY", "Despacho listo", request.dispatch_ready_at);
   push("DELIVERY_COMPLETED", "Entrega completada", request.delivered_at);
   push("INSTALLATION_DISPATCH_REQUEST", "Solicitud formal de despacho registrada", wf.dispatch_request?.requested_at, {
     actor_email: wf.dispatch_request?.requested_by_email || null,
   });
-  push("LOGISTICS_VALIDATED", "ValidaciÃ³n logÃ­stica completada (guÃ­a/proforma)", wf.logistics_validation?.validated_at, {
+  push("LOGISTICS_VALIDATED", "Validación logística completada (guía/proforma)", wf.logistics_validation?.validated_at, {
     actor_email: wf.logistics_validation?.validated_by_email || null,
   });
-  push("FST14_COMPLETED", "RecepciÃ³n visual F.ST-14 registrada", wf.visual_reception?.inspected_at, {
+  push("FST14_COMPLETED", "Recepción visual F.ST-14 registrada", wf.visual_reception?.inspected_at, {
     result: wf.visual_reception?.result || null,
     actor_email: wf.visual_reception?.inspected_by_email || null,
     report_link: wf.visual_reception?.report_link || null,
   });
-  push("VERIFICATION_DECIDED", "DecisiÃ³n de verificaciÃ³n F.ST-09 registrada", wf.verification_decision?.decided_at, {
+  push("VERIFICATION_DECIDED", "Decisión de verificación F.ST-09 registrada", wf.verification_decision?.decided_at, {
     applies: wf.verification_decision?.applies,
     actor_email: wf.verification_decision?.decided_by_email || null,
   });
-  push("SERCOP_ACTA_PROVISIONAL", "Acta de recepciÃ³n provisional (SERCOP)", request.acta_recepcion_provisional_date);
-  push("SERCOP_ACTA_DEFINITIVA", "Acta de recepciÃ³n definitiva (SERCOP)", request.acta_recepcion_definitiva_date);
+  push("SERCOP_ACTA_PROVISIONAL", "Acta de recepción provisional (SERCOP)", request.acta_recepcion_provisional_date);
+  push("SERCOP_ACTA_DEFINITIVA", "Acta de recepción definitiva (SERCOP)", request.acta_recepcion_definitiva_date);
 
   events.sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
   return { events, request_id: id, status: request.status };
@@ -5803,7 +5883,7 @@ async function registerParticipationDecision({ id, user, decision, notes, expect
   assertNoStaleWrite(request, expected_updated_at);
 
   if (!canManageAll(user)) {
-    throw createAppError("Solo jefe_comercial, gerencia o acp_comercial pueden registrar la decisiÃ³n de participar", {
+    throw createAppError("Solo jefe_comercial, gerencia o acp_comercial pueden registrar la decisión de participar", {
       status: 403,
       code: "FORBIDDEN_ROLE_ACTION",
     });
@@ -5811,7 +5891,7 @@ async function registerParticipationDecision({ id, user, decision, notes, expect
 
   const normalized = String(decision || "").trim().toLowerCase();
   if (!["participate", "not_participate"].includes(normalized)) {
-    throw createAppError("DecisiÃ³n invÃ¡lida. Usa: participate o not_participate.", {
+    throw createAppError("Decisión inválida. Usa: participate o not_participate.", {
       status: 400,
       code: "INVALID_PARTICIPATION_DECISION",
     });
@@ -5830,13 +5910,13 @@ async function registerParticipationDecision({ id, user, decision, notes, expect
   );
 
   const updated = mapRequestRow(rows[0]);
-  const decisionLabel = normalized === "participate" ? "Se decidiÃ³ participar" : "Se decidiÃ³ NO participar";
+  const decisionLabel = normalized === "participate" ? "Se decidió participar" : "Se decidió NO participar";
 
   try {
     await notifyUsers({
       userIds: [updated.created_by, updated.assigned_to],
-      title: `DecisiÃ³n de participar: ${decisionLabel}`,
-      message: `${decisionLabel} en el proceso de compra pÃºblica para ${updated.client_name || "cliente"}.${notes ? ` Notas: ${notes}` : ""}`,
+      title: `Decisión de participar: ${decisionLabel}`,
+      message: `${decisionLabel} en el proceso de compra pública para ${updated.client_name || "cliente"}.${notes ? ` Notas: ${notes}` : ""}`,
       type: normalized === "participate" ? "success" : "warning",
       source: "equipment_purchases_participation",
       priority: 2,
@@ -5845,7 +5925,7 @@ async function registerParticipationDecision({ id, user, decision, notes, expect
       chat: true,
     });
   } catch (notifyError) {
-    logger.warn({ notifyError, requestId: updated.id }, "No se pudo notificar decisiÃ³n de participar");
+    logger.warn({ notifyError, requestId: updated.id }, "No se pudo notificar decisión de participar");
   }
 
   return updated;
@@ -5858,21 +5938,21 @@ async function registerSerialPublic({ id, user, serialNumber, unitId = null }) {
 
   if (request.serial_status !== "received_pending_serial") {
     throw createAppError(
-      `El serial solo se registra cuando el equipo ha sido recibido fÃ­sicamente. Estado actual: ${request.serial_status || "not_applicable_yet"}`,
+      `El serial solo se registra cuando el equipo ha sido recibido físicamente. Estado actual: ${request.serial_status || "not_applicable_yet"}`,
       {
         status: 409,
         code: "SERIAL_NOT_ALLOWED_YET",
         details: {
           current_serial_status: request.serial_status || "not_applicable_yet",
           required_serial_status: "received_pending_serial",
-          hint: "Primero registra la llegada fÃ­sica del equipo (mark-equipment-arrived).",
+          hint: "Primero registra la llegada física del equipo (mark-equipment-arrived).",
         },
       },
     );
   }
 
   if (!serialNumber || !String(serialNumber).trim()) {
-    throw createAppError("El nÃºmero de serie es obligatorio", {
+    throw createAppError("El número de serie es obligatorio", {
       status: 400,
       code: "SERIAL_NUMBER_REQUIRED",
     });
@@ -5899,7 +5979,7 @@ async function registerSerialPublic({ id, user, serialNumber, unitId = null }) {
   try {
     await notifyUsers({
       userIds: [updated.created_by, updated.assigned_to],
-      title: "NÃºmero de serie registrado",
+      title: "Número de serie registrado",
       message: `Serie ${serialNumber} registrada para ${updated.client_name || "cliente"}.`,
       type: "success",
       source: "equipment_purchases_serial",
@@ -5915,8 +5995,8 @@ async function registerSerialPublic({ id, user, serialNumber, unitId = null }) {
   return updated;
 }
 
-// TambiÃ©n actualiza serial_status â†’ received_pending_serial al marcar equipo llegado.
-// Se inyecta en markEquipmentArrived como post-step sin romper la funciÃ³n existente.
+// También actualiza serial_status â†’ received_pending_serial al marcar equipo llegado.
+// Se inyecta en markEquipmentArrived como post-step sin romper la función existente.
 async function _advanceSerialStatusOnArrival(id) {
   try {
     await db.query(
@@ -5947,7 +6027,7 @@ async function setPurchaseType({ id, user, purchaseType, expected_updated_at }) 
 
   const normalizedType = String(purchaseType || "").trim().toLowerCase();
   if (!["public", "private"].includes(normalizedType)) {
-    throw createAppError("Tipo de compra invÃ¡lido. Usa: public o private.", {
+    throw createAppError("Tipo de compra inválido. Usa: public o private.", {
       status: 400,
       code: "INVALID_PURCHASE_TYPE",
     });
@@ -5991,7 +6071,7 @@ async function setPrivateModality({ id, user, privateModality, expected_updated_
 
   const normalizedModality = String(privateModality || "").trim().toLowerCase();
   if (!["direct_sale", "rental", "rental_with_domain_transfer", "comodato"].includes(normalizedModality)) {
-    throw createAppError("Modalidad invÃ¡lida. Usa: direct_sale, rental, rental_with_domain_transfer o comodato.", {
+    throw createAppError("Modalidad inválida. Usa: direct_sale, rental, rental_with_domain_transfer o comodato.", {
       status: 400,
       code: "INVALID_PRIVATE_MODALITY",
     });
@@ -6026,7 +6106,7 @@ async function setAvailability({ id, user, availabilitySource, availabilityStatu
   const isManager = canManageAll(user);
 
   if (request.purchase_type === "public" && !isAcpComercial && !isManager) {
-    throw createAppError("Solo ACP Comercial o gerencia pueden establecer disponibilidad para compras pÃºblicas", {
+    throw createAppError("Solo ACP Comercial o gerencia pueden establecer disponibilidad para compras públicas", {
       status: 403,
       code: "FORBIDDEN_ROLE_ACTION",
     });
@@ -6041,7 +6121,7 @@ async function setAvailability({ id, user, availabilitySource, availabilityStatu
 
   const normalizedSource = availabilitySource ? String(availabilitySource).trim().toLowerCase() : null;
   if (normalizedSource && !["internal", "supplier"].includes(normalizedSource)) {
-    throw createAppError("Fuente de disponibilidad invÃ¡lida. Usa: internal o supplier.", {
+    throw createAppError("Fuente de disponibilidad inválida. Usa: internal o supplier.", {
       status: 400,
       code: "INVALID_AVAILABILITY_SOURCE",
     });
@@ -6058,7 +6138,7 @@ async function setAvailability({ id, user, availabilitySource, availabilityStatu
     "availability_confirmed",
   ];
   if (normalizedStatus && !validStatuses.includes(normalizedStatus)) {
-    throw createAppError(`Estado de disponibilidad invÃ¡lido. Usa: ${validStatuses.join(", ")}.`, {
+    throw createAppError(`Estado de disponibilidad inválido. Usa: ${validStatuses.join(", ")}.`, {
       status: 400,
       code: "INVALID_AVAILABILITY_STATUS",
     });
@@ -6095,7 +6175,7 @@ async function activateSupplyControl({ id, user, supplyControlType, expected_upd
 
   const normalizedType = String(supplyControlType || "").trim().toLowerCase();
   if (!["bc_maximums", "commercial_deliverables", "none"].includes(normalizedType)) {
-    throw createAppError("Tipo de control de insumos invÃ¡lido. Usa: bc_maximums, commercial_deliverables o none.", {
+    throw createAppError("Tipo de control de insumos inválido. Usa: bc_maximums, commercial_deliverables o none.", {
       status: 400,
       code: "INVALID_SUPPLY_CONTROL_TYPE",
     });
@@ -6108,7 +6188,7 @@ async function activateSupplyControl({ id, user, supplyControlType, expected_upd
   if (normalizedType === "bc_maximums") {
     const linkedBcId = request?.business_case_id || null;
     if (!linkedBcId) {
-      throw createAppError("No se puede activar 'BC MÃ¡ximos' porque este expediente no tiene un Business Case vinculado.", {
+      throw createAppError("No se puede activar 'BC Máximos' porque este expediente no tiene un Business Case vinculado.", {
         status: 409,
         code: "NO_LINKED_BUSINESS_CASE",
       });
@@ -6131,7 +6211,32 @@ async function activateSupplyControl({ id, user, supplyControlType, expected_upd
   return updated;
 }
 
+// ── Correos al proveedor enviados desde el chat del proceso (process-notes) ──────
+// Cada proposito usa la accion de siempre: dryRun valida antes de enviar; sentEmail registra
+// despues con los datos del correo del chat (sin el correo fijo).
+const NOTES_EMAIL_ACTIONS = {
+  availability_request: startAvailabilityRequest,
+  proforma_request: requestProforma,
+  reservation_request: reserveEquipment,
+};
+
+async function validateNotesEmail(purpose, id, user) {
+  const action = NOTES_EMAIL_ACTIONS[purpose];
+  if (!action) throw createAppError("Este correo no aplica a una compra publica", { status: 400 });
+  if (!["acp_comercial", "jefe_comercial", "gerencia"].some((token) => hasRoleToken(user, token))) {
+    throw createAppError("Solo ACP Comercial o jefatura pueden enviar este correo al proveedor", { status: 403, code: "FORBIDDEN_ROLE_ACTION" });
+  }
+  return action({ id, user, dryRun: true });
+}
+
+async function completeNotesEmail(purpose, id, user, sentEmail) {
+  const action = NOTES_EMAIL_ACTIONS[purpose];
+  return action ? action({ id, user, sentEmail }) : null;
+}
+
 module.exports = {
+  validateNotesEmail,
+  completeNotesEmail,
   canViewInspectionQueue,
   canRegisterSiteInspection,
   getApprovedClients,
@@ -6142,6 +6247,8 @@ module.exports = {
   saveProviderContact,
   listByUser,
   getById,
+  registerClient,
+  __testables: { autoResolvePublicClientRegistration },
   createPurchaseRequest,
   startAvailabilityRequest,
   saveProviderResponse,

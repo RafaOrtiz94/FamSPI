@@ -263,6 +263,7 @@ try {
     "--set-env-vars", "COLLAB_ACTA_ROPA_TEMPLATE_ID=11nKdp8U-B4wKcWcmBcZeaeQEu2nqyB_5BL8wgUK7NKo",
     "--set-env-vars", "COLLAB_ACTA_ROPA_INT_TEMPLATE_ID=11nKdp8U-B4wKcWcmBcZeaeQEu2nqyB_5BL8wgUK7NKo",
     "--set-env-vars", "COLLAB_ACTA_ROPA_EXT_TEMPLATE_ID=1gn3BmysfeS3NzlniNg2NS3IVmzjdLKFrjIK79EMX-70",  # 2026-08-24 — plantilla ropa de trabajo para personal EXTERNO (antes no existia variante, solo caia al template interno)
+    "--set-env-vars", "COLLAB_ACTA_TARJETA_CORPORATIVA_TEMPLATE_ID=1uazdpE5tUkEm72w5vdVGb45VNe5Hr8Rp_OQQmOJE_6o",
     "--set-secrets", "TI_ACTA_ENTREGA_TEMPLATE_ID=TI_ACTA_ENTREGA_TEMPLATE_ID:latest",
     "--set-secrets", "TI_ACTA_RETIRO_TEMPLATE_ID=TI_ACTA_RETIRO_TEMPLATE_ID:latest",
     "--set-secrets", "DB_PASSWORD=DB_PASSWORD:latest",

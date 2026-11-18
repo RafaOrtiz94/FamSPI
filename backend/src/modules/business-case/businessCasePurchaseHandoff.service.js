@@ -17,11 +17,6 @@ function toObject(value) {
   }
 }
 
-function isAcpCommercial(user) {
-  const roles = Array.isArray(user?.roles) ? user.roles : [user?.role];
-  return roles.some((role) => String(role || "").trim().toLowerCase() === "acp_comercial");
-}
-
 async function getBusinessCaseContext(businessCaseId) {
   const { rows } = await db.query(
     `SELECT id,
@@ -193,6 +188,7 @@ async function createPrivatePurchase({ businessCase, equipment, user }) {
     reason,
     metadata,
   );
+  await privatePurchasesService.startAvailabilityTrack(purchaseId, user);
   return purchaseId;
 }
 
@@ -224,9 +220,16 @@ async function createPublicPurchase({ businessCase, equipment, user }) {
   return purchaseId;
 }
 
-async function ensurePurchaseWorkspaceForFeasibleBusinessCase({ businessCaseId, user }) {
-  if (!isAcpCommercial(user)) return { created: false, skipped: "DECISION_NOT_BY_ACP" };
+// Si el BC ya tenia una oferta enviada antes de existir el expediente, se le pasa al expediente.
+async function syncSentOfferToPurchase(businessCaseId, user) {
+  // Lazy require: businessCaseOffer.service carga modulos que importan businessCase.service.
+  const { syncSentOffersToLinkedPurchases } = require("./businessCaseOffer.service");
+  await syncSentOffersToLinkedPurchases(businessCaseId, user);
+}
 
+// Cualquier rol autorizado a decidir factibilidad (ACP, jefe comercial, gerencia) abre el expediente:
+// la ruta /feasibility-decision ya restringe quien puede llegar aqui.
+async function ensurePurchaseWorkspaceForFeasibleBusinessCase({ businessCaseId, user }) {
   const businessCase = await getBusinessCaseContext(businessCaseId);
   if (!businessCase) throw new Error("Business Case moderno no encontrado para crear expediente de compras");
 
@@ -256,6 +259,7 @@ async function ensurePurchaseWorkspaceForFeasibleBusinessCase({ businessCaseId, 
       );
     }
     await persistHandoffMetadata({ businessCaseId, metadata, type, purchaseId: existingPurchaseId, user });
+    await syncSentOfferToPurchase(businessCaseId, user);
     return { created: false, type, purchase_id: existingPurchaseId };
   }
 
@@ -264,6 +268,7 @@ async function ensurePurchaseWorkspaceForFeasibleBusinessCase({ businessCaseId, 
     : await createPublicPurchase({ businessCase, equipment, user });
 
   await persistHandoffMetadata({ businessCaseId, metadata, type, purchaseId, user });
+  await syncSentOfferToPurchase(businessCaseId, user);
   logger.info({ businessCaseId, purchaseId, type, userId: user?.id }, "Expediente de compras creado desde BC factible");
   return { created: true, type, purchase_id: purchaseId };
 }

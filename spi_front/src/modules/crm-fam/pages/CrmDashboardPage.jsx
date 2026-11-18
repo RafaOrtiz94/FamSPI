@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { FiArrowRight, FiCalendar, FiFileText, FiPlus, FiTarget, FiUser } from "react-icons/fi";
 import {
-  fetchActivities, fetchCrmDashboard, fetchCrmPipeline, fetchLeads, fetchNextActions, fetchOpportunities, fetchSalesGoals,
+  fetchActivities, fetchBlueSheets, fetchCrmDashboard, fetchCrmPipeline, fetchLeads, fetchNextActions, fetchOpportunities, fetchSalesGoals,
 } from "../../../core/api/crmFamApi";
 import { useAuth } from "../../../core/auth/AuthContext";
 import { useUI } from "../../../core/ui/UIContext";
@@ -13,6 +13,7 @@ import { ActivityFormModal } from "../components/ActivityModals";
 import { Badge, Btn, cx, EmptyState, ErrorNote, PageHeader, Panel, SkeletonRows, StatStrip, Tabs } from "../ui/kit";
 import { daysFromToday, errorMessage, longDay, money, number, relativeDay, time } from "../ui/format";
 import { activityType, blueSheetStatus, isOpenActivity } from "../ui/status";
+import { accountBlueSheetPath } from "../ui/paths";
 
 const BASE = "/dashboard/crm-fam";
 const MANAGER_ROLES = ["jefe_comercial", "gerencia", "gerencia_general", "gerente_general", "director", "gerente", "jefe_ti", "jefe_de_ti", "admin", "administrador"];
@@ -61,7 +62,7 @@ export default function CrmDashboardPage() {
   const { showToast } = useUI();
   const [scope, setScope] = useState("mine"); // un manager puede mirar al equipo completo
   const [addingActivity, setAddingActivity] = useState(false);
-  const [state, setState] = useState({ loading: true, error: "", activities: [], leads: [], opps: [], summary: null, pipeline: [] });
+  const [state, setState] = useState({ loading: true, error: "", activities: [], leads: [], opps: [], sheets: [], summary: null, pipeline: [] });
 
   const requestRef = useRef(0);
 
@@ -93,12 +94,14 @@ export default function CrmDashboardPage() {
     const requestId = ++requestRef.current;
     setState((s) => ({ ...s, loading: true, error: "" }));
     const owner = scope === "mine" ? { owner_user_id: user.id } : {};
-    const [acts, leads, opps, summary, pipeline] = await Promise.allSettled([
+    // Blue Sheets: uno por cliente. El jefe ve TODOS los enviados a revisión, aunque mire "Lo mío".
+    const [acts, leads, opps, summary, pipeline, sheets] = await Promise.allSettled([
       fetchActivities({ ...owner, limit: ACTIVITY_LIMIT }),
       fetchLeads({ status: "new", ...owner, limit: 25 }),
       fetchOpportunities({ status: "open", ...owner, limit: 200 }),
       fetchCrmDashboard(),
       fetchCrmPipeline(),
+      fetchBlueSheets({ status: "ready_for_review,observed,needs_update" }),
     ]);
     if (requestId !== requestRef.current) return;
     const failed = [acts, leads, opps].filter((r) => r.status === "rejected");
@@ -113,6 +116,7 @@ export default function CrmDashboardPage() {
       opps: opps.status === "fulfilled" ? listOf(opps.value) : [],
       summary: summary.status === "fulfilled" ? summary.value : null,
       pipeline: pipeline.status === "fulfilled" ? listOf(pipeline.value) : [],
+      sheets: sheets.status === "fulfilled" ? listOf(sheets.value) : [],
     });
   }, [user?.id, scope]);
 
@@ -126,10 +130,10 @@ export default function CrmDashboardPage() {
     const closing = state.opps
       .filter((o) => o.estimated_close_date && daysFromToday(o.estimated_close_date) <= CLOSING_WINDOW_DAYS)
       .sort((a, b) => new Date(a.estimated_close_date) - new Date(b.estimated_close_date));
-    const blueSheets = state.opps.filter((o) => ["observed", "needs_update"].includes(o.blue_sheet_status));
-    const toReview = isManager ? state.opps.filter((o) => o.blue_sheet_status === "ready_for_review") : [];
+    const blueSheets = state.sheets.filter((b) => ["observed", "needs_update"].includes(b.status) && (scope === "team" || !isManager || b.owner_user_id === user?.id));
+    const toReview = isManager ? state.sheets.filter((b) => b.status === "ready_for_review") : [];
     return { overdue, today, followUp, closing, blueSheets, toReview };
-  }, [state.activities, state.opps, isManager]);
+  }, [state.activities, state.opps, state.sheets, isManager, scope, user]);
 
   const totalPending = work.overdue.length + work.today.length + work.followUp.length + state.leads.length + work.closing.length + work.blueSheets.length + work.toReview.length;
 
@@ -281,14 +285,14 @@ export default function CrmDashboardPage() {
               {work.toReview.length > 0 && (
                 <WorkGroup title="Blue Sheets por revisar" count={work.toReview.length}>
                   {work.toReview.map((o) => (
-                    <WorkRow key={o.id} to={`${BASE}/opportunities/${o.id}/blue-sheet`} icon={FiFileText} title={o.name} meta={[o.account_name, o.owner_name].filter(Boolean).join(" · ")} when="En revisión" whenTone="info" />
+                    <WorkRow key={o.id} to={accountBlueSheetPath(o.account_id)} icon={FiFileText} title={o.account_name} meta={[o.submitted_by_name && `Enviado por ${o.submitted_by_name}`, `${Math.round(Number(o.completeness_score) || 0)}% completo`].filter(Boolean).join(" · ")} when="En revisión" whenTone="info" />
                   ))}
                 </WorkGroup>
               )}
               {work.blueSheets.length > 0 && (
                 <WorkGroup title="Blue Sheets por corregir" count={work.blueSheets.length}>
                   {work.blueSheets.map((o) => (
-                    <WorkRow key={o.id} to={`${BASE}/opportunities/${o.id}/blue-sheet`} icon={FiFileText} title={o.name} meta={o.account_name} when={blueSheetStatus(o.blue_sheet_status).label} whenTone="warning" />
+                    <WorkRow key={o.id} to={accountBlueSheetPath(o.account_id)} icon={FiFileText} title={o.account_name} meta="Blue Sheet del cliente" when={blueSheetStatus(o.status).label} whenTone="warning" />
                   ))}
                 </WorkGroup>
               )}

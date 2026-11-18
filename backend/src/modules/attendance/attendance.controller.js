@@ -392,7 +392,6 @@ const syncOperationalAllowanceFromAttendance = async ({
       amount: 0,
       workflow_status: "borrador",
       classification_completed: false,
-      outside_labor_area: false,
       notes: tripReason || destinationLabel || description || "Salida operacional cerrada desde asistencia",
       trip_reason: tripReason,
     },
@@ -540,6 +539,25 @@ const normalizeOperationalDestinationCity = (value) => {
   return text
     .toLocaleLowerCase("es-EC")
     .replace(/(^|[\s-])(\p{L})/gu, (_match, prefix, letter) => `${prefix}${letter.toLocaleUpperCase("es-EC")}`);
+};
+
+const OPERATIONAL_FUEL_TYPES = new Set(["extra", "ecopais", "super", "diesel"]);
+
+// Guarda consumo y tipo de combustible de la salida. Al cerrar solo completa lo que falte (no pisa lo de la salida).
+const saveOperationalFuelProfile = async (exceptionId, payload = {}) => {
+  if (!exceptionId || (payload.fuelConsumption == null && !payload.fuelType)) return;
+  try {
+    await db.query(
+      `UPDATE attendance_exceptions
+          SET fuel_consumption_l_100km = COALESCE(fuel_consumption_l_100km, $2::numeric),
+              fuel_type = COALESCE(fuel_type, $3::text)
+        WHERE id = $1`,
+      [exceptionId, payload.fuelConsumption ?? null, payload.fuelType ?? null]
+    );
+  } catch (error) {
+    if (error?.code !== "42703") throw error;
+    logger.warn({ exceptionId }, "[ATTENDANCE] Falta migracion 359 (consumo de combustible); no se guardo el consumo");
+  }
 };
 
 const resolveOperationalJourneyPayload = async ({
@@ -692,10 +710,29 @@ const resolveOperationalJourneyPayload = async ({
     ? Number((endKm - startReferenceKm).toFixed(2))
     : null;
 
+  // Consumo promedio del vehiculo personal (opcional por ahora): con el y los km, viaticos calcula los galones
+  // de la salida y topa la factura de combustible al costo calculado (ver applyAutomaticKm en viaticos).
+  const fuelConsumption = usesPersonalVehicle
+    ? parseOperationalDecimal(req.body?.fuel_consumption_l_100km ?? req.body?.fuelConsumptionL100km, "Consumo promedio")
+    : null;
+  if (fuelConsumption !== null && (fuelConsumption < 2 || fuelConsumption > 40)) {
+    const err = new Error("El consumo promedio debe estar entre 2 y 40 L/100 km");
+    err.status = 400;
+    throw err;
+  }
+  const rawFuelType = String(req.body?.fuel_type ?? req.body?.fuelType ?? "").trim().toLowerCase();
+  if (usesPersonalVehicle && rawFuelType && !OPERATIONAL_FUEL_TYPES.has(rawFuelType)) {
+    const err = new Error("Tipo de combustible invalido");
+    err.status = 400;
+    throw err;
+  }
+
   return {
     category,
     categoryLabel: getOperationalCategoryLabel(category),
     usesPersonalVehicle,
+    fuelConsumption,
+    fuelType: usesPersonalVehicle && rawFuelType ? rawFuelType : null,
     startKm,
     endKm,
     distanceKm,
@@ -1924,6 +1961,21 @@ const isOutsideAllowedExitSchedule = (dateValue) => {
   return currentMinutes > endMinutes && currentMinutes < startMinutes;
 };
 
+// Un almuerzo operacional antes del inicio de jornada (ej. regreso de madrugada de una salida del dia anterior)
+// creaba la fila de HOY solo con almuerzo 14:00-15:00 y sin entrada. Antes de las 09:00 no se acepta.
+const rejectOperationalLunchBeforeWorkday = (res, now) => {
+  const startMinutes = parseClockHHMM(ATTENDANCE_WORKING_DAY_START) ?? (9 * 60);
+  const parts = getEcuadorClockParts(now);
+  const currentMinutes = parts ? (parts.hour * 60 + parts.minute) : (now.getHours() * 60 + now.getMinutes());
+  if (currentMinutes >= startMinutes) return false;
+  res.status(409).json({
+    ok: false,
+    code: "OPERATIONAL_LUNCH_TOO_EARLY",
+    message: `El almuerzo operacional se registra desde las ${ATTENDANCE_WORKING_DAY_START}. Si ya regresaste de la salida, registra tu regreso y luego tu entrada.`,
+  });
+  return true;
+};
+
 const parseBooleanFlag = (value) => {
   if (typeof value === "boolean") return value;
   if (typeof value === "number") return value === 1;
@@ -2072,6 +2124,18 @@ const getAttendanceWorkspaceBreaches = async (req, res) => {
       ok: false,
       message: err.message || "Error obteniendo incumplimientos de asistencia",
     });
+  }
+};
+
+const getAttendanceWorkspaceOperationalExits = async (req, res) => {
+  try {
+    if (!hasHrDashboardAccess(req.user || {})) {
+      return res.status(403).json({ ok: false, code: "ATTENDANCE_WORKSPACE_FORBIDDEN", message: "No tienes permisos para consultar salidas operacionales" });
+    }
+    return res.status(200).json(await attendanceWorkspaceService.getAttendanceWorkspaceOperationalExits(req.query));
+  } catch (err) {
+    logger.error({ err }, "Error obteniendo reporte de salidas operacionales");
+    return res.status(err.status || 500).json({ ok: false, message: err.message || "Error obteniendo salidas operacionales" });
   }
 };
 
@@ -3405,6 +3469,17 @@ const clockOut = async (req, res) => {
       });
     }
 
+    // Bug real (2026-11-12): un almuerzo operacional marcado de madrugada (salida operacional del dia anterior)
+    // dejo la fila de hoy solo con almuerzo; la salida final se acepto sin entrada y el dia quedo "completado"
+    // antes de empezar. Solo la entrada formal o una entrada pendiente de regularizar abren la jornada.
+    if (!currentRecord?.entry_time && !currentRecord?.entry_pending_regularization) {
+      return res.status(409).json({
+        ok: false,
+        code: "ATTENDANCE_EXIT_WITHOUT_ENTRY",
+        message: "Debes marcar tu entrada antes de registrar la salida final.",
+      });
+    }
+
     if (currentRecord?.exit_time) {
       return res.status(400).json({
         ok: false,
@@ -4189,11 +4264,13 @@ const recordLocationPing = async (req, res) => {
 
 // Mapa de quienes estan en salida operacional activa con su ultima ubicacion
 // conocida. Solo jefaturas (ver ruta) y cada consulta queda auditada.
+// req.liveMapWatchedRoles: null = todos; lista = solo esos roles (equipo del jefe).
 const getLiveMap = async (req, res) => {
   try {
     await ensureOperationalDestinationColumns();
     const operationalTypes = OPERATIONAL_EXCEPTION_TYPES.map((item) => String(item || "").trim().toLowerCase()).filter(Boolean);
-    const entries = await attendanceLiveLocationService.getLiveMap({ operationalTypes });
+    const watchedRoles = Array.isArray(req.liveMapWatchedRoles) ? req.liveMapWatchedRoles : null;
+    const entries = await attendanceLiveLocationService.getLiveMap({ operationalTypes, watchedRoles });
 
     const data = entries.map(({ row, position }) => {
       const categoryKey = String(row.operational_category || "").trim().toLowerCase();
@@ -4219,7 +4296,7 @@ const getLiveMap = async (req, res) => {
     logAttendanceReportAccess({
       requester: req.user || {},
       action: "attendance_live_map_access",
-      result: { total: data.length, filteredTotal: data.filter((item) => item.position).length },
+      result: { total: data.length, filteredTotal: data.filter((item) => item.position).length, watchedRoles: watchedRoles || "all" },
     });
 
     return res.status(200).json({ ok: true, data, generated_at: new Date().toISOString() });
@@ -6336,6 +6413,7 @@ const clockOutOperational = async (req, res) => {
         throw insertErr;
       }
     }
+    await saveOperationalFuelProfile(result.rows?.[0]?.id, operationalPayload);
 
     const tracking = computeOperationalTracking({ startTime: result.rows[0]?.start_time, now });
     if (isTeleworkStart && approvedTeleworkRequest) {
@@ -6456,6 +6534,7 @@ const clockInOperational = async (req, res) => {
         });
 
     let result;
+    await saveOperationalFuelProfile(activeOperational.id, operationalPayload);
     try {
       result = await db.query(
         `UPDATE attendance_exceptions
@@ -7267,6 +7346,7 @@ const clockCloseTrip = async (req, res) => {
     // Close the operational exception and return the persisted evidence so the
     // client can verify that the final odometer data was actually saved.
     let closedOperational = null;
+    await saveOperationalFuelProfile(activeOperational.id, operationalPayload);
     try {
       const closeResult = await db.query(
         `UPDATE attendance_exceptions
@@ -7458,6 +7538,8 @@ const clockOutOperationalLunch = async (req, res) => {
       });
     }
 
+    if (rejectOperationalLunchBeforeWorkday(res, now)) return;
+
     let rows;
     try {
       ({ rows } = await db.query(
@@ -7589,6 +7671,8 @@ const clockInOperationalLunch = async (req, res) => {
         data: activeOperational,
       });
     }
+
+    if (rejectOperationalLunchBeforeWorkday(res, now)) return;
 
     let rows;
     try {
@@ -8221,6 +8305,7 @@ module.exports = {
   getAttendanceWorkspaceOverview,
   getAttendanceWorkspaceCollaborator,
   getAttendanceWorkspaceBreaches,
+  getAttendanceWorkspaceOperationalExits,
   getAttendanceNonCompliance,
   scheduleAttendanceFollowUpMeeting,
   getOperationalHealth,

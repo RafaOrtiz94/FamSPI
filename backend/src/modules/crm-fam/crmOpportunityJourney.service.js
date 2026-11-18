@@ -276,7 +276,7 @@ const listNextActions = async ({ scope, limit } = {}, user) => {
        LEFT JOIN crm.crm_accounts a ON a.id = o.account_id
        LEFT JOIN crm.crm_pipeline_stages s ON s.id = o.stage_id
        LEFT JOIN public.users u ON u.id = o.owner_user_id
-       LEFT JOIN crm.crm_blue_sheets bs ON bs.opportunity_id = o.id
+       LEFT JOIN crm.crm_blue_sheets bs ON bs.account_id = o.account_id AND bs.deleted_at IS NULL
       WHERE o.status = 'open' AND o.deleted_at IS NULL ${owner}
       ORDER BY o.updated_at DESC
       LIMIT 500`,

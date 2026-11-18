@@ -1533,7 +1533,7 @@ const FileInput = ({ label, name, file, onChange, required, helper, error, disab
  <FiUpload size={18} />
  </div>
  <p className={`text-xs font-medium transition-colors ${dragging ? "text-action-blue" : "text-ink-slate"}`}>
- {dragging ? "Suelta el archivo aquí" : "Arrastrá o hacé clic para seleccionar"}
+ {dragging ? "Suelta el archivo aquí" : "Arrastra o haz clic para seleccionar"}
  </p>
  </div>
  )}

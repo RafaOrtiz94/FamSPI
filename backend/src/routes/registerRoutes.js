@@ -31,6 +31,7 @@ const bcAvailabilityRoutes = require("../modules/bc-availability/bcAvailability.
 const deliveryCeilingsRoutes = require("../modules/delivery-ceilings/deliveryCeilings.routes");
 const publicDeliveryPlansRoutes = require("../modules/public-delivery-plans/publicDeliveryPlans.routes");
 const consumableFilesRoutes = require("../modules/consumable-files/consumableFiles.routes");
+const productInventoryRoutes = require("../modules/product-inventory/productInventory.routes");
 const applicantsRoutes = require("../modules/applicants/applicants.routes");
 // LEGACY (2026-08-12): Mundial 2026 termino, modulo desactivado. Codigo
 // intacto en modules/world-cup-2026 por si se reutiliza en el futuro.
@@ -89,6 +90,7 @@ const trainingsRoutes = require("../modules/trainings/trainings.routes");
 const crmFamRoutes = require("../modules/crm-fam/crm.routes");
 const workManagementRoutes = require("../modules/work-management/workManagement.routes");
 const suggestionBoxPublicRoutes = require("../modules/suggestion-box/suggestionBox.public.routes");
+const consumableReceiptsPublicRoutes = require("../modules/consumable-files/consumableReceipts.public.routes");
 const suggestionBoxRoutes = require("../modules/suggestion-box/suggestionBox.routes");
 
 function mountPublicRoutes(app) {
@@ -97,6 +99,8 @@ function mountPublicRoutes(app) {
   // gmailContextAddonAuth antes de aceptar cualquier dato del correo abierto.
   app.use("/api/v1/gmail-context/addon", gmailContextAddonRoutes);
   app.use("/api/v1/suggestion-box/public", suggestionBoxPublicRoutes);
+  // Confirmacion de recepcion de consumibles por el cliente (token del acta, sin JWT).
+  app.use("/api/v1/consumable-receipts/public", consumableReceiptsPublicRoutes);
   app.use("/api/v1/ti-assets/public", tiAssetsPublicRoutes);
   // Baja, apertura y clic de campanas CRM: se identifican por token del destinatario, sin JWT.
   app.use("/api/v1/crm-campaigns", crmCampaignPublicRoutes);
@@ -167,6 +171,7 @@ app.use("/api/v1/calidad/capa", calidadCapaRoutes);
   app.use("/api/v1/bc-availability", bcAvailabilityRoutes);
   app.use("/api/v1/public-delivery-plans", publicDeliveryPlansRoutes);
   app.use("/api/v1/consumable-files", consumableFilesRoutes);
+  app.use("/api/v1/product-inventory", productInventoryRoutes);
   app.use("/api/v1/personnel-requests", personnelRequestsRoutes);
   app.use("/api/v1/permisos", permisosRoutes);
   app.use("/api/v1/vacaciones", vacacionesRoutes);

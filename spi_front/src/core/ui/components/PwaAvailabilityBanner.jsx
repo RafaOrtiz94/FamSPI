@@ -125,6 +125,8 @@ export default function PwaAvailabilityBanner() {
   showOfflineQueueBanner ||
   showPushSetupBanner;
  if (!showBanner) return null;
+ // Solo "instala la app": aviso compacto que se cierra, no un banner de ~90px en cada pantalla.
+ const compactInstall = showInstallBanner && isOnline && !updateAvailable && !showOfflineQueueBanner;
 
  const recoveredAt = formatRelativeTimestamp(lastOnlineAt);
  const disconnectedAt = formatRelativeTimestamp(lastOfflineAt);
@@ -276,6 +278,28 @@ export default function PwaAvailabilityBanner() {
 
  return (
   <>
+   {compactInstall ? (
+    <div className="fixed bottom-4 left-1/2 z-[25] flex -translate-x-1/2 max-w-[calc(100vw-2rem)] items-center gap-2 rounded-2xl border border-emerald-200 bg-white py-2 pl-3 pr-2 shadow-lg sm:max-w-sm" role="status">
+     <FiSmartphone size={16} className="shrink-0 text-emerald-700" />
+     <p className="min-w-0 flex-1 text-xs font-semibold text-slate-800">Instala FamSPI para recibir notificaciones</p>
+     {installPromptAvailable ? (
+      <button type="button" onClick={requestInstall} disabled={installPromptPending}
+       className="inline-flex items-center gap-1 rounded-xl bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:opacity-60">
+       <FiDownload size={12} />
+       {installPromptPending ? "Abriendo..." : "Instalar"}
+      </button>
+     ) : (
+      <button type="button" onClick={() => setInstallGuideOpen(true)}
+       className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+       Ver pasos
+      </button>
+     )}
+     <button type="button" onClick={dismissInstallBanner} title="Recordar más tarde" aria-label="Cerrar aviso de instalación"
+      className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+      <FiX size={14} />
+     </button>
+    </div>
+   ) : (
    <div className={`mx-2 mt-2 rounded-2xl border px-4 py-3 shadow-[0_2px_10px_rgba(0,0,0,0.06)] sm:mx-4 lg:mx-6 2xl:mx-8 ${panelClass}`}>
     <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
      <div className="flex min-w-0 items-start gap-3">
@@ -331,6 +355,7 @@ export default function PwaAvailabilityBanner() {
      </div>
     </div>
    </div>
+   )}
 
    <Modal open={installGuideOpen} onClose={() => setInstallGuideOpen(false)} title="Instalacion y notificaciones de la PWA" maxWidth="max-w-3xl">
     <div className="flex flex-col gap-4">

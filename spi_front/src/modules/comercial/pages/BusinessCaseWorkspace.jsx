@@ -1,4 +1,5 @@
 import React, { useCallback, useState, useEffect, useMemo, useRef } from "react";
+import api from "../../../core/api";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { FiAlertTriangle } from "react-icons/fi";
 import {
@@ -361,12 +362,34 @@ const BusinessCaseWorkspace = () => {
  };
  }, [fetchWorkspaceData]);
 
+ // Cambios sin guardar: se marca al escribir/cambiar cualquier campo y se
+ // limpia con el primer guardado exitoso (POST/PUT/PATCH/DELETE a business-case).
+ const hasUnsavedChangesRef = useRef(false);
  useEffect(() => {
- const preflow = uiGuidance?.preflow;
- const shouldWarn = Boolean(preflow?.isActive && !preflow?.readyToStartProcess && !preflow?.processCreated);
- if (!shouldWarn) return undefined;
+ const markDirty = (event) => {
+ const field = event.target?.closest?.("input, textarea, select, [contenteditable]");
+ // Buscadores/filtros no son datos del BC.
+ if (field && field.type !== "search" && !/^buscar/i.test(field.placeholder || "")) hasUnsavedChangesRef.current = true;
+ };
+ document.addEventListener("input", markDirty, true);
+ document.addEventListener("change", markDirty, true);
+ const interceptorId = api.interceptors.response.use((response) => {
+ const method = String(response?.config?.method || "").toLowerCase();
+ if (method !== "get" && String(response?.config?.url || "").includes("business-case")) {
+ hasUnsavedChangesRef.current = false;
+ }
+ return response;
+ });
+ return () => {
+ document.removeEventListener("input", markDirty, true);
+ document.removeEventListener("change", markDirty, true);
+ api.interceptors.response.eject(interceptorId);
+ };
+ }, []);
 
+ useEffect(() => {
  const handler = (event) => {
+ if (!hasUnsavedChangesRef.current) return undefined;
  event.preventDefault();
  event.returnValue = "";
  return "";
@@ -374,7 +397,7 @@ const BusinessCaseWorkspace = () => {
 
  window.addEventListener("beforeunload", handler);
  return () => window.removeEventListener("beforeunload", handler);
- }, [uiGuidance?.preflow]);
+ }, []);
 
  const handleRefresh = async () => {
  if (!bcId) return;

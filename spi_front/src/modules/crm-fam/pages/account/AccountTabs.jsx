@@ -7,7 +7,7 @@ import { useUI } from "../../../../core/ui/UIContext";
 import ContactFormModal from "../../components/ContactFormModal";
 import { Badge, Btn, cx, DataTable, EmptyState, ErrorNote, Panel, SkeletonRows, sortRows, StatusBadge } from "../../ui/kit";
 import { date, money } from "../../ui/format";
-import { blueSheetStatus, opportunityStatus } from "../../ui/status";
+import { opportunityStatus } from "../../ui/status";
 import { listOf, useLoad } from "../../ui/useLoad";
 
 const BASE = "/dashboard/crm-fam";
@@ -68,7 +68,6 @@ export function AccountOpportunities({ accountId }) {
             ) },
             { key: "stage_name", header: "Fase", sortable: true, hideBelow: "sm" },
             { key: "status", header: "Estado", render: (o) => <StatusBadge of={opportunityStatus} value={o.status} /> },
-            { key: "blue_sheet_status", header: "Blue Sheet", hideBelow: "lg", render: (o) => (o.blue_sheet_status ? <StatusBadge of={blueSheetStatus} value={o.blue_sheet_status} /> : <span className="text-fam-muted">—</span>) },
             { key: "estimated_close_date", header: "Cierre", sortable: true, hideBelow: "md", render: (o) => <span className="fam-numeric">{date(o.estimated_close_date)}</span> },
             { key: "estimated_amount", header: "Monto", align: "right", sortable: true, render: (o) => money(o.status === "won" && o.won_amount != null ? o.won_amount : o.estimated_amount) },
           ]}

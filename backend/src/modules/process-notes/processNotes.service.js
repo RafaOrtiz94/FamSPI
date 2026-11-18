@@ -90,6 +90,30 @@ async function assertParticipantAccess(entityType, entityId, user) {
   return rows[0];
 }
 
+// ── Privacidad de notas y correos ──────────────────────────────────────────
+// visibility='restricted': solo el autor y visible_to_user_ids ven la nota. Sin excepcion por rol
+// (ni admin ni gerencia): es privacidad real, no solo un filtro de pantalla.
+function canSeeNote(note, userId) {
+  if (!note || note.visibility !== "restricted") return true;
+  const uid = Number(userId);
+  return Number(note.author_id) === uid || (note.visible_to_user_ids || []).map(Number).includes(uid);
+}
+
+// Audiencia de una nota nueva. Una respuesta hereda la de la nota original (si no, la
+// filtraria); en una nota privada las menciones solo pueden ser personas de la audiencia.
+async function resolveAudience({ entityType, author, visibility, visibleToUserIds = [], parentNote = null }) {
+  if (parentNote?.visibility === "restricted") {
+    const ids = new Set([...(parentNote.visible_to_user_ids || []).map(Number), Number(parentNote.author_id)]);
+    ids.delete(Number(author.id));
+    return { visibility: "restricted", visibleToUserIds: [...ids] };
+  }
+  if (visibility !== "restricted") return { visibility: "all", visibleToUserIds: [] };
+  const candidateIds = new Set((await listMentionCandidates(entityType)).map((c) => Number(c.id)));
+  const ids = [...new Set((visibleToUserIds || []).map(Number))]
+    .filter((id) => candidateIds.has(id) && id !== Number(author.id));
+  return { visibility: "restricted", visibleToUserIds: ids };
+}
+
 async function listMentionCandidates(entityType) {
   assertValidEntityType(entityType);
   const roles = ENTITY_ROLES[entityType] || [];
@@ -131,13 +155,14 @@ async function findNoteInProcess(noteId, entityType, entityId, columns = "id") {
   return origin.rows[0] || null;
 }
 
-async function listNotes(entityType, entityId) {
+async function listNotes(entityType, entityId, viewer) {
   assertValidEntityType(entityType);
   const originBusinessCaseId = await resolveOriginBusinessCaseId(entityType, entityId);
   const { rows } = await db.query(
     `SELECT n.id, n.parent_note_id, n.author_id, n.author_name_snapshot, n.author_role_snapshot,
             n.body, n.mentioned_user_ids, n.note_type, n.email_meta, n.attachments, n.source_communication_id,
             n.note_hash_sha256, n.previous_note_hash_sha256, n.created_at,
+            n.visibility, n.visible_to_user_ids,
             n.entity_type AS thread_entity_type,
             COALESCE(
               (SELECT jsonb_agg(jsonb_build_object('user_id', r.user_id, 'name', u.fullname, 'read_at', r.read_at) ORDER BY r.read_at ASC)
@@ -146,10 +171,11 @@ async function listNotes(entityType, entityId) {
               '[]'::jsonb
             ) AS read_by
        FROM process_notes n
-      WHERE (n.entity_type = $1 AND n.entity_id = $2)
-         OR (n.entity_type = 'business_case' AND n.entity_id = $3)
+      WHERE ((n.entity_type = $1 AND n.entity_id = $2)
+         OR (n.entity_type = 'business_case' AND n.entity_id = $3))
+        AND (n.visibility = 'all' OR n.author_id = $4 OR $4 = ANY(n.visible_to_user_ids))
       ORDER BY n.created_at ASC, n.id ASC`,
-    [entityType, String(entityId), originBusinessCaseId],
+    [entityType, String(entityId), originBusinessCaseId, Number(viewer?.id) || 0],
   );
   return rows;
 }
@@ -158,7 +184,8 @@ async function listNotes(entityType, entityId) {
 // encadenado de hash de ESTE hilo (entity_type+entity_id) y hace el INSERT.
 // Lo usan tanto una nota normal como el registro de un correo enviado, para
 // que ambos queden en la misma cadena de integridad append-only.
-async function _appendNote({ entityType, entityId, author, body, parentNoteId = null, mentionedUserIds = [], noteType = "note", emailMeta = null, attachments = [], sourceCommunicationId = null }) {
+async function _appendNote({ entityType, entityId, author, body, parentNoteId = null, mentionedUserIds = [], noteType = "note", emailMeta = null, attachments = [], sourceCommunicationId = null, visibility = "all", visibleToUserIds = [] }) {
+  const restricted = visibility === "restricted";
   const { rows: chainRows } = await db.query(
     `SELECT note_hash_sha256 FROM process_notes
       WHERE entity_type = $1 AND entity_id = $2
@@ -170,7 +197,11 @@ async function _appendNote({ entityType, entityId, author, body, parentNoteId = 
   const createdAt = new Date().toISOString();
   const payloadHash = crypto
     .createHash("sha256")
-    .update(JSON.stringify({ entityType, entityId: String(entityId), authorId: author.id, body, parentNoteId, sourceCommunicationId, createdAt }))
+    // La audiencia de una nota privada entra al hash (las publicas quedan como siempre).
+    .update(JSON.stringify({
+      entityType, entityId: String(entityId), authorId: author.id, body, parentNoteId, sourceCommunicationId, createdAt,
+      ...(restricted ? { visibility, visibleToUserIds } : {}),
+    }))
     .digest("hex");
   const noteHash = crypto
     .createHash("sha256")
@@ -181,14 +212,16 @@ async function _appendNote({ entityType, entityId, author, body, parentNoteId = 
     `INSERT INTO process_notes (
        entity_type, entity_id, parent_note_id, author_id, author_name_snapshot, author_role_snapshot,
        body, mentioned_user_ids, note_type, email_meta, attachments, source_communication_id,
-       payload_hash_sha256, previous_note_hash_sha256, note_hash_sha256, created_at
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+       payload_hash_sha256, previous_note_hash_sha256, note_hash_sha256, created_at,
+       visibility, visible_to_user_ids
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
      RETURNING *`,
     [
       entityType, String(entityId), parentNoteId || null, author.id, author.fullname || author.email || "Usuario",
       normalizeRole(author.role), body, mentionedUserIds, noteType, emailMeta ? JSON.stringify(emailMeta) : null,
       JSON.stringify(attachments || []), sourceCommunicationId || null,
       payloadHash, previousHash, noteHash, createdAt,
+      restricted ? "restricted" : "all", restricted ? visibleToUserIds : [],
     ],
   );
   return rows[0];
@@ -227,7 +260,23 @@ async function recordInboundEmail({ entityType, entityId, author, communication 
     received_at: communication.received_at || null,
   };
 
+  // La respuesta del proveedor a un correo privado es igual de privada: hereda la audiencia
+  // del ultimo correo restringido del mismo hilo de Gmail.
+  let audience = { visibility: "all", visibleToUserIds: [] };
+  if (communication.gmail_thread_id) {
+    const { rows: threadRows } = await db.query(
+      `SELECT author_id, visibility, visible_to_user_ids FROM process_notes
+        WHERE note_type = 'email' AND visibility = 'restricted'
+          AND email_meta->>'gmail_thread_id' = $1
+        ORDER BY id DESC LIMIT 1`,
+      [communication.gmail_thread_id],
+    );
+    if (threadRows[0]) audience = await resolveAudience({ entityType, author, parentNote: threadRows[0] });
+  }
+
   return _appendNote({
+    visibility: audience.visibility,
+    visibleToUserIds: audience.visibleToUserIds,
     entityType,
     entityId,
     author,
@@ -242,7 +291,7 @@ async function recordInboundEmail({ entityType, entityId, author, communication 
   });
 }
 
-async function createNote({ entityType, entityId, author, body, parentNoteId = null, mentionedUserIds = [], attachments = [] }) {
+async function createNote({ entityType, entityId, author, body, parentNoteId = null, mentionedUserIds = [], attachments = [], visibility = "all", visibleToUserIds = [] }) {
   assertValidEntityType(entityType);
   const trimmedBody = String(body || "").trim();
   if (!trimmedBody) {
@@ -272,8 +321,9 @@ async function createNote({ entityType, entityId, author, body, parentNoteId = n
 
   let parentNote = null;
   if (parentNoteId) {
-    parentNote = await findNoteInProcess(parentNoteId, entityType, entityId, "id, author_id, author_name_snapshot");
-    if (!parentNote) {
+    parentNote = await findNoteInProcess(parentNoteId, entityType, entityId, "id, author_id, author_name_snapshot, visibility, visible_to_user_ids");
+    // Una nota privada que no puedes ver tampoco existe para ti.
+    if (!parentNote || !canSeeNote(parentNote, author.id)) {
       const err = new Error("La nota a la que intentas responder no existe en este proceso.");
       err.status = 404;
       throw err;
@@ -284,7 +334,18 @@ async function createNote({ entityType, entityId, author, body, parentNoteId = n
   // criterio de participantes que la lectura/escritura del hilo).
   const candidates = await listMentionCandidates(entityType);
   const candidateIds = new Set(candidates.map((c) => c.id));
-  const cleanMentions = [...new Set((mentionedUserIds || []).map(Number))].filter((id) => candidateIds.has(id));
+  let cleanMentions = [...new Set((mentionedUserIds || []).map(Number))].filter((id) => candidateIds.has(id));
+
+  // En una nota privada nueva, las personas mencionadas pasan a la audiencia; si hereda la
+  // audiencia de la nota original, solo se notifica a quien ya la puede ver.
+  const audience = await resolveAudience({
+    entityType, author, visibility, parentNote,
+    visibleToUserIds: [...(visibleToUserIds || []), ...cleanMentions],
+  });
+  if (audience.visibility === "restricted") {
+    const allowed = new Set(audience.visibleToUserIds);
+    cleanMentions = cleanMentions.filter((id) => allowed.has(id));
+  }
 
   const uploaded = await Promise.all(
     attachments.map((att) => uploadAttachmentToDrive({ entityType, entityId, attachment: att })),
@@ -297,7 +358,10 @@ async function createNote({ entityType, entityId, author, body, parentNoteId = n
     drive_file_id: uploaded[idx]?.id || null,
   }));
 
-  const note = await _appendNote({ entityType, entityId, author, body: trimmedBody, parentNoteId, mentionedUserIds: cleanMentions, attachments: attachmentMeta });
+  const note = await _appendNote({
+    entityType, entityId, author, body: trimmedBody, parentNoteId, mentionedUserIds: cleanMentions, attachments: attachmentMeta,
+    visibility: audience.visibility, visibleToUserIds: audience.visibleToUserIds,
+  });
 
   notifyParticipants({ entityType, entityId, entityLabel, note, parentNote, mentionedUserIds: cleanMentions }).catch((error) => {
     logger.warn({ error: error?.message, noteId: note.id }, "No se pudo notificar la nueva nota de proceso");
@@ -323,7 +387,7 @@ function replySubject(subject) {
   return /^re\s*:/i.test(clean) ? clean : `Re: ${clean}`;
 }
 
-async function getGmailReplyContext({ entityType, entityId, replyToNoteId }) {
+async function getGmailReplyContext({ entityType, entityId, replyToNoteId, viewer = null }) {
   const noteId = Number(replyToNoteId);
   if (!Number.isInteger(noteId) || noteId <= 0) {
     const err = new Error("La nota de correo a responder no es valida.");
@@ -332,7 +396,8 @@ async function getGmailReplyContext({ entityType, entityId, replyToNoteId }) {
   }
 
   const { rows } = await db.query(
-    `SELECT n.id, c.mailbox_email, c.gmail_thread_id, c.sender_email, c.subject
+    `SELECT n.id, n.author_id, n.visibility, n.visible_to_user_ids,
+            c.mailbox_email, c.gmail_thread_id, c.sender_email, c.subject
        FROM process_notes n
        JOIN gmail_context_communications c ON c.id = n.source_communication_id
       WHERE n.id = $1
@@ -343,6 +408,11 @@ async function getGmailReplyContext({ entityType, entityId, replyToNoteId }) {
     [noteId, entityType, String(entityId)],
   );
   const context = rows[0];
+  if (context && viewer && !canSeeNote(context, viewer.id)) {
+    const err = new Error("La nota de correo a responder no existe en este proceso.");
+    err.status = 404;
+    throw err;
+  }
   if (!context?.gmail_thread_id || !context?.mailbox_email || !context?.sender_email || !context?.subject) {
     const err = new Error("Esta nota no proviene de un correo de Gmail vinculado que se pueda responder.");
     err.status = 409;
@@ -383,12 +453,42 @@ function escapeHtml(value) {
 // notas de un proceso y deja constancia como nota tipo 'email' -- misma
 // cadena de hash e igual de inmutable que cualquier otra nota. El archivo
 // adjunto solo viaja en el correo, no se duplica en almacenamiento propio.
-async function sendProcessEmail({ entityType, entityId, author, to, cc = [], subject, body, replyToNoteId = null, attachments = [] }) {
+// Correos al proveedor con proposito de flujo: ademas de quedar en el hilo, avanzan el proceso.
+// Cada servicio de compra valida (validateNotesEmail) antes de enviar y registra
+// (completeNotesEmail) despues, reutilizando su accion de siempre sin el correo fijo.
+const EMAIL_PURPOSES = new Set(["availability_request", "proforma_request", "reservation_request"]);
+
+function purposeHandler(entityType) {
+  if (entityType === "private_purchase") return require("../private-purchases/privatePurchases.service");
+  if (entityType === "public_purchase") return require("../equipment-purchases/equipmentPurchases.service");
+  return null;
+}
+
+async function sendProcessEmail({ entityType, entityId, author, to, cc = [], subject, body, replyToNoteId = null, attachments = [], purpose = null, visibility = "all", visibleToUserIds = [] }) {
   assertValidEntityType(entityType);
+  const normalizedPurpose = purpose ? String(purpose).trim() : null;
+  if (normalizedPurpose && !EMAIL_PURPOSES.has(normalizedPurpose)) {
+    const err = new Error("Proposito de correo no valido.");
+    err.status = 400;
+    throw err;
+  }
+  const handler = normalizedPurpose ? purposeHandler(entityType) : null;
+  if (normalizedPurpose) {
+    if (!handler) {
+      const err = new Error("Este correo se envia desde el expediente de compra.");
+      err.status = 400;
+      throw err;
+    }
+    // Se valida antes de enviar: si el flujo no lo permite, el correo no sale.
+    await handler.validateNotesEmail(normalizedPurpose, entityId, author);
+  }
   const isGmailReply = Boolean(replyToNoteId);
   const replyContext = isGmailReply
-    ? await getGmailReplyContext({ entityType, entityId, replyToNoteId })
+    ? await getGmailReplyContext({ entityType, entityId, replyToNoteId, viewer: author })
     : null;
+  // Quien ve el registro del correo en el chat: todos, las personas elegidas, o (en una
+  // respuesta) la misma audiencia del correo original.
+  const audience = await resolveAudience({ entityType, author, visibility, visibleToUserIds, parentNote: replyContext });
   const trimmedSubject = isGmailReply ? replySubject(replyContext.subject) : String(subject || "").trim();
   const trimmedBody = String(body || "").trim();
   if (!trimmedSubject) {
@@ -475,7 +575,8 @@ async function sendProcessEmail({ entityType, entityId, author, to, cc = [], sub
     subject: trimmedSubject,
     delivered_via: result.via,
     reply_to_note_id: isGmailReply ? Number(replyToNoteId) : null,
-    gmail_thread_id: isGmailReply ? (result.providerThreadId || replyContext.gmail_thread_id) : null,
+    gmail_thread_id: isGmailReply ? (result.providerThreadId || replyContext.gmail_thread_id) : (normalizedPurpose ? result.providerThreadId || null : null),
+    purpose: normalizedPurpose,
     rfc822_message_id: result.rfc822MessageId || null,
     attachments: attachments.map((att, idx) => ({
       filename: att.filename,
@@ -496,7 +597,23 @@ async function sendProcessEmail({ entityType, entityId, author, to, cc = [], sub
   const note = await _appendNote({
     entityType, entityId, author, body: noteBody, noteType: "email", emailMeta,
     parentNoteId: isGmailReply ? Number(replyToNoteId) : null,
+    visibility: audience.visibility, visibleToUserIds: audience.visibleToUserIds,
   });
+
+  if (handler) {
+    // El correo ya salio: un fallo aqui no debe perderlo, solo se registra para revision manual.
+    try {
+      await handler.completeNotesEmail(normalizedPurpose, entityId, author, {
+        to: recipients,
+        body: trimmedBody,
+        threadId: result.providerThreadId || null,
+        messageId: result.rfc822MessageId || null,
+        noteId: note?.id || null,
+      });
+    } catch (error) {
+      logger.error({ error: error.message, entityId, purpose: normalizedPurpose }, "Correo enviado desde el chat pero no se pudo registrar en la compra");
+    }
+  }
 
   notifyParticipants({
     entityType, entityId, entityLabel, note, parentNote: null, mentionedUserIds: [],
@@ -631,7 +748,8 @@ function buildTargetPath(entityType, entityId) {
 
 async function markNoteRead(entityType, entityId, noteId, userId) {
   assertValidEntityType(entityType);
-  if (!(await findNoteInProcess(noteId, entityType, entityId))) {
+  const note = await findNoteInProcess(noteId, entityType, entityId, "id, author_id, visibility, visible_to_user_ids");
+  if (!note || !canSeeNote(note, userId)) {
     const err = new Error("Nota no encontrada.");
     err.status = 404;
     throw err;

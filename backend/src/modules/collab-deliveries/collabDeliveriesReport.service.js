@@ -11,6 +11,7 @@ const db = require("../../config/db");
 // ─── Helpers ───────────────────────────────────────────────────────────────────
 
 const CAT_ES = {
+  tarjeta_corporativa: "Tarjeta corporativa",
   ropa: "Ropa de trabajo", epp: "EPP", herramienta: "Herramienta de trabajo",
   logistica: "Logística", ti: "Activos TI", suministros: "Suministros", poliza: "Póliza de seguro",
 };

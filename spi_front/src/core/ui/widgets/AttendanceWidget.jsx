@@ -6,6 +6,7 @@ import confetti from "canvas-confetti";
 import Button, { actionBtnClass, actionBtnNeutralClass } from "../components/Button";
 import Modal from "../components/Modal";
 import CameraCaptureField from "../components/CameraCaptureField";
+import VehicleFuelFields from "../components/VehicleFuelFields";
 import { useUI } from "../useUI";
 import { getAttendanceErrorInfo } from "../attendanceErrorUtils";
 import {
@@ -482,6 +483,8 @@ const AttendanceWidget = () => {
   useEffect(() => {
     const unsubscribe = subscribeAttendanceOfflineQueue((event) => {
       setOfflineQueueSize(Number(event?.detail?.size ?? getAttendanceOfflineQueueSize()));
+      // Una marca guardada sin conexion cambia el siguiente paso: se vuelve a proyectar sobre la copia del dia.
+      loadAttendance();
     });
 
     const attemptFlush = async () => {
@@ -2414,6 +2417,8 @@ const AttendanceWidget = () => {
   // campo que ahora usa el backend como gate -- ver clockOutOperationalLunch).
   const operationalLunchState = useMemo(() => {
     if (!isFieldOperationFlow || isTeleworkFlow) return { visible: false, next: null, completed: false };
+    // Antes de las 09:00 (Ecuador) no hay almuerzo que marcar: el backend lo rechaza (OPERATIONAL_LUNCH_TOO_EARLY).
+    if ((getEcuadorEntryMinutes(currentTime) ?? 0) < 9 * 60) return { visible: false, next: null, completed: false };
     const hasLunchOut = Boolean(attendance?.real_lunch_start_time);
     const hasLunchIn = Boolean(attendance?.real_lunch_end_time);
     return {
@@ -2423,7 +2428,7 @@ const AttendanceWidget = () => {
       completed: hasLunchOut && hasLunchIn,
       next: !hasLunchOut ? "out" : !hasLunchIn ? "in" : null,
     };
-  }, [attendance?.real_lunch_end_time, attendance?.real_lunch_start_time, isFieldOperationFlow, isTeleworkFlow]);
+  }, [attendance?.real_lunch_end_time, attendance?.real_lunch_start_time, isFieldOperationFlow, isTeleworkFlow, currentTime]);
 
   const renderOperationalLunchCard = () => {
     if (!operationalLunchState.visible) return null;
@@ -2643,6 +2648,20 @@ const AttendanceWidget = () => {
   // payload de getTodayAttendance() (canonical_flow + late_policy), sin endpoint nuevo.
   const pendingActions = useMemo(() => {
     const items = resolveAttendancePendingActions(attendance || {}, currentTime, activeException);
+    const offlineSource = attendance?.offline_state?.source;
+    if (offlineSource === "cache" || offlineSource === "estimated") {
+      const cachedAt = attendance?.offline_state?.cached_at ? new Date(attendance.offline_state.cached_at) : null;
+      items.push({
+        id: "offline_snapshot",
+        severity: "info",
+        label: "Sin conexión con el servidor",
+        detail: offlineSource === "cache" && cachedAt && !Number.isNaN(cachedAt.getTime())
+          ? `Mostramos tu jornada guardada a las ${cachedAt.toLocaleTimeString("es-EC", { hour: "2-digit", minute: "2-digit", timeZone: "America/Guayaquil" })} más tus marcaciones pendientes. Puedes seguir marcando.`
+          : "Mostramos una jornada estimada con tus marcaciones pendientes. Puedes seguir marcando; se validará al volver la señal.",
+        actionKey: null,
+        linkTo: null,
+      });
+    }
     if (offlineQueueSize > 0) {
       items.push({
         id: "offline_queue",
@@ -4055,6 +4074,10 @@ const AttendanceWidget = () => {
                     value={operationalStartPhoto}
                     onChange={setOperationalStartPhoto}
                     fileNamePrefix="odometro_inicio"
+                  />
+                  <VehicleFuelFields
+                    inputClassName={CONTROL_INPUT_CLASS}
+                    labelClassName="mb-2 block text-xs font-semibold uppercase tracking-[0.08em] text-slate-500"
                   />
                 </div>
               ) : null}

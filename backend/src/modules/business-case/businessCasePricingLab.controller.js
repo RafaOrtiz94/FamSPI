@@ -129,6 +129,11 @@ const getDeterminationPredictions = validationHandler(
   (req) => determinationPredictions.getPredictions(req.params.id),
   "No se pudo leer la prediccion del motor.",
 );
+// Llena PRODUCTO A ENTREGAR vacio del Sheet con la prediccion (no pisa lo que ya tiene valor).
+const fillDeterminationPredictions = validationHandler(
+  (req) => determinationPredictions.fillSheetWithPredictions(req.params.id),
+  "No se pudo llenar el Sheet con la prediccion.",
+);
 const validateDeterminationPredictions = validationHandler(
   (req) => determinationPredictions.validatePredictions(req.params.id, req.body?.items || req.body || [], req.user),
   "No se pudo guardar la validacion.",
@@ -141,6 +146,7 @@ module.exports = {
   runSimulation,
   getSimulation,
   getDeterminationPredictions,
+  fillDeterminationPredictions,
   validateDeterminationPredictions,
   getLabStatistics,
   saveLabStatistics,

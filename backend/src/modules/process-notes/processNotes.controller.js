@@ -28,7 +28,7 @@ function filesToAttachments(files) {
 exports.listNotes = asyncHandler(async (req, res) => {
   const { entityType, entityId } = req.params;
   await service.assertParticipantAccess(entityType, entityId, req.user);
-  const notes = await service.listNotes(entityType, entityId);
+  const notes = await service.listNotes(entityType, entityId, req.user);
   res.json({ ok: true, data: notes });
 });
 
@@ -42,6 +42,8 @@ exports.createNote = asyncHandler(async (req, res) => {
     parentNoteId: req.body?.parent_note_id || null,
     mentionedUserIds: parseMentionedUserIds(req.body?.mentioned_user_ids),
     attachments: filesToAttachments(req.files),
+    visibility: req.body?.visibility,
+    visibleToUserIds: parseMentionedUserIds(req.body?.visible_to_user_ids),
   });
   res.status(201).json({ ok: true, data: note });
 });
@@ -72,6 +74,9 @@ exports.sendEmail = asyncHandler(async (req, res) => {
     body: req.body?.body,
     replyToNoteId: req.body?.reply_to_note_id || null,
     attachments: filesToAttachments(req.files),
+    purpose: req.body?.purpose || null,
+    visibility: req.body?.visibility,
+    visibleToUserIds: parseMentionedUserIds(req.body?.visible_to_user_ids),
   });
   res.status(201).json({ ok: true, data: note });
 });

@@ -72,7 +72,8 @@ function pickLatestPosition(row = {}) {
   };
 }
 
-async function getLiveMapRows({ operationalTypes }) {
+// watchedRoles: null = todos; lista = solo colaboradores con esos roles (vista del jefe de area).
+async function getLiveMapRows({ operationalTypes, watchedRoles = null }) {
   const { rows } = await db.query(
     `
     SELECT
@@ -119,15 +120,16 @@ async function getLiveMapRows({ operationalTypes }) {
       AND COALESCE(u.active, TRUE) = TRUE
       -- Teletrabajo no es una salida: su ubicacion no se muestra.
       AND LOWER(COALESCE(ae.operational_category, '')) <> 'teletrabajo'
+      AND ($2::text[] IS NULL OR LOWER(COALESCE(u.role, '')) = ANY($2::text[]))
     ORDER BY display_name ASC
     `,
-    [operationalTypes],
+    [operationalTypes, watchedRoles],
   );
   return rows;
 }
 
-async function getLiveMap({ operationalTypes, now = Date.now() }) {
-  const rows = await getLiveMapRows({ operationalTypes });
+async function getLiveMap({ operationalTypes, watchedRoles = null, now = Date.now() }) {
+  const rows = await getLiveMapRows({ operationalTypes, watchedRoles });
   const pings = await getLatestPings(rows.map((row) => row.exception_id));
   return rows.map((baseRow) => {
     const ping = pings.get(Number(baseRow.exception_id));

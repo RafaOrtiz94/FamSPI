@@ -75,13 +75,13 @@ async function generateBlueSheetPdf(blueSheetId, user) {
     const doc = new PDFDocument({ margin: 40, size: "A4", bufferPages: true });
     const chunks = [];
     doc.on("data", (c) => chunks.push(c));
-    doc.on("end", () => resolve({ buffer: Buffer.concat(chunks), filename: `blue_sheet_${bs.opportunity_name || bs.id}_${new Date().toISOString().slice(0, 10)}.pdf`.replace(/[^a-zA-Z0-9._-]+/g, "_") }));
+    doc.on("end", () => resolve({ buffer: Buffer.concat(chunks), filename: `blue_sheet_${bs.account_name || bs.id}_${new Date().toISOString().slice(0, 10)}.pdf`.replace(/[^a-zA-Z0-9._-]+/g, "_") }));
     doc.on("error", reject);
 
     // Portada
     doc.rect(40, 40, PW, 90).fill("#0f172a");
     doc.fillColor("#ffffff").fontSize(17).font("Helvetica-Bold").text("Blue Sheet — Strategic Selling", 50, 52, { width: PW - 20 });
-    doc.fontSize(11).font("Helvetica").fillColor("#94a3b8").text(bs.opportunity_name || "-", 50, 76, { width: PW - 20 });
+    doc.fontSize(11).font("Helvetica").fillColor("#94a3b8").text(bs.account_name || "-", 50, 76, { width: PW - 20 });
     if (accountName) doc.fontSize(9).fillColor("#cbd5e1").text(accountName, 50, 94, { width: PW - 20 });
     doc.fillColor("#0f172a").y = 145;
     doc.fontSize(8.5).font("Helvetica").fillColor("#64748b")

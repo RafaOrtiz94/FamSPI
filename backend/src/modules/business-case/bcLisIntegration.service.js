@@ -134,57 +134,25 @@ async function deleteLisIntegration(businessCaseId) {
 }
 
 // Equipment Interfaces
+// La tabla puede tener dos FK a bc_lis_integration.id segun las migraciones aplicadas:
+// bc_lis_data_id (021/022, NOT NULL) y lis_integration_id (posterior, nullable). Se escribe en
+// todas las que existan y se lee por cualquiera; antes solo se escribia una y el INSERT fallaba.
 async function addEquipmentInterface(lisIntegrationId, data) {
     const { model, provider } = data;
-    const fkColumn = await resolveInterfaceFkColumn();
-    let rows;
-    try {
-        const result = await db.query(
-            `INSERT INTO bc_lis_equipment_interfaces (${fkColumn}, model, provider)
-             VALUES ($1, $2, $3) RETURNING *`,
-            [lisIntegrationId, model, provider]
-        );
-        rows = result.rows;
-    } catch (error) {
-        if (error?.code === '42703') {
-            const fallbackColumn = fkColumn === 'lis_integration_id' ? 'business_case_id' : 'lis_integration_id';
-            cachedInterfaceFkColumn = fallbackColumn;
-            const result = await db.query(
-                `INSERT INTO bc_lis_equipment_interfaces (${fallbackColumn}, model, provider)
-                 VALUES ($1, $2, $3) RETURNING *`,
-                [lisIntegrationId, model, provider]
-            );
-            rows = result.rows;
-        } else {
-            throw error;
-        }
-    }
-
+    const fkColumns = await resolveInterfaceFkColumns();
+    const { rows } = await db.query(
+        `INSERT INTO bc_lis_equipment_interfaces (${fkColumns.join(', ')}, model, provider)
+         VALUES (${fkColumns.map(() => '$1').join(', ')}, $2, $3) RETURNING *`,
+        [lisIntegrationId, model, provider]
+    );
     return rows[0];
 }
 
 async function getEquipmentInterfaces(lisIntegrationId) {
-    const fkColumn = await resolveInterfaceFkColumn();
-    let rows;
-    try {
-        const result = await db.query(
-            `SELECT * FROM bc_lis_equipment_interfaces WHERE ${fkColumn} = $1 ORDER BY created_at`,
-            [lisIntegrationId]
-        );
-        rows = result.rows;
-    } catch (error) {
-        if (error?.code === '42703') {
-            const fallbackColumn = fkColumn === 'lis_integration_id' ? 'business_case_id' : 'lis_integration_id';
-            cachedInterfaceFkColumn = fallbackColumn;
-            const result = await db.query(
-                `SELECT * FROM bc_lis_equipment_interfaces WHERE ${fallbackColumn} = $1 ORDER BY created_at`,
-                [lisIntegrationId]
-            );
-            rows = result.rows;
-        } else {
-            throw error;
-        }
-    }
+    const { rows } = await db.query(
+        `SELECT * FROM bc_lis_equipment_interfaces WHERE ${await interfaceFkMatch()} ORDER BY created_at`,
+        [lisIntegrationId]
+    );
     return rows;
 }
 
@@ -197,9 +165,8 @@ async function deleteEquipmentInterface(interfaceId) {
 }
 
 async function replaceEquipmentInterfaces(lisIntegrationId, items = []) {
-    const fkColumn = await resolveInterfaceFkColumn();
     await db.query(
-        `DELETE FROM bc_lis_equipment_interfaces WHERE ${fkColumn} = $1`,
+        `DELETE FROM bc_lis_equipment_interfaces WHERE ${await interfaceFkMatch()}`,
         [lisIntegrationId]
     );
 
@@ -230,29 +197,21 @@ module.exports = {
     replaceEquipmentInterfaces,
     INTERFACE_ONLY_SENTINEL,
 };
-let cachedInterfaceFkColumn = null;
+let cachedInterfaceFkColumns = null;
 
-async function resolveInterfaceFkColumn() {
-    if (cachedInterfaceFkColumn) return cachedInterfaceFkColumn;
-    try {
-        const { rows } = await db.query(
-            `
-            SELECT column_name
-            FROM information_schema.columns
-            WHERE table_schema = 'public'
-              AND table_name = 'bc_lis_equipment_interfaces'
-              AND column_name IN ('lis_integration_id', 'business_case_id')
-            ORDER BY CASE column_name
-              WHEN 'lis_integration_id' THEN 1
-              WHEN 'business_case_id' THEN 2
-              ELSE 99
-            END
-            LIMIT 1
-            `
-        );
-        cachedInterfaceFkColumn = rows[0]?.column_name || 'lis_integration_id';
-    } catch (error) {
-        cachedInterfaceFkColumn = 'lis_integration_id';
-    }
-    return cachedInterfaceFkColumn;
+async function resolveInterfaceFkColumns() {
+    if (cachedInterfaceFkColumns) return cachedInterfaceFkColumns;
+    const { rows } = await db.query(
+        `SELECT column_name FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'bc_lis_equipment_interfaces'
+            AND column_name IN ('bc_lis_data_id', 'lis_integration_id')`
+    );
+    const found = rows.map((row) => row.column_name);
+    cachedInterfaceFkColumns = found.length ? found : ['lis_integration_id'];
+    return cachedInterfaceFkColumns;
+}
+
+async function interfaceFkMatch() {
+    const fkColumns = await resolveInterfaceFkColumns();
+    return `(${fkColumns.map((column) => `${column} = $1`).join(' OR ')})`;
 }

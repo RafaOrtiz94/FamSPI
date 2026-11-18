@@ -17,6 +17,7 @@ const HOURS_BETWEEN   = 23;  // mínimo entre avisos sucesivos (< 24 para cubrir
 
 // Roles responsables por categoría — deben existir en users.role
 const CATEGORY_RESPONSIBLE_ROLES = {
+  tarjeta_corporativa: ["talento_humano"],
   ropa:        ["talento_humano"],
   epp:         ["talento_humano"],
   herramienta: ["talento_humano", "jefe_tecnico"],
@@ -26,6 +27,7 @@ const CATEGORY_RESPONSIBLE_ROLES = {
 };
 
 const CATEGORY_LABELS = {
+  tarjeta_corporativa: "Tarjeta corporativa",
   ropa: "Ropa de trabajo", epp: "EPP", herramienta: "Herramientas de trabajo",
   logistica: "Logística", ti: "Herramientas de comunicación", suministros: "Suministros de oficina",
 };

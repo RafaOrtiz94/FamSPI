@@ -45,8 +45,8 @@ export const ROLE_SECTION_CONFIG = {
     ],
     canEdit: [
       // BC-07: NO edita determinations (solo lectura siempre)
-      // BC-06: NO edita equipment (solo lectura)
-      "general", "lab", "lis", "requirement", "investments", "consumption_export",
+      // equipment editable: PERMISSION_MATRIX (businessCasePermissions.js) lo permite a comercial en borrador.
+      "general", "lab", "equipment", "lis", "requirement", "investments", "consumption_export",
     ],
   },
 
@@ -57,7 +57,7 @@ export const ROLE_SECTION_CONFIG = {
       "requirement", "investments", "consumption_export", "feasibility", "offer_workspace",
     ],
     canEdit: [
-      "general", "lab", "lis", "requirement", "investments", "consumption_export",
+      "general", "lab", "equipment", "lis", "requirement", "investments", "consumption_export",
     ],
   },
 
@@ -68,7 +68,7 @@ export const ROLE_SECTION_CONFIG = {
       "requirement", "investments", "consumption_export", "feasibility", "offer_workspace",
     ],
     canEdit: [
-      "general", "lab", "lis", "requirement", "investments", "consumption_export",
+      "general", "lab", "equipment", "lis", "requirement", "investments", "consumption_export",
     ],
   },
 

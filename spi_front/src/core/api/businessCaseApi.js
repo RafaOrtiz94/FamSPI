@@ -576,6 +576,12 @@ export const publishBusinessCaseOfferVersion = async (businessCaseId, offerId, s
 // Descarga directa (Content-Disposition: attachment) en vez de abrir la
 // vista previa de Drive -- reutiliza el endpoint generico de archivos, que
 // solo exige estar autenticado (mismo criterio que el link "Abrir PDF").
+// Object URL del PDF servido por el backend (revocar al cerrar el visor).
+export const getBusinessCaseOfferPdfObjectUrl = async (fileId) => {
+ const { data } = await api.get(`/files/${fileId}/download`, { responseType: "blob" });
+ return URL.createObjectURL(new Blob([data], { type: "application/pdf" }));
+};
+
 export const downloadBusinessCaseOfferPdf = async (fileId, filename = "oferta.pdf") => {
  const { data } = await api.get(`/files/${fileId}/download`, { responseType: "blob" });
  const url = URL.createObjectURL(data);
@@ -614,8 +620,17 @@ export const syncBusinessCaseConsumptionFromSheet = async (businessCaseId) => {
  return data.data || data;
 };
 
-export const decideBusinessCaseOfferVersion = async (businessCaseId, offerId, payload = {}) => {
- const { data } = await api.post(`/business-case/${businessCaseId}/offer-workspace/${offerId}/decision`, payload);
+// Aceptar exige clientSignedFile (oferta firmada por el cliente); se envia como multipart.
+export const decideBusinessCaseOfferVersion = async (businessCaseId, offerId, payload = {}, clientSignedFile = null) => {
+ const url = `/business-case/${businessCaseId}/offer-workspace/${offerId}/decision`;
+ if (!clientSignedFile) {
+   const { data } = await api.post(url, payload);
+   return data.data || data;
+ }
+ const formData = new FormData();
+ Object.entries(payload).forEach(([key, value]) => formData.append(key, value ?? ""));
+ formData.append("file", clientSignedFile);
+ const { data } = await api.post(url, formData, { headers: { "Content-Type": "multipart/form-data" } });
  return data.data || data;
 };
 

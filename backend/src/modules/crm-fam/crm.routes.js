@@ -133,6 +133,9 @@ router.post("/opportunities/:id/close-lost", requireRole(crmAll), controller.clo
 router.post("/opportunities/:id/suspend", requireRole(crmAll), controller.suspendOpportunity);
 
 // Blue Sheets (under opportunity)
+router.get("/blue-sheets", requireRole(allCrm), controller.listBlueSheets);
+router.get("/accounts/:accountId/blue-sheet", requireRole(allCrm), controller.getBlueSheetByAccount);
+router.post("/accounts/:accountId/blue-sheet", requireRole(crmAll), controller.createBlueSheetForAccount);
 router.get("/opportunities/:opportunityId/blue-sheet", requireRole(allCrm), controller.getBlueSheetByOpportunity);
 router.post("/opportunities/:opportunityId/blue-sheet", requireRole(crmAll), controller.createBlueSheet);
 router.put("/blue-sheets/:id/general", requireRole(crmAll), controller.updateBlueSheetGeneral);

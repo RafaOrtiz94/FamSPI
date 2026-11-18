@@ -1,6 +1,12 @@
 const service = require("./viaticos.service");
+const invoiceInbox = require("./viaticosInvoiceInbox.service");
 
 const handleError = (res, error, fallbackMessage) => {
+  // Un 401/403 de Google (Drive) no es la sesion del usuario: si llegara como 401 el frontend
+  // intentaria renovar el token y podria cerrar la sesion.
+  if (/googleapis\.com/.test(String(error?.config?.url || error?.response?.config?.url || ""))) {
+    return res.status(502).json({ ok: false, message: "No se pudo guardar el archivo en Google Drive. Intenta de nuevo en unos minutos." });
+  }
   const status = error?.status || 500;
   return res.status(status).json({
     ok: false,
@@ -186,18 +192,6 @@ async function patchInvoice(req, res) {
   }
 }
 
-async function upsertZone(req, res) {
-  try {
-    const data = await service.createOrUpdateZone({
-      payload: req.body || {},
-      actorUser: req.user,
-    });
-    return res.status(200).json({ ok: true, data });
-  } catch (error) {
-    return handleError(res, error, "No se pudo guardar zona");
-  }
-}
-
 async function upsertFixedProfile(req, res) {
   try {
     const data = await service.upsertFixedProfile({
@@ -351,6 +345,43 @@ async function deleteInvoice(req, res) {
     return res.status(200).json({ ok: true, data });
   } catch (error) {
     return handleError(res, error, "No se pudo eliminar la factura");
+  }
+}
+
+async function deleteInvoicesBatch(req, res) {
+  try {
+    const data = await service.deleteAllowanceInvoices({
+      invoiceIds: req.body?.invoice_ids,
+      actorUser: req.user,
+    });
+    return res.status(200).json({ ok: true, data });
+  } catch (error) {
+    return handleError(res, error, "No se pudieron eliminar las facturas seleccionadas");
+  }
+}
+
+async function setInvoiceCategory(req, res) {
+  try {
+    const data = await service.setOwnInvoiceCategory({
+      invoiceId: Number(req.params.invoiceId),
+      category: req.body?.category,
+      actorUser: req.user,
+    });
+    return res.status(200).json({ ok: true, data });
+  } catch (error) {
+    return handleError(res, error, "No se pudo guardar la categoria");
+  }
+}
+
+async function enrichInvoiceFromSri(req, res) {
+  try {
+    const data = await service.enrichOwnInvoiceFromSri({
+      invoiceId: Number(req.params.invoiceId),
+      actorUser: req.user,
+    });
+    return res.status(200).json({ ok: true, data });
+  } catch (error) {
+    return handleError(res, error, "No se pudo consultar el detalle de la factura en el SRI");
   }
 }
 
@@ -744,6 +775,176 @@ async function applyKmSettlement(req, res) {
   }
 }
 
+async function listKmRates(req, res) {
+  try {
+    const data = await service.listKmRates({ actorUser: req.user });
+    return res.status(200).json({ ok: true, data });
+  } catch (error) {
+    return handleError(res, error, "No se pudo consultar el valor por kilometro");
+  }
+}
+
+async function listFuelPrices(req, res) {
+  try {
+    const data = await service.listFuelPrices({ actorUser: req.user });
+    return res.status(200).json({ ok: true, data });
+  } catch (error) {
+    return handleError(res, error, "No se pudo consultar el precio del combustible");
+  }
+}
+
+async function setFuelPrice(req, res) {
+  try {
+    const data = await service.setFuelPrice({
+      fuelType: req.body?.fuel_type,
+      pricePerGallon: req.body?.price_per_gallon,
+      validFrom: req.body?.valid_from,
+      actorUser: req.user,
+    });
+    return res.status(200).json({ ok: true, data });
+  } catch (error) {
+    return handleError(res, error, "No se pudo guardar el precio del combustible");
+  }
+}
+
+async function setKmRate(req, res) {
+  try {
+    const data = await service.setKmRate({
+      ratePerKm: req.body?.rate_per_km,
+      validFrom: req.body?.valid_from,
+      actorUser: req.user,
+    });
+    return res.status(200).json({ ok: true, data });
+  } catch (error) {
+    return handleError(res, error, "No se pudo guardar el valor por kilometro");
+  }
+}
+
+async function operationalExitsStatus(req, res) {
+  try {
+    const exceptionIds = String(req.query?.ids || "").split(",").filter(Boolean);
+    const data = await service.getOperationalExitsViaticoStatus({ exceptionIds, actorUser: req.user });
+    return res.status(200).json({ ok: true, data });
+  } catch (error) {
+    return handleError(res, error, "No se pudo consultar el viatico de las salidas");
+  }
+}
+
+async function annulOperationalExit(req, res) {
+  try {
+    const data = await service.annulOperationalExit({
+      exceptionId: req.params.exceptionId,
+      reason: req.body?.reason,
+      actorUser: req.user,
+    });
+    return res.status(200).json({ ok: true, data });
+  } catch (error) {
+    return handleError(res, error, "No se pudo anular la salida operacional");
+  }
+}
+
+async function listExpired(req, res) {
+  try {
+    const data = await service.listExpiredAllowances({ actorUser: req.user });
+    return res.status(200).json({ ok: true, data });
+  } catch (error) {
+    return handleError(res, error, "No se pudieron listar los viaticos vencidos");
+  }
+}
+
+async function reopenExpired(req, res) {
+  try {
+    const data = await service.reopenExpiredAllowance({ allowanceId: req.params.id, reason: req.body?.reason, actorUser: req.user });
+    return res.status(200).json({ ok: true, data });
+  } catch (error) {
+    return handleError(res, error, "No se pudo reabrir el viatico");
+  }
+}
+
+// ── Bandeja de facturas automaticas (correo de facturas y TXT del mes) ──
+async function uploadMonthTxt(req, res) {
+  try {
+    const data = await invoiceInbox.ingestMonthTxt({ txtContent: req.body?.txt_content, actorUser: req.user });
+    return res.status(200).json({ ok: true, data });
+  } catch (error) {
+    return handleError(res, error, "No se pudo procesar el TXT del mes");
+  }
+}
+
+async function listInvoiceInbox(req, res) {
+  try {
+    const data = await invoiceInbox.listInbox({ actorUser: req.user, status: req.query?.status || null });
+    return res.status(200).json({ ok: true, data });
+  } catch (error) {
+    return handleError(res, error, "No se pudo cargar la bandeja de facturas");
+  }
+}
+
+async function assignInboxInvoice(req, res) {
+  try {
+    const data = await invoiceInbox.assignManually({ id: req.params.id, allowanceId: req.body?.allowance_id, actorUser: req.user });
+    return res.status(200).json({ ok: true, data });
+  } catch (error) {
+    return handleError(res, error, "No se pudo asignar la factura");
+  }
+}
+
+async function discardInboxInvoice(req, res) {
+  try {
+    const data = await invoiceInbox.discard({ id: req.params.id, actorUser: req.user });
+    return res.status(200).json({ ok: true, data });
+  } catch (error) {
+    return handleError(res, error, "No se pudo descartar la factura");
+  }
+}
+
+async function syncInvoiceMail(req, res) {
+  try {
+    const data = await invoiceInbox.syncNow();
+    return res.status(200).json({ ok: true, data });
+  } catch (error) {
+    return handleError(res, error, "No se pudo leer el buzon de facturas");
+  }
+}
+
+// "Enviar ahora": cierra la ventana de completado del colaborador (opcional por mes) y pasa a revision.
+async function finalizeMonth(req, res) {
+  try {
+    const data = await service.finalizeCompletionWindow({ requesterUserId: req.user?.id, month: req.body?.month || null });
+    if (data.failed.length) return res.status(400).json({ ok: false, message: data.failed[0].reason, data });
+    return res.status(200).json({ ok: true, data });
+  } catch (error) {
+    return handleError(res, error, "No se pudo enviar el mes");
+  }
+}
+
+async function monthReview(req, res) {
+  try {
+    const data = await service.getMonthReview({ actorUser: req.user, month: req.query?.month });
+    return res.status(200).json({ ok: true, data });
+  } catch (error) {
+    return handleError(res, error, "No se pudo preparar la revision del mes");
+  }
+}
+
+async function listCorporateCards(req, res) {
+  try {
+    const data = await service.listCorporateCards({ actorUser: req.user });
+    return res.status(200).json({ ok: true, data });
+  } catch (error) {
+    return handleError(res, error, "No se pudo listar la tarjeta corporativa");
+  }
+}
+
+async function setCorporateCard(req, res) {
+  try {
+    const data = await service.setCorporateCard({ userId: req.params.userId, hasCorporateCard: req.body?.has_corporate_card, actorUser: req.user });
+    return res.status(200).json({ ok: true, data });
+  } catch (error) {
+    return handleError(res, error, "No se pudo guardar la tarjeta corporativa");
+  }
+}
+
 async function exportMonthPdf(req, res) {
   try {
     const { buffer, fileName } = await service.exportExpedienteMonthPdf({
@@ -767,6 +968,23 @@ module.exports = {
    batchPay,
    kmSettlementPreview,
    applyKmSettlement,
+   listKmRates,
+   setKmRate,
+   listFuelPrices,
+   setFuelPrice,
+   operationalExitsStatus,
+   annulOperationalExit,
+   listExpired,
+   reopenExpired,
+   uploadMonthTxt,
+   listInvoiceInbox,
+   assignInboxInvoice,
+   discardInboxInvoice,
+   syncInvoiceMail,
+   finalizeMonth,
+   monthReview,
+   listCorporateCards,
+   setCorporateCard,
    exportMonthPdf,
    submitMonth,
    requestCorrection,
@@ -779,10 +997,12 @@ module.exports = {
    uploadInvoiceTxt,
    previewInvoiceTxt,
    deleteInvoice,
+   deleteInvoicesBatch,
+  setInvoiceCategory,
+   enrichInvoiceFromSri,
    syncSri,
    listInvoices,
    patchInvoice,
-   upsertZone,
    upsertFixedProfile,
    listFixedProfiles,
    updatePolicy,

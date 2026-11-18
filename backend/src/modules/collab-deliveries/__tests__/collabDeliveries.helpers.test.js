@@ -1,7 +1,7 @@
 jest.mock("../../../config/db", () => ({ query: jest.fn(), getClient: jest.fn() }));
 jest.mock("../../../config/logger", () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
-const { normalizeActaCategory, _validatePolicyAttributes } = require("../collabDeliveries.service");
+const { normalizeActaCategory, _validatePolicyAttributes, _validateCorporateCardAttributes, _validateClothingItemState } = require("../collabDeliveries.service");
 
 describe("collab-deliveries – normalizeActaCategory", () => {
   it("agrupa variantes de herramienta", () => {
@@ -36,5 +36,20 @@ describe("collab-deliveries – normalizeActaCategory", () => {
       vigencia: "01/01/2026 - 31/12/2026",
       monto_asegurado: "$10.000",
     })).toThrow("tipo_seguro inválido");
+  });
+
+  it("exige los datos que muestra el formato de tarjeta corporativa", () => {
+    expect(() => _validateCorporateCardAttributes({ banco_emisor: "Banco" })).toThrow("tipo_tarjeta");
+    expect(() => _validateCorporateCardAttributes({
+      banco_emisor: "Banco",
+      tipo_tarjeta: "Corporativa",
+      cupo_aprobado: "$500",
+    })).not.toThrow();
+  });
+
+  it("no infiere el estado de una prenda", () => {
+    expect(() => _validateClothingItemState({})).toThrow("nueva o usada");
+    expect(() => _validateClothingItemState({ is_new: true })).not.toThrow();
+    expect(() => _validateClothingItemState({ is_new: false })).not.toThrow();
   });
 });

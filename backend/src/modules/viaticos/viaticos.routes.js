@@ -40,12 +40,33 @@ router.get("/ats/xml", requireRole(FINANCE_REVIEWER_ROLES), controller.atsXml);
 router.get("/config/policy", controller.getPolicy);
 router.get("/km-settlements", requireRole(["finanzas", "financiero", "jefe_financiero", "jefe_finanzas"]), controller.kmSettlementPreview);
 router.post("/km-settlements", requireRole(["finanzas", "financiero", "jefe_financiero", "jefe_finanzas"]), controller.applyKmSettlement);
+// Valor por km automatico: lo ve cualquiera con acceso a viaticos; solo jefe_financiero lo fija.
+router.get("/config/km-rates", controller.listKmRates);
+router.post("/config/km-rates", requireRole(["jefe_financiero", "jefe_finanzas"]), controller.setKmRate);
+router.get("/config/fuel-prices", controller.listFuelPrices);
+router.post("/config/fuel-prices", requireRole(["jefe_financiero", "jefe_finanzas"]), controller.setFuelPrice);
+// Talento Humano revisa y anula salidas operacionales (kilometraje, fotos o ubicaciones que no corresponden).
+router.get("/operational-exits/status", requireRole(["talento_humano", "jefe_talento_humano", ...FINANCE_REVIEWER_ROLES, "admin", "administrador"]), controller.operationalExitsStatus);
+router.post("/operational-exits/:exceptionId/annul", requireRole(["talento_humano", "jefe_talento_humano"]), controller.annulOperationalExit);
+// Plazo semanal: Talento Humano ve los vencidos y puede reabrir uno (una vez, con motivo).
+router.get("/expired", requireRole(["talento_humano", "jefe_talento_humano", "admin", "administrador"]), controller.listExpired);
+router.post("/:id/reopen-expired", requireRole(["talento_humano", "jefe_talento_humano"]), controller.reopenExpired);
+// Facturas automaticas: TXT del mes (un solo archivo, se reparte por fecha) y bandeja del correo de facturas.
+router.post("/sri/txt-month", controller.uploadMonthTxt);
+router.get("/invoice-inbox", controller.listInvoiceInbox);
+router.post("/invoice-inbox/sync-mail", controller.syncInvoiceMail);
+// Envio automatico del mes: "Enviar ahora" del colaborador y tarjeta corporativa por colaborador (Finanzas).
+router.post("/month/finalize", controller.finalizeMonth);
+router.get("/month/review", controller.monthReview);
+router.get("/config/corporate-cards", requireRole(FINANCE_REVIEWER_ROLES), controller.listCorporateCards);
+router.put("/config/corporate-cards/:userId", requireRole(FINANCE_REVIEWER_ROLES), controller.setCorporateCard);
+router.post("/invoice-inbox/:id/assign", controller.assignInboxInvoice);
+router.post("/invoice-inbox/:id/discard", controller.discardInboxInvoice);
 router.get("/", controller.list);
 router.post("/", controller.upsert);
 router.patch("/:id/status", requireRole(FINANCE_REVIEWER_ROLES), controller.updateStatus);
 router.patch("/:id/approve-segment", requireRole([...FINANCE_REVIEWER_ROLES, "talento_humano", "jefe_talento_humano"]), controller.approveSegment);
 router.patch("/:id/workflow", controller.updateWorkflowOperational);
-router.post("/config/zones", requireRole(["finanzas", "financiero", "admin", "administrador", "gerencia_general"]), controller.upsertZone);
 router.post("/config/fixed-profiles", requireRole(["finanzas", "financiero", "admin", "administrador", "gerencia_general"]), controller.upsertFixedProfile);
 router.get("/config/fixed-profiles", requireRole(["finanzas", "financiero", "admin", "administrador", "gerencia_general"]), controller.listFixedProfiles);
 router.patch("/config/policy", requireRole(["finanzas", "financiero", "admin", "administrador", "gerencia_general"]), controller.updatePolicy);
@@ -58,7 +79,10 @@ router.post("/:id/invoices/txt", controller.uploadInvoiceTxt);
 router.post("/:id/invoices/txt/preview", controller.previewInvoiceTxt);
 router.get("/:id/invoices", controller.listInvoices);
 router.patch("/invoices/:invoiceId", requireRole(FINANCE_REVIEWER_ROLES), controller.patchInvoice);
+router.post("/invoices/batch-delete", controller.deleteInvoicesBatch);
 router.delete("/invoices/:invoiceId", controller.deleteInvoice);
+router.patch("/invoices/:invoiceId/category", controller.setInvoiceCategory);
+router.post("/invoices/:invoiceId/enrich-sri", controller.enrichInvoiceFromSri);
 router.get("/:id/report", requireRole(FINANCE_REVIEWER_ROLES), controller.report);
 
 // Notas de venta manual

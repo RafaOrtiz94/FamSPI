@@ -24,6 +24,7 @@ import {
   FiChevronLeft,
   FiChevronRight,
   FiClipboard,
+  FiClock,
   FiTool,
   FiUserCheck,
   FiX,
@@ -44,7 +45,7 @@ import {
   registerPrivatePurchaseSiteInspection,
   updatePrivatePurchaseInstallationWorkflow,
 } from '../../../../../core/api/privatePurchasesApi';
-import { PURCHASE_ROLE_GROUPS } from '../../purchaseRoleGroups';
+import { PURCHASE_ROLE_GROUPS, isChiefTechnical } from '../../purchaseRoleGroups';
 
 const driveLink = (id) => (id ? `https://drive.google.com/file/d/${id}/view` : null);
 
@@ -89,6 +90,20 @@ const FST14_CHECKLIST = [
 const defaultFst14Checklist = () =>
   FST14_CHECKLIST.reduce((acc, item) => { acc[item.key] = ''; return acc; }, {});
 
+// Motivos del cierre técnico (installationWorkflow.service.js#computeClosureGate): [qué falta, quién].
+const CLOSURE_REASON_LABELS = {
+  DISPATCH_REQUEST_PENDING: ['Solicitar despacho', 'Jefe de operaciones'],
+  LOGISTICS_VALIDATION_PENDING: ['Validar logística', 'Jefe de logística'],
+  FST14_PENDING: ['F.ST-14 recepción visual', 'Técnico'],
+  FST14_NOT_APPROVED: ['F.ST-14 no conforme', 'Técnico'],
+  SITE_NOT_READY_FOR_INSTALLATION: ['Inspección de sitio conforme (F.ST-07)', 'Técnico'],
+  VERIFICATION_DECISION_PENDING: ['Decidir si aplica F.ST-09', 'Jefatura técnica'],
+  VERIFICATION_PENDING: ['Verificación F.ST-09 aprobada', 'Técnico'],
+  VERIFICATION_EXCEPTION_INCOMPLETE: ['Completar excepción de verificación', 'Jefatura técnica'],
+  CU_PARTS_PENDING: ['Repuestos del equipo CU', 'Servicio técnico'],
+  CU_PROVIDER_REPORT_PENDING: ['Informe del proveedor (equipo CU)', 'Servicio técnico'],
+};
+
 const MONTHS_ES = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 const DAYS_ES   = ['Lu','Ma','Mi','Ju','Vi','Sa','Do'];
 
@@ -97,8 +112,15 @@ const DAYS_ES   = ['Lu','Ma','Mi','Ju','Vi','Sa','Do'];
 const fmtDate = (iso) => {
   if (!iso) return '—';
   try {
-    return new Intl.DateTimeFormat('es-EC', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(iso));
+    // 'YYYY-MM-DD' se interpreta como fecha local (new Date('2026-11-10') es UTC y en Ecuador cae el día 9).
+    const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(String(iso)) ? new Date(`${iso}T00:00:00`) : new Date(iso);
+    return new Intl.DateTimeFormat('es-EC', { day: 'numeric', month: 'short', year: 'numeric' }).format(dateOnly);
   } catch { return iso?.slice(0, 10) || '—'; }
+};
+
+const localTodayStr = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
 const toDateOnly = (iso) => (iso ? String(iso).slice(0, 10) : null);
@@ -106,8 +128,7 @@ const toDateOnly = (iso) => (iso ? String(iso).slice(0, 10) : null);
 /* ─────────────────────────────────────────── CalendarPicker ── */
 
 const CalendarPicker = ({ value, onChange, minDate, maxDate }) => {
-  const today = new Date();
-  const todayStr = today.toISOString().slice(0, 10);
+  const todayStr = localTodayStr();
 
   const [viewYear,  setViewYear]  = useState(() => {
     const base = value || minDate || todayStr;
@@ -904,8 +925,16 @@ const TechnicalTab = ({ purchase, type, userRoles, refresh }) => {
                                       cls += 'bg-white text-slate-500 border-slate-200 hover:bg-slate-50';
                                     }
                                     return (
-                                      <button type="button" key={opt} className={cls} onClick={() => setChecklistItem(item.key, opt)}>
-                                        {opt}
+                                      <button
+                                        type="button"
+                                        key={opt}
+                                        className={cls}
+                                        onClick={() => setChecklistItem(item.key, opt)}
+                                        title={opt === 'SI' ? 'Cumple' : opt === 'NO' ? 'No cumple' : 'No aplica'}
+                                        aria-label={`${item.label}: ${opt === 'SI' ? 'cumple' : opt === 'NO' ? 'no cumple' : 'no aplica'}`}
+                                        aria-pressed={active}
+                                      >
+                                        {opt === 'SI' ? <FiCheck size={13} /> : opt === 'NO' ? <FiX size={13} /> : opt}
                                       </button>
                                     );
                                   })}
@@ -1051,7 +1080,7 @@ const TechnicalTab = ({ purchase, type, userRoles, refresh }) => {
         <WorkflowStep
           stepNumber={4}
           title="F.ST-09 · Verificación de instalación"
-          actor="Técnico"
+          actor={verificationApplies == null ? 'Jefatura técnica' : 'Técnico'}
           status={roleStepStatus(step5Done, step5Active, PURCHASE_ROLE_GROUPS.tecnico)}
           completedAt={iw?.verification_decision?.decided_at}
         >
@@ -1059,7 +1088,11 @@ const TechnicalTab = ({ purchase, type, userRoles, refresh }) => {
             allowedRoles={PURCHASE_ROLE_GROUPS.tecnico}
             userRoles={userRoles}
           >
-            {verificationApplies == null ? (
+            {verificationApplies == null && !isChiefTechnical(userRoles) ? (
+              <p className="text-xs text-warm-ash">
+                La jefatura técnica decide si este equipo requiere verificación de instalación. Cuando lo haga, aquí podrás registrar los intentos.
+              </p>
+            ) : verificationApplies == null ? (
               <div className="space-y-4">
                 <p className="text-xs text-warm-ash">Determina si este equipo requiere verificación de instalación según criterios técnicos.</p>
                 <label className="flex flex-col gap-1.5">
@@ -1215,9 +1248,18 @@ const TechnicalTab = ({ purchase, type, userRoles, refresh }) => {
                 {iw.closure_gate.can_close ? 'Flujo técnico completado' : 'Flujo técnico en progreso'}
               </p>
               {iw.closure_gate.blocked_reasons?.length > 0 && (
-                <p className="text-xs mt-0.5 text-slate-500">
-                  Pendiente: {iw.closure_gate.blocked_reasons.join(' · ')}
-                </p>
+                <ul className="text-xs mt-1 text-slate-500 space-y-0.5">
+                  {iw.closure_gate.blocked_reasons.map((reason) => {
+                    const [label, owner] = CLOSURE_REASON_LABELS[reason] || [reason, null];
+                    return (
+                      <li key={reason} className="flex items-center gap-1.5">
+                        <FiClock size={11} className="shrink-0" />
+                        <span>{label}</span>
+                        {owner && <span className="text-slate-400">· {owner}</span>}
+                      </li>
+                    );
+                  })}
+                </ul>
               )}
             </div>
           </div>

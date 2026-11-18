@@ -624,6 +624,15 @@ exports.renewReservation = async (req, res, next) => {
   }
 };
 
+exports.registerClient = async (req, res, next) => {
+  try {
+    const updated = await service.registerClient({ id: req.params.id, user: req.user });
+    res.json({ ok: true, data: updated });
+  } catch (error) {
+    next(error);
+  }
+};
+
 exports.cancelOrder = async (req, res, next) => {
   try {
     const { reason, expected_updated_at } = req.body;

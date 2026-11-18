@@ -749,3 +749,8 @@ controles, niveles); la ficha tecnica del producto.
 `units_per_pack` (migracion 336) la escribe solo la sincronizacion del Sheet (pestañas en vivo, por ahora);
 el guardado de consumos desde la UI no la toca. La huella de la simulacion la incluye y `ENGINE_VERSION`
 subio a `2026-10-19.1` para recalcular las predicciones guardadas.
+
+## LIS · interfaces de equipos (2026-11-05)
+- `bc_lis_equipment_interfaces` tiene dos FK a `bc_lis_integration.id`: `bc_lis_data_id` (NOT NULL, migraciones 021/022) y `lis_integration_id`. El servicio solo escribía una y "Requiere interfaz" daba 500. Ahora escribe en todas las FK que existan y filtra por cualquiera (`resolveInterfaceFkColumns`). Test: `__tests__/bcLisIntegration.interfaces.test.js`.
+
+- **Hoja principal con varios equipos (fix 2026-11-05)**: `buildAutoGenerationInput` (`businessCaseSheetGeneration.service.js`) solo tomaba el primer par de `extra.equipment_details`. Con más de un equipo principal, `NombreEquipoPrincipal`/`EstadoEquipoPrincipal` (y los de backup, si existen) se llenan con todos los pares en el mismo orden, separados por comas. Con un solo equipo el comportamiento no cambia.

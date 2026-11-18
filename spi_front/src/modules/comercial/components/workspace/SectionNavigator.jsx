@@ -182,6 +182,9 @@ const SectionNavigator = ({
  // por rol aunque el BC ni siquiera tuviera decision de factibilidad.
  return rules?.dispatch_workspace?.canUserEdit === true;
  }
+ // canUserEdit del backend es true por defecto (no mira el rol): solo su
+ // false (seccion bloqueada/cerrada) es concluyente; el resto lo decide el rol.
+ if (rules?.[sectionId]?.canUserEdit === false) return false;
  return canRoleEditSection(roleConfig, sectionId);
  };
 
@@ -290,9 +293,6 @@ const SectionNavigator = ({
   <div className="space-y-2">
   <div className="mb-4 flex min-w-0 items-center justify-between gap-3 lg:mb-6">
   <h3 className="min-w-0 text-lg font-bold tracking-tight text-gray-900">Secciones</h3>
-  <span className="shrink-0 rounded-full bg-gray-100 px-2 py-1 text-xs font-semibold text-gray-500">
- {visibleSections.length} de {availableSections.length}
- </span>
  </div>
 
   <div className="grid min-w-0 grid-cols-1 gap-2">
@@ -331,10 +331,13 @@ const SectionNavigator = ({
  }`}>
  {section.label || section.title}
  </h4>
- {(status.isLocked || isReadOnly) && (
-  <span className="text-xs font-normal text-gray-400">
- {status.isLocked ? "(Bloqueado)" : "(Solo lectura)"}
- </span>
+ {(status.isLocked || (isReadOnly && status.status !== "info")) && (
+  <FiLock
+  size={12}
+  className="shrink-0 text-gray-400"
+  title={status.isLocked ? "Bloqueado" : "Solo lectura"}
+  aria-label={status.isLocked ? "Bloqueado" : "Solo lectura"}
+  />
  )}
  {preflowRequired.has(section.id) && (
  <span
@@ -505,7 +508,7 @@ const SectionNavigator = ({
   <span className={`text-[10px] font-semibold uppercase ${status.color}`}>
   {getStatusLabel(status.status)}
   </span>
-  {isReadOnly && <span className="text-[10px] text-gray-400">Solo lectura</span>}
+  {isReadOnly && status.status !== "info" && <FiLock size={10} className="text-gray-400" aria-label="Solo lectura" />}
   </span>
   </button>
   );

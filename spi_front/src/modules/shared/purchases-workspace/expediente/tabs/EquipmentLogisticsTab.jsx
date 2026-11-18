@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { FiPackage, FiLoader, FiUpload, FiAlertTriangle, FiCheck } from 'react-icons/fi';
+import { FiPackage, FiLoader, FiUpload, FiAlertTriangle, FiCheck, FiDownload } from 'react-icons/fi';
 import WorkflowStep from '../../components/WorkflowStep';
 import RoleGatedAction from '../../components/RoleGatedAction';
 import TabBadge from '../../components/TabBadge';
@@ -29,7 +29,7 @@ import {
   getPrivatePurchaseTechnicianSchedule,
   updatePrivatePurchaseInstallationWorkflow,
 } from '../../../../../core/api/privatePurchasesApi';
-import { PURCHASE_ROLE_GROUPS } from '../../purchaseRoleGroups';
+import { PURCHASE_ROLE_GROUPS, isChiefTechnical } from '../../purchaseRoleGroups';
 
 const OPERATIONS_ROLES = [...PURCHASE_ROLE_GROUPS.operaciones, ...PURCHASE_ROLE_GROUPS.gerencia, ...PURCHASE_ROLE_GROUPS.jefe_comercial, ...PURCHASE_ROLE_GROUPS.acp_comercial];
 const LOGISTICS_ROLES = [...PURCHASE_ROLE_GROUPS.logistica, ...PURCHASE_ROLE_GROUPS.gerencia, ...PURCHASE_ROLE_GROUPS.jefe_comercial, ...PURCHASE_ROLE_GROUPS.acp_comercial];
@@ -65,8 +65,8 @@ const EquipmentLogisticsTab = ({ purchase, type, userRoles, hasRole, refresh }) 
   const [dispatchNotes, setDispatchNotes] = useState('');
   const [dispatchDate, setDispatchDate] = useState('');
   const [dispatchObservations, setDispatchObservations] = useState('');
-  const [deliveryActAssignedName, setDeliveryActAssignedName] = useState('');
-  const [deliveryActAssignedEmail, setDeliveryActAssignedEmail] = useState('');
+  const [deliveryActAssignedName, setDeliveryActAssignedName] = useState(() => purchase?.extra?.inspection_assigned_technician_name || '');
+  const [deliveryActAssignedEmail, setDeliveryActAssignedEmail] = useState(() => purchase?.extra?.inspection_assigned_technician_email || '');
   const [logisticsSignedActFile, setLogisticsSignedActFile] = useState(null);
   const [finalActFile, setFinalActFile] = useState(null);
 
@@ -81,15 +81,25 @@ const EquipmentLogisticsTab = ({ purchase, type, userRoles, hasRole, refresh }) 
   const [iwDispatchClientAddress, setIwDispatchClientAddress] = useState(
     () => purchase?.client_snapshot?.shipping_address || purchase?.client_snapshot?.address || '',
   );
-  const [iwLogisticsGuideRef, setIwLogisticsGuideRef] = useState('');
-  const [iwLogisticsProformaRef, setIwLogisticsProformaRef] = useState('');
+  // Precarga con los documentos ya subidos (guías del paso 5 y proforma firmada de Disponibilidad).
+  const [iwLogisticsGuideRef, setIwLogisticsGuideRef] = useState(() => (
+    Array.isArray(purchase?.delivery_guides_json)
+      ? purchase.delivery_guides_json.map((guide) => guide?.file_name).filter(Boolean).join(', ')
+      : ''
+  ));
+  const [iwLogisticsProformaRef, setIwLogisticsProformaRef] = useState(
+    () => purchase?.extra?.proforma_signed_file_link || purchase?.extra?.proforma_file_link || '',
+  );
   const [iwLogisticsNotes, setIwLogisticsNotes] = useState('');
 
   // Paso 7: lista real de tecnicos para asignar al acta (mismo patron que
   // "Planificar visita" en Tecnica, sin la parte de fecha/carga de trabajo).
   const [actTechnicians, setActTechnicians] = useState([]);
   const [actTechniciansLoading, setActTechniciansLoading] = useState(false);
-  const [selectedActTechId, setSelectedActTechId] = useState('');
+  // Preselecciona al técnico que hizo la inspección de sitio (suele ser quien entrega).
+  const [selectedActTechId, setSelectedActTechId] = useState(
+    () => (purchase?.extra?.inspection_assigned_technician_id != null ? String(purchase.extra.inspection_assigned_technician_id) : ''),
+  );
 
   const isPrivate = type === 'private' || purchase?.purchase_type === 'private';
   const serialStatus = purchase?.serial_status || 'not_applicable_yet';
@@ -98,8 +108,10 @@ const EquipmentLogisticsTab = ({ purchase, type, userRoles, hasRole, refresh }) 
 
   // Lista real de tecnicos (mismo endpoint que "Planificar visita" en Tecnica);
   // se usa solo la lista, no la carga de trabajo por dia (aqui no hay fecha).
+  // Solo la jefatura técnica asigna al técnico; para otros roles el endpoint responde 403.
+  const canAssignActTechnician = isChiefTechnical(userRoles);
   useEffect(() => {
-    if (!isPrivate || !purchase?.id) return;
+    if (!isPrivate || !purchase?.id || !canAssignActTechnician) return;
     let cancelled = false;
     setActTechniciansLoading(true);
     const today = new Date().toISOString().slice(0, 10);
@@ -112,7 +124,7 @@ const EquipmentLogisticsTab = ({ purchase, type, userRoles, hasRole, refresh }) 
       .catch(() => { if (!cancelled) setActTechnicians([]); })
       .finally(() => { if (!cancelled) setActTechniciansLoading(false); });
     return () => { cancelled = true; };
-  }, [isPrivate, purchase?.id]);
+  }, [isPrivate, purchase?.id, canAssignActTechnician]);
 
   // Fecha tentativa de entrega registrada por ACP en Disponibilidad — se muestra
   // aqui como referencia para que Operaciones coordine con el cliente.
@@ -124,7 +136,7 @@ const EquipmentLogisticsTab = ({ purchase, type, userRoles, hasRole, refresh }) 
     : null;
   const formatDate = (value) => {
     if (!value) return '—';
-    const date = new Date(value);
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(value)) ? new Date(`${value}T00:00:00`) : new Date(value);
     if (Number.isNaN(date.getTime())) return '—';
     return new Intl.DateTimeFormat('es-EC', { dateStyle: 'medium' }).format(date);
   };
@@ -139,6 +151,18 @@ const EquipmentLogisticsTab = ({ purchase, type, userRoles, hasRole, refresh }) 
   const siteInspectionNotReady = isPrivate && !inspectionHandledByBusinessCase &&
     Boolean(purchase?.inspection_request_id) && !purchase?.site_inspection_ready_for_installation;
   const canRequestDeliveryDates = !siteInspectionMissing && !siteInspectionNotReady;
+  // Misma regla que setDeliveryDates (_assertSiteReadyForInstallation): con visita técnica agendada,
+  // las fechas solo se confirman con el F.ST-07 conforme.
+  const siteBlocksDeliveryDates = isPrivate &&
+    Boolean(purchase?.inspection_request_id || purchase?.inspection_scheduled_date) &&
+    !purchase?.site_inspection_ready_for_installation;
+  const blockedReasons = Array.isArray(purchase?.installation_blocked_reasons) ? purchase.installation_blocked_reasons : [];
+  const finalActPrereqs = [
+    blockedReasons.includes('FST14_PENDING') && 'F.ST-14 recepción visual (Técnica)',
+    blockedReasons.includes('FST14_NOT_APPROVED') && 'F.ST-14 conforme (Técnica)',
+    blockedReasons.includes('VERIFICATION_DECISION_PENDING') && 'Decisión F.ST-09 de la jefatura técnica (Técnica)',
+    blockedReasons.includes('VERIFICATION_PENDING') && 'Verificación F.ST-09 aprobada (Técnica)',
+  ].filter(Boolean);
 
   const handleRequestDeliveryDates = async () => {
     if (isPrivate && !canRequestDeliveryDates) return; // falta inspeccion de ambiente, backend rechaza
@@ -640,6 +664,12 @@ const EquipmentLogisticsTab = ({ purchase, type, userRoles, hasRole, refresh }) 
                   </span>
                 </div>
               )}
+              {siteBlocksDeliveryDates && !hasDeliveryDates && (
+                <div className="mb-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  <FiAlertTriangle size={13} className="mt-0.5 shrink-0" />
+                  <span>Para confirmar fechas, el técnico debe registrar la inspección de sitio (F.ST-07) como conforme en la pestaña Técnica.</span>
+                </div>
+              )}
               <RoleGatedAction allowedRoles={OPERATIONS_ROLES} userRoles={userRoles}>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-3">
                   <div>
@@ -653,7 +683,7 @@ const EquipmentLogisticsTab = ({ purchase, type, userRoles, hasRole, refresh }) 
                 </div>
                 <button
                   onClick={handleSubmitDeliveryDates}
-                  disabled={loading || !deliveryStart || !deliveryEnd || hasDeliveryDates}
+                  disabled={loading || !deliveryStart || !deliveryEnd || hasDeliveryDates || siteBlocksDeliveryDates}
                   className="w-full min-h-11 px-4 py-3 bg-action-blue text-white rounded-xl font-medium hover:bg-blue-700 transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.97]"
                 >
                   {loading ? <span className="inline-flex items-center gap-2"><FiLoader className="animate-spin" size={16} />Confirmando...</span> : 'Confirmar Fechas de Entrega'}
@@ -739,7 +769,10 @@ const EquipmentLogisticsTab = ({ purchase, type, userRoles, hasRole, refresh }) 
             >
               <RoleGatedAction allowedRoles={LOGISTICS_ROLES} userRoles={userRoles}>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-3">
-                  <input type="date" value={dispatchDate} onChange={(event) => setDispatchDate(event.target.value)} className="min-h-10 rounded-xl border border-slate-200 px-3 text-sm" />
+                  <label className="flex flex-col gap-1.5">
+                    <span className="text-xs font-medium text-ink-slate">Fecha de despacho</span>
+                    <input type="date" value={dispatchDate} onChange={(event) => setDispatchDate(event.target.value)} className="min-h-10 rounded-xl border border-slate-200 px-3 text-sm" />
+                  </label>
                   <textarea value={dispatchObservations} onChange={(event) => setDispatchObservations(event.target.value)} placeholder="Observaciones del acta (una por linea)" className="min-h-10 rounded-xl border border-slate-200 px-3 py-2 text-sm" />
                 </div>
                 <textarea value={dispatchNotes} onChange={(event) => setDispatchNotes(event.target.value)} placeholder="Notas de despacho" className="w-full min-h-10 rounded-xl border border-slate-200 px-3 py-2 text-sm mb-3" />
@@ -749,7 +782,7 @@ const EquipmentLogisticsTab = ({ purchase, type, userRoles, hasRole, refresh }) 
                   disabled={loading}
                   className="w-full min-h-11 px-4 py-3 bg-action-blue text-white rounded-xl font-medium transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.97]"
                 >
-                  Guardar datos de despacho
+                  {loading ? <span className="inline-flex items-center gap-2"><FiLoader className="animate-spin" size={16} />Guardando...</span> : 'Guardar datos de despacho'}
                 </button>
               </RoleGatedAction>
             </WorkflowStep>
@@ -806,7 +839,7 @@ const EquipmentLogisticsTab = ({ purchase, type, userRoles, hasRole, refresh }) 
                   disabled={loading || !iwDispatchRequiredDate || !iwDispatchClientAddress.trim()}
                   className="w-full min-h-11 px-4 py-3 bg-action-blue text-white rounded-xl font-medium transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.97]"
                 >
-                  Solicitar despacho
+                  {loading ? <span className="inline-flex items-center gap-2"><FiLoader className="animate-spin" size={16} />Solicitando...</span> : 'Solicitar despacho'}
                 </button>
               </RoleGatedAction>
             </WorkflowStep>
@@ -848,7 +881,7 @@ const EquipmentLogisticsTab = ({ purchase, type, userRoles, hasRole, refresh }) 
                   disabled={loading || !iwLogisticsGuideRef.trim() || !iwLogisticsProformaRef.trim()}
                   className="w-full min-h-11 px-4 py-3 bg-action-blue text-white rounded-xl font-medium transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.97]"
                 >
-                  Validar logística
+                  {loading ? <span className="inline-flex items-center gap-2"><FiLoader className="animate-spin" size={16} />Validando...</span> : 'Validar logística'}
                 </button>
               </RoleGatedAction>
             </WorkflowStep>
@@ -911,7 +944,7 @@ const EquipmentLogisticsTab = ({ purchase, type, userRoles, hasRole, refresh }) 
                   disabled={loading || !deliveryActAssignedName.trim() || !deliveryActAssignedEmail.trim()}
                   className="w-full min-h-11 px-4 py-3 bg-action-blue text-white rounded-xl font-medium transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.97]"
                 >
-                  Asignar tecnico para acta
+                  {loading ? <span className="inline-flex items-center gap-2"><FiLoader className="animate-spin" size={16} />Asignando...</span> : 'Asignar técnico para el acta'}
                 </button>
               </RoleGatedAction>
             </WorkflowStep>
@@ -927,6 +960,17 @@ const EquipmentLogisticsTab = ({ purchase, type, userRoles, hasRole, refresh }) 
                 allowedRoles={['jefe_logistica', ...PURCHASE_ROLE_GROUPS.acp_comercial, ...PURCHASE_ROLE_GROUPS.gerencia, ...PURCHASE_ROLE_GROUPS.jefe_comercial]}
                 userRoles={userRoles}
               >
+                {purchase?.delivery_act_draft_document_id && (
+                  <a
+                    href={`https://drive.google.com/file/d/${purchase.delivery_act_draft_document_id}/view`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mb-3 inline-flex items-center gap-1.5 text-xs font-medium text-action-blue hover:underline"
+                  >
+                    <FiDownload size={13} />
+                    Descargar borrador del acta para firmar
+                  </a>
+                )}
                 <FileUploadZone
                   id="logistics-signed-act-file"
                   accept=".pdf,.jpg,.jpeg,.png"
@@ -968,6 +1012,12 @@ const EquipmentLogisticsTab = ({ purchase, type, userRoles, hasRole, refresh }) 
                       <p className="text-[11px] text-warm-ash truncate">{purchase.delivery_act_assigned_to_email}</p>
                     )}
                   </div>
+                </div>
+              )}
+              {finalActPrereqs.length > 0 && !hasFinalAct && (
+                <div className="mb-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  <FiAlertTriangle size={13} className="mt-0.5 shrink-0" />
+                  <span>Antes del acta final falta: {finalActPrereqs.join(' · ')}.</span>
                 </div>
               )}
               <RoleGatedAction allowedRoles={['tecnico', 'ing_servicio', 'jefe_servicio']} userRoles={userRoles}>

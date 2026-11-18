@@ -35,10 +35,11 @@ const CATEGORY_TIPO_ROLES = {
   logistica:   { entrega: ["financiero","jefe_financiero"], retiro: ["financiero","jefe_financiero"] },
   suministros: { entrega: ["financiero","jefe_financiero","talento_humano"], retiro: ["financiero","jefe_financiero","talento_humano"] },
   poliza:      { entrega: ["talento_humano"] },
+  tarjeta_corporativa: { entrega: ["talento_humano"], retiro: ["talento_humano"] },
 };
 
 const ALLOWED_STATUSES = new Set(["entregado", "retirado", "perdido", "dañado"]);
-const ALLOWED_CATEGORIES = new Set(["ropa", "epp", "herramienta", "logistica", "suministros", "poliza"]);
+const ALLOWED_CATEGORIES = new Set(["ropa", "epp", "herramienta", "logistica", "suministros", "poliza", "tarjeta_corporativa"]);
 const COLLAB_ACTA_HERRAMIENTA_TEMPLATE_ID = process.env.COLLAB_ACTA_HERRAMIENTA_TEMPLATE_ID || null;
 // Herramientas tiene dos plantillas (mismas variables, distinto formato) --
 // personal interno vs externo. Si las variantes no estan configuradas cae al
@@ -53,6 +54,7 @@ const COLLAB_ACTA_ROPA_EXT_TEMPLATE_ID    = process.env.COLLAB_ACTA_ROPA_EXT_TEM
 const COLLAB_ACTA_EPP_TEMPLATE_ID         = process.env.COLLAB_ACTA_EPP_TEMPLATE_ID         || null;
 const COLLAB_ACTA_POLIZA_INT_TEMPLATE_ID  = process.env.COLLAB_ACTA_POLIZA_INT_TEMPLATE_ID  || "1YMTwTDXY5myxJPbNwBKamEGjqMiptjhduYlwJVPI0cM";
 const COLLAB_ACTA_POLIZA_EXT_TEMPLATE_ID  = process.env.COLLAB_ACTA_POLIZA_EXT_TEMPLATE_ID  || "1J17iJ49_EV7VEQ-3-g2-bCBL7J2uyBAXQIcIBKIisa0";
+const COLLAB_ACTA_TARJETA_CORPORATIVA_TEMPLATE_ID = process.env.COLLAB_ACTA_TARJETA_CORPORATIVA_TEMPLATE_ID || "1uazdpE5tUkEm72w5vdVGb45VNe5Hr8Rp_OQQmOJE_6o";
 const ACTA_CODE_PREFIX_BY_CATEGORY = {
   herramienta: "ACTA-COL",
   ropa: "ACTA-ROPA",
@@ -60,6 +62,7 @@ const ACTA_CODE_PREFIX_BY_CATEGORY = {
   logistica: "ACTA-LOG",
   suministros: "ACTA-SUM",
   poliza: "ACTA-POLIZA",
+  tarjeta_corporativa: "ACTA-TC",
   ti: "ACTA-TI",
 };
 
@@ -189,6 +192,11 @@ const _collabPolizaCellValues = (item) => {
   ];
 };
 
+const _collabTarjetaCorporativaCellValues = (item) => {
+  const a = parseJsonObject(item.attributes_summary);
+  return [a.banco_emisor || "", a.tipo_tarjeta || "", a.cupo_aprobado || ""];
+};
+
 const buildActaItemsBlock = (items = []) => items.map((item, index) => {
   const lines = [`${index + 1}. ${item.name || "Item sin nombre"}`];
   const attrs = formatAttributesSummary(item.attributes_summary);
@@ -277,6 +285,21 @@ function _validatePolicyAttributes(attributes) {
   }
 }
 
+function _validateCorporateCardAttributes(attributes) {
+  const source = attributes && typeof attributes === "object" ? attributes : {};
+  const required = ["banco_emisor", "tipo_tarjeta", "cupo_aprobado"];
+  const missing = required.filter((key) => !String(source[key] || "").trim());
+  if (missing.length) {
+    throw Object.assign(new Error(`La tarjeta corporativa requiere: ${missing.join(", ")}`), { status: 400 });
+  }
+}
+
+function _validateClothingItemState(item) {
+  if (typeof item?.is_new !== "boolean") {
+    throw Object.assign(new Error("Cada prenda requiere seleccionar si es nueva o usada"), { status: 400 });
+  }
+}
+
 async function _insertSessionDeliveries({
   client,
   session,
@@ -290,7 +313,9 @@ async function _insertSessionDeliveries({
 
   for (const item of items) {
     const cat = await _resolveSessionCatalogItem(client, item, category);
+    if (category === "ropa") _validateClothingItemState(item);
     if (category === "poliza" && tipo === "entrega") _validatePolicyAttributes(item.attributes);
+    if (category === "tarjeta_corporativa" && tipo === "entrega") _validateCorporateCardAttributes(item.attributes);
     const status = tipo === "entrega" ? "entregado" : "retirado";
     const attrs = item.attributes && typeof item.attributes === "object"
       ? JSON.stringify(item.attributes)
@@ -459,12 +484,14 @@ async function getDelivery(id) {
 }
 
 async function createDelivery({
-  catalog_item_id, user_id, serial_number, physical_condition,
+  catalog_item_id, user_id, serial_number, physical_condition, is_new,
   attributes, observations, delivery_date, renewal_date, renewal_notes,
 }, actorId) {
   const item = await db.query(`SELECT * FROM collab_item_catalog WHERE id = $1 AND active = true`, [catalog_item_id]);
   if (!item.rows.length) throw Object.assign(new Error("Ítem de catálogo no encontrado"), { status: 404 });
   const catalogItem = item.rows[0];
+
+  if (catalogItem.category === "ropa") _validateClothingItemState({ is_new });
 
   if (catalogItem.requires_serial && !serial_number?.trim()) {
     throw Object.assign(new Error(`Este ítem requiere número de serie`), { status: 400 });
@@ -496,7 +523,7 @@ async function createDelivery({
   }
 
   if (catalogItem.category !== "suministros") {
-    const acta = await generateActa(delivery.id, { tipo: "entrega", notes: observations || null }, actorId);
+    const acta = await generateActa(delivery.id, { tipo: "entrega", notes: observations || null, is_new }, actorId);
     return { ...delivery, acta_id: acta.id, acta_code: acta.acta_code };
   }
 
@@ -641,6 +668,7 @@ async function _buildDriveTemplateActaPdfBuffer(acta) {
     ? (isExterno ? COLLAB_ACTA_ROPA_EXT_TEMPLATE_ID : COLLAB_ACTA_ROPA_INT_TEMPLATE_ID)
     : category === "epp"         ? COLLAB_ACTA_EPP_TEMPLATE_ID
     : category === "poliza"      ? (isExterno ? COLLAB_ACTA_POLIZA_EXT_TEMPLATE_ID : COLLAB_ACTA_POLIZA_INT_TEMPLATE_ID)
+    : category === "tarjeta_corporativa" ? COLLAB_ACTA_TARJETA_CORPORATIVA_TEMPLATE_ID
     : null;
   if (!templateId) {
     const err = new Error(`No hay plantilla Google Docs configurada para la categoría "${category}"`);
@@ -654,6 +682,8 @@ async function _buildDriveTemplateActaPdfBuffer(acta) {
       ? _collabEppCellValues
       : category === "poliza"
         ? _collabPolizaCellValues
+        : category === "tarjeta_corporativa"
+          ? _collabTarjetaCorporativaCellValues
       : _collabHerramientaCellValues;
 
   const filename = acta.acta_code ? `${acta.acta_code}.pdf` : `ACTA-${String(acta.id).padStart(6, "0")}.pdf`;
@@ -879,13 +909,14 @@ async function _buildActaWorkflowSigners(acta) {
 
 // Categorias que generan acta (todas menos "suministros", que no genera acta)
 // pueden iniciar workflow de firma FamSign en una entrega.
-const WORKFLOW_ELIGIBLE_CATEGORIES = new Set(["herramienta", "ropa", "epp", "logistica", "poliza"]);
+const WORKFLOW_ELIGIBLE_CATEGORIES = new Set(["herramienta", "ropa", "epp", "logistica", "poliza", "tarjeta_corporativa"]);
 const CATEGORY_ENTREGA_LABEL = {
   herramienta: "herramientas",
   ropa: "ropa de trabajo",
   epp: "equipo de proteccion personal",
   logistica: "logistica",
   poliza: "poliza de seguro",
+  tarjeta_corporativa: "tarjeta corporativa",
 };
 
 function _shouldAutoStartSignatureWorkflow(acta) {
@@ -1034,7 +1065,7 @@ async function backfillMissingActaPdfs({ limit = 100 } = {}) {
   return summary;
 }
 
-async function generateActa(deliveryId, { tipo, notes }, actorId) {
+async function generateActa(deliveryId, { tipo, notes, is_new }, actorId) {
   const delivery = await getDelivery(deliveryId);
 
   const { rows: existingRows } = await db.query(
@@ -1084,7 +1115,7 @@ async function generateActa(deliveryId, { tipo, notes }, actorId) {
       acta.id, deliveryId, delivery.item_name,
       JSON.stringify(delivery.attributes || {}),
       delivery.serial_number || null,
-      tipo === "entrega",
+      typeof is_new === "boolean" ? is_new : tipo === "entrega",
       delivery.physical_condition || null,
       null,
     ],
@@ -1633,7 +1664,12 @@ async function getSession(sessionId) {
   const session = rows[0];
 
   const { rows: deliveries } = await db.query(
-    `SELECT d.*, ci.name AS item_name, ci.category, ci.attribute_schema
+    `SELECT d.*, ci.name AS item_name, ci.category, ci.attribute_schema,
+       (SELECT ai.is_new
+          FROM collab_delivery_actas_items ai
+         WHERE ai.delivery_id = d.id
+         ORDER BY ai.id DESC
+         LIMIT 1) AS is_new
      FROM collab_deliveries d
      JOIN collab_item_catalog ci ON ci.id = d.catalog_item_id
      WHERE d.session_id = $1 ORDER BY d.id`,
@@ -1985,5 +2021,7 @@ module.exports = {
   getFullReport,
   getCollaboratorReport,
   _validatePolicyAttributes,
+  _validateCorporateCardAttributes,
+  _validateClothingItemState,
   _REPORT_QUERY,
 };

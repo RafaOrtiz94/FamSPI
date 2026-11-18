@@ -393,6 +393,19 @@ async function saveFeasibilityDecision(
       const actorId = user?.id || -1;
       const actorReason = `Decision de factibilidad BC ${businessCaseId}`;
 
+      // Compras creadas desde el preflow con codigo anterior quedaron en pending_backoffice:
+      // pasarlas a business_case_in_progress para que la decision las mueva.
+      if (purchase.status === PRIVATE_PURCHASE_STATES.PENDING_BACKOFFICE) {
+        await PrivatePurchaseStateMachine.transition(
+          privatePurchaseId,
+          PRIVATE_PURCHASE_STATES.BUSINESS_CASE_IN_PROGRESS,
+          actorId,
+          actorReason,
+          { source: "business_case", businessCaseId, decision: "repair_pending" },
+        );
+        purchase.status = PRIVATE_PURCHASE_STATES.BUSINESS_CASE_IN_PROGRESS;
+      }
+
       if (is_feasible) {
         if (purchase.status === PRIVATE_PURCHASE_STATES.BUSINESS_CASE_IN_PROGRESS) {
           await PrivatePurchaseStateMachine.transition(
@@ -461,6 +474,16 @@ async function saveFeasibilityDecision(
             WHERE id = $1`,
           [privatePurchaseId, hasAlternateOfferKind ? normalizedFallback : null, JSON.stringify(privateExtra)],
         );
+
+        // BC no factible: la unidad del stock interno reservada para el BC vuelve al inventario
+        // (despues del UPDATE de extra de arriba, que si no pisaria released_at).
+        // require diferido: privatePurchases.service importa este modulo (dependencia circular).
+        try {
+          const privatePurchasesService = require("../private-purchases/privatePurchases.service");
+          await privatePurchasesService.releaseInternalReservation(privatePurchaseId, user, "Business Case no factible");
+        } catch (releaseError) {
+          logger.warn({ releaseError, privatePurchaseId, businessCaseId }, "No se pudo liberar la reserva interna del BC no factible");
+        }
 
         const { rows: refreshedRows } = await db.query(
           `SELECT status FROM private_purchase_requests WHERE id = $1`,
@@ -1782,6 +1805,14 @@ async function syncConsumptionQuantitiesFromSheet(businessCaseId, options = {}) 
     }
   }
 
+  // Llenado del motor: PRODUCTO A ENTREGAR vacio de calibradores/controles/materiales con la prediccion.
+  // Se escribe antes de leer, asi la misma sincronizacion lo trae a bc_consumption_items.
+  let plannedFill = null;
+  if (typeof options?.plannedFill === "function") {
+    const { pushPlannedQuantitiesToGoogleSheet } = require("./businessCaseSheetSyncLocal.service");
+    plannedFill = await pushPlannedQuantitiesToGoogleSheet({ sheetId, equipmentTabs, quantityFor: options.plannedFill });
+  }
+
   const sheetUpdatesFromSheet = await pullAnnualQuantitiesFromGoogleSheet({ sheetId, equipmentTabs });
   // Producto Calculado para reactivos: solo de referencia visual (ver
   // pullReferenceQuantitiesFromGoogleSheet). Se combina por item_key con las
@@ -1853,7 +1884,7 @@ async function syncConsumptionQuantitiesFromSheet(businessCaseId, options = {}) 
   const referenceUpdates = referenceUpdatesFromSheet.filter(filterEligible);
   const plannedUpdates = plannedUpdatesFromSheet.filter(filterEligible);
   if (!sheetUpdates.length && !referenceUpdates.length && !plannedUpdates.length && !missingMappedKeys.length && !removedCount) {
-    return { updated: 0, created: 0, removed: 0, items: current, annualQuantityProtection };
+    return { updated: 0, created: 0, removed: 0, items: current, annualQuantityProtection, plannedFill };
   }
 
   const updatesByKey = new Map(sheetUpdates.map((entry) => [entry.item_key, entry.annual_qty]));
@@ -1930,7 +1961,7 @@ async function syncConsumptionQuantitiesFromSheet(businessCaseId, options = {}) 
   }
 
   if (!updatedCount && !createdCount && !removedCount) {
-    return { updated: 0, created: 0, removed: 0, items: current, annualQuantityProtection };
+    return { updated: 0, created: 0, removed: 0, items: current, annualQuantityProtection, plannedFill };
   }
 
   await syncConsumptionData(businessCaseId, {
@@ -1955,6 +1986,7 @@ async function syncConsumptionQuantitiesFromSheet(businessCaseId, options = {}) 
     removed: removedCount,
     items: await loadConsumptionData(businessCaseId),
     annualQuantityProtection,
+    plannedFill,
   };
 }
 

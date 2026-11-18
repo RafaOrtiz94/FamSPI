@@ -27,6 +27,7 @@ import {
 import { date, daysFromToday, errorMessage, money, number, relativeDay } from "../ui/format";
 import { isManager } from "../ui/roles";
 import { accountClassification, activityType, blueSheetStatus, health as healthOf, leadStatus, opportunityStatus } from "../ui/status";
+import { blueSheetPathFor } from "../ui/paths";
 import { listOf, useLoad } from "../ui/useLoad";
 import { useUrlSearch, useUrlState } from "../ui/useUrlState";
 
@@ -137,7 +138,7 @@ function OpportunityCard({ opp, journey, selected, stages, onOpen, onMove, onAct
           <IconBtn icon={FiUserPlus} label="Agregar contacto" className="!h-7 !w-7" onClick={act("contact-new")} />
           <IconBtn icon={FiShoppingCart} label="Requerimiento de compra" className="!h-7 !w-7" onClick={act("purchase")} />
           {journey?.business_case && <BusinessCaseIcon businessCase={journey.business_case} />}
-          <Link to={`${BASE}/opportunities/${opp.id}/blue-sheet`} aria-label="Abrir Blue Sheet" title="Abrir Blue Sheet" className="inline-flex !h-7 !w-7 shrink-0 items-center justify-center rounded-lg text-fam-muted transition-colors duration-100 hover:bg-fam-subtle hover:text-fam-text">
+          <Link to={blueSheetPathFor(opp)} aria-label="Abrir Blue Sheet" title="Abrir Blue Sheet" className="inline-flex !h-7 !w-7 shrink-0 items-center justify-center rounded-lg text-fam-muted transition-colors duration-100 hover:bg-fam-subtle hover:text-fam-text">
             <FiFileText className="h-4 w-4" aria-hidden="true" />
           </Link>
         </div>
@@ -626,7 +627,7 @@ export default function OpportunitiesPage() {
                   { label: "Requerimiento de compra", icon: FiShoppingCart, onSelect: () => setDialog({ type: "purchase", opp: selOpp }) },
                 ]}
               />
-              <Btn icon={FiFileText} to={`${BASE}/opportunities/${selOpp.id}/blue-sheet`}>Blue Sheet</Btn>
+              <Btn icon={FiFileText} to={blueSheetPathFor(selOpp)}>Blue Sheet</Btn>
               <Btn variant="primary" icon={FiExternalLink} to={`${BASE}/opportunities/${selOpp.id}`}>Abrir</Btn>
             </>
           )}

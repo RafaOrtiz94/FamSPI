@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { FiMessageCircle, FiX, FiCornerUpLeft, FiShield, FiSend, FiAtSign, FiMail, FiPaperclip, FiFile, FiExternalLink, FiCheck } from "react-icons/fi";
+import { FiMessageCircle, FiX, FiCornerUpLeft, FiShield, FiSend, FiAtSign, FiMail, FiPaperclip, FiFile, FiExternalLink, FiCheck, FiLock, FiUsers } from "react-icons/fi";
 import { useAuth } from "../../auth/AuthContext";
 import { useUI } from "../UIContext";
 import Modal from "./Modal";
@@ -119,6 +119,16 @@ function AttachmentCards({ attachments = [], tone = "indigo" }) {
   );
 }
 
+// El cuerpo de una nota de correo empieza con "Correo enviado a / CC / Asunto" (queda así por el hash
+// de integridad); esos datos ya se muestran en la tarjeta del correo, así que no se repiten.
+const EMAIL_HEADER_LINE = /^(Correo enviado a|Correo recibido de|De|Para|CC|Asunto):/i;
+function stripEmailHeader(body) {
+  const lines = String(body || "").split("\n");
+  let start = 0;
+  while (start < lines.length && EMAIL_HEADER_LINE.test(lines[start].trim())) start += 1;
+  return lines.slice(start).join("\n").trim() || body;
+}
+
 function highlightMentions(body, candidatesById) {
   const parts = String(body || "").split(/(@\[[^\]]+\]\(\d+\))/g);
   return parts.map((part, idx) => {
@@ -135,6 +145,13 @@ function highlightMentions(body, candidatesById) {
 }
 
 const MAX_ATTACHMENTS_BYTES = 20 * 1024 * 1024;
+
+// Correos al proveedor que ademas avanzan el flujo de compra (purpose del backend process-notes).
+const EMAIL_PURPOSE_LABELS = {
+  availability_request: "disponibilidad al proveedor",
+  proforma_request: "solicitud de proforma",
+  reservation_request: "reserva de equipos",
+};
 
 export default function ProcessNotesFab({ entityType, entityId, title = "Notas del proceso" }) {
   const { user } = useAuth();
@@ -154,6 +171,12 @@ export default function ProcessNotesFab({ entityType, entityId, title = "Notas d
   const [emailSubject, setEmailSubject] = useState("");
   const [emailReplyToNote, setEmailReplyToNote] = useState(null);
   const [composeFiles, setComposeFiles] = useState([]);
+  // Correo con proposito de flujo (ej. availability_request): ademas de quedar en el hilo, avanza el proceso.
+  const [emailPurpose, setEmailPurpose] = useState(null);
+  // Privacidad: la nota/correo la ven todos los participantes o solo las personas elegidas.
+  const [isPrivate, setIsPrivate] = useState(false);
+  const [audienceIds, setAudienceIds] = useState([]);
+  const [audienceQuery, setAudienceQuery] = useState("");
   const textareaRef = useRef(null);
   const fileInputRef = useRef(null);
   const markedReadRef = useRef(new Set());
@@ -185,6 +208,26 @@ export default function ProcessNotesFab({ entityType, entityId, title = "Notas d
     load({ notifyOnError: open });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, entityType, entityId]);
+
+  // Otra pantalla del mismo proceso (ej. pestaña Disponibilidad) puede abrir el chat con un correo
+  // ya redactado: window.dispatchEvent(new CustomEvent("process-notes:compose-email", { detail })).
+  useEffect(() => {
+    const onCompose = (event) => {
+      const detail = event?.detail || {};
+      if (detail.entityType !== entityType || String(detail.entityId) !== String(entityId)) return;
+      setOpen(true);
+      setMode("email");
+      setReplyingTo(null);
+      setEmailReplyToNote(null);
+      setEmailTo(detail.to || "");
+      setEmailCc(detail.cc || "");
+      setEmailSubject(detail.subject || "");
+      setBody(detail.body || "");
+      setEmailPurpose(detail.purpose || null);
+    };
+    window.addEventListener("process-notes:compose-email", onCompose);
+    return () => window.removeEventListener("process-notes:compose-email", onCompose);
+  }, [entityType, entityId]);
 
   // Marca como leidas las notas que aun no tienen recibo de lectura del
   // usuario actual -- silencioso, no bloquea la UI si falla.
@@ -258,6 +301,22 @@ export default function ProcessNotesFab({ entityType, entityId, title = "Notas d
     setEmailSubject("");
     setEmailReplyToNote(null);
     setComposeFiles([]);
+    setEmailPurpose(null);
+    setIsPrivate(false);
+    setAudienceIds([]);
+    setAudienceQuery("");
+  };
+
+  // Una respuesta a una nota/correo privado hereda su audiencia (el backend lo fuerza igual).
+  const inheritedPrivateNote = [replyingTo, emailReplyToNote].find((n) => n?.visibility === "restricted") || null;
+  const privacyPayload = () => (isPrivate && !inheritedPrivateNote
+    ? { visibility: "restricted", visibleToUserIds: audienceIds }
+    : { visibility: "all", visibleToUserIds: [] });
+  const audienceLabel = (note) => {
+    const ids = [Number(note.author_id), ...(note.visible_to_user_ids || []).map(Number)];
+    return [...new Set(ids)]
+      .map((id) => (Number(id) === Number(user?.id) ? "Tú" : candidatesById.get(id)?.fullname || (Number(id) === Number(note.author_id) ? note.author_name_snapshot : "Participante")))
+      .join(", ");
   };
 
   const startGmailReply = (note) => {
@@ -282,6 +341,7 @@ export default function ProcessNotesFab({ entityType, entityId, title = "Notas d
         parentNoteId: replyingTo?.id || null,
         mentionedUserIds: selectedMentions,
         files: composeFiles,
+        ...privacyPayload(),
       });
       setNotes((prev) => [...prev, created]);
       markedReadRef.current.add(created.id);
@@ -307,9 +367,14 @@ export default function ProcessNotesFab({ entityType, entityId, title = "Notas d
         body: body.trim(),
         replyToNoteId: emailReplyToNote?.id || null,
         files: composeFiles,
+        purpose: emailPurpose,
+        ...privacyPayload(),
       });
       setNotes((prev) => [...prev, created]);
       markedReadRef.current.add(created.id);
+      if (emailPurpose) {
+        window.dispatchEvent(new CustomEvent("process-notes:email-sent", { detail: { entityType, entityId, purpose: emailPurpose } }));
+      }
       resetCompose();
       setMode("note");
       showToast("Correo enviado y registrado en el hilo.", "success");
@@ -349,7 +414,12 @@ export default function ProcessNotesFab({ entityType, entityId, title = "Notas d
                 const readers = (note.read_by || []).filter((r) => Number(r.user_id) !== Number(note.author_id));
                 const isEmail = note.note_type === "email";
                 return (
-                  <div key={note.id} className={`rounded-xl border p-3 shadow-sm ${isEmail ? "border-emerald-200 bg-emerald-50/60" : "border-slate-200 bg-white"}`}>
+                  <div key={note.id} className={`rounded-xl border p-3 shadow-sm ${note.visibility === "restricted" ? "border-amber-200 bg-amber-50/50" : isEmail ? "border-emerald-200 bg-emerald-50/60" : "border-slate-200 bg-white"}`}>
+                    {note.visibility === "restricted" ? (
+                      <div className="mb-1.5 flex items-center gap-1 text-[11px] font-medium text-amber-700" title="Solo estas personas ven esta nota">
+                        <FiLock size={11} /> Privado · {audienceLabel(note)}
+                      </div>
+                    ) : null}
                     {parent ? (
                       <div className="mb-1.5 rounded-lg border-l-2 border-indigo-300 bg-indigo-50/70 px-2 py-1 text-xs text-slate-600">
                         <FiCornerUpLeft className="mr-1 inline" size={11} />
@@ -388,7 +458,7 @@ export default function ProcessNotesFab({ entityType, entityId, title = "Notas d
                     ) : null}
 
                     <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-800">
-                      {highlightMentions(note.body, candidatesById)}
+                      {highlightMentions(isEmail && note.email_meta ? stripEmailHeader(note.body) : note.body, candidatesById)}
                     </p>
 
                     {!isEmail ? <AttachmentCards attachments={note.attachments} /> : null}
@@ -495,6 +565,14 @@ export default function ProcessNotesFab({ entityType, entityId, title = "Notas d
 
           {mode === "email" ? (
             <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/40 p-3">
+              {EMAIL_PURPOSE_LABELS[emailPurpose] ? (
+                <div className="flex items-start justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-800">
+                  <span>Correo de <strong>{EMAIL_PURPOSE_LABELS[emailPurpose]}</strong>: al enviarlo queda registrado en la compra y avanza el paso. Puedes editar destinatarios, texto y adjuntos.</span>
+                  <button type="button" onClick={() => setEmailPurpose(null)} title="Enviar como correo normal" className="shrink-0 text-sky-600 hover:text-sky-800">
+                    <FiX size={14} />
+                  </button>
+                </div>
+              ) : null}
               {emailReplyToNote ? (
                 <div className="rounded-lg border border-emerald-200 bg-white px-3 py-2 text-xs text-emerald-800">
                   Respuesta en el hilo de Gmail de <strong>{emailReplyToNote.email_meta.from}</strong>. El destinatario y asunto de origen no se pueden modificar.
@@ -583,6 +661,70 @@ export default function ProcessNotesFab({ entityType, entityId, title = "Notas d
               </div>
             ) : null}
           </div>
+
+          {/* ── Privacidad: quien ve esta nota (o el registro del correo) en el chat ── */}
+          {inheritedPrivateNote ? (
+            <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              <FiLock className="mt-0.5 shrink-0" size={12} />
+              <span>Respuesta privada: la verán solo {audienceLabel(inheritedPrivateNote)}.</span>
+            </div>
+          ) : (
+            <div className="space-y-2 rounded-xl border border-slate-200 p-2">
+              <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setIsPrivate(false)}
+                  className={`flex flex-1 items-center justify-center gap-1 rounded-md py-1 transition ${!isPrivate ? "bg-white text-slate-800 shadow-sm" : "text-slate-500"}`}
+                >
+                  <FiUsers size={12} /> Todos
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsPrivate(true)}
+                  className={`flex flex-1 items-center justify-center gap-1 rounded-md py-1 transition ${isPrivate ? "bg-white text-amber-700 shadow-sm" : "text-slate-500"}`}
+                >
+                  <FiLock size={12} /> Solo personas elegidas
+                </button>
+              </div>
+              {isPrivate ? (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] text-slate-500">
+                    {mode === "email"
+                      ? "El correo lo reciben sus destinatarios; en el chat su registro solo lo verán tú y las personas elegidas."
+                      : "Solo tú y las personas elegidas verán esta nota. Las personas que menciones se agregan solas."}
+                  </p>
+                  <input
+                    value={audienceQuery}
+                    onChange={(event) => setAudienceQuery(event.target.value)}
+                    placeholder="Buscar persona…"
+                    className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs focus:border-amber-400 focus:outline-none"
+                  />
+                  <div className="max-h-28 space-y-0.5 overflow-y-auto">
+                    {candidates
+                      .filter((c) => Number(c.id) !== Number(user?.id))
+                      .filter((c) => !audienceQuery.trim() || c.fullname.toLowerCase().includes(audienceQuery.trim().toLowerCase()))
+                      .map((c) => {
+                        const checked = audienceIds.includes(c.id);
+                        return (
+                          <label key={c.id} className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-xs text-slate-700 hover:bg-slate-50">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => setAudienceIds((prev) => (checked ? prev.filter((id) => id !== c.id) : [...prev, c.id]))}
+                            />
+                            <span className="flex-1 truncate">{c.fullname}</span>
+                            <span className="text-[10px] uppercase text-slate-400">{c.role}</span>
+                          </label>
+                        );
+                      })}
+                  </div>
+                  <p className="text-[11px] font-medium text-amber-700">
+                    {audienceIds.length ? `Visible para ti y ${audienceIds.length} persona${audienceIds.length > 1 ? "s" : ""}.` : "Por ahora solo tú la verás."}
+                  </p>
+                </div>
+              ) : null}
+            </div>
+          )}
 
           <div className="flex items-center justify-between">
             <span className="text-[11px] text-slate-400">

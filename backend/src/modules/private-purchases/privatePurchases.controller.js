@@ -255,6 +255,15 @@ exports.uploadSignedOffer = async (req, res, next) => {
 /**
  * Enviar solicitud a ACP
  */
+exports.reserveInternalUnit = async (req, res, next) => {
+  try {
+    const result = await service.reserveInternalUnit(req.params.id, req.body?.unit_id, req.user);
+    res.json({ ok: true, data: result });
+  } catch (error) {
+    next(error);
+  }
+};
+
 exports.forwardToAcp = async (req, res, next) => {
   try {
     const flowId = req.headers['x-flow-id'] || null;
@@ -525,6 +534,20 @@ exports.uploadClientSignedContract = async (req, res, next) => {
 /**
  * Gerencia General aprueba o rechaza el contrato
  */
+exports.uploadClientIdDocument = async (req, res, next) => {
+  try {
+    const { file_base64, file_name, mime_type } = req.body || {};
+    const result = await service.uploadClientIdDocument(
+      req.params.id,
+      { fileBase64: file_base64, fileName: file_name, mimeType: mime_type },
+      req.user
+    );
+    res.json({ ok: true, data: result });
+  } catch (error) {
+    next(error);
+  }
+};
+
 exports.registerManagerContractDecision = async (req, res, next) => {
   try {
     const { decision, reason = '' } = req.body || {};

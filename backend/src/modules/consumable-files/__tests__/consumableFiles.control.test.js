@@ -38,4 +38,12 @@ describe("consumable-files – buildControlLines", () => {
       ["C", 0, "sin_precio"],
     ]);
   });
+
+  test("omite sugeridos en 0 que nunca se pidieron", () => {
+    const rows = buildControlLines(
+      [{ label: "Quimica", lines: [{ id: 9, item_name: "Z", max_units: 0, base_consumed_units: 0, available_units: 0 }, ...sections[0].lines] }],
+      orders,
+    );
+    expect(rows.map((r) => r.item_name)).toEqual(["A", "B", "C"]);
+  });
 });

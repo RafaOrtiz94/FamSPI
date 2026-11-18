@@ -39,6 +39,7 @@ import SignatureWorkflowVerificationPage from "../modules/signature/pages/Signat
 
 const PurchasesWorkspace = lazy(() => import("../modules/shared/purchases-workspace/PurchasesWorkspace"));
 const ConsumablesControlPage = lazy(() => import("../modules/shared/consumables/ConsumablesControlPage"));
+const ProductInventoryPage = lazy(() => import("../modules/shared/product-inventory/ProductInventoryPage"));
 const DashboardGerencia = lazy(() => import("../modules/gerencia/Dashboard"));
 const PurchasesAlbumPage = lazy(() => import("../modules/gerencia/PurchasesAlbumPage"));
 const DashboardFinanzas = lazy(() => import("../modules/finanzas/Dashboard"));
@@ -86,6 +87,7 @@ const TIShortcutTokenPage = lazy(() => import("../modules/ti/pages/TIShortcutTok
 const TIAssetsFinancieroPage = lazy(() => import("../modules/ti/pages/TIAssetsFinancieroPage"));
 const TIAssetPublicLookupPage = lazy(() => import("../modules/ti/pages/TIAssetPublicLookupPage"));
 const SuggestionBoxPublicPage = lazy(() => import("../modules/suggestion-box/pages/SuggestionBoxPublicPage"));
+const ConsumableReceiptPublicPage = lazy(() => import("../modules/shared/consumables/ConsumableReceiptPublicPage"));
 const SuggestionBoxDashboardPage = lazy(() => import("../modules/suggestion-box/pages/SuggestionBoxDashboardPage"));
 const CollabDeliveriesFinancieroPage = lazy(() => import("../modules/collab/pages/CollabDeliveriesFinancieroPage"));
 const CollabDeliveriesGerenciaPage   = lazy(() => import("../modules/collab/pages/CollabDeliveriesGerenciaPage"));
@@ -116,6 +118,7 @@ const ClientRequests = lazy(() => import("../modules/backoffice/pages/ClientRequ
 const ClientRequestReview = lazy(() => import("../modules/backoffice/pages/ClientRequestReview"));
 const DeterminationsCatalog = lazy(() => import("../modules/operaciones/pages/DeterminationsCatalog"));
 const AsistenciaReportes = lazy(() => import("../modules/talento/pages/AsistenciaReportes"));
+const TeamLiveMapPage = lazy(() => import("../modules/shared/pages/TeamLiveMapPage"));
 const TechnicalTestResponsiblePage = lazy(() => import("../modules/talento/pages/TechnicalTestResponsiblePage"));
 const DocumentosReportePage = lazy(() => import("../modules/talento/pages/DocumentosReportePage"));
 
@@ -239,6 +242,7 @@ const AppRoutes = () => {
         <Route path="/activos-ti/:assetCode" element={<TIAssetPublicLookupPage />} />
         {}
         <Route path="/buzon-sugerencias" element={<SuggestionBoxPublicPage />} />
+        <Route path="/recepcion-consumibles/:token" element={<ConsumableReceiptPublicPage />} />
       </Route>
 
       {/* =======================================
@@ -301,6 +305,14 @@ const AppRoutes = () => {
             <Route path="/dashboard/comercial" element={<DashboardComercial />} />
           </Route>
 
+          {/* Mapa en vivo del equipo (jefes de area); el backend filtra por equipo */}
+          <Route element={<ProtectedRoute allowedRoles={["jefe_comercial"]} />}>
+            <Route path="/dashboard/comercial/mapa-equipo" element={<TeamLiveMapPage />} />
+          </Route>
+          <Route element={<ProtectedRoute allowedRoles={["jefe_servicio", "jefe_servicio_tecnico", "jefe_tecnico"]} />}>
+            <Route path="/dashboard/servicio-tecnico/mapa-equipo" element={<TeamLiveMapPage />} />
+          </Route>
+
           {/* Subrutas Comercial */}
           <Route
             element={
@@ -326,6 +338,11 @@ const AppRoutes = () => {
 
           <Route element={<ProtectedRoute allowedRoles={["acp_comercial"]} />}>
             <Route path="/dashboard/comercial/acp-compras" element={<LegacyPublicPurchaseRedirect />} />
+          </Route>
+
+          {/* Inventario de producto (CSV del ERP): solo Logistica y Operaciones, igual que el backend. */}
+          <Route element={<ProtectedRoute allowedRoles={["jefe_logistica", "logistica", "jefe_operaciones", "operaciones"]} strictRoles />}>
+            <Route path="/dashboard/inventario-producto" element={<ProductInventoryPage />} />
           </Route>
 
           <Route element={<ProtectedRoute allowedRoles={["jefe_comercial"]} strictRoles />}>
@@ -845,6 +862,7 @@ const AppRoutes = () => {
               <Route path="/dashboard/crm-fam"                               element={<CrmDashboardPage />} />
               <Route path="/dashboard/crm-fam/accounts"                     element={<AccountsPage />} />
               <Route path="/dashboard/crm-fam/accounts/:id"                 element={<AccountDetailPage />} />
+              <Route path="/dashboard/crm-fam/accounts/:accountId/blue-sheet" element={<BlueSheetPage />} />
               <Route path="/dashboard/crm-fam/contacts"                     element={<ContactsPage />} />
               <Route path="/dashboard/crm-fam/leads"                        element={<LeadsPage />} />
               <Route path="/dashboard/crm-fam/opportunities"                element={<CrmOpportunitiesPage />} />

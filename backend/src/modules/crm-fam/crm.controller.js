@@ -95,6 +95,9 @@ const linkPurchaseToOpportunity = (req, res) => respond(res, service.linkPurchas
 
 // BLUE SHEETS
 const createBlueSheet = (req, res) => respond(res, service.createBlueSheet(req.params.opportunityId, req.body, req.user));
+const listBlueSheets = (req, res) => respond(res, service.listBlueSheets(req.query, req.user));
+const getBlueSheetByAccount = (req, res) => respond(res, service.getBlueSheetByAccount(req.params.accountId, req.user));
+const createBlueSheetForAccount = (req, res) => respond(res, service.createBlueSheetForAccount(req.params.accountId, req.body, req.user, req.body?.opportunity_id || null));
 const getBlueSheetByOpportunity = (req, res) => respond(res, service.getBlueSheetByOpportunity(req.params.opportunityId, req.user));
 const getBlueSheetById = (req, res) => respond(res, service.getBlueSheetById(req.params.id, req.user));
 const updateBlueSheetGeneral = (req, res) => respond(res, service.updateBlueSheetGeneral(req.params.id, req.body, req.user));
@@ -237,7 +240,7 @@ module.exports = {
   changeOpportunityStage, closeWon, closeLost, suspendOpportunity, getOpportunityHealth, getOpportunityPurchaseStatus, linkPurchaseToOpportunity,
   listOpportunityJourneys, getOpportunityJourney, listNextActions,
   listSalesGoals, upsertSalesGoal, getExecutiveBoard, findLeadDuplicates, getAccountInstalledBase,
-  createBlueSheet, getBlueSheetByOpportunity, getBlueSheetById,
+  createBlueSheet, getBlueSheetByOpportunity, getBlueSheetById, getBlueSheetByAccount, createBlueSheetForAccount, listBlueSheets,
   updateBlueSheetGeneral, updateBlueSheetBuyingProcess, updateBlueSheetStrategy,
   submitBlueSheetForReview, approveBlueSheet, observeBlueSheet, reopenBlueSheet,
   getBlueSheetVersions, getBlueSheetCompleteness,

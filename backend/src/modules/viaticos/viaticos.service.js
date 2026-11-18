@@ -5,9 +5,10 @@ const PDFDocument = require("pdfkit");
 const { PDFDocument: LibPdfDocument } = require("pdf-lib");
 const { uploadBase64File, downloadFileBuffer } = require("../../utils/drive");
 const { encrypt, decrypt } = require("../../utils/encryption");
-const { HASH_ALGORITHM, computeSha256HexFromBase64 } = require("../../utils/documentHash");
+const { HASH_ALGORITHM, computeSha256HexFromBase64, computeSha256HexFromBuffer } = require("../../utils/documentHash");
 const notificationsService = require("../notifications/notifications.service");
 const NotificationManager = require("../notifications/notificationManager");
+const sriEnrichmentService = require("./viaticosSriEnrichment.service");
 
 const FINANCE_ROLES = ["finanzas", "financiero", "jefe_finanzas", "jefe_financiero", "gerencia", "gerencia_general"];
 const OPERATIONAL_APPROVER_ROLES = [
@@ -46,6 +47,7 @@ const ALLOWED_SOURCE_TYPES = new Set(["client_visit", "prospect_visit", "manual_
 const ALLOWED_DOC_TYPES = new Set(["invoice", "liquidation", "support"]);
 const ALLOWED_WORKFLOW_STATUSES = new Set([
   "borrador",
+  "enviado_por_completar", // enviado automaticamente; el colaborador aun puede agregar gastos hasta el cierre
   "pendiente_revision",
   "pendiente_aprobacion_talento",
   "pendiente_aprobacion_financiera",
@@ -90,15 +92,28 @@ const OPERATIONAL_WORKFLOW_STATUSES = new Set([
   "rechazado_jefe",
   "pendiente_financiero",
 ]);
-const ALLOWED_EXPENSE_CATEGORIES = new Set([
-  "combustible",
-  "peaje",
-  "alimentacion",
-  "hospedaje",
-  "transporte",
-  "movilidad",
-  "materiales",
+const AUTO_INVOICE_CATEGORIES = new Set([
+  "alimentacion", "hospedaje", "combustible", "peaje", "transporte", "movilidad", "materiales", "telecomunicaciones", "otros",
 ]);
+const INVOICE_CATEGORIES = AUTO_INVOICE_CATEGORIES;
+const KM_RATE_INVOICE_CATEGORIES = new Set(["alimentacion", "hospedaje"]);
+// Topes de gasto (migracion 359). Alimentacion: por colaborador y dia, sumando facturas SRI y notas de venta de todas
+// sus salidas. Combustible: con consumo L/100 km en la salida, se reconoce hasta galones calculados x precio vigente.
+const FOOD_DAILY_LIMIT = Number(process.env.VIATICOS_FOOD_DAILY_LIMIT || 20);
+const LITERS_PER_GALLON = 3.785411784;
+const FUEL_TYPES = new Set(["extra", "ecopais", "super", "diesel"]);
+const FUEL_TYPE_LABELS = { extra: "Extra", ecopais: "Ecopais", super: "Super", diesel: "Diesel" };
+const round2 = (value) => Math.round(Number(value || 0) * 100) / 100;
+const hasKmRateApplied = (allowance) => allowance?.km_rate_applied !== null
+  && allowance?.km_rate_applied !== undefined
+  && String(allowance.km_rate_applied).trim() !== "";
+const isInvoiceCategoryReimbursable = (category, allowance) => {
+  const normalized = String(category || "").trim().toLowerCase();
+  if (!normalized || !INVOICE_CATEGORIES.has(normalized)) return false;
+  return !hasKmRateApplied(allowance) || KM_RATE_INVOICE_CATEGORIES.has(normalized);
+};
+// Notas manuales y compras sin factura: gastos menores del viaje sin comprobante electronico.
+const NOTE_CATEGORIES = new Set(["alimentacion", "hospedaje", "transporte", "movilidad"]);
 const ALLOWED_EXPENSE_MODES = new Set(["with_card", "without_card"]);
 const ALLOWED_APPROVAL_STATUSES = new Set(["not_required", "pending", "approved"]);
 const ALLOWED_DECISION_TYPES = new Set([
@@ -109,6 +124,18 @@ const ALLOWED_DECISION_TYPES = new Set([
   "normal_reimbursement",
 ]);
 let schemaReadyPromise = null;
+
+// ── Plazo semanal de envio ──────────────────────────────────────────────────
+// Cada salida operacional se envia como maximo el domingo 23:59 (Ecuador) de la semana de su regreso
+// (semana lunes-domingo). Si no se envia queda vencida ("vencido", $0) y solo Talento Humano puede reabrirla una vez.
+// Requiere los alias ta (travel_allowances) y ae (attendance_exceptions).
+const WEEKLY_DEADLINE_SQL = `(((date_trunc('week', COALESCE(ae.return_time, ae.start_time) AT TIME ZONE 'America/Guayaquil')::date + 6)
+  + TIME '23:59:59') AT TIME ZONE 'America/Guayaquil')`;
+const NEXT_SUNDAY_DEADLINE_SQL = `(((date_trunc('week', NOW() AT TIME ZONE 'America/Guayaquil')::date + 6)
+  + TIME '23:59:59') AT TIME ZONE 'America/Guayaquil')`;
+const EDITABLE_BEFORE_SUBMIT_SQL = `('', 'borrador', 'enviado_por_completar')`;
+const EXPIRED_REASON = "Vencido: no se envio hasta el domingo 23:59 de la semana del viaje";
+const MAX_EXPIRED_REOPENS = 1;
 
 const toLower = (value) => String(value || "").trim().toLowerCase();
 
@@ -181,6 +208,19 @@ function assertFinanceApprover(user = {}) {
   }
 }
 
+function isChiefFinance(user = {}) {
+  const roles = collectUserRoles(user);
+  return Array.from(roles).some((role) => ["jefe_financiero", "jefe_finanzas"].includes(role));
+}
+
+function assertChiefFinance(user = {}) {
+  if (!isChiefFinance(user)) {
+    const error = new Error("Solo jefe_financiero puede registrar pagos de viaticos");
+    error.status = 403;
+    throw error;
+  }
+}
+
 function assertKmSettlementApprover(user = {}) {
   if (!isFinanceApprover(user)) {
     const error = new Error("Solo financiero o jefe_financiero puede liquidar kilometraje mensual");
@@ -242,8 +282,6 @@ async function ensureSchema() {
       amount NUMERIC(12,2) NOT NULL DEFAULT 0,
       currency VARCHAR(8) NOT NULL DEFAULT 'USD',
       distance_km NUMERIC(12,2) NOT NULL DEFAULT 0,
-      outside_labor_area BOOLEAN NOT NULL DEFAULT FALSE,
-      outside_labor_area_reason TEXT,
       fuel_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
       liquidation_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
       approved_amount NUMERIC(12,2),
@@ -263,8 +301,6 @@ async function ensureSchema() {
     ALTER TABLE travel_allowances
       ADD COLUMN IF NOT EXISTS trip_type TEXT,
       ADD COLUMN IF NOT EXISTS distance_km NUMERIC(12,2) NOT NULL DEFAULT 0,
-      ADD COLUMN IF NOT EXISTS outside_labor_area BOOLEAN NOT NULL DEFAULT FALSE,
-      ADD COLUMN IF NOT EXISTS outside_labor_area_reason TEXT,
       ADD COLUMN IF NOT EXISTS fuel_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
       ADD COLUMN IF NOT EXISTS liquidation_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
       ADD COLUMN IF NOT EXISTS approved_amount NUMERIC(12,2),
@@ -404,14 +440,43 @@ async function ensureSchema() {
       ADD COLUMN IF NOT EXISTS finance_approved_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
       ADD COLUMN IF NOT EXISTS talento_approved_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
       ADD COLUMN IF NOT EXISTS finance_approved_at TIMESTAMPTZ,
-      ADD COLUMN IF NOT EXISTS talento_approved_at TIMESTAMPTZ;
+      ADD COLUMN IF NOT EXISTS talento_approved_at TIMESTAMPTZ,
+      ADD COLUMN IF NOT EXISTS completion_deadline_at TIMESTAMPTZ;
+  `);
+
+  // Migracion 359: consumo de combustible y topes de gasto.
+  await db.query(`
+    ALTER TABLE attendance_exceptions
+      ADD COLUMN IF NOT EXISTS fuel_consumption_l_100km NUMERIC(5,2),
+      ADD COLUMN IF NOT EXISTS fuel_type TEXT;
+    CREATE TABLE IF NOT EXISTS travel_allowance_fuel_prices (
+      id BIGSERIAL PRIMARY KEY,
+      fuel_type TEXT NOT NULL CHECK (fuel_type IN ('extra', 'ecopais', 'super', 'diesel')),
+      price_per_gallon NUMERIC(8,3) NOT NULL CHECK (price_per_gallon > 0),
+      valid_from DATE NOT NULL,
+      created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (fuel_type, valid_from)
+    );
+    ALTER TABLE travel_allowances
+      ADD COLUMN IF NOT EXISTS fuel_consumption_l_100km NUMERIC(5,2),
+      ADD COLUMN IF NOT EXISTS fuel_type TEXT,
+      ADD COLUMN IF NOT EXISTS fuel_price_per_gallon NUMERIC(8,3),
+      ADD COLUMN IF NOT EXISTS fuel_gallons NUMERIC(10,3),
+      ADD COLUMN IF NOT EXISTS fuel_budget_amount NUMERIC(12,2),
+      ADD COLUMN IF NOT EXISTS limit_excess_amount NUMERIC(12,2) NOT NULL DEFAULT 0;
+    ALTER TABLE travel_allowance_invoices
+      ADD COLUMN IF NOT EXISTS reimbursable_amount NUMERIC(12,2),
+      ADD COLUMN IF NOT EXISTS limit_note TEXT;
+    ALTER TABLE travel_allowance_purchases_no_invoice
+      ADD COLUMN IF NOT EXISTS reimbursable_amount NUMERIC(12,2),
+      ADD COLUMN IF NOT EXISTS limit_note TEXT;
   `);
 
   await db.query(`
     UPDATE travel_allowances
        SET classification_completed = TRUE
      WHERE source_type <> 'operational_exit'
-        OR outside_labor_area = TRUE
         OR workflow_status IN (
           'aprobado_jefe',
           'rechazado_jefe',
@@ -434,16 +499,47 @@ async function ensureSchema() {
         )
   `);
 
+  // Toda salida operacional real genera viatico. Los registros antiguos se
+  // conservaban con classification_completed = FALSE y el frontend los
+  // trataba como historicos, impidiendo cargar o categorizar gastos atrasados.
   await db.query(`
-    CREATE TABLE IF NOT EXISTS travel_allowance_zones (
-      id BIGSERIAL PRIMARY KEY,
-      code TEXT NOT NULL UNIQUE,
-      name TEXT NOT NULL,
-      covered_city_tokens TEXT[] NOT NULL DEFAULT '{}',
-      active BOOLEAN NOT NULL DEFAULT TRUE,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    );
+    UPDATE travel_allowances
+       SET classification_completed = TRUE,
+           workflow_status = CASE
+             WHEN COALESCE(workflow_status, '') IN ('', 'borrador') THEN 'enviado_por_completar'
+             ELSE workflow_status
+           END,
+           processing_state = CASE
+             WHEN processing_state = 'anulado' AND annulled_reason = 'Vencido sin envio dentro de plazo'
+               THEN 'sin_procesar'
+             ELSE processing_state
+           END,
+           annulled_at = CASE
+             WHEN processing_state = 'anulado' AND annulled_reason = 'Vencido sin envio dentro de plazo'
+               THEN NULL
+             ELSE annulled_at
+           END,
+           annulled_reason = CASE
+             WHEN processing_state = 'anulado' AND annulled_reason = 'Vencido sin envio dentro de plazo'
+               THEN NULL
+             ELSE annulled_reason
+           END,
+           completion_deadline_at = NULL,
+           updated_at = NOW()
+     WHERE source_type = 'operational_exit'
+       AND NOT COALESCE(annulled_manually, FALSE)
+       AND COALESCE(status, 'pending') = 'pending'
+       AND COALESCE(processing_state, 'sin_procesar') <> 'liquidado_total'
+       AND COALESCE(workflow_status, 'borrador') IN ('', 'borrador', 'observado', 'enviado_por_completar')
+       AND NOT EXISTS (
+         SELECT 1 FROM attendance_exceptions ae
+          WHERE ae.id = travel_allowances.source_id
+            AND LOWER(COALESCE(ae.operational_category, '')) = 'teletrabajo'
+       )
+       AND (
+         NOT COALESCE(classification_completed, FALSE)
+         OR (processing_state = 'anulado' AND annulled_reason = 'Vencido sin envio dentro de plazo')
+       )
   `);
 
   await db.query(`
@@ -452,7 +548,6 @@ async function ensureSchema() {
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       aplica_viatico_fijo BOOLEAN NOT NULL DEFAULT FALSE,
       monto_mensual NUMERIC(12,2) NOT NULL DEFAULT 0,
-      zona_cubierta_id BIGINT REFERENCES travel_allowance_zones(id) ON DELETE SET NULL,
       km_incluidos_mes NUMERIC(12,2) NOT NULL DEFAULT 0,
       fecha_inicio DATE NOT NULL,
       fecha_fin DATE,
@@ -561,6 +656,43 @@ async function ensureSchema() {
       ADD COLUMN IF NOT EXISTS authorization_date TIMESTAMPTZ,
       ADD COLUMN IF NOT EXISTS expense_mode TEXT,
       ADD COLUMN IF NOT EXISTS reviewer_note TEXT;
+  `);
+
+  await db.query(`
+    ALTER TABLE travel_allowance_invoices
+      ADD COLUMN IF NOT EXISTS sri_enrichment_status TEXT NOT NULL DEFAULT 'pending',
+      ADD COLUMN IF NOT EXISTS sri_enrichment_attempts INTEGER NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS sri_enrichment_next_retry_at TIMESTAMPTZ,
+      ADD COLUMN IF NOT EXISTS sri_enrichment_last_error TEXT,
+      ADD COLUMN IF NOT EXISTS sri_enriched_at TIMESTAMPTZ,
+      ADD COLUMN IF NOT EXISTS xml_source TEXT;
+    CREATE TABLE IF NOT EXISTS travel_allowance_invoice_lines (
+      id BIGSERIAL PRIMARY KEY,
+      invoice_id BIGINT NOT NULL REFERENCES travel_allowance_invoices(id) ON DELETE CASCADE,
+      line_number INTEGER NOT NULL,
+      main_code TEXT,
+      auxiliary_code TEXT,
+      description TEXT NOT NULL,
+      quantity NUMERIC(18,6),
+      unit_price NUMERIC(18,6),
+      discount NUMERIC(18,6),
+      subtotal NUMERIC(18,6),
+      tax_code TEXT,
+      tax_percentage_code TEXT,
+      tax_rate NUMERIC(10,4),
+      tax_base NUMERIC(18,6),
+      tax_amount NUMERIC(18,6),
+      suggested_category TEXT,
+      category_confidence NUMERIC(5,4),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (invoice_id, line_number)
+    );
+    CREATE INDEX IF NOT EXISTS idx_travel_allowance_invoice_lines_invoice
+      ON travel_allowance_invoice_lines(invoice_id, line_number);
+    CREATE INDEX IF NOT EXISTS idx_travel_allowance_invoices_sri_enrichment
+      ON travel_allowance_invoices(sri_enrichment_status, sri_enrichment_next_retry_at)
+      WHERE access_key IS NOT NULL;
   `);
 
   await db.query(`
@@ -814,6 +946,64 @@ async function ensureSchema() {
     // La FK puede existir si la migracion formal ya fue ejecutada.
     if (error?.code !== "42710") throw error;
   });
+
+  // Corrige mes de proceso y plazos guardados con la fecha de hoy (ver toIsoDateOnly). Solo fechas: no anula nada.
+  await db.query(`
+    UPDATE travel_allowances
+       SET processed_month = date_trunc('month', visit_date::timestamp)::date,
+           processing_deadline_at = (date_trunc('month', visit_date::timestamp) + INTERVAL '1 month' - INTERVAL '1 millisecond') AT TIME ZONE 'UTC',
+           grace_deadline_at = (date_trunc('month', visit_date::timestamp) + INTERVAL '1 month' + INTERVAL '7 days' - INTERVAL '1 millisecond') AT TIME ZONE 'UTC'
+     WHERE visit_date IS NOT NULL
+       AND processed_month IS NOT NULL
+       AND processed_month <> date_trunc('month', visit_date::timestamp)::date
+  `);
+
+  // Valor por km automatico (jefe_financiero) y anulacion de salidas por Talento Humano.
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS travel_allowance_km_rates (
+      id BIGSERIAL PRIMARY KEY,
+      rate_per_km NUMERIC(10,4) NOT NULL CHECK (rate_per_km >= 0),
+      valid_from DATE NOT NULL UNIQUE,
+      created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS travel_allowance_month_notices (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      period DATE NOT NULL,
+      kind TEXT NOT NULL,
+      sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (user_id, period, kind)
+    );
+    CREATE TABLE IF NOT EXISTS travel_allowance_user_cards (
+      user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      has_corporate_card BOOLEAN NOT NULL DEFAULT FALSE,
+      updated_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    ALTER TABLE travel_allowance_invoices
+      ADD COLUMN IF NOT EXISTS expense_mode_source TEXT;
+    ALTER TABLE travel_allowances
+      ADD COLUMN IF NOT EXISTS auto_submitted_at TIMESTAMPTZ,
+      ADD COLUMN IF NOT EXISTS completion_deadline_at TIMESTAMPTZ,
+      ADD COLUMN IF NOT EXISTS km_rate_applied NUMERIC(10,4),
+      ADD COLUMN IF NOT EXISTS annulled_manually BOOLEAN NOT NULL DEFAULT FALSE,
+      ADD COLUMN IF NOT EXISTS annulled_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
+    ALTER TABLE travel_allowances
+      ADD COLUMN IF NOT EXISTS submission_deadline_at TIMESTAMPTZ,
+      ADD COLUMN IF NOT EXISTS expired_at TIMESTAMPTZ,
+      ADD COLUMN IF NOT EXISTS expired_reopen_count INTEGER NOT NULL DEFAULT 0;
+  `);
+    // Plazo semanal (ver WEEKLY_DEADLINE_SQL). Los viaticos editables que existian antes de la regla
+    // reciben como minimo el proximo domingo 23:59, para que ninguno venza de golpe al desplegar.
+    await db.query(`
+      UPDATE travel_allowances ta
+         SET submission_deadline_at = GREATEST(${WEEKLY_DEADLINE_SQL}, ${NEXT_SUNDAY_DEADLINE_SQL}),
+             updated_at = NOW()
+        FROM attendance_exceptions ae
+       WHERE ae.id = ta.source_id
+         AND ta.source_type = 'operational_exit'
+         AND ta.submission_deadline_at IS NULL
+         AND COALESCE(ta.workflow_status, 'borrador') IN ${EDITABLE_BEFORE_SUBMIT_SQL}`);
   })().catch((error) => {
     schemaReadyPromise = null;
     throw error;
@@ -884,16 +1074,24 @@ function extractAllTagValues(xml, tag) {
 function detectCategoryFromKeywords(value) {
   const input = normalizeText(value);
   if (!input) return null;
+  const hasWord = (word) => {
+    const normalizedWord = normalizeText(word);
+    if (normalizedWord.length <= 4 || ["extra", "super"].includes(normalizedWord)) {
+      return new RegExp(`(^|[^a-z0-9])${normalizedWord.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^a-z0-9])`).test(input);
+    }
+    return input.includes(normalizedWord);
+  };
   const rules = [
-    { category: "combustible", words: ["combustible", "gasolina", "diesel", "diÃ©sel", "extra", "super"] },
-    { category: "hospedaje", words: ["hospedaje", "hotel", "habitacion", "habitaciÃ³n"] },
-    { category: "alimentacion", words: ["desayuno", "almuerzo", "cena", "alimentacion", "alimentaciÃ³n", "restaurante"] },
+    { category: "hospedaje", words: ["hospedaje", "hotel", "hostal", "hosteria", "habitacion", "alojamiento", "posada"] },
+    { category: "telecomunicaciones", words: ["telecomunicacion", "telefonia", "telefonico", "telefonica", "celular", "conecel", "movistar", "internet"] },
+    { category: "alimentacion", words: ["desayuno", "almuerzo", "cena", "comida", "alimentacion", "restaurante", "cafeteria", "comedor", "panaderia", "pizza", "hamburguesa", "sandwich", "sanduche", "ham", "bebida", "gaseosa", "jugo", "cafe", "te", "pollo", "carne", "arroz", "sopa", "ensalada", "ceviche", "chifa", "merienda", "empanada", "postre", "consumo", "bandeja", "bandera", "churrasco", "combo", "broster", "chuleta", "sundae", "peanut", "salchi", "ejecutivo"] },
+    { category: "combustible", words: ["combustible", "gasolina", "diesel", "extra", "super"] },
     { category: "peaje", words: ["peaje", "toll"] },
     { category: "transporte", words: ["taxi", "uber", "cabify", "pasaje", "transporte", "bus", "terminal"] },
     { category: "movilidad", words: ["movilidad", "estacionamiento", "parqueadero", "metro", "trole"] },
-    { category: "materiales", words: ["material", "materiales", "insumo", "repuesto", "herramienta", "papeleria", "suministro"] },
+    { category: "materiales", words: ["material", "insumo", "repuesto", "herramienta", "papeleria", "suministro"] },
   ];
-  const found = rules.find((rule) => rule.words.some((word) => input.includes(normalizeText(word))));
+  const found = rules.find((rule) => rule.words.some(hasWord));
   return found ? found.category : null;
 }
 
@@ -933,9 +1131,8 @@ async function getActiveFixedProfile(userId, visitDate) {
   if (!userId || !visitDate) return null;
   const { rows } = await db.query(
     `
-      SELECT p.*, z.code AS zone_code, z.name AS zone_name, z.covered_city_tokens
+      SELECT p.*
       FROM travel_allowance_fixed_profiles p
-      LEFT JOIN travel_allowance_zones z ON z.id = p.zona_cubierta_id
       WHERE p.user_id = $1
         AND p.estado = 'activo'
         AND p.aplica_viatico_fijo = TRUE
@@ -949,20 +1146,13 @@ async function getActiveFixedProfile(userId, visitDate) {
   return rows[0] || null;
 }
 
-function isCityInsideZone(city, profile) {
-  const cityNormalized = normalizeText(city);
-  const tokens = Array.isArray(profile?.covered_city_tokens) ? profile.covered_city_tokens.map(normalizeText) : [];
-  if (!cityNormalized || !tokens.length) return false;
-  return tokens.some((token) => token && cityNormalized.includes(token));
-}
-
 async function getMonthlyKmAccumulated({ userId, visitDate, excludeAllowanceId = null }) {
   if (!userId || !visitDate) return 0;
   const values = [userId, visitDate];
   let excludeClause = "";
   if (excludeAllowanceId) {
     values.push(excludeAllowanceId);
-    excludeClause = `AND id <> $${values.length}`;
+    excludeClause = `AND id <> ${values.length}`;
   }
   const { rows } = await db.query(
     `
@@ -971,6 +1161,11 @@ async function getMonthlyKmAccumulated({ userId, visitDate, excludeAllowanceId =
       WHERE requester_user_id = $1
         AND date_trunc('month', visit_date) = date_trunc('month', $2::date)
         AND status <> 'rejected'
+        AND NOT (source_type = 'operational_exit' AND EXISTS (
+          SELECT 1 FROM attendance_exceptions ae
+           WHERE ae.id = travel_allowances.source_id
+             AND LOWER(COALESCE(ae.operational_category, '')) = 'teletrabajo'
+        ))
         ${excludeClause}
     `,
     values
@@ -984,7 +1179,6 @@ async function computeAllowanceDecision({
   visitDate,
   city,
   distanceKm,
-  outsideLaborArea,
 }) {
   const profile = await getActiveFixedProfile(requesterUserId, visitDate);
   const monthlyKm = await getMonthlyKmAccumulated({ userId: requesterUserId, visitDate, excludeAllowanceId: allowanceId });
@@ -1001,32 +1195,9 @@ async function computeAllowanceDecision({
     };
   }
 
-  const insideZone = isCityInsideZone(city, profile);
   const kmIncluded = Number(profile.km_incluidos_mes || 0);
   const kmExcess = Math.max(0, nextKm - kmIncluded);
   const hasExcess = kmExcess > 0;
-  const outsideZone = !insideZone || Boolean(outsideLaborArea);
-
-  if (outsideZone && hasExcess) {
-    const reimbursable = kmExcess * Number(policy.km_excess_rate || 0);
-    return {
-      decision_type: "mixed",
-      decision_reason: "Fuera de zona y exceso de kilometraje",
-      km_accumulated_month: monthlyKm,
-      km_excess: kmExcess,
-      reimbursable_amount: reimbursable,
-    };
-  }
-
-  if (outsideZone) {
-    return {
-      decision_type: "extraordinary_outside_zone",
-      decision_reason: "Viaje fuera de zona contractual",
-      km_accumulated_month: monthlyKm,
-      km_excess: 0,
-      reimbursable_amount: 0,
-    };
-  }
 
   if (hasExcess) {
     const reimbursable = kmExcess * Number(policy.km_excess_rate || 0);
@@ -1041,7 +1212,7 @@ async function computeAllowanceDecision({
 
   return {
     decision_type: "covered_fixed",
-    decision_reason: "Cubierto por viatico fijo dentro de zona y km incluidos",
+    decision_reason: "Cubierto por viatico fijo con km incluidos",
     km_accumulated_month: monthlyKm,
     km_excess: 0,
     reimbursable_amount: 0,
@@ -1066,7 +1237,10 @@ async function listVisitCandidates({ actorUser, startDate, endDate, status, requ
     filters.push(`LOWER(base.requester_email) = $${params.length}`);
   }
 
-  if (!isGlobalViaticosViewer(actorUser)) {
+  // El jefe inmediato necesita ver los expedientes de su cola operativa. Ya puede
+  // aprobarlos mediante assertAllowanceAccess; aplicar aqui el filtro de propietario
+  // dejaba la bandeja "Pendiente tu aprobacion" siempre vacia.
+  if (!isGlobalViaticosViewer(actorUser) && !isOperationalApprover(actorUser)) {
     const actorEmail = String(actorUser.email || "").toLowerCase();
     const actorUserId = Number(actorUser.id);
     params.push(actorEmail);
@@ -1183,6 +1357,7 @@ async function listVisitCandidates({ actorUser, startDate, endDate, status, requ
         LEFT JOIN users u ON u.id = ae.user_id
         WHERE ae.start_time::date BETWEEN $1 AND $2
           AND LOWER(COALESCE(ae.type, '')) = ANY(ARRAY['operacion_campo', 'operacion_de_campo', 'salida_oficina', 'viaje', 'campo']::text[])
+          AND LOWER(COALESCE(ae.operational_category, '')) <> 'teletrabajo'
           AND UPPER(COALESCE(ae.status, '')) = 'COMPLETED'
       ),
       base AS (
@@ -1201,7 +1376,6 @@ async function listVisitCandidates({ actorUser, startDate, endDate, status, requ
         ta.distance_km,
         ta.fuel_amount,
         ta.liquidation_amount,
-        ta.outside_labor_area,
         ta.attendance_check_status,
         ta.payment_date,
         ta.notes,
@@ -1235,6 +1409,11 @@ async function listAllowances({ actorUser, startDate, endDate, status }) {
   const params = [range.startDate, range.endDate];
   const filters = [
     "ta.visit_date BETWEEN $1 AND $2",
+    `NOT (ta.source_type = 'operational_exit' AND EXISTS (
+      SELECT 1 FROM attendance_exceptions ae_tw
+       WHERE ae_tw.id = ta.source_id
+         AND LOWER(COALESCE(ae_tw.operational_category, '')) = 'teletrabajo'
+    ))`,
     `(
       ta.source_id IS NULL
       OR NOT EXISTS (
@@ -1258,7 +1437,7 @@ async function listAllowances({ actorUser, startDate, endDate, status }) {
     filters.push(`ta.status = $${params.length}`);
   }
 
-  if (!isGlobalViaticosViewer(actorUser)) {
+  if (!isGlobalViaticosViewer(actorUser) && !isOperationalApprover(actorUser)) {
     const actorEmail = String(actorUser.email || "").toLowerCase();
     const actorUserId = Number(actorUser.id);
     params.push(actorEmail);
@@ -1407,6 +1586,7 @@ async function resolveReferencedVisit(sourceType, sourceId) {
          LEFT JOIN users u ON u.id = ae.user_id
          WHERE ae.id = $1
            AND LOWER(COALESCE(ae.type, '')) = ANY(ARRAY['operacion_campo', 'operacion_de_campo', 'salida_oficina', 'viaje', 'campo']::text[])
+           AND LOWER(COALESCE(ae.operational_category, '')) <> 'teletrabajo'
            AND UPPER(COALESCE(ae.status, '')) = 'COMPLETED'
          LIMIT 1
        `,
@@ -1419,11 +1599,28 @@ async function resolveReferencedVisit(sourceType, sourceId) {
  }
 
 async function getAllowanceById(allowanceId) {
-  const { rows } = await db.query(`SELECT * FROM travel_allowances WHERE id = $1 LIMIT 1`, [allowanceId]);
+  const { rows } = await db.query(
+    `SELECT ta.*, ae.operational_category AS source_operational_category
+       FROM travel_allowances ta
+       LEFT JOIN attendance_exceptions ae
+         ON ta.source_type = 'operational_exit' AND ae.id = ta.source_id
+      WHERE ta.id = $1 LIMIT 1`,
+    [allowanceId]
+  );
   return rows[0] || null;
 }
 
+function assertNotTeleworkAllowance(allowance) {
+  if (allowance?.source_type === "operational_exit"
+      && String(allowance.source_operational_category || "").trim().toLowerCase() === "teletrabajo") {
+    const error = new Error("Las salidas por teletrabajo no generan viaticos");
+    error.status = 404;
+    throw error;
+  }
+}
+
 function assertAllowanceAccess(allowance, actorUser) {
+  assertNotTeleworkAllowance(allowance);
   const privilegedViewer = isGlobalViaticosViewer(actorUser);
   const requesterEmail = String(actorUser?.email || "").toLowerCase();
   if (privilegedViewer) return;
@@ -1435,6 +1632,7 @@ function assertAllowanceAccess(allowance, actorUser) {
 }
 
 function assertAllowanceRequester(allowance, actorUser) {
+  assertNotTeleworkAllowance(allowance);
   const requesterEmail = String(allowance?.requester_email || "").toLowerCase();
   const actorEmail = String(actorUser?.email || "").toLowerCase();
   if (!requesterEmail || !actorEmail || requesterEmail !== actorEmail) {
@@ -1462,7 +1660,8 @@ async function computeAllowanceModeTotals(allowanceId) {
         COALESCE(SUM(CASE WHEN expense_mode = 'with_card' THEN total ELSE 0 END), 0) AS total_with_card,
         COALESCE(SUM(CASE WHEN expense_mode = 'without_card' THEN total ELSE 0 END), 0) AS total_without_card
       FROM (
-        SELECT expense_mode, total
+        -- Monto reconocido tras topes (alimentacion diaria, combustible calculado).
+        SELECT expense_mode, COALESCE(reimbursable_amount, total) AS total
         FROM travel_allowance_invoices
         WHERE allowance_id = $1
           AND COALESCE(status, '') <> 'rechazada'
@@ -1515,8 +1714,19 @@ function resolveSettlementWorkflowStatus({ requiresFinanceApproval, requiresTale
   return "pagado";
 }
 
+// pg entrega las columnas DATE como objeto Date (medianoche local): String(date) da "Tue Sep 22 ..." y no
+// "2026-09-22". Antes eso hacia que los plazos se calcularan con la fecha de HOY. Acepta Date y texto ISO.
+function toIsoDateOnly(value) {
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return null;
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
+  }
+  return parseIsoDate(String(value || "").slice(0, 10));
+}
+
 function computeProcessingDates(visitDate) {
-  const raw = parseIsoDate(String(visitDate || "").slice(0, 10));
+  const raw = toIsoDateOnly(visitDate);
   const base = raw ? new Date(`${raw}T00:00:00.000Z`) : new Date();
   const processedMonth = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), 1));
   const monthEnd = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth() + 1, 0, 23, 59, 59, 999));
@@ -1589,12 +1799,14 @@ async function syncAllowanceSegments(allowanceId, { actorUserId = null } = {}) {
   await ensureSchema();
   const allowance = await getAllowanceById(allowanceId);
   if (!allowance) return null;
+  // Anulada por Talento Humano: queda fuera de las colas y ningun recalculo la reactiva.
+  if (allowance.annulled_manually) {
+    return { ...allowance, segments: await listAllowanceSegments(allowanceId) };
+  }
 
   const modeTotals = await computeAllowanceModeTotals(allowanceId);
   const dates = computeProcessingDates(allowance.visit_date);
-  const outsideLaborArea = Boolean(allowance.outside_labor_area);
-  const classificationCompleted = Boolean(allowance.classification_completed);
-  const shouldActivateSegments = outsideLaborArea && classificationCompleted;
+  const shouldActivateSegments = Boolean(allowance.classification_completed);
 
   const existingSegments = await listAllowanceSegments(allowanceId);
   const existingByType = new Map(existingSegments.map((segment) => [segment.segment_type, segment]));
@@ -1657,37 +1869,6 @@ async function syncAllowanceSegments(allowanceId, { actorUserId = null } = {}) {
     }
   }
 
-  const refreshedSegments = await listAllowanceSegments(allowanceId);
-  const now = new Date();
-  const graceDeadline = new Date(dates.graceDeadlineAt);
-  const isExpired = shouldActivateSegments && now > graceDeadline;
-  if (isExpired) {
-    const draftSegmentsToAnnul = refreshedSegments.filter(
-      (segment) => Boolean(segment.visible_in_active_queue) && String(segment.workflow_status || "").toLowerCase() === "borrador"
-    );
-    for (const draftSegment of draftSegmentsToAnnul) {
-      await db.query(
-        `
-          UPDATE travel_allowance_segments
-          SET visible_in_active_queue = FALSE,
-              updated_at = NOW()
-          WHERE id = $1
-        `,
-        [draftSegment.id]
-      );
-      await appendSegmentEvent({
-        allowanceId,
-        segmentId: draftSegment.id,
-        eventType: "annulled_by_deadline",
-        fromStatus: "borrador",
-        toStatus: "borrador",
-        actorUserId,
-        observation: "Vencido por falta de informacion obligatoria",
-        metadata: { segment_type: draftSegment.segment_type },
-      });
-    }
-  }
-
   const normalizedSegments = await listAllowanceSegments(allowanceId);
   const activeSegments = normalizedSegments.filter((segment) => Boolean(segment.visible_in_active_queue));
   const sentSegments = activeSegments.filter((segment) => String(segment.workflow_status || "").toLowerCase() !== "borrador");
@@ -1697,11 +1878,7 @@ async function syncAllowanceSegments(allowanceId, { actorUserId = null } = {}) {
   let annulledAt = null;
   let annulledReason = null;
 
-  if (isExpired && sentSegments.length === 0) {
-    processingState = "anulado";
-    annulledAt = now.toISOString();
-    annulledReason = "Vencido sin envio dentro de plazo";
-  } else if (allLiquidated) {
+  if (allLiquidated) {
     processingState = "liquidado_total";
   } else if (sentSegments.length > 0) {
     processingState = "parcial";
@@ -1750,7 +1927,186 @@ async function syncAllowanceSegments(allowanceId, { actorUserId = null } = {}) {
   };
 }
 
-async function upsertAllowance({ actorUser, payload }) {
+// Fija el plazo semanal segun la fecha de regreso. Una reapertura de Talento Humano (expired_reopen_count > 0)
+// conserva el plazo nuevo que se le dio.
+async function setSubmissionDeadline(allowanceId) {
+  await db.query(
+    `UPDATE travel_allowances ta
+        SET submission_deadline_at = ${WEEKLY_DEADLINE_SQL}
+       FROM attendance_exceptions ae
+      WHERE ae.id = ta.source_id AND ta.id = $1
+        AND ta.source_type = 'operational_exit'
+        AND COALESCE(ta.expired_reopen_count, 0) = 0
+        AND COALESCE(ta.workflow_status, 'borrador') IN ${EDITABLE_BEFORE_SUBMIT_SQL}`,
+    [allowanceId]
+  );
+}
+
+const isPastDeadline = (allowance, now = new Date()) => Boolean(
+  allowance?.submission_deadline_at && new Date(allowance.submission_deadline_at).getTime() < now.getTime()
+);
+
+// Job (lunes 00:05 y corrida diaria): vence lo que no se envio a tiempo. No toca lo pagado ni lo ya enviado.
+async function expireOverdueAllowances({ now = new Date() } = {}) {
+  await ensureSchema();
+  const { rows } = await db.query(
+    `UPDATE travel_allowances ta
+        SET workflow_status = 'vencido', processing_state = 'anulado', expired_at = $1::timestamptz,
+            annulled_at = $1::timestamptz, annulled_reason = $2,
+            km_reimbursement_amount = 0, amount = 0, updated_at = NOW()
+       FROM (
+         SELECT t.id, COALESCE(t.km_reimbursement_amount, 0) > 0
+                  OR EXISTS (SELECT 1 FROM travel_allowance_invoices i WHERE i.allowance_id = t.id)
+                  OR EXISTS (SELECT 1 FROM travel_allowance_purchases_no_invoice p WHERE p.allowance_id = t.id) AS had_value
+           FROM travel_allowances t
+       ) prev
+      WHERE prev.id = ta.id
+        AND ta.source_type = 'operational_exit'
+        AND ta.submission_deadline_at < $1::timestamptz
+        AND COALESCE(ta.workflow_status, 'borrador') IN ${EDITABLE_BEFORE_SUBMIT_SQL}
+        AND COALESCE(ta.status, 'pending') = 'pending'
+        AND NOT COALESCE(ta.annulled_manually, FALSE)
+        AND COALESCE(ta.processing_state, 'sin_procesar') NOT IN ('anulado', 'liquidado_total')
+      RETURNING ta.id, ta.requester_user_id, ta.requester_email, ta.visit_date, prev.had_value`,
+    [now.toISOString(), EXPIRED_REASON]
+  );
+  if (!rows.length) return { expired: 0 };
+  await db.query(
+    `UPDATE travel_allowance_segments SET visible_in_active_queue = FALSE, updated_at = NOW() WHERE allowance_id = ANY($1::bigint[])`,
+    [rows.map((r) => r.id)]
+  );
+  const byUser = new Map();
+  for (const row of rows) {
+    await appendSegmentEvent({ allowanceId: row.id, eventType: "expired_weekly_deadline", toStatus: "vencido", observation: EXPIRED_REASON });
+    if (!row.had_value) continue; // salida en $0 sin gastos: vence sin avisar (no habia nada que declarar)
+    const entry = byUser.get(row.requester_user_id) || { email: row.requester_email, dates: [] };
+    entry.dates.push(toIsoDateOnly(row.visit_date));
+    byUser.set(row.requester_user_id, entry);
+  }
+  for (const [userId, entry] of byUser) {
+    try {
+      await NotificationManager.sendNotification({
+        userId,
+        template: "custom_html",
+        customTitle: "Viaticos vencidos",
+        customMessage: `No se enviaron hasta el domingo 23:59 y ya no se pueden declarar: salida(s) del ${entry.dates.join(", ")}.\nSi hubo un motivo justificado, solicita la reapertura a Talento Humano.`,
+        type: "warning",
+        priority: 2,
+        source: "viaticos",
+        meta: { email_to: entry.email, target_path: "/dashboard/finanzas/viaticos" },
+      });
+    } catch (error) {
+      logger.warn({ error: error?.message }, "[VIATICOS_WEEKLY] No se pudo notificar el vencimiento");
+    }
+  }
+  return { expired: rows.length, collaborators: byUser.size };
+}
+
+// Talento Humano reabre un viatico vencido (una sola vez, motivo obligatorio): nuevo plazo = proximo domingo 23:59.
+async function reopenExpiredAllowance({ allowanceId, reason, actorUser }) {
+  await ensureSchema();
+  if (!isTalentoApprover(actorUser)) {
+    const error = new Error("Solo Talento Humano puede reabrir un viatico vencido"); error.status = 403; throw error;
+  }
+  const motive = String(reason || "").trim();
+  if (motive.length < MIN_ANNUL_REASON_LENGTH) {
+    const error = new Error(`Indica el motivo de la reapertura (minimo ${MIN_ANNUL_REASON_LENGTH} caracteres)`); error.status = 400; throw error;
+  }
+  const allowance = await getAllowanceById(Number(allowanceId));
+  if (!allowance || allowance.workflow_status !== "vencido") {
+    const error = new Error("El viatico no esta vencido"); error.status = 409; throw error;
+  }
+  if (Number(allowance.expired_reopen_count || 0) >= MAX_EXPIRED_REOPENS) {
+    const error = new Error("Este viatico ya se reabrio una vez y no admite otra reapertura"); error.status = 409; throw error;
+  }
+  await db.query(
+    `UPDATE travel_allowances
+        SET workflow_status = 'borrador', processing_state = 'sin_procesar', expired_at = NULL,
+            annulled_at = NULL, annulled_reason = NULL,
+            expired_reopen_count = COALESCE(expired_reopen_count, 0) + 1,
+            submission_deadline_at = ${NEXT_SUNDAY_DEADLINE_SQL}, updated_at = NOW()
+      WHERE id = $1`,
+    [allowance.id]
+  );
+  await db.query(`UPDATE travel_allowance_segments SET visible_in_active_queue = TRUE, updated_at = NOW() WHERE allowance_id = $1`, [allowance.id]);
+  await appendSegmentEvent({
+    allowanceId: allowance.id, eventType: "reopened_by_talento", fromStatus: "vencido", toStatus: "borrador",
+    actorUserId: actorUser.id || null, observation: motive,
+  });
+  await applyAutomaticKm(allowance.id);
+  await recalculateAllowanceTotals(allowance.id);
+  return getAllowanceById(allowance.id);
+}
+
+// Talento Humano: viaticos vencidos (para decidir una reapertura).
+async function listExpiredAllowances({ actorUser }) {
+  await ensureSchema();
+  if (!isTalentoApprover(actorUser) && !isAdminUser(actorUser)) {
+    const error = new Error("Sin acceso a viaticos vencidos"); error.status = 403; throw error;
+  }
+  const { rows } = await db.query(
+    `SELECT ta.id, ta.visit_date, ta.city, ta.requester_email, ta.expired_at, ta.submission_deadline_at,
+            ta.expired_reopen_count, COALESCE(NULLIF(u.fullname, ''), ta.requester_email) AS requester_name,
+            (SELECT COUNT(*)::int FROM travel_allowance_invoices i WHERE i.allowance_id = ta.id) AS invoices
+       FROM travel_allowances ta
+       LEFT JOIN users u ON u.id = ta.requester_user_id
+      WHERE ta.workflow_status = 'vencido'
+      ORDER BY ta.expired_at DESC NULLS LAST, ta.id DESC
+      LIMIT 300`
+  );
+  return rows;
+}
+
+// Recordatorio semanal (viernes y domingo): salidas que vencen este domingo y aun no se envian.
+async function notifyWeeklyDeadline({ now = new Date() } = {}) {
+  await ensureSchema();
+  const today = ecuadorToday(now);
+  const dow = new Date(`${today}T12:00:00Z`).getUTCDay(); // 0 domingo, 5 viernes
+  if (![0, 5].includes(dow)) return { reminders: 0 };
+  const { rows } = await db.query(
+    `SELECT ta.requester_user_id AS user_id, u.email, COUNT(*)::int AS pending,
+            MIN((ta.submission_deadline_at AT TIME ZONE 'America/Guayaquil')::date) AS deadline
+       FROM travel_allowances ta JOIN users u ON u.id = ta.requester_user_id
+      WHERE ta.source_type = 'operational_exit'
+        AND COALESCE(ta.workflow_status, 'borrador') IN ${EDITABLE_BEFORE_SUBMIT_SQL}
+        AND ta.classification_completed AND NOT COALESCE(ta.annulled_manually, FALSE)
+        AND ta.submission_deadline_at BETWEEN $1::timestamptz AND $1::timestamptz + INTERVAL '3 days'
+      GROUP BY ta.requester_user_id, u.email`,
+    [now.toISOString()]
+  );
+  let reminders = 0;
+  for (const row of rows) {
+    if (!(await claimNotice(row.user_id, toIsoDateOnly(row.deadline), dow === 0 ? "weekly_sunday" : "weekly_friday"))) continue;
+    try {
+      await NotificationManager.sendNotification({
+        userId: row.user_id,
+        template: "custom_html",
+        customTitle: dow === 0 ? "Hoy vence el envio de tus viaticos" : "Tus viaticos de la semana vencen el domingo",
+        customMessage: `Tienes ${row.pending} salida(s) sin enviar. Revisa las facturas y envialas antes del domingo 23:59; despues quedan vencidas y no se pueden declarar.`,
+        type: "warning",
+        priority: 2,
+        source: "viaticos",
+        meta: { email_to: row.email, target_path: "/dashboard/finanzas/viaticos" },
+      });
+      reminders += 1;
+    } catch (error) {
+      logger.warn({ error: error?.message }, "[VIATICOS_WEEKLY] No se pudo enviar el recordatorio");
+    }
+  }
+  return { reminders };
+}
+
+// Guarda el viatico y, si es una salida operacional, la valora sola por km (ver applyAutomaticKm).
+async function upsertAllowance(args) {
+  const saved = await upsertAllowanceRecord(args);
+  if (saved?.id && saved.source_type === "operational_exit") {
+    await setSubmissionDeadline(saved.id);
+    return (await applyAutomaticKm(saved.id)) || saved;
+  }
+  return saved;
+}
+
+async function upsertAllowanceRecord({ actorUser, payload }) {
   await ensureSchema();
   assertViaticosAccess(actorUser);
 
@@ -1805,7 +2161,6 @@ async function upsertAllowance({ actorUser, payload }) {
   const financeActor = isFinanceUser(actorUser);
   const finalStatus = financeActor && ALLOWED_STATUSES.has(status) ? status : "pending";
   const paymentDate = finalStatus === "paid" ? payload.payment_date || new Date().toISOString().slice(0, 10) : null;
-  const outsideLaborArea = Boolean(payload.outside_labor_area);
   const classificationCompleted = payload.classification_completed === undefined
     ? sourceType !== "operational_exit"
     : Boolean(payload.classification_completed);
@@ -1871,14 +2226,13 @@ async function upsertAllowance({ actorUser, payload }) {
       visitDate: resolvedVisitDate,
       city: resolvedCity,
       distanceKm,
-      outsideLaborArea,
     });
 
     const { rows } = await db.query(
       `
         INSERT INTO travel_allowances (
           source_type, source_id, requester_email, requester_user_id, visit_date, city, trip_type,
-          status, amount, currency, distance_km, outside_labor_area, outside_labor_area_reason,
+          status, amount, currency, distance_km,
           fuel_amount, liquidation_amount, approved_amount,
           workflow_status, decision_type, decision_reason, km_accumulated_month, km_excess, reimbursable_amount,
           trip_authorized, trip_authorization_ref, trip_reason,
@@ -1889,14 +2243,14 @@ async function upsertAllowance({ actorUser, payload }) {
         )
         VALUES (
           $1::text, NULL, $2::text, $3::integer, $4::date, $5::text, $6::text,
-          $7::text, $8::numeric, COALESCE($9::text, 'USD'), $10::numeric, $11::boolean, $12::text,
-          $13::numeric, $14::numeric, $15::numeric,
-          $16::text, $17::text, $18::text, $19::numeric, $20::numeric, $21::numeric,
-          $22::boolean, $23::text, $24::text,
-          $25::boolean,
+          $7::text, $8::numeric, COALESCE($9::text, 'USD'), $10::numeric, 
+          $11::numeric, $12::numeric, $13::numeric,
+          $14::text, $15::text, $16::text, $17::numeric, $18::numeric, $19::numeric,
+          $20::boolean, $21::text, $22::text,
+          $23::boolean,
           'unchecked', NULL,
-          $26::integer, $27::integer, CASE WHEN $27::integer IS NULL THEN NULL ELSE NOW() END,
-          $28::date, $29, NOW(), NOW()
+          $24::integer, $25::integer, CASE WHEN $25::integer IS NULL THEN NULL ELSE NOW() END,
+          $26::date, $27, NOW(), NOW()
         )
         RETURNING *
       `,
@@ -1911,8 +2265,6 @@ async function upsertAllowance({ actorUser, payload }) {
         amount,
         payload.currency || "USD",
         distanceKm,
-        outsideLaborArea,
-        payload.outside_labor_area_reason || null,
         fuelAmount,
         liquidationAmount,
         financeActor ? payload.approved_amount ?? null : null,
@@ -1940,7 +2292,6 @@ async function upsertAllowance({ actorUser, payload }) {
     visitDate: resolvedVisitDate,
     city: resolvedCity,
     distanceKm,
-    outsideLaborArea,
   });
 
   if (sourceType === "operational_exit") {
@@ -1967,32 +2318,35 @@ async function upsertAllowance({ actorUser, payload }) {
               city = $5::text,
               trip_type = COALESCE($6::text, travel_allowances.trip_type),
               status = $7::text,
-              amount = $8::numeric,
+              amount = CASE WHEN travel_allowances.workflow_status = 'vencido' THEN 0 ELSE $8::numeric END,
               currency = COALESCE($9::text, 'USD'),
               distance_km = $10::numeric,
-              outside_labor_area = $11::boolean,
-              outside_labor_area_reason = $12::text,
-              fuel_amount = $13::numeric,
-              liquidation_amount = $14::numeric,
-              approved_amount = COALESCE($15::numeric, travel_allowances.approved_amount),
-              workflow_status = $16::text,
-              decision_type = $17::text,
-              decision_reason = $18::text,
-              km_accumulated_month = $19::numeric,
-              km_excess = $20::numeric,
-              reimbursable_amount = $21::numeric,
-              trip_authorized = $22::boolean,
-              trip_authorization_ref = $23::text,
-              trip_reason = $24::text,
-              classification_completed = $25::boolean,
-              finance_user_id = COALESCE($26::integer, travel_allowances.finance_user_id),
-              reviewed_by_user_id = COALESCE($27::integer, travel_allowances.reviewed_by_user_id),
+              fuel_amount = $11::numeric,
+              liquidation_amount = $12::numeric,
+              approved_amount = COALESCE($13::numeric, travel_allowances.approved_amount),
+              -- Una resincronizacion desde asistencia (que manda "borrador") no regresa un viatico ya enviado.
+              workflow_status = CASE
+                WHEN $14::text = 'borrador' AND COALESCE(travel_allowances.workflow_status, '') NOT IN ('', 'borrador')
+                  THEN travel_allowances.workflow_status
+                ELSE $14::text
+              END,
+              decision_type = $15::text,
+              decision_reason = $16::text,
+              km_accumulated_month = $17::numeric,
+              km_excess = $18::numeric,
+              reimbursable_amount = $19::numeric,
+              trip_authorized = $20::boolean,
+              trip_authorization_ref = $21::text,
+              trip_reason = $22::text,
+              classification_completed = $23::boolean,
+              finance_user_id = COALESCE($24::integer, travel_allowances.finance_user_id),
+              reviewed_by_user_id = COALESCE($25::integer, travel_allowances.reviewed_by_user_id),
               reviewed_at = CASE
-                WHEN $27::integer IS NULL THEN travel_allowances.reviewed_at
+                WHEN $25::integer IS NULL THEN travel_allowances.reviewed_at
                 ELSE NOW()
               END,
-              payment_date = $28::date,
-              notes = $29::text,
+              payment_date = $26::date,
+              notes = $27::text,
               attendance_check_status = 'unchecked',
               attendance_check_payload = NULL,
               updated_at = NOW()
@@ -2010,8 +2364,6 @@ async function upsertAllowance({ actorUser, payload }) {
           amount,
           payload.currency || "USD",
           distanceKm,
-          outsideLaborArea,
-          payload.outside_labor_area_reason || null,
           fuelAmount,
           liquidationAmount,
           financeActor ? payload.approved_amount ?? null : null,
@@ -2039,7 +2391,7 @@ async function upsertAllowance({ actorUser, payload }) {
     `
       INSERT INTO travel_allowances (
         source_type, source_id, requester_email, requester_user_id, visit_date, city, trip_type,
-        status, amount, currency, distance_km, outside_labor_area, outside_labor_area_reason,
+        status, amount, currency, distance_km,
         fuel_amount, liquidation_amount, approved_amount,
         workflow_status, decision_type, decision_reason, km_accumulated_month, km_excess, reimbursable_amount,
         trip_authorized, trip_authorization_ref, trip_reason,
@@ -2050,14 +2402,14 @@ async function upsertAllowance({ actorUser, payload }) {
       )
       VALUES (
         $1::text, $2::bigint, $3::text, $4::integer, $5::date, $6::text, $7::text,
-        $8::text, $9::numeric, COALESCE($10::text, 'USD'), $11::numeric, $12::boolean, $13::text,
-        $14::numeric, $15::numeric, $16::numeric,
-        $17::text, $18::text, $19::text, $20::numeric, $21::numeric, $22::numeric,
-        $23::boolean, $24::text, $25::text,
-        $26::boolean,
+        $8::text, $9::numeric, COALESCE($10::text, 'USD'), $11::numeric, 
+        $12::numeric, $13::numeric, $14::numeric,
+        $15::text, $16::text, $17::text, $18::numeric, $19::numeric, $20::numeric,
+        $21::boolean, $22::text, $23::text,
+        $24::boolean,
         'unchecked', NULL,
-        $27::integer, $28::integer, CASE WHEN $28::integer IS NULL THEN NULL ELSE NOW() END,
-        $29::date, $30::text, NOW(), NOW()
+        $25::integer, $26::integer, CASE WHEN $26::integer IS NULL THEN NULL ELSE NOW() END,
+        $27::date, $28::text, NOW(), NOW()
       )
       ON CONFLICT (source_type, source_id)
       WHERE source_id IS NOT NULL
@@ -2067,8 +2419,6 @@ async function upsertAllowance({ actorUser, payload }) {
         amount = EXCLUDED.amount,
         currency = EXCLUDED.currency,
         distance_km = EXCLUDED.distance_km,
-        outside_labor_area = EXCLUDED.outside_labor_area,
-        outside_labor_area_reason = EXCLUDED.outside_labor_area_reason,
         fuel_amount = EXCLUDED.fuel_amount,
         liquidation_amount = EXCLUDED.liquidation_amount,
         approved_amount = COALESCE(EXCLUDED.approved_amount, travel_allowances.approved_amount),
@@ -2108,8 +2458,6 @@ async function upsertAllowance({ actorUser, payload }) {
       amount,
       payload.currency || "USD",
       distanceKm,
-      outsideLaborArea,
-      payload.outside_labor_area_reason || null,
       fuelAmount,
       liquidationAmount,
       financeActor ? payload.approved_amount ?? null : null,
@@ -2742,11 +3090,8 @@ async function buildAllowanceReport({ allowanceId, actorUser }) {
     attendanceStatus = "mismatch";
   }
 
-  const outsideLaborArea = Boolean(allowance.outside_labor_area);
   const fuelEligible = distanceKm > 1000;
-  const technicalRecommendation = outsideLaborArea
-    ? declaredLiquidation + (fuelEligible ? fuelAmount : 0)
-    : 0;
+  const technicalRecommendation = declaredLiquidation + (fuelEligible ? fuelAmount : 0);
   const suggestedAmount = Math.max(technicalRecommendation, invoiceTotal);
 
   const report = {
@@ -2764,8 +3109,6 @@ async function buildAllowanceReport({ allowanceId, actorUser }) {
       record: attendance,
     },
     rules: {
-      outside_labor_area: outsideLaborArea,
-      outside_labor_area_reason: allowance.outside_labor_area_reason || null,
       fuel_eligible_by_km: fuelEligible,
       distance_km: distanceKm,
       threshold_km: 1000,
@@ -2815,7 +3158,34 @@ function resolveFacturaXml(xmlText) {
   return raw;
 }
 
-async function classifyInvoiceFromCatalog({ supplierRuc, supplierName, detailsText }) {
+function categoryForInvoiceLine(description) {
+  const text = normalizeText(description);
+  if (/\b(hosped\w*|hotel\w*|hostal\w*|hosteria\w*|alojamiento\w*|habitacion\w*|noche\w*|posada\w*|suite\w*)\b/.test(text)) return "hospedaje";
+  if (/\b(aliment\w*|food|desayun\w*|almuerz\w*|cen[ao]\w*|comida\w*|restaurante\w*|cafeteria\w*|comedor\w*|menu\w*|pizza\w*|hamburguesa\w*|ham\w*|sandwich\w*|sanduche\w*|parrillada\w*|bebida\w*|gaseosa\w*|te|jugo\w*|panaderia\w*|caf[eé]\w*|pollo|carne|arroz|sopa|ensalada|ceviche|sushi|chifa|merienda|empanada|postre|fritada|encebollado|hornado|pasta|bandeja|bandera|churrasco|combo|broster|chuleta|sundae|peanut|salchi|ejecutivo)\b/.test(text)) return "alimentacion";
+  const detected = detectCategoryFromKeywords(text);
+  return AUTO_INVOICE_CATEGORIES.has(detected) ? detected : null;
+}
+
+function rankInvoiceLineCategories(lines = []) {
+  const totals = new Map();
+  for (const line of lines) {
+    const category = line.category || categoryForInvoiceLine(line.description);
+    if (!AUTO_INVOICE_CATEGORIES.has(category)) continue;
+    const current = totals.get(category) || { category, total: 0, count: 0 };
+    current.total += Math.max(0, Number(line.subtotal) || 0);
+    current.count += 1;
+    totals.set(category, current);
+  }
+  return [...totals.values()]
+    .sort((a, b) => b.total - a.total || b.count - a.count || a.category.localeCompare(b.category))
+    .map((item) => item.category);
+}
+
+async function classifyInvoiceFromCatalog({ supplierRuc, supplierName, detailsText, lineCategories = [] }) {
+  if (lineCategories.length && AUTO_INVOICE_CATEGORIES.has(lineCategories[0])) {
+    return { category: lineCategories[0], source: "invoice_line_details" };
+  }
+
   const normalizedName = normalizeText(supplierName);
   const { rows } = await db.query(
     `
@@ -2832,14 +3202,14 @@ async function classifyInvoiceFromCatalog({ supplierRuc, supplierName, detailsTe
     [supplierRuc || null, normalizedName]
   );
 
-  if (rows[0]?.category) {
+  if (rows[0]?.category && AUTO_INVOICE_CATEGORIES.has(String(rows[0].category).toLowerCase())) {
     return {
       category: rows[0].category,
       source: "provider_catalog",
     };
   }
 
-  const fromDetails = detectCategoryFromKeywords(detailsText || supplierName);
+  const fromDetails = detectCategoryFromKeywords(detailsText) || detectCategoryFromKeywords(supplierName);
   if (fromDetails) {
     return {
       category: fromDetails,
@@ -2862,6 +3232,11 @@ function parseSriInvoiceXml(xmlText) {
 
   const details = extractAllTagValues(detalles, "descripcion");
   const detailsText = details.join(" | ");
+  const detailBlocks = Array.from(detalles.matchAll(/<detalle(?:\s[^>]*)?>([\s\S]*?)<\/detalle>/gi))
+    .map((match) => ({
+      description: extractTag(match[1], "descripcion"),
+      subtotal: Number(extractTag(match[1], "precioTotalSinImpuesto") || 0),
+    }));
 
   const parsed = {
     supplier_ruc: extractTag(infoTributaria, "ruc"),
@@ -2880,6 +3255,7 @@ function parseSriInvoiceXml(xmlText) {
     payment_method: extractTag(facturaXml, "formaPago"),
     buyer_id: extractTag(infoFactura, "identificacionComprador"),
     details_text: detailsText,
+    line_categories: rankInvoiceLineCategories(detailBlocks),
     authorization_state: extractTag(rawXml, "estado"),
   };
 
@@ -2972,10 +3348,11 @@ async function validateInvoiceForAllowance({ allowance, invoice, actorUser }) {
     supplierRuc: invoice.supplier_ruc,
     supplierName: invoice.supplier_name,
     detailsText: invoice.details_text,
+    lineCategories: invoice.line_categories || [],
   });
 
-  const allowedCategory = ALLOWED_EXPENSE_CATEGORIES.has(classification.category);
-  if (!allowedCategory) notes.push("Categoria no permitida o no clasificada");
+  const allowedCategory = isInvoiceCategoryReimbursable(classification.category, allowance);
+  if (classification.category && !allowedCategory) notes.push("Con tarifa por kilometro vigente, solo se reembolsan facturas de alimentacion u hospedaje");
 
   const duplicateCheck = await db.query(
     `
@@ -3001,7 +3378,7 @@ async function validateInvoiceForAllowance({ allowance, invoice, actorUser }) {
     allowed_category: allowedCategory,
     duplicate_invoice: duplicateInvoice,
     duplicated_with_invoice_id: duplicateCheck.rows[0]?.id || null,
-    status: classification.category ? (allowedCategory ? "clasificada" : "rechazada") : "pendiente_clasificacion",
+    status: classification.category ? "clasificada" : "pendiente_clasificacion",
     validation_notes: notes.join(" | "),
   };
 }
@@ -3115,6 +3492,7 @@ async function uploadSriXmlInvoice({ allowanceId, actorUser, xmlText, documentId
    );
 
    const reimbursableFromInvoices = await recomputeAllowanceAmountsFromInvoices(allowanceId);
+   await recalculateAllowanceTotals(allowanceId);
    return { ...rows[0], reimbursable_from_invoices: reimbursableFromInvoices };
  }
 
@@ -3286,7 +3664,6 @@ async function findBestAllowanceForInvoice({ actorUser, issueDate, startDate, en
       SELECT
         id,
         visit_date,
-        outside_labor_area,
         decision_type,
         ABS((visit_date::date - $3::date))::integer AS diff_days
       FROM travel_allowances
@@ -3295,6 +3672,11 @@ async function findBestAllowanceForInvoice({ actorUser, issueDate, startDate, en
           OR (LOWER(requester_email) = $2 AND $2 <> '')
         )
         AND visit_date BETWEEN $4::date AND $5::date
+        AND NOT (source_type = 'operational_exit' AND EXISTS (
+          SELECT 1 FROM attendance_exceptions ae
+           WHERE ae.id = travel_allowances.source_id
+             AND LOWER(COALESCE(ae.operational_category, '')) = 'teletrabajo'
+        ))
         AND $3::date BETWEEN (visit_date::date - $6 * INTERVAL '1 day')::date
                         AND (visit_date::date + $6 * INTERVAL '1 day')::date
       ORDER BY diff_days ASC, id DESC
@@ -3341,7 +3723,6 @@ async function syncSriInvoicesForUser({
         city,
         source_type,
         source_id,
-        outside_labor_area,
         decision_type,
         status,
         workflow_status
@@ -3351,6 +3732,11 @@ async function syncSriInvoicesForUser({
           OR (LOWER(requester_email) = $2 AND $2 <> '')
         )
         AND visit_date BETWEEN $3::date AND $4::date
+        AND NOT (source_type = 'operational_exit' AND EXISTS (
+          SELECT 1 FROM attendance_exceptions ae
+           WHERE ae.id = travel_allowances.source_id
+             AND LOWER(COALESCE(ae.operational_category, '')) = 'teletrabajo'
+        ))
       ORDER BY visit_date ASC, id ASC
     `,
     [actorUser?.id || null, actorEmail, parsedStart, parsedEnd]
@@ -3358,8 +3744,8 @@ async function syncSriInvoicesForUser({
 
   const hasLegacyCredentials = Boolean(endpointUrl || token || username || password);
   const inScope = Array.isArray(rows) ? rows : [];
-  const eligible = inScope.filter((row) => Boolean(row.outside_labor_area));
-  const blocked = inScope.filter((row) => !row.outside_labor_area);
+  const eligible = inScope;
+  const blocked = [];
   const normalizedPhase = String(phase || "").trim().toUpperCase() || "F1";
   const normalizedAutoMode = String(autoMode || "").trim().toLowerCase();
   const roadmap = [
@@ -3565,7 +3951,7 @@ async function syncSriInvoicesForUser({
     roadmap,
     message: hasLegacyCredentials
       ? "Credenciales endpoint/token ignoradas: flujo actual opera en Fase 1 manual."
-      : "Flujo SRI en Fase 1 manual: sube XML al viatico fuera de area laboral.",
+      : "Flujo SRI en Fase 1 manual: sube el XML de la factura de alimentacion u hospedaje al viatico.",
   };
 }
 
@@ -3581,7 +3967,26 @@ async function listAllowanceInvoices({ allowanceId, actorUser }) {
   assertAllowanceAccess(allowance, actorUser);
   const { rows } = await db.query(
     `
-      SELECT i.*, d.drive_link AS document_drive_link, d.file_name AS document_file_name
+      SELECT i.*, d.drive_link AS document_drive_link, d.file_name AS document_file_name,
+             COALESCE((
+               SELECT json_agg(json_build_object(
+                 'id', line.id,
+                 'line_number', line.line_number,
+                 'main_code', line.main_code,
+                 'auxiliary_code', line.auxiliary_code,
+                 'description', line.description,
+                 'quantity', line.quantity,
+                 'unit_price', line.unit_price,
+                 'discount', line.discount,
+                 'subtotal', line.subtotal,
+                 'tax_rate', line.tax_rate,
+                 'tax_amount', line.tax_amount,
+                 'suggested_category', line.suggested_category,
+                 'category_confidence', line.category_confidence
+               ) ORDER BY line.line_number)
+                 FROM travel_allowance_invoice_lines line
+                WHERE line.invoice_id = i.id
+             ), '[]'::json) AS lines
       FROM travel_allowance_invoices i
       LEFT JOIN travel_allowance_documents d ON d.id = i.document_id
       WHERE i.allowance_id = $1
@@ -3589,7 +3994,46 @@ async function listAllowanceInvoices({ allowanceId, actorUser }) {
     `,
     [allowanceId]
   );
-  return rows;
+  const { rows: [ctx] } = await db.query(
+    `SELECT ae.start_time, ae.return_time,
+            regexp_replace(COALESCE(cp.profile->'personal'->>'cedula', ''), '\\D', '', 'g') AS cedula
+       FROM travel_allowances ta
+       LEFT JOIN attendance_exceptions ae ON ta.source_type = 'operational_exit' AND ae.id = ta.source_id
+       LEFT JOIN collaborator_profiles cp ON cp.user_id = ta.requester_user_id
+      WHERE ta.id = $1`,
+    [allowanceId]
+  );
+  return rows.map((invoice) => ({ ...invoice, sri_checks: buildSriChecks(invoice, ctx) }));
+}
+
+// Verificaciones para la revision (Talento Humano): la factura del SRI frente a lo declarado y al viaje.
+// null = no se puede verificar (falta el dato); true/false = resultado.
+function buildSriChecks(invoice, ctx = {}) {
+  const day = (value) => (value ? new Date(new Date(value).getTime() - 5 * 3600 * 1000).toISOString().slice(0, 10) : null);
+  const tripStart = ctx?.start_time || null;
+  const tripEnd = ctx?.return_time || ctx?.start_time || null;
+  const issue = invoice.issue_date ? toIsoDateOnly(invoice.issue_date) : null;
+  const buyer = String(invoice.buyer_id || "").replace(/\D/g, "");
+  const buyerCedula = buyer.length === 13 && buyer.endsWith("001") ? buyer.slice(0, 10) : buyer;
+  const graceMs = 15 * 60 * 1000;
+  const authMs = invoice.authorization_date ? new Date(invoice.authorization_date).getTime() : null;
+  const lineTotals = new Map();
+  (Array.isArray(invoice.lines) ? invoice.lines : []).forEach((line) => {
+    if (line.suggested_category) lineTotals.set(line.suggested_category, (lineTotals.get(line.suggested_category) || 0) + Number(line.subtotal || 0));
+  });
+  const dominant = [...lineTotals.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || null;
+  return {
+    sri_authorized: invoice.sri_enrichment_status === "enriched" ? true : (invoice.sri_enrichment_status === "review_required" ? false : null),
+    buyer_matches: buyerCedula && ctx?.cedula ? buyerCedula === ctx.cedula : null,
+    issue_date_in_trip: issue && tripStart ? issue >= day(tripStart) && issue <= day(tripEnd) : null,
+    authorized_during_trip: authMs && tripStart
+      ? authMs >= new Date(tripStart).getTime() - graceMs && authMs <= new Date(tripEnd).getTime() + graceMs
+      : null,
+    category_matches_detail: dominant && invoice.category ? String(invoice.category).toLowerCase() === dominant : null,
+    detail_category: dominant,
+    trip_start: tripStart,
+    trip_end: tripEnd,
+  };
 }
 
 async function updateInvoiceClassification({ invoiceId, category, includeInAts, note, actorUser }) {
@@ -3597,7 +4041,10 @@ async function updateInvoiceClassification({ invoiceId, category, includeInAts, 
   assertFinanceApprover(actorUser);
 
   const { rows: invoiceRows } = await db.query(
-    "SELECT allowance_id FROM travel_allowance_invoices WHERE id = $1 LIMIT 1",
+    `SELECT i.allowance_id, ta.km_rate_applied
+       FROM travel_allowance_invoices i
+       JOIN travel_allowances ta ON ta.id = i.allowance_id
+      WHERE i.id = $1 LIMIT 1`,
     [invoiceId]
   );
   if (!invoiceRows[0]) {
@@ -3608,8 +4055,8 @@ async function updateInvoiceClassification({ invoiceId, category, includeInAts, 
   await assertKmSettlementUnlocked(invoiceRows[0].allowance_id);
 
   const normalizedCategory = category ? normalizeText(category) : null;
-  if (normalizedCategory && !ALLOWED_EXPENSE_CATEGORIES.has(normalizedCategory)) {
-    const error = new Error("Categoria no permitida");
+  if (normalizedCategory && !INVOICE_CATEGORIES.has(normalizedCategory)) {
+    const error = new Error("Selecciona una categoria de gasto valida");
     error.status = 400;
     throw error;
   }
@@ -3619,7 +4066,8 @@ async function updateInvoiceClassification({ invoiceId, category, includeInAts, 
   if (normalizedCategory) {
     values.push(normalizedCategory);
     sets.push(`category = $${values.length}`);
-    sets.push(`allowed_category = TRUE`);
+    values.push(isInvoiceCategoryReimbursable(normalizedCategory, invoiceRows[0]));
+    sets.push(`allowed_category = $${values.length}`);
     sets.push(`category_source = 'manual_finance'`);
     sets.push(`status = 'clasificada'`);
   }
@@ -3652,40 +4100,7 @@ async function updateInvoiceClassification({ invoiceId, category, includeInAts, 
     throw error;
   }
 
-  await recomputeAllowanceAmountsFromInvoices(rows[0].allowance_id);
-  return rows[0];
-}
-
-async function createOrUpdateZone({ payload, actorUser }) {
-  await ensureSchema();
-  assertAdminOrFinance(actorUser);
-  const code = normalizeText(payload.code || payload.name).replace(/\s+/g, "_");
-  const name = String(payload.name || "").trim();
-  const tokens = Array.isArray(payload.covered_city_tokens)
-    ? payload.covered_city_tokens.map(normalizeText).filter(Boolean)
-    : String(payload.covered_city_tokens || "")
-        .split(",")
-        .map(normalizeText)
-        .filter(Boolean);
-  if (!code || !name || !tokens.length) {
-    const error = new Error("code, name y covered_city_tokens son obligatorios");
-    error.status = 400;
-    throw error;
-  }
-  const { rows } = await db.query(
-    `
-      INSERT INTO travel_allowance_zones (code, name, covered_city_tokens, active, updated_at)
-      VALUES ($1, $2, $3, COALESCE($4, TRUE), NOW())
-      ON CONFLICT (code)
-      DO UPDATE SET
-        name = EXCLUDED.name,
-        covered_city_tokens = EXCLUDED.covered_city_tokens,
-        active = EXCLUDED.active,
-        updated_at = NOW()
-      RETURNING *
-    `,
-    [code, name, tokens, payload.active !== undefined ? Boolean(payload.active) : true]
-  );
+  await recalculateAllowanceTotals(rows[0].allowance_id);
   return rows[0];
 }
 
@@ -3701,17 +4116,16 @@ async function upsertFixedProfile({ payload, actorUser }) {
   const { rows } = await db.query(
     `
       INSERT INTO travel_allowance_fixed_profiles (
-        user_id, aplica_viatico_fijo, monto_mensual, zona_cubierta_id, km_incluidos_mes,
+        user_id, aplica_viatico_fijo, monto_mensual, km_incluidos_mes,
         fecha_inicio, fecha_fin, estado, updated_at
       )
-      VALUES ($1, COALESCE($2, FALSE), $3, $4, $5, $6, $7, COALESCE($8, 'activo'), NOW())
+      VALUES ($1, COALESCE($2, FALSE), $3, $4, $5, $6, COALESCE($7, 'activo'), NOW())
       RETURNING *
     `,
     [
       userId,
       Boolean(payload.aplica_viatico_fijo),
       Number(payload.monto_mensual || 0),
-      payload.zona_cubierta_id ? Number(payload.zona_cubierta_id) : null,
       Number(payload.km_incluidos_mes || 0),
       payload.fecha_inicio || new Date().toISOString().slice(0, 10),
       payload.fecha_fin || null,
@@ -3732,9 +4146,8 @@ async function listFixedProfiles({ actorUser, userId }) {
   }
   const { rows } = await db.query(
     `
-      SELECT p.*, z.code AS zone_code, z.name AS zone_name
+      SELECT p.*
       FROM travel_allowance_fixed_profiles p
-      LEFT JOIN travel_allowance_zones z ON z.id = p.zona_cubierta_id
       ${where}
       ORDER BY p.user_id, p.fecha_inicio DESC, p.id DESC
     `,
@@ -3767,6 +4180,715 @@ async function updatePolicy({ payload, actorUser }) {
     ]
   );
   return rows[0];
+}
+
+// ── Valor por km automatico ──────────────────────────────────────────────────
+// Toda salida operacional genera viatico (no hay "area"). Con vehiculo personal suma km del odometro x
+// tarifa vigente en su fecha (travel_allowance_km_rates, la fija jefe_financiero); sin vehiculo o sin tarifa
+// vigente el valor por km es 0 y el viatico se completa con facturas de alimentacion/hospedaje, notas
+// manuales y compras sin factura. Talento Humano anula la salida si km, fotos o ubicaciones no corresponden.
+
+const KM_RATE_EDITOR_ROLES = ["jefe_financiero", "jefe_finanzas"];
+const MIN_ANNUL_REASON_LENGTH = 10;
+
+function assertKmRateEditor(user = {}) {
+  const roles = collectUserRoles(user);
+  if (!KM_RATE_EDITOR_ROLES.some((role) => roles.has(role))) {
+    const error = new Error("Solo jefe_financiero puede fijar el valor por kilometro");
+    error.status = 403;
+    throw error;
+  }
+}
+
+async function listKmRates({ actorUser }) {
+  await ensureSchema();
+  assertViaticosAccess(actorUser);
+  const { rows } = await db.query(
+    `SELECT r.id, r.rate_per_km, r.valid_from, r.created_at, COALESCE(NULLIF(u.fullname, ''), u.email) AS created_by_name
+       FROM travel_allowance_km_rates r
+       LEFT JOIN users u ON u.id = r.created_by_user_id
+      ORDER BY r.valid_from DESC`
+  );
+  return rows;
+}
+
+// Activa y valora una salida operacional. Devuelve null si no aplica (anulada, pagada o liquidada).
+async function applyAutomaticKm(allowanceId) {
+  const { rows } = await db.query(
+    `SELECT ta.id, ta.status, ta.processing_state, ta.annulled_manually,
+            ae.operational_category,
+            ae.uses_personal_vehicle, ae.odometer_distance_km, ae.odometer_start_km, ae.odometer_end_km,
+            ae.fuel_consumption_l_100km, ae.fuel_type,
+            EXISTS (SELECT 1 FROM travel_allowance_km_settlement_items si WHERE si.allowance_id = ta.id) AS settled,
+            (SELECT r.rate_per_km FROM travel_allowance_km_rates r
+              WHERE r.valid_from <= ta.visit_date ORDER BY r.valid_from DESC LIMIT 1) AS rate,
+            (SELECT fp.price_per_gallon FROM travel_allowance_fuel_prices fp
+              WHERE fp.fuel_type = ae.fuel_type AND fp.valid_from <= ta.visit_date
+              ORDER BY fp.valid_from DESC LIMIT 1) AS fuel_price
+       FROM travel_allowances ta
+       JOIN attendance_exceptions ae ON ae.id = ta.source_id
+      WHERE ta.id = $1 AND ta.source_type = 'operational_exit'`,
+    [allowanceId]
+  );
+  const row = rows[0];
+  if (!row || String(row.operational_category || '').toLowerCase() === 'teletrabajo' || row.annulled_manually || row.settled) return null;
+  if (row.status === "paid" || ["liquidado_total", "anulado"].includes(String(row.processing_state || ""))) return null;
+
+  const tracked = row.odometer_distance_km == null ? null : Number(row.odometer_distance_km);
+  const startKm = row.odometer_start_km == null ? null : Number(row.odometer_start_km);
+  const endKm = row.odometer_end_km == null ? null : Number(row.odometer_end_km);
+  const km = Number.isFinite(tracked) && tracked !== null
+    ? tracked
+    : (Number.isFinite(startKm) && Number.isFinite(endKm) && startKm !== null && endKm !== null && endKm >= startKm ? Number((endKm - startKm).toFixed(2)) : 0);
+  // Con consumo registrado (vehiculo personal) la salida ya no se paga por km: el combustible se reembolsa con
+  // factura, topada al costo calculado. Sin consumo se mantiene el valor por km (el dato aun no es obligatorio).
+  const consumption = row.fuel_consumption_l_100km == null ? null : Number(row.fuel_consumption_l_100km);
+  const byFuelInvoice = Boolean(row.uses_personal_vehicle) && Number.isFinite(consumption) && consumption > 0;
+  const fuelPrice = row.fuel_price == null ? null : Number(row.fuel_price);
+  const gallons = byFuelInvoice ? Number(((km * consumption) / 100 / LITERS_PER_GALLON).toFixed(3)) : null;
+  const fuelBudget = byFuelInvoice && fuelPrice !== null ? round2(gallons * fuelPrice) : null;
+  const rate = byFuelInvoice || row.rate === null ? null : Number(row.rate);
+  const amount = rate !== null && row.uses_personal_vehicle && km > 0 ? Number((km * rate).toFixed(2)) : 0;
+
+  await db.query(
+    `UPDATE travel_allowances
+        SET classification_completed = TRUE,
+            distance_km = $2,
+            km_rate_applied = $3,
+            km_reimbursement_amount = $4,
+            fuel_consumption_l_100km = $5,
+            fuel_type = $6,
+            fuel_price_per_gallon = $7,
+            fuel_gallons = $8,
+            fuel_budget_amount = $9,
+            updated_at = NOW()
+      WHERE id = $1`,
+    [allowanceId, km, rate, amount, byFuelInvoice ? consumption : null, byFuelInvoice ? row.fuel_type : null,
+      byFuelInvoice ? fuelPrice : null, gallons, fuelBudget]
+  );
+  return recalculateAllowanceTotals(allowanceId);
+}
+
+async function setKmRate({ ratePerKm, validFrom, actorUser }) {
+  await ensureSchema();
+  assertKmRateEditor(actorUser);
+  const rate = Number(ratePerKm);
+  if (!Number.isFinite(rate) || rate < 0 || rate > 100) {
+    const error = new Error("El valor por km debe estar entre 0 y 100");
+    error.status = 400;
+    throw error;
+  }
+  const from = parseIsoDate(String(validFrom || "").slice(0, 10));
+  if (!from) {
+    const error = new Error("Indica desde que fecha rige el valor (YYYY-MM-DD)");
+    error.status = 400;
+    throw error;
+  }
+  await db.query(
+    `INSERT INTO travel_allowance_km_rates (rate_per_km, valid_from, created_by_user_id)
+     VALUES ($1, $2::date, $3)
+     ON CONFLICT (valid_from) DO UPDATE SET rate_per_km = EXCLUDED.rate_per_km,
+       created_by_user_id = EXCLUDED.created_by_user_id, created_at = NOW()`,
+    [rate, from, actorUser.id || null]
+  );
+  // Reaplica a las salidas aun no pagadas desde esa fecha; cada una toma la tarifa vigente en su fecha.
+  const { rows } = await db.query(
+    `SELECT id FROM travel_allowances
+      WHERE source_type = 'operational_exit'
+        AND visit_date >= $1::date
+        AND NOT EXISTS (
+          SELECT 1 FROM attendance_exceptions ae
+           WHERE ae.id = travel_allowances.source_id
+             AND LOWER(COALESCE(ae.operational_category, '')) = 'teletrabajo'
+        )
+        AND NOT COALESCE(annulled_manually, FALSE)
+        AND COALESCE(status, 'pending') <> 'paid'
+        AND COALESCE(processing_state, 'sin_procesar') NOT IN ('liquidado_total', 'anulado')`,
+    [from]
+  );
+  let applied = 0;
+  for (const { id } of rows) {
+    if (await applyAutomaticKm(id)) applied += 1;
+  }
+  return { rates: await listKmRates({ actorUser }), applied };
+}
+
+// Precio del galon por tipo de combustible (lo registra jefe_financiero cada mes; rige desde valid_from).
+async function listFuelPrices({ actorUser }) {
+  await ensureSchema();
+  assertViaticosAccess(actorUser);
+  const { rows } = await db.query(
+    `SELECT fp.id, fp.fuel_type, fp.price_per_gallon, fp.valid_from, fp.created_at,
+            COALESCE(NULLIF(u.fullname, ''), u.email) AS created_by_name
+       FROM travel_allowance_fuel_prices fp
+       LEFT JOIN users u ON u.id = fp.created_by_user_id
+      ORDER BY fp.valid_from DESC, fp.fuel_type`
+  );
+  return rows;
+}
+
+async function setFuelPrice({ fuelType, pricePerGallon, validFrom, actorUser }) {
+  await ensureSchema();
+  assertKmRateEditor(actorUser);
+  const type = String(fuelType || "").trim().toLowerCase();
+  if (!FUEL_TYPES.has(type)) {
+    const error = new Error("Tipo de combustible invalido (extra, ecopais, super o diesel)");
+    error.status = 400;
+    throw error;
+  }
+  const price = Number(pricePerGallon);
+  if (!Number.isFinite(price) || price <= 0 || price > 50) {
+    const error = new Error("El precio por galon debe ser mayor a 0 y menor a 50");
+    error.status = 400;
+    throw error;
+  }
+  const from = parseIsoDate(String(validFrom || "").slice(0, 10));
+  if (!from) {
+    const error = new Error("Indica desde que fecha rige el precio (YYYY-MM-DD)");
+    error.status = 400;
+    throw error;
+  }
+  await db.query(
+    `INSERT INTO travel_allowance_fuel_prices (fuel_type, price_per_gallon, valid_from, created_by_user_id)
+     VALUES ($1, $2, $3::date, $4)
+     ON CONFLICT (fuel_type, valid_from) DO UPDATE SET price_per_gallon = EXCLUDED.price_per_gallon,
+       created_by_user_id = EXCLUDED.created_by_user_id, created_at = NOW()`,
+    [type, price, from, actorUser.id || null]
+  );
+  // Recalcula el combustible de las salidas abiertas con ese tipo desde esa fecha.
+  const { rows } = await db.query(
+    `SELECT ta.id FROM travel_allowances ta
+       JOIN attendance_exceptions ae ON ae.id = ta.source_id AND ta.source_type = 'operational_exit'
+      WHERE ae.fuel_type = $1 AND ta.visit_date >= $2::date
+        AND NOT COALESCE(ta.annulled_manually, FALSE)
+        AND COALESCE(ta.status, 'pending') = 'pending'
+        AND COALESCE(ta.processing_state, 'sin_procesar') NOT IN ('liquidado_total', 'anulado')`,
+    [type, from]
+  );
+  let applied = 0;
+  for (const { id } of rows) {
+    if (await applyAutomaticKm(id)) applied += 1;
+  }
+  return { prices: await listFuelPrices({ actorUser }), applied };
+}
+
+async function getOperationalExitsViaticoStatus({ exceptionIds = [], actorUser }) {
+  await ensureSchema();
+  if (!isTalentoApprover(actorUser) && !isFinanceUser(actorUser) && !isAdminUser(actorUser)) {
+    const error = new Error("Sin acceso al estado de viaticos de las salidas");
+    error.status = 403;
+    throw error;
+  }
+  const ids = [...new Set((exceptionIds || []).map(Number).filter((id) => Number.isInteger(id) && id > 0))];
+  if (!ids.length) return [];
+  const { rows } = await db.query(
+    `SELECT DISTINCT ON (ta.source_id)
+            ta.source_id AS exception_id, ta.id AS allowance_id, ta.distance_km, ta.km_rate_applied,
+            ta.km_reimbursement_amount, ta.status, ta.processing_state, ta.annulled_manually,
+            ta.annulled_reason, ta.annulled_at, COALESCE(NULLIF(u.fullname, ''), u.email) AS annulled_by_name
+       FROM travel_allowances ta
+       LEFT JOIN users u ON u.id = ta.annulled_by_user_id
+      WHERE ta.source_type = 'operational_exit' AND ta.source_id = ANY($1::bigint[])
+        AND NOT EXISTS (
+          SELECT 1 FROM attendance_exceptions ae
+           WHERE ae.id = ta.source_id
+             AND LOWER(COALESCE(ae.operational_category, '')) = 'teletrabajo'
+        )
+      ORDER BY ta.source_id, ta.updated_at DESC NULLS LAST, ta.id DESC`,
+    [ids]
+  );
+  return rows;
+}
+
+// Talento Humano anula la salida si el kilometraje, las fotos o las ubicaciones no corresponden.
+// La salida deja de generar viatico (km y gastos) y sale de las colas. No se anula lo ya pagado.
+async function annulOperationalExit({ exceptionId, reason, actorUser }) {
+  await ensureSchema();
+  if (!isTalentoApprover(actorUser)) {
+    const error = new Error("Solo Talento Humano puede anular salidas operacionales");
+    error.status = 403;
+    throw error;
+  }
+  const motive = String(reason || "").trim();
+  if (motive.length < MIN_ANNUL_REASON_LENGTH) {
+    const error = new Error(`Indica el motivo de la anulacion (minimo ${MIN_ANNUL_REASON_LENGTH} caracteres)`);
+    error.status = 400;
+    throw error;
+  }
+  const { rows } = await db.query(
+    `SELECT ta.id, ta.status, ta.processing_state, ta.annulled_manually,
+            EXISTS (SELECT 1 FROM travel_allowance_segments s WHERE s.allowance_id = ta.id AND LOWER(COALESCE(s.workflow_status, '')) = 'liquidado') AS has_liquidated,
+            EXISTS (SELECT 1 FROM travel_allowance_km_settlement_items si WHERE si.allowance_id = ta.id) AS settled
+       FROM travel_allowances ta
+      WHERE ta.source_type = 'operational_exit' AND ta.source_id = $1
+      ORDER BY ta.updated_at DESC NULLS LAST, ta.id DESC
+      LIMIT 1`,
+    [Number(exceptionId)]
+  );
+  const allowance = rows[0];
+  if (!allowance) {
+    const error = new Error("La salida no tiene viatico registrado");
+    error.status = 404;
+    throw error;
+  }
+  if (allowance.annulled_manually) {
+    const error = new Error("La salida ya fue anulada");
+    error.status = 409;
+    throw error;
+  }
+  if (allowance.status === "paid" || allowance.processing_state === "liquidado_total" || allowance.has_liquidated || allowance.settled) {
+    const error = new Error("La salida ya fue pagada o liquidada y no puede anularse");
+    error.status = 409;
+    throw error;
+  }
+  await db.query(
+    `UPDATE travel_allowances
+        SET annulled_manually = TRUE,
+            annulled_by_user_id = $2,
+            annulled_at = NOW(),
+            annulled_reason = $3,
+            processing_state = 'anulado',
+            km_reimbursement_amount = 0,
+            amount = 0,
+            updated_at = NOW()
+      WHERE id = $1`,
+    [allowance.id, actorUser.id || null, motive]
+  );
+  await db.query(
+    `UPDATE travel_allowance_segments SET visible_in_active_queue = FALSE, updated_at = NOW() WHERE allowance_id = $1`,
+    [allowance.id]
+  );
+  await appendSegmentEvent({
+    allowanceId: allowance.id,
+    eventType: "annulled_by_talento",
+    actorUserId: actorUser.id || null,
+    observation: motive,
+    metadata: { exception_id: Number(exceptionId) },
+  });
+  return getAllowanceById(allowance.id);
+}
+
+// ── Declaracion automatica del mes ───────────────────────────────────────────
+// El colaborador hace lo minimo: las facturas se clasifican solas (categoria por catalogo/palabras clave y medio de
+// pago por la forma de pago del XML + si tiene tarjeta corporativa). El dia 1 del mes siguiente el mes se envia
+// solo ("enviado_por_completar"): puede agregar facturas, recibos o notas hasta que pulse "Enviar ahora".
+// Al cierre se completa lo que falte y pasa a revision del jefe (submitMonthAllowances).
+
+const CARD_PAYMENT_CODES = new Set(["16", "18", "19"]); // formaPago SRI: tarjeta de debito, prepago, credito
+
+async function hasCorporateCard(userId) {
+  if (!userId) return false;
+  const { rows } = await db.query(`SELECT has_corporate_card FROM travel_allowance_user_cards WHERE user_id = $1`, [userId]);
+  return Boolean(rows[0]?.has_corporate_card);
+}
+
+// Medio de pago deducido. Si tiene tarjeta y la factura no dice la forma de pago se asume tarjeta corporativa
+// (evita reembolsar dos veces un gasto ya pagado por la empresa) y se marca para que el colaborador lo confirme.
+function resolveExpenseMode(hasCard, paymentMethod) {
+  const code = String(paymentMethod || "").replace(/\D/g, "").padStart(2, "0").slice(-2);
+  const known = /^\d{2}$/.test(code) && code !== "00";
+  if (!hasCard) return { mode: "without_card", source: "auto_sin_tarjeta" };
+  if (known) return { mode: CARD_PAYMENT_CODES.has(code) ? "with_card" : "without_card", source: "auto_forma_pago" };
+  return { mode: "with_card", source: "auto_supuesto" };
+}
+
+// Completa la categoria y el medio de pago que falten. Nunca cambia lo que eligio el colaborador o un revisor.
+// closing = cierre del mes: lo que no se reconoce queda como "otros" para que el revisor lo corrija.
+async function autoClassifyAllowanceExpenses(allowanceId, { closing = false } = {}) {
+  const { rows: invoices } = await db.query(
+    `SELECT id, supplier_ruc, supplier_name, details_text, payment_method, category, category_source, expense_mode,
+            ARRAY(
+              SELECT line.suggested_category
+                FROM travel_allowance_invoice_lines line
+               WHERE line.invoice_id = tai.id
+                 AND line.suggested_category = ANY(ARRAY['alimentacion', 'hospedaje', 'combustible', 'peaje', 'transporte', 'movilidad', 'materiales', 'telecomunicaciones', 'otros']::text[])
+               GROUP BY line.suggested_category
+               ORDER BY SUM(COALESCE(line.subtotal, 0)) DESC,
+                        COUNT(*) DESC, line.suggested_category
+            ) AS line_categories
+       FROM travel_allowance_invoices tai
+      WHERE allowance_id = $1 AND COALESCE(status, '') <> 'rechazada'
+        AND (category IS NULL OR BTRIM(category) = '' OR LEFT(COALESCE(category_source, ''), 5) = 'auto_' OR expense_mode IS NULL OR BTRIM(expense_mode) = '')`,
+    [allowanceId]
+  );
+  const { rows: purchases } = await db.query(
+    `SELECT id FROM travel_allowance_purchases_no_invoice
+      WHERE allowance_id = $1 AND COALESCE(status, '') <> 'rejected' AND (expense_mode IS NULL OR BTRIM(expense_mode) = '')`,
+    [allowanceId]
+  );
+  if (!invoices.length && !purchases.length) return 0;
+  const { rows: [owner] } = await db.query(`SELECT requester_user_id, km_rate_applied FROM travel_allowances WHERE id = $1`, [allowanceId]);
+  const card = await hasCorporateCard(owner?.requester_user_id);
+  let changed = 0;
+  for (const invoice of invoices) {
+    const existingCategory = String(invoice.category || "").trim() || null;
+    const refreshAutoCategory = String(invoice.category_source || "").startsWith("auto_");
+    let category = existingCategory;
+    let categorySource = null;
+    if (!category || refreshAutoCategory) {
+      const lineCategories = (invoice.line_categories || []).filter((value) => AUTO_INVOICE_CATEGORIES.has(value));
+      const guess = lineCategories.length
+        ? { category: lineCategories[0], source: "sri_line_details" }
+          : await classifyInvoiceFromCatalog({ supplierRuc: invoice.supplier_ruc, supplierName: invoice.supplier_name, detailsText: invoice.details_text });
+      if (guess.category && AUTO_INVOICE_CATEGORIES.has(guess.category)) {
+        if (!existingCategory || String(existingCategory).toLowerCase() !== String(guess.category).toLowerCase()) {
+          category = guess.category;
+          categorySource = `auto_${guess.source}`;
+        }
+      } else if (!existingCategory && closing) { category = "otros"; categorySource = "auto_cierre"; }
+    }
+    const mode = String(invoice.expense_mode || "").trim() ? null : resolveExpenseMode(card, invoice.payment_method);
+    if (!categorySource && !mode) continue;
+    await db.query(
+      `UPDATE travel_allowance_invoices
+          SET category = COALESCE($2::text, NULLIF(BTRIM(category), '')),
+              allowed_category = CASE WHEN $2::text IS NOT NULL THEN $6::boolean ELSE allowed_category END,
+              category_source = CASE WHEN $2::text IS NOT NULL THEN $3 ELSE category_source END,
+              status = CASE WHEN $2::text IS NOT NULL AND status = 'pendiente_clasificacion' THEN 'clasificada' ELSE status END,
+              expense_mode = COALESCE(NULLIF(BTRIM(expense_mode), ''), $4),
+              expense_mode_source = CASE WHEN $4::text IS NOT NULL THEN $5 ELSE expense_mode_source END,
+              updated_at = NOW()
+        WHERE id = $1`,
+      [invoice.id, categorySource ? category : null, categorySource, mode?.mode || null, mode?.source || null,
+        categorySource ? isInvoiceCategoryReimbursable(category, owner) : false]
+    );
+    changed += 1;
+  }
+  if (purchases.length) {
+    // Compras sin factura: casi siempre en efectivo.
+    await db.query(
+      `UPDATE travel_allowance_purchases_no_invoice SET expense_mode = 'without_card'
+        WHERE id = ANY($1::bigint[]) AND (expense_mode IS NULL OR BTRIM(expense_mode) = '')`,
+      [purchases.map((p) => p.id)]
+    );
+    changed += purchases.length;
+  }
+  return changed;
+}
+
+const ecuadorToday = (now = new Date()) => new Date(now.getTime() - 5 * 3600 * 1000).toISOString().slice(0, 10);
+
+async function notifyAutoSubmitted({ requester, count, monthLabel }) {
+  try {
+    await NotificationManager.sendNotification({
+      userId: requester.id,
+      template: "custom_html",
+      customTitle: `Viaticos de ${monthLabel} enviados`,
+      customMessage: [
+        `Enviamos automaticamente ${count} salida${count !== 1 ? "s" : ""} de ${monthLabel} con su valor por km y las facturas recibidas.`,
+        "Puedes seguir agregando, quitando y categorizando facturas sin limite de fecha. Cuando termines, pulsa Enviar ahora para pasarlas a revision.",
+      ].join("\n"),
+      type: "info",
+      priority: 1,
+      source: "viaticos",
+      meta: { email_to: requester.email, target_path: "/dashboard/finanzas/viaticos" },
+    });
+  } catch (error) {
+    logger.warn({ error: error?.message }, "[VIATICOS_AUTO_SUBMIT] No se pudo notificar al colaborador");
+  }
+}
+
+// Durante los primeros siete dias deja el mes anterior listo para completar. No lo cierra automaticamente.
+async function autoSubmitPreviousMonth({ now = new Date() } = {}) {
+  await ensureSchema();
+  const today = ecuadorToday(now);
+  if (Number(today.slice(8, 10)) > 7) return { skipped: true, reason: "fuera_de_ventana" };
+  const [y, m] = today.split("-").map(Number);
+  const prevMonth = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 10);
+  const { rows } = await db.query(
+    `SELECT ta.id, ta.visit_date, ta.requester_user_id, u.email
+       FROM travel_allowances ta
+       JOIN users u ON u.id = ta.requester_user_id
+      WHERE ta.source_type = 'operational_exit'
+        AND NOT EXISTS (
+          SELECT 1 FROM attendance_exceptions ae
+           WHERE ae.id = ta.source_id
+             AND LOWER(COALESCE(ae.operational_category, '')) = 'teletrabajo'
+        )
+        AND date_trunc('month', ta.visit_date::timestamp)::date = $1::date
+        AND COALESCE(ta.workflow_status, 'borrador') IN ('borrador', '')
+        AND COALESCE(ta.status, 'pending') = 'pending'
+        AND ta.classification_completed
+        AND NOT COALESCE(ta.annulled_manually, FALSE)
+        AND COALESCE(ta.processing_state, 'sin_procesar') NOT IN ('anulado', 'liquidado_total')
+        AND (COALESCE(ta.km_reimbursement_amount, 0) > 0
+             OR EXISTS (SELECT 1 FROM travel_allowance_invoices i WHERE i.allowance_id = ta.id AND COALESCE(i.status, '') <> 'rechazada')
+             OR EXISTS (SELECT 1 FROM travel_allowance_purchases_no_invoice p WHERE p.allowance_id = ta.id AND COALESCE(p.status, '') <> 'rejected'))`,
+    [prevMonth]
+  );
+  const byRequester = new Map();
+  for (const row of rows) {
+    await db.query(
+      `UPDATE travel_allowances
+          SET workflow_status = 'enviado_por_completar', auto_submitted_at = NOW(), completion_deadline_at = NULL, updated_at = NOW()
+        WHERE id = $1 AND COALESCE(workflow_status, 'borrador') IN ('borrador', '')`,
+      [row.id]
+    );
+    await appendSegmentEvent({ allowanceId: row.id, eventType: "auto_submitted", toStatus: "enviado_por_completar", metadata: { completion_deadline_at: null } });
+    const entry = byRequester.get(row.requester_user_id) || { requester: { id: row.requester_user_id, email: row.email }, count: 0 };
+    entry.count += 1;
+    byRequester.set(row.requester_user_id, entry);
+  }
+  const monthLabel = prevMonth.slice(0, 7);
+  for (const entry of byRequester.values()) await notifyAutoSubmitted({ ...entry, monthLabel });
+  return { month: monthLabel, allowances: rows.length, collaborators: byRequester.size };
+}
+
+// El cierre requiere una accion explicita del colaborador mediante "Enviar ahora".
+// Las corridas automaticas no cierran meses pendientes ni imponen una fecha limite.
+async function finalizeCompletionWindow({ now = new Date(), requesterUserId = null, month = null } = {}) {
+  if (requesterUserId === null) {
+    return { submitted: 0, failed: [], automaticClosureDisabled: true };
+  }
+  await ensureSchema();
+  const { rows } = await db.query(
+    `SELECT ta.id, ta.requester_user_id, u.email, u.role
+       FROM travel_allowances ta
+       JOIN users u ON u.id = ta.requester_user_id
+      WHERE COALESCE(ta.workflow_status, 'borrador') IN ${EDITABLE_BEFORE_SUBMIT_SQL}
+        AND ta.classification_completed
+        AND COALESCE(ta.processing_state, 'sin_procesar') NOT IN ('anulado', 'liquidado_total')
+        AND (ta.submission_deadline_at IS NULL OR ta.submission_deadline_at >= NOW())
+        AND NOT (ta.source_type = 'operational_exit' AND EXISTS (
+          SELECT 1 FROM attendance_exceptions ae
+           WHERE ae.id = ta.source_id
+             AND LOWER(COALESCE(ae.operational_category, '')) = 'teletrabajo'
+        ))
+        AND NOT COALESCE(ta.annulled_manually, FALSE)
+        AND ta.requester_user_id = $1
+        AND ($2::text IS NULL OR to_char(ta.visit_date, 'YYYY-MM') = $2)
+      ORDER BY ta.requester_user_id, ta.visit_date`,
+    [requesterUserId, month]
+  );
+  const byRequester = new Map();
+  rows.forEach((row) => {
+    const entry = byRequester.get(row.requester_user_id) || { actorUser: { id: row.requester_user_id, email: row.email, role: row.role }, ids: [] };
+    entry.ids.push(row.id);
+    byRequester.set(row.requester_user_id, entry);
+  });
+  const summary = { submitted: 0, failed: [] };
+  for (const { actorUser, ids } of byRequester.values()) {
+    try {
+      for (const id of ids) await autoClassifyAllowanceExpenses(id, { closing: true });
+      const result = await submitMonthAllowances({ allowanceIds: ids, actorUser });
+      summary.submitted += Array.isArray(result) ? result.length : ids.length;
+    } catch (error) {
+      // Queda en "por completar" y se reintenta en la siguiente corrida; se registra el motivo.
+      logger.error({ requester: actorUser.email, error: error?.message }, "[VIATICOS_AUTO_SUBMIT] No se pudo cerrar el mes");
+      summary.failed.push({ requester: actorUser.email, reason: error?.message });
+    }
+  }
+  return summary;
+}
+
+// ── Revision previa al envio: avisos y lista de faltantes/sobrantes ──────────
+
+const PRESEND_NOTICE_DAYS = () => Math.max(1, Number(process.env.VIATICOS_PRESEND_NOTICE_DAYS || 2));
+const monthKey = (period) => String(period).slice(0, 7);
+
+// Resumen del mes del colaborador para revisar antes del envio. month = 'YYYY-MM'.
+async function buildMonthReview({ userId, month }) {
+  await ensureSchema();
+  const { rows: exits } = await db.query(
+    `SELECT ta.id, ta.visit_date, ta.city, ta.workflow_status, ta.km_reimbursement_amount, ta.distance_km,
+            (ae.start_time AT TIME ZONE 'America/Guayaquil')::date AS start_date,
+            COALESCE((ae.return_time AT TIME ZONE 'America/Guayaquil')::date, (ae.start_time AT TIME ZONE 'America/Guayaquil')::date) AS end_date,
+            -- Noche fuera = cruza la medianoche y dura 18 h o mas (un regreso de madrugada no necesita hotel).
+            ((ae.return_time AT TIME ZONE 'America/Guayaquil')::date > (ae.start_time AT TIME ZONE 'America/Guayaquil')::date
+              AND EXTRACT(EPOCH FROM (ae.return_time - ae.start_time)) >= 18 * 3600) AS overnight,
+            COUNT(i.id) FILTER (WHERE COALESCE(i.status, '') <> 'rechazada')::int AS invoices,
+            COALESCE(SUM(i.total) FILTER (WHERE COALESCE(i.status, '') <> 'rechazada'), 0)::numeric(12,2) AS invoices_total,
+            COUNT(i.id) FILTER (WHERE i.category = 'hospedaje' AND COALESCE(i.status, '') <> 'rechazada')::int AS lodging,
+            COUNT(i.id) FILTER (WHERE i.expense_mode_source = 'auto_supuesto' AND COALESCE(i.status, '') <> 'rechazada')::int AS to_confirm,
+            COUNT(i.id) FILTER (WHERE NOT COALESCE(i.in_trip_date_range, TRUE) AND COALESCE(i.status, '') <> 'rechazada')::int AS out_of_range,
+            (SELECT COUNT(*)::int FROM travel_allowance_purchases_no_invoice p WHERE p.allowance_id = ta.id AND COALESCE(p.status, '') <> 'rejected') AS purchases
+       FROM travel_allowances ta
+       JOIN attendance_exceptions ae ON ae.id = ta.source_id
+       LEFT JOIN travel_allowance_invoices i ON i.allowance_id = ta.id
+      WHERE ta.source_type = 'operational_exit' AND ta.requester_user_id = $1
+        AND LOWER(COALESCE(ae.operational_category, '')) <> 'teletrabajo'
+        AND to_char(ta.visit_date, 'YYYY-MM') = $2
+        AND ta.classification_completed
+        AND NOT COALESCE(ta.annulled_manually, FALSE)
+        AND COALESCE(ta.processing_state, 'sin_procesar') <> 'anulado'
+      GROUP BY ta.id, ae.start_time, ae.return_time
+      ORDER BY ta.visit_date, ta.id`,
+    [userId, month]
+  );
+  const { rows: inboxRows } = await db.query(
+    `SELECT COUNT(*)::int AS n FROM travel_allowance_invoice_inbox
+      WHERE user_id = $1 AND status = 'pendiente' AND to_char(issue_date, 'YYYY-MM') = $2`,
+    [userId, month]
+  ).catch(() => ({ rows: [{ n: 0 }] })); // la bandeja se crea al primer uso
+
+  const day = (d) => toIsoDateOnly(d);
+  const items = [];
+  exits.forEach((e) => {
+    const label = `${day(e.start_date)} ${e.city || "Salida"}`;
+    if (e.overnight && !e.lodging) items.push({ type: "faltante", allowance_id: e.id, text: `${label}: pasaste la noche fuera y no hay factura de hospedaje.` });
+    if (e.to_confirm) items.push({ type: "confirmar", allowance_id: e.id, text: `${label}: ${e.to_confirm} factura(s) con medio de pago por confirmar.` });
+    if (e.out_of_range) items.push({ type: "sobrante", allowance_id: e.id, text: `${label}: ${e.out_of_range} factura(s) con fecha fuera del viaje.` });
+  });
+  const unassigned = Number(inboxRows[0]?.n || 0);
+  if (unassigned) items.push({ type: "sobrante", allowance_id: null, text: `${unassigned} factura(s) recibida(s) sin salida en esa fecha: asignalas o descartalas.` });
+
+  return {
+    month,
+    exits: exits.length,
+    km_total: Number(exits.reduce((s, e) => s + Number(e.distance_km || 0), 0).toFixed(1)),
+    km_amount: Number(exits.reduce((s, e) => s + Number(e.km_reimbursement_amount || 0), 0).toFixed(2)),
+    invoices: exits.reduce((s, e) => s + e.invoices, 0),
+    invoices_total: Number(exits.reduce((s, e) => s + Number(e.invoices_total || 0), 0).toFixed(2)),
+    pending_send: exits.filter((e) => ["borrador", ""].includes(String(e.workflow_status || "borrador"))).length,
+    items,
+  };
+}
+
+async function getMonthReview({ actorUser, month }) {
+  assertViaticosAccess(actorUser);
+  if (!/^\d{4}-\d{2}$/.test(String(month || ""))) {
+    const error = new Error("month debe tener formato YYYY-MM");
+    error.status = 400;
+    throw error;
+  }
+  return buildMonthReview({ userId: actorUser.id, month });
+}
+
+function reviewMessage(review) {
+  const lines = [
+    `${review.exits} salida(s): ${review.km_total} km = $${review.km_amount.toFixed(2)} por km; ${review.invoices} factura(s) por $${review.invoices_total.toFixed(2)}.`,
+  ];
+  if (review.items.length) {
+    lines.push("Revisa antes del envio:");
+    review.items.slice(0, 8).forEach((item) => lines.push(`- ${item.text}`));
+    if (review.items.length > 8) lines.push(`- y ${review.items.length - 8} punto(s) mas en Viaticos.`);
+  } else {
+    lines.push("No encontramos facturas faltantes ni sobrantes.");
+  }
+  return lines.join("\n");
+}
+
+// Registra el aviso; devuelve false si ya se habia enviado (otra corrida u otra instancia).
+async function claimNotice(userId, period, kind) {
+  const { rows } = await db.query(
+    `INSERT INTO travel_allowance_month_notices (user_id, period, kind) VALUES ($1, $2::date, $3)
+     ON CONFLICT DO NOTHING RETURNING user_id`,
+    [userId, period, kind]
+  );
+  return rows.length > 0;
+}
+
+// Avisos previos: el mes anterior queda listo para completar, pero permanece editable
+// hasta que el colaborador lo envie expresamente a revision.
+async function notifyUpcomingSubmissions({ now = new Date() } = {}) {
+  await ensureSchema();
+  const today = ecuadorToday(now);
+  const [y, m, d] = today.split("-").map(Number);
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const summary = { presend: 0, preclose: 0 };
+
+  const send = async ({ userId, email, period, kind, title, intro }) => {
+    if (!(await claimNotice(userId, period, kind))) return false;
+    const review = await buildMonthReview({ userId, month: monthKey(period) });
+    try {
+      await NotificationManager.sendNotification({
+        userId,
+        template: "custom_html",
+        customTitle: title,
+        customMessage: `${intro}\n${reviewMessage(review)}`,
+        type: review.items.length ? "warning" : "info",
+        priority: review.items.length ? 2 : 1,
+        source: "viaticos",
+        meta: { email_to: email, target_path: "/dashboard/finanzas/viaticos", period: monthKey(period), review_items: review.items.length },
+      });
+    } catch (error) {
+      logger.warn({ error: error?.message }, "[VIATICOS_NOTICE] No se pudo notificar");
+    }
+    return true;
+  };
+
+  if (lastDay - d < PRESEND_NOTICE_DAYS()) {
+    const period = `${today.slice(0, 7)}-01`;
+    const { rows } = await db.query(
+      `SELECT DISTINCT ta.requester_user_id AS user_id, u.email
+         FROM travel_allowances ta JOIN users u ON u.id = ta.requester_user_id
+        WHERE ta.source_type = 'operational_exit' AND date_trunc('month', ta.visit_date::timestamp)::date = $1::date
+          AND NOT EXISTS (
+            SELECT 1 FROM attendance_exceptions ae
+             WHERE ae.id = ta.source_id
+               AND LOWER(COALESCE(ae.operational_category, '')) = 'teletrabajo'
+          )
+          AND COALESCE(ta.workflow_status, 'borrador') IN ('borrador', '')
+          AND ta.classification_completed AND NOT COALESCE(ta.annulled_manually, FALSE)`,
+      [period]
+    );
+    const nextFirst = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10);
+    for (const row of rows) {
+      const sent = await send({
+        userId: row.user_id, email: row.email, period, kind: "presend",
+        title: `Tus viaticos de ${monthKey(period)} estaran listos el ${nextFirst}`,
+        intro: `El ${nextFirst} tus viaticos de ${monthKey(period)} quedaran listos para completar. Podras seguir agregando, quitando y categorizando facturas hasta que pulses Enviar ahora.`,
+      });
+      if (sent) summary.presend += 1;
+    }
+  }
+
+  if (d === 6) {
+    const { rows } = await db.query(
+      `SELECT DISTINCT ta.requester_user_id AS user_id, u.email, date_trunc('month', ta.visit_date::timestamp)::date AS period
+         FROM travel_allowances ta JOIN users u ON u.id = ta.requester_user_id
+        WHERE ta.workflow_status = 'enviado_por_completar' AND NOT COALESCE(ta.annulled_manually, FALSE)`
+    );
+    for (const row of rows) {
+      const period = toIsoDateOnly(row.period);
+      const sent = await send({
+        userId: row.user_id, email: row.email, period, kind: "preclose",
+        title: `Tus viaticos de ${monthKey(period)} siguen pendientes`,
+        intro: `Puedes continuar agregando, quitando y categorizando facturas. Cuando termines la revision, pulsa Enviar ahora.`,
+      });
+      if (sent) summary.preclose += 1;
+    }
+  }
+  return summary;
+}
+
+async function listCorporateCards({ actorUser }) {
+  await ensureSchema();
+  assertFinanceApprover(actorUser);
+  const { rows } = await db.query(
+    `WITH field AS (
+       SELECT DISTINCT user_id FROM attendance_exceptions
+        WHERE start_time >= NOW() - INTERVAL '180 days'
+          AND LOWER(COALESCE(type, '')) = ANY(ARRAY['operacion_campo','operacion_de_campo','salida_oficina','viaje','campo'])
+       UNION SELECT user_id FROM travel_allowance_user_cards
+     )
+     SELECT u.id AS user_id, COALESCE(NULLIF(u.fullname, ''), u.email) AS user_name, u.email,
+            COALESCE(c.has_corporate_card, FALSE) AS has_corporate_card
+       FROM field f JOIN users u ON u.id = f.user_id
+       LEFT JOIN travel_allowance_user_cards c ON c.user_id = u.id
+      WHERE COALESCE(u.active, TRUE)
+      ORDER BY user_name`
+  );
+  return rows;
+}
+
+async function setCorporateCard({ userId, hasCorporateCard: value, actorUser }) {
+  await ensureSchema();
+  assertFinanceApprover(actorUser);
+  const uid = Number(userId);
+  if (!Number.isInteger(uid) || uid <= 0) {
+    const error = new Error("Colaborador invalido");
+    error.status = 400;
+    throw error;
+  }
+  await db.query(
+    `INSERT INTO travel_allowance_user_cards (user_id, has_corporate_card, updated_by_user_id, updated_at)
+     VALUES ($1, $2, $3, NOW())
+     ON CONFLICT (user_id) DO UPDATE SET has_corporate_card = EXCLUDED.has_corporate_card,
+       updated_by_user_id = EXCLUDED.updated_by_user_id, updated_at = NOW()`,
+    [uid, Boolean(value), actorUser.id || null]
+  );
+  return { user_id: uid, has_corporate_card: Boolean(value) };
 }
 
 async function assertKmSettlementUnlocked(allowanceId) {
@@ -3814,6 +4936,11 @@ async function listMonthlyKmSettlementPreview({ period, actorUser }) {
        LEFT JOIN users u ON u.id = ta.requester_user_id
        LEFT JOIN travel_allowance_invoices i ON i.allowance_id = ta.id
       WHERE ta.source_type = 'operational_exit'
+        AND NOT EXISTS (
+          SELECT 1 FROM attendance_exceptions ae
+           WHERE ae.id = ta.source_id
+             AND LOWER(COALESCE(ae.operational_category, '')) = 'teletrabajo'
+        )
         AND ta.visit_date >= $1::date
         AND ta.visit_date < ($1::date + INTERVAL '1 month')
         AND ta.status = 'pending'
@@ -4163,7 +5290,7 @@ async function uploadSriTxtInvoices({ allowanceId, actorUser, txtContent, catego
     const requestedExpenseMode = requestedClassification && typeof requestedClassification === "object"
       ? normalizeExpenseMode(requestedClassification.expense_mode)
       : null;
-    const validCategory = requestedCategory && ALLOWED_EXPENSE_CATEGORIES.has(requestedCategory)
+    const validCategory = requestedCategory && INVOICE_CATEGORIES.has(requestedCategory)
       ? requestedCategory
       : null;
     // El respaldo (foto/PDF de la factura) ya se subio antes, al adjuntarlo en
@@ -4387,11 +5514,141 @@ async function uploadSriTxtInvoices({ allowanceId, actorUser, txtContent, catego
   await assertKmSettlementUnlocked(allowanceId);
 
   await db.query(`DELETE FROM travel_allowance_invoices WHERE id = $1`, [invoiceId]);
+  // Si vino del buzon de facturas automaticas, queda descartada ahi (no se vuelve a asignar sola).
+  if (invoice.access_key) {
+    await db.query(
+      `UPDATE travel_allowance_invoice_inbox
+          SET status = 'descartada', allowance_id = NULL, note = 'Quitada: no corresponde al viaje', updated_at = NOW()
+        WHERE access_key = $1`,
+      [invoice.access_key]
+    ).catch(() => {}); // la bandeja puede no existir todavia
+  }
 
   // Recalcular totales despuÃ©s de eliminar
   await recalculateAllowanceTotals(allowanceId);
 
   return { deleted: true, id: invoiceId };
+}
+
+async function deleteAllowanceInvoices({ invoiceIds, actorUser }) {
+  await ensureSchema();
+  assertViaticosAccess(actorUser);
+
+  const rawIds = Array.isArray(invoiceIds) ? invoiceIds : [];
+  const ids = [...new Set(rawIds.map(Number))];
+  if (ids.length < 1 || ids.length > 100 || ids.some((id) => !Number.isSafeInteger(id) || id < 1)) {
+    const error = new Error("Selecciona entre 1 y 100 facturas");
+    error.status = 400;
+    throw error;
+  }
+
+  await require("./viaticosInvoiceInbox.service").ensureInboxSchema();
+  const client = await db.getClient();
+  let result;
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query(
+      `SELECT tai.id, tai.allowance_id, tai.access_key, ta.requester_email
+         FROM travel_allowance_invoices tai
+         JOIN travel_allowances ta ON ta.id = tai.allowance_id
+        WHERE tai.id = ANY($1::bigint[])
+        FOR UPDATE OF tai, ta`,
+      [ids]
+    );
+    if (rows.length !== ids.length) {
+      const error = new Error("Una o mas facturas ya no existen; actualiza la lista e intenta de nuevo");
+      error.status = 404;
+      throw error;
+    }
+
+    if (!isFinanceUser(actorUser)) {
+      const actorEmail = String(actorUser?.email || "").toLowerCase();
+      if (rows.some((invoice) => String(invoice.requester_email || "").toLowerCase() !== actorEmail)) {
+        const error = new Error("No tienes acceso a todas las facturas seleccionadas");
+        error.status = 403;
+        throw error;
+      }
+    }
+
+    const allowanceIds = [...new Set(rows.map((invoice) => Number(invoice.allowance_id)))];
+    for (const allowanceId of allowanceIds) await assertKmSettlementUnlocked(allowanceId);
+
+    await client.query("DELETE FROM travel_allowance_invoices WHERE id = ANY($1::bigint[])", [ids]);
+    const accessKeys = rows.map((invoice) => invoice.access_key).filter(Boolean);
+    if (accessKeys.length) {
+      await client.query(
+        `UPDATE travel_allowance_invoice_inbox
+            SET status = 'descartada', allowance_id = NULL,
+                note = 'Quitada: no corresponde al viaje', updated_at = NOW()
+          WHERE access_key = ANY($1::text[])`,
+        [accessKeys]
+      );
+    }
+    await client.query("COMMIT");
+    result = { ids, allowanceIds };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+
+  for (const allowanceId of result.allowanceIds) await recalculateAllowanceTotals(allowanceId);
+  return { deleted: result.ids.length, ids: result.ids };
+}
+
+// El colaborador fija la categoria de una factura suya mientras su viatico sigue editable
+// (las que el catalogo no reconoce llegan sin categoria y bloquean el envio).
+async function setOwnInvoiceCategory({ invoiceId, category, actorUser }) {
+  await ensureSchema();
+  assertViaticosAccess(actorUser);
+  const value = String(category || "").trim().toLowerCase();
+  if (!INVOICE_CATEGORIES.has(value)) {
+    const err = new Error("Selecciona una categoria de gasto valida"); err.status = 400; throw err;
+  }
+  const { rows: [invoice] } = await db.query(`SELECT id, allowance_id FROM travel_allowance_invoices WHERE id = $1`, [invoiceId]);
+  if (!invoice) { const err = new Error("Factura no encontrada"); err.status = 404; throw err; }
+  const allowance = await getAllowanceById(invoice.allowance_id);
+  assertAllowanceRequester(allowance, actorUser);
+  if (!["borrador", "observado", "enviado_por_completar", ""].includes(String(allowance.workflow_status || ""))) {
+    const err = new Error("El viatico ya fue enviado; ya no se puede cambiar"); err.status = 409; throw err;
+  }
+  await db.query(
+    `UPDATE travel_allowance_invoices
+        SET category = $2, allowed_category = TRUE, category_source = 'colaborador',
+            status = CASE WHEN status = 'pendiente_clasificacion' THEN 'clasificada' ELSE status END,
+            updated_at = NOW()
+      WHERE id = $1`,
+    [invoiceId, value]
+  );
+  await recalculateAllowanceTotals(invoice.allowance_id);
+  return { id: invoiceId, category: value };
+}
+
+async function enrichOwnInvoiceFromSri({ invoiceId, actorUser }) {
+  await ensureSchema();
+  assertViaticosAccess(actorUser);
+  const { rows: [invoice] } = await db.query(
+    `SELECT i.id, i.allowance_id
+       FROM travel_allowance_invoices i
+      WHERE i.id = $1`,
+    [invoiceId]
+  );
+  if (!invoice) {
+    const error = new Error("Factura no encontrada");
+    error.status = 404;
+    throw error;
+  }
+  const allowance = await getAllowanceById(invoice.allowance_id);
+  assertAllowanceRequester(allowance, actorUser);
+  if (!['borrador', 'observado', 'enviado_por_completar', ''].includes(String(allowance.workflow_status || ''))) {
+    const error = new Error('El viatico ya fue enviado; no se puede modificar la factura');
+    error.status = 409;
+    throw error;
+  }
+  const result = await sriEnrichmentService.enrichInvoiceById(invoice.id, { force: true });
+  if (result.enriched) await recalculateAllowanceTotals(invoice.allowance_id);
+  return result;
 }
 
 async function createManualNote({
@@ -4432,8 +5689,8 @@ async function createManualNote({
     throw err;
   }
   const normalizedCategory = normalizeText(expenseDescription);
-  if (!ALLOWED_EXPENSE_CATEGORIES.has(normalizedCategory)) {
-    const err = new Error("Debes indicar una categoria valida para la nota");
+  if (!NOTE_CATEGORIES.has(normalizedCategory)) {
+    const err = new Error("La categoria debe ser alimentacion, hospedaje, transporte o movilidad");
     err.status = 400;
     throw err;
   }
@@ -4525,8 +5782,8 @@ async function updateManualNote({
     throw err;
   }
   const normalizedCategory = normalizeText(expenseDescription);
-  if (!ALLOWED_EXPENSE_CATEGORIES.has(normalizedCategory)) {
-    const err = new Error("Debes indicar una categoria valida para la nota");
+  if (!NOTE_CATEGORIES.has(normalizedCategory)) {
+    const err = new Error("La categoria debe ser alimentacion, hospedaje, transporte o movilidad");
     err.status = 400;
     throw err;
   }
@@ -4688,11 +5945,138 @@ async function approvePurchaseNoInvoice({
 }
 
 async function recalculateAllowanceTotals(allowanceId) {
+  // Categoria y medio de pago que falten se completan solos (el colaborador puede corregirlos).
+  await autoClassifyAllowanceExpenses(allowanceId);
+  const { rows: [allowancePolicy] } = await db.query(
+    `SELECT km_rate_applied FROM travel_allowances WHERE id = $1`,
+    [allowanceId]
+  );
+  const kmRateApplied = hasKmRateApplied(allowancePolicy);
+  // Sin tarifa por km vigente se admiten todos los tipos de factura. Cuando la tarifa
+  // se aplica a la salida, solo alimentacion y hospedaje se reembolsan aparte.
+  await db.query(
+    `UPDATE travel_allowance_invoices
+        SET allowed_category = CASE WHEN $2::boolean THEN category = ANY($3::text[]) ELSE TRUE END,
+            excluded_from_km_settlement = CASE WHEN $2::boolean THEN category <> ALL($3::text[]) ELSE FALSE END,
+            km_settlement_exclusion_reason = CASE WHEN $2::boolean AND category <> ALL($3::text[])
+              THEN 'Con tarifa por kilometro, solo se reembolsan facturas de alimentacion y hospedaje'
+              ELSE NULL END,
+            updated_at = NOW()
+      WHERE allowance_id = $1
+        AND category IS NOT NULL AND category <> ''
+        AND COALESCE(status, '') <> 'rechazada'`,
+    [allowanceId, kmRateApplied, [...KM_RATE_INVOICE_CATEGORIES]]
+  );
+  const siblings = await applyExpenseLimits(allowanceId);
+  const result = await recomputeAllowanceSums(allowanceId);
+  // El tope diario de alimentacion es por colaborador: otra salida del mismo dia pudo cambiar su monto reconocido.
+  for (const siblingId of siblings) {
+    await recomputeAllowanceSums(siblingId).catch((error) => logger.warn({ allowanceId: siblingId, error: error?.message }, "[VIATICOS] No se recalculo salida hermana"));
+  }
+  return result;
+}
+
+const LOCKED_ALLOWANCE_SQL = "(ta.status IN ('approved', 'paid') OR ta.workflow_status IN ('cerrado', 'vencido'))";
+const EFFECTIVE_AMOUNT_SQL = "COALESCE(reimbursable_amount, total)";
+
+// Recalcula el monto reconocido de cada factura de la salida segun los topes. Devuelve las otras salidas del
+// colaborador cuyo monto cambio (tope diario compartido). Las salidas aprobadas/pagadas no se modifican: su
+// alimentacion ya reconocida consume primero el tope del dia.
+async function applyExpenseLimits(allowanceId) {
+  const { rows: [ta] } = await db.query(
+    `SELECT ta.id, ta.requester_user_id, ta.visit_date, ta.fuel_budget_amount, ta.fuel_gallons, ta.fuel_price_per_gallon,
+            ta.fuel_type, ${LOCKED_ALLOWANCE_SQL} AS locked
+       FROM travel_allowances ta WHERE ta.id = $1`,
+    [allowanceId]
+  );
+  if (!ta || ta.locked) return [];
+
+  await db.query(
+    `UPDATE travel_allowance_invoices SET reimbursable_amount = NULL, limit_note = NULL
+      WHERE allowance_id = $1 AND (reimbursable_amount IS NOT NULL OR limit_note IS NOT NULL)`,
+    [allowanceId]
+  );
+
+  // Combustible: hasta el costo calculado de la salida.
+  if (ta.fuel_budget_amount !== null) {
+    const budget = Number(ta.fuel_budget_amount);
+    const { rows: fuel } = await db.query(
+      `SELECT id, total FROM travel_allowance_invoices
+        WHERE allowance_id = $1 AND category = 'combustible' AND COALESCE(status, '') <> 'rechazada'
+          AND COALESCE(excluded_from_km_settlement, FALSE) = FALSE
+        ORDER BY issue_date NULLS LAST, id`,
+      [allowanceId]
+    );
+    let remaining = budget;
+    const basis = `Combustible calculado: ${Number(ta.fuel_gallons).toFixed(2)} gal ${FUEL_TYPE_LABELS[ta.fuel_type] || ""} x ${buildMoneyValue(ta.fuel_price_per_gallon)} = ${buildMoneyValue(budget)}.`;
+    for (const item of fuel) {
+      const total = Number(item.total || 0);
+      const allowed = round2(Math.max(0, Math.min(total, remaining)));
+      remaining = round2(remaining - allowed);
+      await db.query(
+        `UPDATE travel_allowance_invoices SET reimbursable_amount = $2, limit_note = $3 WHERE id = $1`,
+        [item.id, allowed < total ? allowed : null,
+          allowed < total ? `${basis} Se reconoce ${buildMoneyValue(allowed)} de ${buildMoneyValue(total)}.` : basis]
+      );
+    }
+  }
+
+  // Alimentacion: tope diario por colaborador entre todas sus salidas.
+  if (!ta.requester_user_id || !(FOOD_DAILY_LIMIT > 0)) return [];
+  const { rows: days } = await db.query(
+    `SELECT DISTINCT issue_date::date AS day FROM travel_allowance_invoices
+      WHERE allowance_id = $1 AND category = 'alimentacion' AND issue_date IS NOT NULL
+     UNION SELECT $2::date`,
+    [allowanceId, ta.visit_date]
+  );
+  const siblings = new Set();
+  for (const { day } of days) {
+    if (!day) continue;
+    const { rows: items } = await db.query(
+      `SELECT i.id, i.allowance_id, i.total, i.reimbursable_amount, ${LOCKED_ALLOWANCE_SQL} AS locked
+         FROM travel_allowance_invoices i
+         JOIN travel_allowances ta ON ta.id = i.allowance_id
+        WHERE ta.requester_user_id = $1 AND ta.processing_state <> 'anulado'
+          AND i.category = 'alimentacion' AND i.issue_date::date = $2::date
+          AND COALESCE(i.status, '') <> 'rechazada' AND COALESCE(i.excluded_from_km_settlement, FALSE) = FALSE
+        ORDER BY ${LOCKED_ALLOWANCE_SQL} DESC, i.created_at, i.id`,
+      [ta.requester_user_id, day]
+    );
+    let remaining = FOOD_DAILY_LIMIT;
+    const dayTotal = round2(items.reduce((sum, item) => sum + Number(item.total || 0), 0));
+    const dayLabel = fmtDate(day);
+    for (const item of items) {
+      const total = Number(item.total || 0);
+      if (item.locked) {
+        remaining = round2(remaining - Number(item.reimbursable_amount ?? total));
+        continue;
+      }
+      const allowed = round2(Math.max(0, Math.min(total, remaining)));
+      remaining = round2(remaining - allowed);
+      const capped = allowed < total;
+      const note = dayTotal > FOOD_DAILY_LIMIT
+        ? `Tope de alimentacion ${buildMoneyValue(FOOD_DAILY_LIMIT)} por dia: el ${dayLabel} suma ${buildMoneyValue(dayTotal)}.${capped ? ` Se reconoce ${buildMoneyValue(allowed)} de ${buildMoneyValue(total)}.` : ""}`
+        : null;
+      const prev = item.reimbursable_amount === null ? null : Number(item.reimbursable_amount);
+      const next = capped ? allowed : null;
+      await db.query(
+        `UPDATE travel_allowance_invoices SET reimbursable_amount = $2, limit_note = $3 WHERE id = $1`,
+        [item.id, next, note]
+      );
+      if (String(item.allowance_id) !== String(allowanceId) && prev !== next) siblings.add(Number(item.allowance_id));
+    }
+  }
+  return [...siblings];
+}
+
+// Totales del viatico con los montos reconocidos (tras topes). Finanzas y Talento aprueban sobre estos valores.
+async function recomputeAllowanceSums(allowanceId) {
   const { rows: sriTotal } = await db.query(
     `SELECT
        COALESCE(SUM(total), 0) AS total,
-       COALESCE(SUM(total) FILTER (WHERE COALESCE(excluded_from_km_settlement, FALSE) = FALSE), 0) AS eligible_total,
-       COALESCE(SUM(total) FILTER (WHERE COALESCE(excluded_from_km_settlement, FALSE) = TRUE), 0) AS excluded_total
+       COALESCE(SUM(COALESCE(reimbursable_amount, total)) FILTER (WHERE COALESCE(excluded_from_km_settlement, FALSE) = FALSE), 0) AS eligible_total,
+       COALESCE(SUM(total) FILTER (WHERE COALESCE(excluded_from_km_settlement, FALSE) = TRUE), 0) AS excluded_total,
+       COALESCE(SUM(total - reimbursable_amount) FILTER (WHERE reimbursable_amount IS NOT NULL AND COALESCE(excluded_from_km_settlement, FALSE) = FALSE), 0) AS limit_excess
      FROM travel_allowance_invoices
      WHERE allowance_id = $1 AND document_type = 'factura_sri' AND status != 'rechazada'`,
     [allowanceId]
@@ -4701,8 +6085,9 @@ async function recalculateAllowanceTotals(allowanceId) {
   const { rows: manualTotal } = await db.query(
     `SELECT
        COALESCE(SUM(total), 0) AS total,
-       COALESCE(SUM(total) FILTER (WHERE COALESCE(excluded_from_km_settlement, FALSE) = FALSE), 0) AS eligible_total,
-       COALESCE(SUM(total) FILTER (WHERE COALESCE(excluded_from_km_settlement, FALSE) = TRUE), 0) AS excluded_total
+       COALESCE(SUM(COALESCE(reimbursable_amount, total)) FILTER (WHERE COALESCE(excluded_from_km_settlement, FALSE) = FALSE), 0) AS eligible_total,
+       COALESCE(SUM(total) FILTER (WHERE COALESCE(excluded_from_km_settlement, FALSE) = TRUE), 0) AS excluded_total,
+       COALESCE(SUM(total - reimbursable_amount) FILTER (WHERE reimbursable_amount IS NOT NULL AND COALESCE(excluded_from_km_settlement, FALSE) = FALSE), 0) AS limit_excess
      FROM travel_allowance_invoices
      WHERE allowance_id = $1 AND document_type = 'nota_venta_manual' AND status != 'rechazada'`,
     [allowanceId]
@@ -4742,6 +6127,7 @@ async function recalculateAllowanceTotals(allowanceId) {
       requires_talento_approval = $7,
       amount = $8,
       excluded_km_expense_amount = $9,
+      limit_excess_amount = $11,
       updated_at = NOW()
      WHERE id = $10`,
     [
@@ -4755,6 +6141,7 @@ async function recalculateAllowanceTotals(allowanceId) {
       amount,
       Number(sriTotal[0].excluded_total || 0) + Number(manualTotal[0].excluded_total || 0),
       allowanceId,
+      round2(Number(sriTotal[0].limit_excess || 0) + Number(manualTotal[0].limit_excess || 0)),
     ]
   );
 
@@ -5019,11 +6406,20 @@ async function approveAllowanceSegment({ allowanceId, actorUser }) {
   const talentoApproved = updated.talento_approval_status === "approved" || !modeTotals.requiresTalentoApproval;
 
   if (financeApproved && talentoApproved) {
-    const finalWorkflowStatus = resolveApprovedWorkflowStatus(modeTotals);
+    const { rows: paidCashSegments } = await db.query(
+      `SELECT id FROM travel_allowance_segments
+        WHERE allowance_id = $1 AND segment_type = 'without_card' AND workflow_status = 'liquidado'
+        LIMIT 1`,
+      [allowanceId]
+    );
+    const cashAlreadyPaid = paidCashSegments.length > 0;
+    const finalWorkflowStatus = cashAlreadyPaid
+      ? resolveSettlementWorkflowStatus(modeTotals)
+      : resolveApprovedWorkflowStatus(modeTotals);
     const { rows: finalRows } = await db.query(
       `
         UPDATE travel_allowances
-        SET status = 'approved',
+        SET status = $4,
             workflow_status = $2,
             reviewed_by_user_id = $3,
             reviewed_at = NOW(),
@@ -5031,7 +6427,7 @@ async function approveAllowanceSegment({ allowanceId, actorUser }) {
         WHERE id = $1
         RETURNING *
       `,
-      [allowanceId, finalWorkflowStatus, actorUser.id || null]
+      [allowanceId, finalWorkflowStatus, actorUser.id || null, cashAlreadyPaid ? "paid" : "approved"]
     );
     if (targetSegment && targetSegmentType === "with_card") {
       await db.query(
@@ -5062,9 +6458,12 @@ async function approveAllowanceSegment({ allowanceId, actorUser }) {
 
 async function getPolicyPublic() {
   const policy = await getPolicy();
+  const { rows: currentRate } = await db.query(
+    `SELECT rate_per_km FROM travel_allowance_km_rates WHERE valid_from <= CURRENT_DATE ORDER BY valid_from DESC LIMIT 1`
+  ).catch(() => ({ rows: [] }));
   return {
     km_excess_rate: Number(policy.km_excess_rate || 0),
-    km_rate_per_km: Number(policy.km_rate_per_km || 0.12),
+    km_rate_per_km: currentRate[0] ? Number(currentRate[0].rate_per_km) : null,
     include_associated_expenses_on_excess: Boolean(policy.include_associated_expenses_on_excess),
     strict_company_buyer_match: Boolean(policy.strict_company_buyer_match),
     invoice_date_margin_days: Number(policy.invoice_date_margin_days || 3),
@@ -5619,6 +7018,35 @@ async function buildMonthExpedientePdfBuffer({ allowances, invoices, notes, purc
     emptyLabel: "Sin salidas",
   });
 
+  // Trazabilidad del cierre: quien aprobo, como se pago y el comprobante (lo que se archiva del expediente).
+  const approvalText = (name, at, status) => {
+    if (at || String(status || "") === "approved") return `${name || "Aprobado"}${at ? ` (${fmtDate(at)})` : ""}`;
+    return String(status || "") === "not_required" ? "No aplica" : "Pendiente";
+  };
+  pdfSectionTitle(pdf, "Aprobacion, pago y cierre");
+  pdfTable(pdf, {
+    columns: [
+      { key: "salida", label: "Salida", width: 130 },
+      { key: "talento", label: "Talento Humano", width: 150 },
+      { key: "finance", label: "Finanzas", width: 150 },
+      { key: "payment", label: "Pago", width: 170 },
+      { key: "receipt", label: "Comprobante", width: 150, linkKey: "receiptLink" },
+    ],
+    rows: allowances.map((a) => ({
+      salida: `${fmtDate(a.visit_date)} ${a.city || ""}`.trim(),
+      talento: approvalText(a.talento_approver_name, a.talento_approved_at, a.talento_approval_status),
+      finance: approvalText(a.finance_approver_name, a.finance_approved_at, a.finance_approval_status),
+      payment: String(a.status || "") === "paid"
+        ? `${a.payment_reference || "Sin referencia"}${a.payment_date ? ` (${fmtDate(a.payment_date)})` : ""}`
+        : "Pendiente",
+      receipt: a.payment_receipt_drive_url
+        ? `Ver${a.payment_receipt_uploaded_at ? ` (${fmtDate(a.payment_receipt_uploaded_at)})` : ""}`
+        : "Pendiente",
+      receiptLink: a.payment_receipt_drive_url || null,
+    })),
+    emptyLabel: "Sin salidas",
+  });
+
   const allowanceLabel = (id) => {
     const a = allowances.find((x) => x.id === id);
     return a ? `${fmtDate(a.visit_date)} ${a.city || ""}`.trim() : `#${id}`;
@@ -5627,17 +7055,19 @@ async function buildMonthExpedientePdfBuffer({ allowances, invoices, notes, purc
   pdfSectionTitle(pdf, `Facturas SRI (${invoices.length})`);
   pdfTable(pdf, {
     columns: [
-      { key: "salida", label: "Salida", width: 130 },
-      { key: "supplier_name", label: "Emisor", width: 170 },
-      { key: "supplier_ruc", label: "RUC", width: 90 },
-      { key: "comprobante", label: "Comprobante", width: 110 },
-      { key: "issue_date", label: "Fecha", width: 65 },
-      { key: "category", label: "Categoria", width: 90 },
-      { key: "expense_mode", label: "Modo", width: 75 },
-      { key: "total", label: "Total", width: 75, align: "right" },
-      { key: "doc", label: "Doc.", width: 45, linkKey: "docLink" },
+      { key: "salida", label: "Salida", width: 110 },
+      { key: "supplier_name", label: "Emisor", width: 140 },
+      { key: "supplier_ruc", label: "RUC", width: 85 },
+      { key: "comprobante", label: "Comprobante", width: 105 },
+      { key: "issue_date", label: "Fecha", width: 62 },
+      { key: "category", label: "Categoria", width: 80 },
+      { key: "expense_mode", label: "Modo", width: 62 },
+      { key: "total", label: "Total", width: 68, align: "right" },
+      { key: "reconocido", label: "Reconocido", width: 68, align: "right" },
+      { key: "doc", label: "Doc.", width: 35, linkKey: "docLink" },
     ],
     rows: invoices.map((inv) => ({
+      reconocido: buildMoneyValue(inv.reimbursable_amount ?? inv.total),
       salida: allowanceLabel(inv.allowance_id),
       supplier_name: inv.supplier_name || "-",
       supplier_ruc: inv.supplier_ruc || "-",
@@ -5651,6 +7081,19 @@ async function buildMonthExpedientePdfBuffer({ allowances, invoices, notes, purc
     })),
     emptyLabel: "Sin facturas SRI cargadas",
   });
+
+  // Topes aplicados (alimentacion por dia, combustible calculado): el motivo de cada monto recortado.
+  const cappedDocs = [...invoices, ...notes].filter((inv) => inv.reimbursable_amount !== null && inv.reimbursable_amount !== undefined
+    && Number(inv.reimbursable_amount) < Number(inv.total || 0));
+  if (cappedDocs.length) {
+    pdfSectionTitle(pdf, `Topes aplicados (${cappedDocs.length})`);
+    pdf.font("Helvetica").fontSize(8).fillColor("#92400E");
+    cappedDocs.forEach((inv) => {
+      pdfEnsureSpace(pdf, 14);
+      pdf.text(`${allowanceLabel(inv.allowance_id)} - ${inv.supplier_name || "-"}: ${inv.limit_note || "Monto recortado por tope"}`, { width: 760 });
+    });
+    pdf.fillColor("#0F172A");
+  }
 
   pdfSectionTitle(pdf, `Notas de venta manual (${notes.length})`);
   pdfTable(pdf, {
@@ -5771,7 +7214,148 @@ async function buildMonthExpedientePdfBuffer({ allowances, invoices, notes, purc
   }
 
   const baseBuffer = await streamPdfToBuffer(pdf);
-  return mergePdfBuffers(baseBuffer, pdfAttachmentsToMerge);
+  // Formato + RIDE de cada factura SRI + adjuntos PDF, en un solo archivo.
+  const sriInvoices = (invoices || []).filter((invoice) => invoice.access_key);
+  const ridesBuffer = sriInvoices.length ? await buildInvoicesRidePdfBuffer(sriInvoices) : null;
+  return mergePdfBuffers(baseBuffer, [ridesBuffer, ...pdfAttachmentsToMerge].filter(Boolean));
+}
+
+const SRI_PAYMENT_METHODS = {
+  "01": "Sin utilizacion del sistema financiero", "15": "Compensacion de deudas", "16": "Tarjeta de debito",
+  "17": "Dinero electronico", "18": "Tarjeta prepago", "19": "Tarjeta de credito", "20": "Otros con utilizacion del sistema financiero",
+  "21": "Endoso de titulos",
+};
+const SRI_IVA_LABELS = { "0": "IVA 0%", "2": "IVA 12%", "3": "IVA 14%", "4": "IVA 15%", "5": "IVA 5%", "6": "No objeto de IVA", "7": "Exento de IVA", "8": "IVA diferenciado", "10": "IVA 13%" };
+
+// RIDE (Representacion Impresa del Documento Electronico) generado desde el XML autorizado del SRI.
+// El servicio del SRI solo entrega XML, no PDF. Sin XML se imprime una hoja con los datos del TXT y la marca pendiente.
+async function buildInvoicesRidePdfBuffer(invoices) {
+  const { rows: lineRows } = await db.query(
+    `SELECT invoice_id, line_number, main_code, description, quantity, unit_price, discount, subtotal
+       FROM travel_allowance_invoice_lines WHERE invoice_id = ANY($1::bigint[]) ORDER BY invoice_id, line_number`,
+    [invoices.map((invoice) => invoice.id)]
+  );
+  const linesByInvoice = new Map();
+  lineRows.forEach((line) => linesByInvoice.set(String(line.invoice_id), [...(linesByInvoice.get(String(line.invoice_id)) || []), line]));
+
+  const pdf = new PDFDocument({ margin: 36, size: "A4" });
+  const money = (value) => (value === null || value === undefined || value === "" ? "-" : Number(value).toFixed(2));
+  const left = pdf.page.margins.left;
+  const width = pdf.page.width - left - pdf.page.margins.right;
+  const half = (width - 12) / 2;
+
+  invoices.forEach((invoice, index) => {
+    if (index > 0) pdf.addPage();
+    const xml = sriEnrichmentService.readStoredInvoiceXml(invoice.xml_original);
+    const lines = linesByInvoice.get(String(invoice.id)) || [];
+    const number = [invoice.establishment, invoice.emission_point, invoice.sequential].filter(Boolean).join("-") || "-";
+    const top = pdf.y;
+
+    // Emisor (izquierda) y datos del comprobante (derecha), como el RIDE del SRI.
+    pdf.font("Helvetica-Bold").fontSize(11).fillColor("#0F172A").text(invoice.supplier_name || "Emisor", left, top + 6, { width: half });
+    if (xml?.trade_name) pdf.font("Helvetica").fontSize(8).text(xml.trade_name, { width: half });
+    pdf.font("Helvetica").fontSize(8).fillColor("#334155");
+    if (xml?.head_office_address) pdf.text(`Dir. matriz: ${xml.head_office_address}`, { width: half });
+    if (xml?.establishment_address) pdf.text(`Dir. establecimiento: ${xml.establishment_address}`, { width: half });
+    if (xml?.special_taxpayer) pdf.text(`Contribuyente especial: ${xml.special_taxpayer}`, { width: half });
+    if (xml?.keeps_accounting) pdf.text(`Obligado a llevar contabilidad: ${xml.keeps_accounting}`, { width: half });
+    const leftBottom = pdf.y;
+
+    const rx = left + half + 12;
+    pdf.font("Helvetica-Bold").fontSize(9).fillColor("#0F172A").text(`R.U.C.: ${invoice.supplier_ruc || "-"}`, rx, top + 6, { width: half });
+    pdf.fontSize(12).text("FACTURA", { width: half });
+    pdf.font("Helvetica").fontSize(8).fillColor("#334155").text(`No. ${number}`, { width: half });
+    pdf.text("Numero de autorizacion:", { width: half });
+    pdf.font("Courier").fontSize(7.5).text(invoice.authorization_number || invoice.access_key || "-", { width: half });
+    pdf.font("Helvetica").fontSize(8).text(`Fecha y hora de autorizacion: ${invoice.authorization_date ? new Date(invoice.authorization_date).toLocaleString("es-EC", { timeZone: "America/Guayaquil" }) : "-"}`, { width: half });
+    pdf.text(`Ambiente: ${xml?.environment || "-"}    Emision: NORMAL`, { width: half });
+    pdf.text("Clave de acceso:", { width: half });
+    pdf.font("Courier").fontSize(7.5).text(invoice.access_key || "-", { width: half });
+    const boxBottom = Math.max(leftBottom, pdf.y) + 6;
+    pdf.rect(left, top, half, boxBottom - top).strokeColor("#94A3B8").stroke();
+    pdf.rect(rx, top, half, boxBottom - top).stroke();
+
+    // Comprador
+    pdf.y = boxBottom + 8;
+    const buyerTop = pdf.y;
+    pdf.font("Helvetica").fontSize(8).fillColor("#334155")
+      .text(`Razon social / nombres: ${xml?.buyer_name || "-"}`, left + 6, buyerTop + 5, { width: width - 12 })
+      .text(`Identificacion: ${xml?.buyer_id || invoice.buyer_id || "-"}      Fecha de emision: ${xml?.issue_date || fmtDate(invoice.issue_date)}`, { width: width - 12 });
+    if (xml?.buyer_address) pdf.text(`Direccion: ${xml.buyer_address}`, { width: width - 12 });
+    pdf.rect(left, buyerTop, width, pdf.y - buyerTop + 5).stroke();
+    pdf.y += 12;
+
+    if (!xml) {
+      pdf.font("Helvetica-Bold").fontSize(10).fillColor("#B45309")
+        .text("XML SRI PENDIENTE: esta hoja muestra los datos del TXT de comprobantes recibidos. No reemplaza al RIDE.", left, pdf.y, { width });
+      pdf.moveDown(0.5);
+    }
+
+    // Detalle
+    const cols = [
+      { label: "Cod.", w: 60 }, { label: "Cant.", w: 45, right: true }, { label: "Descripcion", w: width - 60 - 45 - 65 - 55 - 70 },
+      { label: "P. unitario", w: 65, right: true }, { label: "Desc.", w: 55, right: true }, { label: "Total", w: 70, right: true },
+    ];
+    const drawRow = (values, bold = false) => {
+      pdfEnsureSpace(pdf, 16);
+      const y = pdf.y;
+      let x = left;
+      let height = 0;
+      pdf.font(bold ? "Helvetica-Bold" : "Helvetica").fontSize(7.5).fillColor("#0F172A");
+      cols.forEach((col, i) => {
+        const value = String(values[i] ?? "");
+        height = Math.max(height, pdf.heightOfString(value, { width: col.w - 6 }));
+        pdf.text(value, x + 3, y + 3, { width: col.w - 6, align: col.right ? "right" : "left" });
+        x += col.w;
+      });
+      pdf.moveTo(left, y + height + 6).lineTo(left + width, y + height + 6).strokeColor("#CBD5E1").stroke();
+      pdf.y = y + height + 6;
+    };
+    drawRow(cols.map((col) => col.label), true);
+    if (lines.length) {
+      lines.forEach((line) => drawRow([line.main_code || "", line.quantity == null ? "" : Number(line.quantity), line.description, money(line.unit_price), money(line.discount), money(line.subtotal)]));
+    } else {
+      drawRow(["", "", invoice.details_text || "Detalle no disponible en el SRI", "", "", money(invoice.subtotal)]);
+    }
+    pdf.moveDown(0.6);
+
+    // Informacion adicional y forma de pago (izquierda); totales (derecha)
+    const blockTop = pdf.y;
+    pdf.font("Helvetica").fontSize(7.5).fillColor("#334155");
+    (xml?.additional_info || []).slice(0, 6).forEach((info) => pdf.text(info, left, pdf.y, { width: half }));
+    const payments = xml?.payments?.length ? xml.payments : (invoice.payment_method ? [{ method: invoice.payment_method, total: invoice.total }] : []);
+    payments.forEach((payment) => pdf.text(`Forma de pago: ${SRI_PAYMENT_METHODS[String(payment.method || "").padStart(2, "0")] || payment.method} - ${money(payment.total)}`, left, pdf.y, { width: half }));
+    const leftEnd = pdf.y;
+
+    const totals = [
+      ...(xml?.taxes?.length
+        ? xml.taxes.map((tax) => [`Subtotal ${SRI_IVA_LABELS[String(tax.percentage_code)] || tax.percentage_code}`, tax.base])
+        : [["Subtotal sin impuestos", invoice.subtotal]]),
+      ["Descuento", xml?.total_discount ?? 0],
+      ...(xml?.taxes?.length
+        ? xml.taxes.filter((tax) => Number(tax.value) > 0).map((tax) => [SRI_IVA_LABELS[String(tax.percentage_code)] || "IVA", tax.value])
+        : [["IVA", invoice.iva]]),
+      ...(Number(xml?.tip) > 0 ? [["Propina", xml.tip]] : []),
+      ["VALOR TOTAL", invoice.total],
+    ];
+    pdf.y = blockTop;
+    totals.forEach(([label, value], i) => {
+      const y = pdf.y;
+      const bold = i === totals.length - 1;
+      pdf.font(bold ? "Helvetica-Bold" : "Helvetica").fontSize(8).fillColor("#0F172A");
+      pdf.text(label, rx, y + 2, { width: half - 80 });
+      pdf.text(money(value), rx + half - 78, y + 2, { width: 74, align: "right" });
+      pdf.rect(rx, y, half, 13).strokeColor("#CBD5E1").stroke();
+      pdf.y = y + 13;
+    });
+    pdf.y = Math.max(pdf.y, leftEnd) + 10;
+    pdf.font("Helvetica").fontSize(6.5).fillColor("#94A3B8")
+      .text(xml
+        ? `RIDE generado por FamSPI desde el XML autorizado del SRI (${invoice.xml_source === "sri_service" ? "servicio de autorizacion" : "XML cargado"}). Documento sin validez tributaria propia; el original es el XML autorizado.`
+        : "Hoja generada por FamSPI con los datos del TXT de comprobantes recibidos; se reemplaza por el RIDE cuando el SRI entrega el XML autorizado.", left, pdf.y, { width });
+  });
+
+  return streamPdfToBuffer(pdf);
 }
 
 async function exportExpedienteMonthPdf({ allowanceIds, actorUser }) {
@@ -5786,9 +7370,14 @@ async function exportExpedienteMonthPdf({ allowanceIds, actorUser }) {
   }
 
   const { rows: allowances } = await db.query(
-    `SELECT ta.*, ru.fullname AS requester_name
+    `SELECT ta.*, ru.fullname AS requester_name,
+            tu.fullname AS talento_approver_name, fu.fullname AS finance_approver_name,
+            rcu.fullname AS receipt_uploader_name
        FROM travel_allowances ta
        LEFT JOIN users ru ON ru.id = ta.requester_user_id
+       LEFT JOIN users tu ON tu.id = ta.talento_approved_by_user_id
+       LEFT JOIN users fu ON fu.id = ta.finance_approved_by_user_id
+       LEFT JOIN users rcu ON rcu.id = ta.payment_receipt_uploaded_by
       WHERE ta.id = ANY($1::bigint[])
       ORDER BY ta.visit_date ASC`,
     [ids]
@@ -6003,6 +7592,7 @@ async function listReviewAllowances({ actorUser, startDate, endDate, segment }) 
   const range = resolveDateRange(startDate, endDate);
 
   const segmentType = segment === "talento" ? "without_card" : "with_card";
+  const chiefFinanceCanPayCash = segment === "finance" && isChiefFinance(actorUser);
 
   const { rows } = await db.query(
     `
@@ -6022,8 +7612,13 @@ async function listReviewAllowances({ actorUser, startDate, endDate, segment }) 
       LEFT JOIN users ru ON ru.id = ta.requester_user_id
       JOIN travel_allowance_segments seg
         ON seg.allowance_id = ta.id
-       AND seg.segment_type = $3
-       AND seg.visible_in_active_queue = TRUE
+       -- Pagado sin tarjeta y aun sin comprobante: el tramo ya esta liquidado (fuera de la cola activa), pero
+       -- Talento debe verlo para subir el comprobante y cerrar (batch-receipt); si no, la devolucion queda colgada.
+       AND (seg.visible_in_active_queue = TRUE
+            OR ($3 = 'without_card' AND seg.segment_type = 'without_card' AND ta.status = 'paid' AND ta.workflow_status <> 'cerrado'))
+       AND (seg.segment_type = $3
+            -- Finanzas tambien paga la devolucion de lo aprobado sin tarjeta (batch-pay)
+            OR ($3 = 'with_card' AND $4::boolean AND seg.segment_type = 'without_card' AND seg.workflow_status = 'aprobado'))
       LEFT JOIN (
         SELECT allowance_id,
                COUNT(*)::int                 AS invoices_count,
@@ -6033,15 +7628,35 @@ async function listReviewAllowances({ actorUser, startDate, endDate, segment }) 
          GROUP BY allowance_id
       ) inv ON inv.allowance_id = ta.id
       WHERE ta.visit_date BETWEEN $1 AND $2
+        AND NOT (ta.source_type = 'operational_exit' AND EXISTS (
+          SELECT 1 FROM attendance_exceptions ae_tw
+           WHERE ae_tw.id = ta.source_id
+             AND LOWER(COALESCE(ae_tw.operational_category, '')) = 'teletrabajo'
+        ))
         AND ta.processing_state <> 'anulado'
-        AND seg.workflow_status IN ('enviado', 'en_revision', 'aprobado')
-      ORDER BY ta.requester_email, ta.visit_date DESC
+        AND (seg.workflow_status IN ('enviado', 'en_revision', 'aprobado')
+             OR (seg.segment_type <> $3 AND ta.status = 'paid')
+             OR ($3 = 'without_card' AND ta.status = 'paid' AND ta.workflow_status <> 'cerrado'))
+      ORDER BY ta.requester_email, ta.visit_date DESC, (seg.segment_type = $3) DESC
       LIMIT 500
     `,
-    [range.startDate, range.endDate, segmentType]
+    [range.startDate, range.endDate, segmentType, chiefFinanceCanPayCash]
   );
 
-  return rows;
+  // Una fila por viatico (Finanzas puede traer sus dos subexpedientes) y todos sus subexpedientes en
+  // item.segments, que es donde los leen las colas del frontend.
+  const seen = new Set();
+  const unique = rows.filter((row) => !seen.has(String(row.id)) && seen.add(String(row.id)));
+  const { rows: segs } = unique.length
+    ? await db.query(
+      `SELECT id, allowance_id, segment_type, workflow_status, calculated_total, approved_total,
+              economic_result_type, economic_result_amount
+         FROM travel_allowance_segments
+        WHERE allowance_id = ANY($1::bigint[]) AND visible_in_active_queue = TRUE`,
+      [unique.map((row) => row.id)]
+    )
+    : { rows: [] };
+  return unique.map((row) => ({ ...row, segments: segs.filter((s) => String(s.allowance_id) === String(row.id)) }));
 }
 
 async function exportAllowancesReport({ actorUser, startDate, endDate, requesterEmail }) {
@@ -6077,7 +7692,6 @@ async function exportAllowancesReport({ actorUser, startDate, endDate, requester
         ta.status,
         ta.requires_finance_approval,
         ta.requires_talento_approval,
-        ta.outside_labor_area,
         ta.amount,
         ta.final_balance_amount,
         ta.final_balance_result,
@@ -6134,8 +7748,12 @@ async function submitMonthAllowances({ allowanceIds, actorUser }) {
   }
 
   const { rows: allowances } = await db.query(
-    `SELECT id, requester_email, workflow_status, visit_date, outside_labor_area
-       FROM travel_allowances WHERE id = ANY($1::bigint[])`,
+    `SELECT ta.id, ta.requester_email, ta.workflow_status, ta.visit_date, ta.km_reimbursement_amount, ta.submission_deadline_at
+       FROM travel_allowances ta
+       LEFT JOIN attendance_exceptions ae
+         ON ta.source_type = 'operational_exit' AND ae.id = ta.source_id
+      WHERE ta.id = ANY($1::bigint[])
+        AND LOWER(COALESCE(ae.operational_category, '')) <> 'teletrabajo'`,
     [ids]
   );
 
@@ -6159,10 +7777,20 @@ async function submitMonthAllowances({ allowanceIds, actorUser }) {
     if (ALREADY_SUBMITTED.has(String(allowance.workflow_status || "").toLowerCase())) {
       const err = new Error(`El viatico #${allowance.id} ya fue enviado a revision`); err.status = 400; throw err;
     }
+    // Plazo semanal: vencido (o vencido aunque el job aun no corra) ya no se puede declarar. "observado" no vence.
+    if (allowance.workflow_status === "vencido"
+      || (["", "borrador", "enviado_por_completar"].includes(String(allowance.workflow_status || "")) && isPastDeadline(allowance))) {
+      const err = new Error(`El viatico del ${toIsoDateOnly(allowance.visit_date)} vencio el domingo 23:59 y ya no se puede declarar. Solicita la reapertura a Talento Humano.`);
+      err.status = 409; throw err;
+    }
   }
 
-  // Validate all allowances have at least one expense with category + expense_mode
+  // Cada salida necesita algo que pagar: valor por km o al menos un gasto (factura, nota o compra).
+  // Las salidas en $0 (sin vehiculo personal y sin gastos) no bloquean el mes: se omiten del envio.
+  const toSubmit = [];
+  const skipped = [];
   for (const allowance of allowances) {
+    await autoClassifyAllowanceExpenses(allowance.id);
     const invVal = await db.query(
       `SELECT COUNT(*)::int AS total,
               COALESCE(SUM(CASE WHEN category IS NULL OR BTRIM(category)='' THEN 1 ELSE 0 END),0)::int AS missing_cat,
@@ -6180,9 +7808,11 @@ async function submitMonthAllowances({ allowanceIds, actorUser }) {
     );
     const ir = invVal.rows[0] || {};
     const pr = pVal.rows[0] || {};
-    if (Number(ir.total || 0) + Number(pr.total || 0) === 0) {
-      const err = new Error(`La salida #${allowance.id} no tiene gastos registrados`); err.status = 400; throw err;
+    if (Number(ir.total || 0) + Number(pr.total || 0) === 0 && !(Number(allowance.km_reimbursement_amount || 0) > 0)) {
+      skipped.push(allowance.id);
+      continue;
     }
+    toSubmit.push(allowance);
     if (Number(ir.missing_cat || 0) > 0) {
       const err = new Error(`La salida #${allowance.id} tiene facturas sin categoria`); err.status = 400; throw err;
     }
@@ -6191,9 +7821,15 @@ async function submitMonthAllowances({ allowanceIds, actorUser }) {
     }
   }
 
+  if (!toSubmit.length) {
+    const err = new Error("Ninguna salida tiene valor por km ni gastos registrados para enviar");
+    err.status = 400;
+    throw err;
+  }
+
   // Submit all
   const results = [];
-  for (const allowance of allowances) {
+  for (const allowance of toSubmit) {
     // Mismo flujo que submitAllowanceForReview: hay que sincronizar y luego
     // marcar 'enviado' los segmentos (travel_allowance_segments) ademas de
     // actualizar la fila padre. Las colas de revision de Finanzas/Talento
@@ -6273,7 +7909,7 @@ async function submitMonthAllowances({ allowanceIds, actorUser }) {
         template: "custom_html",
         customTitle: "Viaticos del mes enviados a revision",
         customMessage: [
-          `${results.length} salida${results.length !== 1 ? "s" : ""} fuera del area enviada${results.length !== 1 ? "s" : ""} a revision.`,
+          `${results.length} salida${results.length !== 1 ? "s" : ""} con viatico enviada${results.length !== 1 ? "s" : ""} a revision.`,
           actorUser?.email ? `Enviado por: ${actorUser.email}` : null,
         ].filter(Boolean).join("\n"),
         type: "info",
@@ -6294,7 +7930,7 @@ async function submitMonthAllowances({ allowanceIds, actorUser }) {
     logger.warn({ notifErr }, "No se pudo notificar submit-month");
   }
 
-  return { submitted: results.length, allowances: results };
+  return { submitted: results.length, skipped, allowances: results };
 }
 
 async function requestCorrection({ allowanceId, observation, actorUser }) {
@@ -6452,7 +8088,7 @@ async function addReviewerNoteToInvoice({ invoiceId, note, action, actorUser }) 
 
 async function batchPayAllowances({ allowanceIds, paymentReference, actorUser }) {
   await ensureSchema();
-  assertFinanceApprover(actorUser);
+  assertChiefFinance(actorUser);
 
   const ids = (Array.isArray(allowanceIds) ? allowanceIds : [])
     .map(Number)
@@ -6471,9 +8107,47 @@ async function batchPayAllowances({ allowanceIds, paymentReference, actorUser })
     const err = new Error("Uno o mas viaticos no encontrados"); err.status = 404; throw err;
   }
 
-  const notApproved = allowances.filter((a) => a.status !== "approved");
-  if (notApproved.length) {
-    const err = new Error(`${notApproved.length} salida(s) aun no estan aprobadas. Aprueba todas antes de registrar el pago del mes.`);
+  const monthlyGroups = new Set(allowances.map((allowance) =>
+    `${allowance.requester_user_id || allowance.requester_email}|${toIsoDateOnly(allowance.visit_date)?.slice(0, 7)}`
+  ));
+  if (monthlyGroups.size !== 1) {
+    const err = new Error("El pago debe corresponder a un solo colaborador y un solo mes.");
+    err.status = 400; throw err;
+  }
+
+  const firstAllowance = allowances[0];
+  const paymentMonth = toIsoDateOnly(firstAllowance.visit_date)?.slice(0, 7);
+  const { rows: allMonthlyPayable } = await db.query(
+    `SELECT ta.id
+       FROM travel_allowances ta
+       JOIN travel_allowance_segments seg ON seg.allowance_id = ta.id
+      WHERE COALESCE(ta.requester_user_id, 0) = COALESCE($1::integer, 0)
+        AND LOWER(COALESCE(ta.requester_email, '')) = LOWER(COALESCE($2, ''))
+        AND to_char(ta.visit_date, 'YYYY-MM') = $3
+        AND seg.segment_type = 'without_card'
+        AND seg.workflow_status = 'aprobado'
+      ORDER BY ta.id`,
+    [firstAllowance.requester_user_id || null, firstAllowance.requester_email || null, paymentMonth]
+  );
+  const selectedIds = [...ids].sort((a, b) => a - b);
+  const expectedIds = allMonthlyPayable.map((row) => Number(row.id)).sort((a, b) => a - b);
+  if (selectedIds.length !== expectedIds.length || selectedIds.some((id, index) => id !== expectedIds[index])) {
+    const err = new Error("Debes pagar juntas todas las salidas aprobadas del colaborador en el mes seleccionado.");
+    err.status = 400; throw err;
+  }
+
+  const { rows: payableSegments } = await db.query(
+    `SELECT id, allowance_id, workflow_status
+       FROM travel_allowance_segments
+      WHERE allowance_id = ANY($1::bigint[])
+        AND segment_type = 'without_card'
+        AND workflow_status = 'aprobado'`,
+    [ids]
+  );
+  const payableByAllowance = new Map(payableSegments.map((segment) => [Number(segment.allowance_id), segment]));
+  const withoutPayableCash = ids.filter((id) => !payableByAllowance.has(id));
+  if (withoutPayableCash.length) {
+    const err = new Error(`${withoutPayableCash.length} salida(s) no tienen un hijo sin tarjeta aprobado por Talento Humano y pendiente de pago.`);
     err.status = 400; throw err;
   }
 
@@ -6510,13 +8184,26 @@ async function batchPayAllowances({ allowanceIds, paymentReference, actorUser })
   try {
     await client.query("BEGIN");
     for (const allowance of allowances) {
-      const settlementStatus = resolveSettlementWorkflowStatus({
-        requiresFinanceApproval: Boolean(allowance.requires_finance_approval),
-        requiresTalentoApproval: Boolean(allowance.requires_talento_approval),
-      });
+      const cashSegment = payableByAllowance.get(Number(allowance.id));
+      await client.query(
+        `UPDATE travel_allowance_segments
+            SET workflow_status = 'liquidado', liquidated_at = NOW(), liquidated_by_user_id = $2,
+                bank_payment_reference = $3, visible_in_active_queue = FALSE, updated_at = NOW()
+          WHERE id = $1`,
+        [cashSegment.id, actorUser.id || null, normalizedPaymentReference]
+      );
+      const allRequiredApprovalsComplete =
+        (!allowance.requires_finance_approval || allowance.finance_approval_status === "approved") &&
+        (!allowance.requires_talento_approval || allowance.talento_approval_status === "approved");
+      const settlementStatus = allRequiredApprovalsComplete
+        ? resolveSettlementWorkflowStatus({
+          requiresFinanceApproval: Boolean(allowance.requires_finance_approval),
+          requiresTalentoApproval: Boolean(allowance.requires_talento_approval),
+        })
+        : allowance.workflow_status;
       const { rows } = await client.query(
         `UPDATE travel_allowances
-         SET status = 'paid',
+         SET status = CASE WHEN $6 THEN 'paid' ELSE status END,
              workflow_status = $2,
              payment_date = $3,
              finance_user_id = $4,
@@ -6526,7 +8213,7 @@ async function batchPayAllowances({ allowanceIds, paymentReference, actorUser })
              updated_at = NOW()
          WHERE id = $1
          RETURNING *`,
-        [allowance.id, settlementStatus, paymentDate, actorUser.id || null, normalizedPaymentReference]
+        [allowance.id, settlementStatus, paymentDate, actorUser.id || null, normalizedPaymentReference, allRequiredApprovalsComplete]
       );
       if (rows[0]) updatedRows.push(rows[0]);
     }
@@ -6539,7 +8226,7 @@ async function batchPayAllowances({ allowanceIds, paymentReference, actorUser })
   }
 
   await Promise.allSettled(
-    updatedRows.map((updated) =>
+    updatedRows.filter((updated) => updated.status === "paid").map((updated) =>
       notifyRequesterAllowanceStatusChange({
         allowance: updated,
         previousAllowance: allowances.find((a) => a.id === updated.id),
@@ -6550,47 +8237,22 @@ async function batchPayAllowances({ allowanceIds, paymentReference, actorUser })
   );
 
   for (const updated of updatedRows) {
-    const { rows: segments } = await db.query(
-      `
-        SELECT id, workflow_status
-        FROM travel_allowance_segments
-        WHERE allowance_id = $1
-          AND segment_type = 'with_card'
-        LIMIT 1
-      `,
-      [updated.id]
-    );
-    const segment = segments[0];
-    if (segment) {
-      await db.query(
-        `
-          UPDATE travel_allowance_segments
-          SET workflow_status = 'liquidado',
-              liquidated_at = NOW(),
-              liquidated_by_user_id = $2,
-              bank_payment_reference = $3,
-              visible_in_active_queue = FALSE,
-              updated_at = NOW()
-          WHERE id = $1
-        `,
-        [segment.id, actorUser.id || null, normalizedPaymentReference]
-      );
-      await appendSegmentEvent({
-        allowanceId: updated.id,
-        segmentId: segment.id,
-        eventType: "liquidated",
-        fromStatus: segment.workflow_status,
-        toStatus: "liquidado",
-        actorUserId: actorUser.id || null,
-        metadata: { payment_reference: normalizedPaymentReference },
-      });
-      await createSegmentLiquidationDocument({
-        allowanceId: updated.id,
-        segmentId: segment.id,
-        segmentType: "with_card",
-        actorUser,
-      });
-    }
+    const segment = payableByAllowance.get(Number(updated.id));
+    await appendSegmentEvent({
+      allowanceId: updated.id,
+      segmentId: segment.id,
+      eventType: "paid",
+      fromStatus: "aprobado",
+      toStatus: "liquidado",
+      actorUserId: actorUser.id || null,
+      metadata: { payment_reference: normalizedPaymentReference },
+    });
+    await createSegmentLiquidationDocument({
+      allowanceId: updated.id,
+      segmentId: segment.id,
+      segmentType: "without_card",
+      actorUser,
+    });
     await syncAllowanceSegments(updated.id, { actorUserId: actorUser.id || null });
   }
 
@@ -6598,7 +8260,15 @@ async function batchPayAllowances({ allowanceIds, paymentReference, actorUser })
 }
 
 module.exports = {
+  setOwnInvoiceCategory,
+  enrichOwnInvoiceFromSri,
   FINANCE_ROLES,
+  parseSriInvoiceXml,
+  normalizeSriTxtHeader,
+  readSriTxtColumn,
+  getAllowanceById,
+  computeProcessingDates,
+  toIsoDateOnly,
   isFinanceUser,
   canAccessViaticos,
   listVisitCandidates,
@@ -6615,16 +8285,36 @@ module.exports = {
   previewSriTxtInvoices,
   uploadSriZipInvoices,
   deleteAllowanceInvoice,
+  deleteAllowanceInvoices,
   syncSriInvoicesForUser,
   listAllowanceInvoices,
   updateInvoiceClassification,
-  createOrUpdateZone,
   upsertFixedProfile,
   listFixedProfiles,
   updatePolicy,
   getPolicyPublic,
   listMonthlyKmSettlementPreview,
   applyMonthlyKmSettlement,
+  listKmRates,
+  setKmRate,
+  listFuelPrices,
+  setFuelPrice,
+  applyAutomaticKm,
+  getOperationalExitsViaticoStatus,
+  annulOperationalExit,
+  expireOverdueAllowances,
+  reopenExpiredAllowance,
+  listExpiredAllowances,
+  notifyWeeklyDeadline,
+  resolveExpenseMode,
+  autoClassifyAllowanceExpenses,
+  autoSubmitPreviousMonth,
+  finalizeCompletionWindow,
+  buildMonthReview,
+  getMonthReview,
+  notifyUpcomingSubmissions,
+  listCorporateCards,
+  setCorporateCard,
   buildFinanceSummaryReport,
   generateAtsXml,
   buildAllowanceReport,

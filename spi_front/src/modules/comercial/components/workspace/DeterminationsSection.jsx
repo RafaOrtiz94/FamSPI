@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FiActivity, FiCheck, FiChevronDown, FiExternalLink, FiFileText, FiRefreshCw, FiUpload } from "react-icons/fi";
+import { FiActivity, FiAlertTriangle, FiCheck, FiChevronDown, FiExternalLink, FiFileText, FiRefreshCw, FiUpload } from "react-icons/fi";
 import api from "../../../../core/api";
 import { useUI } from "../../../../core/ui/UIContext";
 import { useParams } from "react-router-dom";
@@ -8,6 +8,7 @@ import { recordBusinessCaseTelemetry } from "../../../../core/utils/businessCase
 import { promptDialog } from "../../../../core/ui/utils/promptDialog";
 import { formatDateTimeSafe } from "../../../../shared/utils/dateUtils";
 import SectionEditorBadge from "./SectionEditorBadge";
+import { roleToLabel } from "../../../../core/utils/businessCaseFlowState";
 import {
  PREDICTION_VALIDATOR_ROLES,
  PredictionCell,
@@ -399,6 +400,7 @@ const DeterminationsSection = ({
  const [selectedDocument, setSelectedDocument] = useState(null);
  const [sheetUrl, setSheetUrl] = useState(null);
  const [sheetSyncing, setSheetSyncing] = useState(false);
+ const [sheetSyncFailed, setSheetSyncFailed] = useState(false);
  const statDocumentInputRef = useRef(null);
  const [savedItems, setSavedItems] = useState([]);
  const [excludedKeys, setExcludedKeys] = useState([]);
@@ -425,6 +427,7 @@ const DeterminationsSection = ({
  const isJefeComercial = normalizedCurrentRole === "jefe_comercial";
  const gateActive = gateInfo?.enabledForBusinessCase === true;
  const gatePhase = String(gateInfo?.phase || "commercial_input").toLowerCase();
+ const editorLabels = (gateInfo?.editors || []).map((role) => roleToLabel(role) || role).join(", ");
  const quantitiesLocked = gateInfo?.quantitiesLocked === true;
  const isTechnicalRole = TECNICO_ROLES.has(normalizedCurrentRole);
  // Prediccion del motor para calibradores, controles y materiales (los reactivos vienen de
@@ -433,8 +436,6 @@ const DeterminationsSection = ({
  const canValidatePredictions = PREDICTION_VALIDATOR_ROLES.has(normalizedCurrentRole);
  const [predictionToChange, setPredictionToChange] = useState(null);
  const [predictionToJustify, setPredictionToJustify] = useState(null);
- // PRODUCTO A ENTREGAR distinto de la prediccion sin justificar: bloquea el cierre tecnico.
- const unjustifiedDifferences = (predictions.data?.items || []).filter((item) => item.needsJustification);
  const [predictionBusy, setPredictionBusy] = useState(false);
  const validatePredictionItems = async (items, successMessage) => {
   setPredictionBusy(true);
@@ -1168,6 +1169,8 @@ const handleResolveUnlockSubsection = async (requestEntry, approve) => {
  const triggerAutoSheetSync = useCallback(async (caseId, options = {}) => {
   if (!caseId) return;
   setSheetSyncing(true);
+  setSheetSyncFailed(false);
+  let ok = false;
   try {
    // force_recreate solo cuando el usuario dispara la sincronizacion a mano
    // (boton "Actualizar hoja") -- garantiza formato correcto (copia fresca
@@ -1189,6 +1192,7 @@ const handleResolveUnlockSubsection = async (requestEntry, approve) => {
      const job = statusRes?.data?.data || statusRes?.data;
      if (job?.status === "completed" && job?.sheet_url) {
      setSheetUrl(job.sheet_url);
+     ok = true;
       return;
      }
     if (job?.status === "failed") return;
@@ -1199,6 +1203,7 @@ const handleResolveUnlockSubsection = async (requestEntry, approve) => {
    console.warn("[DET] auto-sheet-sync error", err?.message);
   } finally {
    setSheetSyncing(false);
+   if (!ok) setSheetSyncFailed(true);
   }
  }, []);
 
@@ -1271,7 +1276,8 @@ const handleResolveUnlockSubsection = async (requestEntry, approve) => {
  },
  {
  id: "role",
- label: "Responsable habilitado",
+ // Mismo responsable que la fila "Le toca editar" (un solo mensaje).
+ label: canEdit ? "Puedes editar" : hasDoc && editorLabels ? `Esperando a ${editorLabels}` : "Responsable habilitado",
  status: hasDoc && canEdit ? "done" : hasDoc ? "active" : "pending",
  },
  {
@@ -1285,7 +1291,7 @@ const handleResolveUnlockSubsection = async (requestEntry, approve) => {
  status: inspectionRequested ? "done" : hasDoc ? "active" : "pending",
  },
  ];
- }, [gateInfo]);
+ }, [gateInfo, editorLabels]);
 
  // ponytail: administracion manual de items (agregar/editar/quitar) removida --
  // las cantidades ahora se sincronizan desde el Sheet oficial
@@ -1397,7 +1403,7 @@ const handleResolveUnlockSubsection = async (requestEntry, approve) => {
  {/* Fila 2: responsables (izquierda) | fase actual como badge (derecha) */}
  <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-0 pt-2 border-t border-gray-200 text-xs text-gray-700">
  <div className="flex-1 min-w-0">
- <span className="font-semibold text-gray-500">Responsables:</span> {(gateInfo?.editors || []).join(", ") || "N/A"}
+ <span className="font-semibold text-gray-500">Le toca editar:</span> {editorLabels || "Nadie (fase bloqueada)"}
  </div>
  <div className="flex-shrink-0">
  <span
@@ -1429,6 +1435,25 @@ const handleResolveUnlockSubsection = async (requestEntry, approve) => {
   <span className="text-xs text-emerald-800 font-medium">Generando hoja de cálculo en Google Sheets...</span>
  </div>
  )}
+
+  {/* Documento cargado pero sin hoja: estado + reintento (antes remitia a
+      un boton "Actualizar hoja" que solo ve jefe_ti). */}
+  {gateInfo?.documentUploaded && !sheetUrl && !sheetSyncing && (
+  <div className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5" role="status">
+  <FiAlertTriangle size={14} className="flex-shrink-0 text-amber-600" />
+  <span className="flex-1 text-xs font-medium text-amber-800">
+  {sheetSyncFailed ? "No se pudo generar la hoja de Google Sheets." : "La hoja de Google Sheets de este Business Case aún no está generada."}
+  </span>
+  <button
+  type="button"
+  onClick={() => triggerAutoSheetSync(bcId)}
+  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-800 transition hover:bg-amber-100"
+  >
+  <FiRefreshCw size={12} />
+  {sheetSyncFailed ? "Reintentar" : "Generar hoja"}
+  </button>
+  </div>
+  )}
 
   {canUploadDocument && !gateInfo?.documentUploaded && (
   <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 space-y-3">
@@ -1622,16 +1647,11 @@ const handleResolveUnlockSubsection = async (requestEntry, approve) => {
  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3">
  <div className="text-xs text-emerald-800">
  Cuando controles, calibradores y materiales ya tengan sus cantidades sincronizadas, puedes bloquearlos todos de una vez.
- {unjustifiedDifferences.length > 0 && (
-  <span className="mt-1 block font-semibold text-rose-700">
-   {unjustifiedDifferences.length} producto(s) tienen en PRODUCTO A ENTREGAR una cantidad distinta a la predicción del motor: justifique el cálculo o el criterio de cada uno ("Justificar diferencia") para poder cerrar.
-  </span>
- )}
  </div>
  <button
  type="button"
  onClick={handleCloseAllTechnicalSubsections}
- disabled={saving || unjustifiedDifferences.length > 0}
+ disabled={saving}
  className="inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
  >
  <FiCheck size={14} />
@@ -1660,10 +1680,21 @@ const handleResolveUnlockSubsection = async (requestEntry, approve) => {
 
 {DETERMINATION_CATEGORY_CONFIG.map((section) => {
 const rowsRaw = group.categories?.[section.key] || [];
-const rows =
+const rowsFiltered =
 gatePhase === "technical_review" && isTechnicalRole && section.key === "reactivos"
 ? rowsRaw.filter((row) => toPositiveNumber(getQtyInputValue(row)) > 0)
 : rowsRaw;
+// Subsecciones con prediccion: primero lo que hay que revisar, luego lo que tiene cantidad o
+// prediccion; al final los productos en 0 sin prediccion. Asi lo relevante no queda tras "Mostrar mas".
+const rowRank = (row) => {
+ const prediction = predictionForRow(row, section.key);
+ if (prediction?.confidence?.level === "review" && Number(prediction?.predicted) > 0) return 0;
+ return prediction || toPositiveNumber(getQtyInputValue(row)) > 0 ? 1 : 2;
+};
+const rows = SECTION_ITEM_TYPE[section.key]
+? rowsFiltered.map((row, index) => ({ row, index, rank: rowRank(row) }))
+ .sort((a, b) => a.rank - b.rank || a.index - b.index).map(({ row }) => row)
+: rowsFiltered;
 const subsectionLocked = isSubsectionLocked(section.key);
 const pendingUnlock = pendingUnlockBySubsection[section.key] || null;
 const rowLimit = getWindowLimit(group.key, section.key);
@@ -1863,25 +1894,38 @@ className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] fo
  </tbody>
  </table>
  </div>
- {SECTION_ITEM_TYPE[section.key] && canValidatePredictions && (() => {
-  const pending = rows.map((row) => predictionForRow(row, section.key)).filter((prediction) => prediction && !prediction.validation);
-  if (!pending.length) return null;
+ {SECTION_ITEM_TYPE[section.key] && (() => {
+  const sectionPredictions = rows.map((row) => predictionForRow(row, section.key)).filter((prediction) => prediction && Number(prediction.predicted) > 0);
+  if (!sectionPredictions.length) return null;
+  const toReview = sectionPredictions.filter((prediction) => prediction.confidence?.level === "review").length;
+  const emptyInSheet = sectionPredictions.filter((prediction) => !(Number(prediction.sheetPlanned) > 0)).length;
   return (
-   <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-gray-100 bg-emerald-50/40">
-    <span className="text-xs text-gray-600">
-     {pending.length} predicción(es) del motor sin validar en {section.title.toLowerCase()}.
+   <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-gray-100 bg-gray-50">
+    <span className="text-xs text-gray-700">
+     <span className="font-semibold text-amber-800">{toReview} para revisar</span> · {sectionPredictions.length - toReview} confiables en {section.title.toLowerCase()}.
+     {emptyInSheet > 0 && ` ${emptyInSheet} sin cantidad en el Sheet.`}
     </span>
-    <button
-     type="button"
-     disabled={predictionBusy}
-     onClick={() => validatePredictionItems(
-      pending.map((prediction) => ({ equipmentId: prediction.equipmentId, itemType: prediction.itemType, supplierCode: prediction.supplierCode })),
-      `${pending.length} predicción(es) validada(s).`,
-     )}
-     className="rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-60"
-    >
-     Validar las {pending.length} sin cambios
-    </button>
+    {canValidatePredictions && gatePhase === "technical_review" && emptyInSheet > 0 && (
+     <button
+      type="button"
+      disabled={predictionBusy}
+      onClick={async () => {
+       setPredictionBusy(true);
+       try {
+        const result = await predictions.fill();
+        showToast(`Motor: ${result.written || 0} cantidad(es) escritas en el Sheet. ${result.review || 0} para revisar.`, "success");
+        onSave({ refresh: true, markComplete: false });
+       } catch (requestError) {
+        showToast(requestError?.response?.data?.message || "No se pudo llenar el Sheet con el motor.", "error");
+       } finally {
+        setPredictionBusy(false);
+       }
+      }}
+      className="rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-60"
+     >
+      Llenar PRODUCTO A ENTREGAR con el motor
+     </button>
+    )}
    </div>
   );
  })()}

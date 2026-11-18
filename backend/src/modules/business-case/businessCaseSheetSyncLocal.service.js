@@ -991,6 +991,19 @@ function _annualColumnCategory(itemType) {
 }
 
 async function pullColumnQuantitiesFromGoogleSheet({ sheetId, equipmentTabs = [], columnField, resultField }) {
+  const validTargets = await resolveColumnTargets({ sheetId, equipmentTabs, columnField });
+  if (!validTargets.length) return [];
+
+  const { data } = await sheets.spreadsheets.values.batchGet({
+    spreadsheetId: sheetId,
+    ranges: validTargets.map((target) => target.range),
+    majorDimension: "ROWS",
+  });
+  return collectColumnUpdates(validTargets, data, resultField);
+}
+
+// Columnas de cada pestaña de equipo segun la plantilla, solo de pestañas que existen en el Sheet.
+async function resolveColumnTargets({ sheetId, equipmentTabs = [], columnField }) {
   if (!jwtClient || !sheetId) return [];
   const template = loadTemplateDefinition();
   const normalizedTabs = Array.isArray(equipmentTabs) ? equipmentTabs : [];
@@ -1029,6 +1042,7 @@ async function pullColumnQuantitiesFromGoogleSheet({ sheetId, equipmentTabs = []
         const column = columnLetter(columnIndex);
         targets.push({
           sheetName: definition.name,
+          column,
           range: `${definition.name}!${column}${minRow}:${column}${maxRow}`,
           minRow,
           rows: columnRows,
@@ -1061,14 +1075,10 @@ async function pullColumnQuantitiesFromGoogleSheet({ sheetId, equipmentTabs = []
   if (missingSheetNames.length) {
     logger.warn({ sheetId, missingSheetNames }, "BC sheet sync: se omitieron pestañas inexistentes");
   }
-  if (!validTargets.length) return [];
+  return validTargets;
+}
 
-  const { data } = await sheets.spreadsheets.values.batchGet({
-    spreadsheetId: sheetId,
-    ranges: validTargets.map((target) => target.range),
-    majorDimension: "ROWS",
-  });
-
+function collectColumnUpdates(validTargets, data, resultField) {
   const valueRanges = Array.isArray(data?.valueRanges) ? data.valueRanges : [];
   const updatesByItemKey = new Map();
 
@@ -1108,6 +1118,42 @@ async function pullColumnQuantitiesFromGoogleSheet({ sheetId, equipmentTabs = []
   }
 
   return Array.from(updatesByItemKey.values());
+}
+
+// Escribe PRODUCTO A ENTREGAR (columna "deliver") con la cantidad del motor SOLO en celdas vacias:
+// nunca pisa lo que puso una persona ni una formula. quantityFor(item) -> numero > 0 o null.
+async function pushPlannedQuantitiesToGoogleSheet({ sheetId, equipmentTabs = [], quantityFor }) {
+  const validTargets = await resolveColumnTargets({ sheetId, equipmentTabs, columnField: "deliver" });
+  if (!validTargets.length) return { written: 0, filled: 0, formulas: 0, ranges: [] };
+  const { data } = await sheets.spreadsheets.values.batchGet({
+    spreadsheetId: sheetId,
+    ranges: validTargets.map((target) => target.range),
+    majorDimension: "ROWS",
+    valueRenderOption: "FORMULA",
+  });
+  const valueRanges = Array.isArray(data?.valueRanges) ? data.valueRanges : [];
+  const updates = [];
+  let filled = 0;
+  let formulas = 0;
+  validTargets.forEach((target, index) => {
+    const values = Array.isArray(valueRanges[index]?.values) ? valueRanges[index].values : [];
+    const lookup = buildSheetItemLookup(target.tabItems);
+    target.rows.forEach((rowDef) => {
+      const matchedItem = rowDef.itemId
+        ? lookup.byId.get(normalizeProductId(rowDef.itemId))
+        : lookup.byLabel.get(normalizeText(rowDef.label));
+      if (!matchedItem) return;
+      const quantity = Number(quantityFor(matchedItem));
+      if (!Number.isFinite(quantity) || quantity <= 0) return;
+      const raw = values[Number(rowDef.rowNumber) - target.minRow]?.[0];
+      if (typeof raw === "string" && raw.trim().startsWith("=")) { formulas += 1; return; }
+      if (raw !== undefined && raw !== null && String(raw).trim() !== "") { filled += 1; return; }
+      updates.push(buildValueRange(`${target.sheetName}!${target.column}${rowDef.rowNumber}`, quantity));
+    });
+  });
+  await writeRanges(sheetId, updates);
+  // ranges: celdas escritas, para trazabilidad (y deshacer si hiciera falta).
+  return { written: updates.length, filled, formulas, ranges: updates.map((update) => update.range) };
 }
 
 async function pullMaximumQuantitiesFromGoogleSheet({ sheetId, equipmentTabs = [] }) {
@@ -2632,6 +2678,7 @@ module.exports = {
   normalizeCompact,
   buildSheetPayloads,
   pullMaximumQuantitiesFromGoogleSheet,
+  pushPlannedQuantitiesToGoogleSheet,
   pullAnnualQuantitiesFromGoogleSheet,
   pullReferenceQuantitiesFromGoogleSheet,
   buildAnnualQuantityProtectionRanges,

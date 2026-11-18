@@ -14,13 +14,14 @@ import { useUI } from "../../../core/ui/UIContext";
 import { DATA_UPDATE_SCOPES, useScopedAutoUpdate } from "../../../core/api";
 import { WORKSPACE_PAGE_CLASS } from "../../../core/ui/workspaceLayout";
 import ViaticosMonthBatchModal from "../components/viaticos/ViaticosMonthBatchModal";
+import ViaticosExpiredPanel from "../components/viaticos/ViaticosExpiredPanel";
 import {
   toMoney, fmtDate, currentMonthKey, monthRange, groupByCollaborator,
   groupByMonth, exportToCsv,
   SURFACE, FOCUS, CONTROL,
   BTN_SECONDARY, BTN_SUCCESS, BTN_WARN,
   Spinner, EmptyState, StatusBadge, WorkflowBadge, AvatarInitials,
-  ProcessingBadge, getSegmentByType, getSegmentAmount, segmentNeedsReview, segmentIsLiquidated,
+  ProcessingBadge, getSegmentByType, getSegmentAmount, segmentNeedsReview, segmentAwaitingApproval, segmentIsLiquidated,
 } from "../components/viaticos/viaticosShared";
 
 // ── Month selector ─────────────────────────────────────────────────────────────
@@ -55,10 +56,12 @@ function CollaboratorRow({ collab, selectedMonth, policy, showToast, showLoader,
   );
 
   const pendingCount = monthItems.filter((a) =>
-    segmentNeedsReview(a, "without_card")
+    segmentAwaitingApproval(a, "without_card")
   ).length;
 
   const monthGroups = useMemo(() => groupByMonth(collab.items), [collab.items]);
+  const awaitingPayment = monthItems.filter((a) => String(a.status || "").toLowerCase() === "approved").length;
+  const awaitingReceipt = monthItems.filter((a) => String(a.status || "").toLowerCase() === "paid" && !segmentIsLiquidated(a, "without_card")).length;
 
   const handleApprove = async (viatico) => {
     setActingId(viatico.id); showLoader("Aprobando...");
@@ -101,42 +104,50 @@ function CollaboratorRow({ collab, selectedMonth, policy, showToast, showLoader,
         />
       )}
 
-      <div className="border-b border-slate-100 last:border-0">
+      <div className="border-b border-fam-border last:border-0">
         {/* Row header */}
         <button
           type="button"
           onClick={() => setExpanded((e) => !e)}
-          className={`group flex w-full items-center gap-3 px-5 py-4 text-left transition hover:bg-slate-50 active:bg-slate-100 ${FOCUS}`}>
+          className={`group flex w-full items-center gap-3 px-5 py-4 text-left transition hover:bg-fam-subtle active:bg-fam-subtle ${FOCUS}`}>
           <AvatarInitials name={collab.name} />
           <div className="flex-1 min-w-0">
-            <p className="text-sm font-semibold text-slate-900 truncate">{collab.name}</p>
-            <div className="mt-0.5 flex gap-3 text-[11px] text-slate-400">
+            <p className="text-sm font-semibold text-fam-text truncate">{collab.name}</p>
+            <div className="mt-0.5 flex gap-3 text-[11px] text-fam-muted">
               <span>{monthItems.length} salida{monthItems.length !== 1 ? "s" : ""} en el mes</span>
               <span className="font-mono">{toMoney(monthItems.reduce((s, a) => s + Number(a.amount || 0), 0))}</span>
             </div>
           </div>
           <div className="shrink-0 flex items-center gap-2">
             {pendingCount > 0 ? (
-              <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-[#D97706]">
+              <span className="rounded-full bg-fam-warning-bg px-2.5 py-1 text-[11px] font-bold text-fam-warning">
                 {pendingCount} pendiente{pendingCount !== 1 ? "s" : ""}
               </span>
+            ) : awaitingReceipt > 0 ? (
+              <span className="rounded-full bg-fam-success-bg px-2.5 py-1 text-[11px] font-bold text-fam-success">
+                Pagado · sube el comprobante
+              </span>
+            ) : awaitingPayment > 0 ? (
+              <span className="rounded-full bg-fam-info-bg px-2.5 py-1 text-[11px] font-semibold text-fam-info">
+                Aprobado · espera pago de Finanzas
+              </span>
             ) : monthItems.length > 0 ? (
-              <span className="text-[11px] font-semibold text-[#16A34A] flex items-center gap-1">
+              <span className="text-[11px] font-semibold text-fam-success flex items-center gap-1">
                 <FiCheckCircle size={12} /> Completado
               </span>
             ) : null}
-            {expanded ? <FiChevronUp size={15} className="text-slate-400" /> : <FiChevronDown size={15} className="text-slate-400" />}
+            {expanded ? <FiChevronUp size={15} className="text-fam-muted" /> : <FiChevronDown size={15} className="text-fam-muted" />}
           </div>
         </button>
 
         {/* Expanded content */}
         {expanded && (
-          <div className="bg-slate-50 border-t border-slate-100">
+          <div className="bg-fam-subtle border-t border-fam-border">
             {/* Inline per-allowance actions */}
             {monthItems.length === 0 ? (
-              <p className="px-14 py-4 text-xs text-slate-400">Sin salidas en este mes.</p>
+              <p className="px-14 py-4 text-xs text-fam-muted">Sin salidas en este mes.</p>
             ) : (
-              <div className="divide-y divide-slate-100">
+              <div className="divide-y divide-fam-border">
                 {monthItems.map((v) => {
                   const targetSegment = getSegmentByType(v, "without_card");
                   const segmentAmount = getSegmentAmount(v, "without_card");
@@ -146,23 +157,23 @@ function CollaboratorRow({ collab, selectedMonth, policy, showToast, showLoader,
                   return (
                     <div key={v.id} className="px-5 py-3 ml-9">
                       <div className="flex items-start gap-3">
-                        <div className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${segmentIsLiquidated(v, "without_card") ? "bg-[#16A34A]" : needsApprove ? "bg-[#D97706]" : "bg-[#2563EB]"}`} />
+                        <div className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${segmentIsLiquidated(v, "without_card") ? "bg-fam-success" : needsApprove ? "bg-fam-warning" : "bg-fam-action"}`} />
                         <div className="flex-1 min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono text-[11px] text-slate-500">{fmtDate(v.visit_date)}</span>
-                            {v.city && <span className="text-xs text-slate-700">{v.city}</span>}
+                            <span className="font-mono text-[11px] text-fam-muted">{fmtDate(v.visit_date)}</span>
+                            {v.city && <span className="text-xs text-fam-text">{v.city}</span>}
                             <StatusBadge status={v.status} />
                             <WorkflowBadge status={v.workflow_status} />
                             <ProcessingBadge status={v.processing_state} />
                             {targetSegment && <WorkflowBadge status={targetSegment.workflow_status} />}
                           </div>
-                          <div className="mt-0.5 flex flex-wrap gap-x-3 text-[11px] text-slate-400">
+                          <div className="mt-0.5 flex flex-wrap gap-x-3 text-[11px] text-fam-muted">
                             <span className="font-mono">{toMoney(v.amount)}</span>
                             {segmentAmount > 0 && (
-                              <span className="text-amber-600 font-mono">Hijo sin tarjeta: {toMoney(segmentAmount)}</span>
+                              <span className="text-fam-warning font-mono">Hijo sin tarjeta: {toMoney(segmentAmount)}</span>
                             )}
                             {Number(v.final_balance_amount || 0) > 0 && (
-                              <span className={`font-mono ${v.final_balance_result === "por_devolver" ? "text-[#DC2626]" : "text-[#16A34A]"}`}>
+                              <span className={`font-mono ${v.final_balance_result === "por_devolver" ? "text-fam-danger" : "text-fam-success"}`}>
                                 Saldo {v.final_balance_result === "por_devolver" ? "a devolver" : "final"}: {toMoney(v.final_balance_amount)}
                               </span>
                             )}
@@ -185,14 +196,14 @@ function CollaboratorRow({ collab, selectedMonth, policy, showToast, showLoader,
                       </div>
 
                       {isCorrecting && (
-                        <div className="mt-3 ml-4 rounded-xl border border-amber-200 bg-amber-50 p-3 space-y-2">
-                          <p className="text-xs font-semibold text-amber-800">Indicar que debe corregir el declarante</p>
+                        <div className="mt-3 ml-4 rounded-xl border border-fam-border bg-fam-warning-bg p-3 space-y-2">
+                          <p className="text-xs font-semibold text-fam-warning">Indicar que debe corregir el declarante</p>
                           <textarea
                             rows={2}
                             value={correctionNote}
                             onChange={(e) => setCorrectionNote(e.target.value)}
                             placeholder="Ej: La nota de venta no corresponde al rango de fechas."
-                            className="w-full resize-none rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-amber-300"
+                            className="w-full resize-none rounded-lg border border-fam-border bg-fam-surface px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-amber-300"
                           />
                           <div className="flex gap-2">
                             <button disabled={correctionSaving || !correctionNote.trim()}
@@ -200,7 +211,7 @@ function CollaboratorRow({ collab, selectedMonth, policy, showToast, showLoader,
                               className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50">
                               {correctionSaving ? <Spinner size={12} /> : <FiCheck size={12} />} Enviar
                             </button>
-                            <button onClick={() => setCorrectionId(null)} className="text-xs text-slate-500 hover:text-slate-700">
+                            <button onClick={() => setCorrectionId(null)} className="text-xs text-fam-muted hover:text-fam-text">
                               <FiX size={12} className="inline mr-1" />Cancelar
                             </button>
                           </div>
@@ -213,8 +224,8 @@ function CollaboratorRow({ collab, selectedMonth, policy, showToast, showLoader,
             )}
 
             {/* Open full batch modal per month */}
-            <div className="px-5 py-3 border-t border-slate-100">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-2">Expedientes del mes</p>
+            <div className="px-5 py-3 border-t border-fam-border">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-fam-muted mb-2">Expedientes del mes</p>
               <div className="flex flex-wrap gap-2">
                 {monthGroups.map((mg) => {
                   const mgPending = mg.items.filter((a) => a.requires_talento_approval && a.talento_approval_status === "pending").length;
@@ -224,8 +235,8 @@ function CollaboratorRow({ collab, selectedMonth, policy, showToast, showLoader,
                       onClick={() => setBatchTarget({ viaticos: mg.items, monthLabel: mg.label })}
                       className={`${BTN_SECONDARY} text-xs min-h-9 px-3 rounded-lg gap-1.5`}>
                       {mg.label}
-                      {mgPending > 0 && <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-[#D97706]">{mgPending}</span>}
-                      {mgCerrado && <FiCheckCircle size={11} className="text-[#16A34A]" />}
+                      {mgPending > 0 && <span className="rounded-full bg-fam-warning-bg px-1.5 py-0.5 text-[10px] font-bold text-fam-warning">{mgPending}</span>}
+                      {mgCerrado && <FiCheckCircle size={11} className="text-fam-success" />}
                     </button>
                   );
                 })}
@@ -250,19 +261,23 @@ const ViaticosRevisionTalento = () => {
   const [policy, setPolicy] = useState({ km_rate_per_km: 0.12 });
 
   const { start, end } = useMemo(() => monthRange(selectedMonth), [selectedMonth]);
+  const historyRange = useMemo(() => ({
+    start: monthRange(MONTH_OPTIONS[MONTH_OPTIONS.length - 1].key).start,
+    end: monthRange(MONTH_OPTIONS[0].key).end,
+  }), [MONTH_OPTIONS]);
 
   const loadData = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setLoading(true);
     try {
       const [data, policyData] = await Promise.all([
-        listViaticosTalentoReview({ start_date: start, end_date: end }),
+        listViaticosTalentoReview({ start_date: historyRange.start, end_date: historyRange.end }),
         getViaticoConfigPolicy().catch(() => ({})),
       ]);
       setItems(Array.isArray(data) ? data : []);
       if (policyData && typeof policyData === "object") setPolicy((p) => ({ ...p, ...policyData }));
     } catch { showToast("Error cargando cola de revision", "error"); }
     finally { if (!silent) setLoading(false); }
-  }, [start, end, showToast]);
+  }, [historyRange, showToast]);
 
   useEffect(() => { loadData(); }, [loadData]);
   useScopedAutoUpdate(DATA_UPDATE_SCOPES.VIATICOS, () => loadData({ silent: true }));
@@ -275,7 +290,7 @@ const ViaticosRevisionTalento = () => {
   const totalPending = useMemo(() =>
     items.filter((a) =>
       String(a.visit_date || "").slice(0, 7) === selectedMonth &&
-      segmentNeedsReview(a, "without_card")
+      segmentAwaitingApproval(a, "without_card")
     ).length,
     [items, selectedMonth]
   );
@@ -296,9 +311,9 @@ const ViaticosRevisionTalento = () => {
       {/* Page header */}
       <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-widest text-slate-400">Viaticos</p>
-          <h1 className="mt-0.5 text-xl font-bold tracking-tight text-[#1E293B]">Cola de revision — Talento</h1>
-          <p className="mt-0.5 text-xs text-slate-400">Gastos en efectivo, notas de venta y compras sin factura pendientes de aprobacion.</p>
+          <p className="text-[11px] font-semibold uppercase tracking-widest text-fam-muted">Viaticos</p>
+          <h1 className="mt-0.5 text-xl font-bold tracking-tight text-fam-text">Cola de revision — Talento</h1>
+          <p className="mt-0.5 text-xs text-fam-muted">Gastos en efectivo, notas de venta y compras sin factura pendientes de aprobacion.</p>
         </div>
         <div className="flex items-center gap-2">
           <button onClick={handleExport} className={BTN_SECONDARY}>
@@ -310,11 +325,13 @@ const ViaticosRevisionTalento = () => {
         </div>
       </div>
 
+      <ViaticosExpiredPanel onReopened={() => loadData({ silent: true })} />
+
       {/* Month selector + summary strip */}
       <div className={`${SURFACE} px-4 py-3`}>
         <div className="flex flex-wrap items-center gap-4">
           <div className="flex items-center gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Mes</span>
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-fam-muted">Mes</span>
             <select value={selectedMonth} onChange={(e) => setSelectedMonth(e.target.value)}
               className={`${CONTROL} min-w-[180px] font-mono text-sm`}>
               {MONTH_OPTIONS.map((o) => (
@@ -322,25 +339,38 @@ const ViaticosRevisionTalento = () => {
               ))}
             </select>
           </div>
-          <div className="flex items-center gap-3 ml-auto text-xs text-slate-500">
+          <div className="flex items-center gap-3 ml-auto text-xs text-fam-muted">
             <span>{collaborators.length} colaboradores</span>
             {totalPending > 0 && (
-              <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-[#D97706]">
+              <span className="rounded-full bg-fam-warning-bg px-2.5 py-1 text-[11px] font-bold text-fam-warning">
                 {totalPending} pendiente{totalPending !== 1 ? "s" : ""}
               </span>
             )}
             {totalPending === 0 && !loading && items.length > 0 && (
-              <span className="flex items-center gap-1 text-[#16A34A] font-semibold">
-                <FiCheckCircle size={12} /> Todo al dia
+              <span className="flex items-center gap-1 text-fam-success font-semibold">
+                <FiCheckCircle size={12} /> Nada por aprobar
               </span>
             )}
           </div>
+        </div>
+        <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          {MONTH_OPTIONS.map((month) => {
+            const count = items.filter((item) => String(item.visit_date || "").slice(0, 7) === month.key).length;
+            const active = selectedMonth === month.key;
+            return (
+              <button key={month.key} type="button" onClick={() => setSelectedMonth(month.key)}
+                className={`rounded-xl border px-3 py-2 text-left transition ${active ? "border-fam-action bg-fam-action/10 text-fam-action" : "border-fam-border bg-fam-surface text-fam-text hover:border-fam-action/40"}`}>
+                <span className="block text-xs font-semibold">{month.label}</span>
+                <span className="mt-0.5 block text-[11px] text-fam-muted">{count} expediente{count !== 1 ? "s" : ""}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
       {/* Collaborator accordion list */}
       {loading ? (
-        <div className="flex min-h-[220px] items-center justify-center gap-3 text-sm text-slate-400">
+        <div className="flex min-h-[220px] items-center justify-center gap-3 text-sm text-fam-muted">
           <Spinner /> Cargando cola de revision...
         </div>
       ) : collaborators.length === 0 ? (
@@ -353,14 +383,14 @@ const ViaticosRevisionTalento = () => {
         </div>
       ) : (
         <div className={`${SURFACE} overflow-hidden`}>
-          <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3">
+          <div className="flex items-center justify-between border-b border-fam-border px-5 py-3">
             <div className="flex items-center gap-2">
-              <FiUsers size={14} className="text-slate-400" />
-              <span className="text-sm font-semibold text-slate-900">
+              <FiUsers size={14} className="text-fam-muted" />
+              <span className="text-sm font-semibold text-fam-text">
                 {collaborators.length} colaborador{collaborators.length !== 1 ? "es" : ""}
               </span>
             </div>
-            <span className="text-[11px] text-slate-400">Expande para ver salidas e intervenir</span>
+            <span className="text-[11px] text-fam-muted">Expande para ver salidas e intervenir</span>
           </div>
           <div>
             {collaborators.map((c) => (

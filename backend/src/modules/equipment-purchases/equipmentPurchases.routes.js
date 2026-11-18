@@ -206,6 +206,14 @@ router.post(
   ctrl.transferReservation,
 );
 
+// Registro del cliente (requisito antes del contrato publico)
+router.post(
+  "/:id/client-registration",
+  verifyToken,
+  requireRole(["backoffice", "backoffice_comercial", ...creatorRoles]),
+  ctrl.registerClient,
+);
+
 router.post(
   "/:id/cancel-order",
   verifyToken,

@@ -43,10 +43,6 @@ const EQUIPMENT_TYPE_OPTIONS = [
  { value: "installed_client", label: "Instalado en cliente" },
 ];
 
-const ACTION_CLASS_BY_COLOR = {
- blue: "bg-blue-600 hover:bg-blue-700",
- slate: "bg-slate-700 hover:bg-slate-800",
-};
 const UI = {
  card: "rounded-2xl border border-slate-200/80 bg-white shadow-sm",
  cardSelected: "rounded-2xl border border-blue-300 bg-blue-50/40 ring-1 ring-blue-200 shadow-sm",
@@ -164,17 +160,22 @@ const normalizeCatalogItem = (item = {}) => {
  };
 };
 
-const EquipmentCard = ({ item, selected, disabled, onSelect, actionLabel, actionColor = "blue" }) => {
- const actionColorClass = ACTION_CLASS_BY_COLOR[actionColor] || ACTION_CLASS_BY_COLOR.blue;
+// Con onSelect la tarjeta entera es la opcion (radio): sin boton por tarjeta.
+const EquipmentCard = ({ item, selected, disabled, onSelect, actionLabel }) => {
  const hasCapacity = item.capacity !== null && item.capacity !== undefined;
  const hasPrice = item.price !== null && item.price !== undefined;
 
+ const Tag = onSelect ? "button" : "div";
  return (
- <div
- className={`p-3 text-left space-y-2 transition ${disabled ? "opacity-60 pointer-events-none" : ""} ${selected ? UI.cardSelected : `${UI.card} hover:border-slate-300`}`}
+ <Tag
+ {...(onSelect ? { type: "button", role: "radio", "aria-checked": Boolean(selected), title: actionLabel, onClick: () => onSelect(item), disabled } : {})}
+ className={`w-full p-3 text-left space-y-2 transition ${disabled ? "opacity-60 pointer-events-none" : ""} ${selected ? UI.cardSelected : `${UI.card} hover:border-blue-300`}`}
  >
  <div className="flex items-start justify-between gap-2">
  <div className="flex items-start gap-2">
+ {onSelect && (
+ <span className={`mt-2 h-4 w-4 shrink-0 rounded-full border-2 ${selected ? "border-blue-600 bg-blue-600 ring-2 ring-inset ring-white" : "border-slate-300"}`} aria-hidden="true" />
+ )}
  <div className="p-2 rounded-lg bg-blue-50 text-blue-600">
  <FiCpu />
  </div>
@@ -193,17 +194,7 @@ const EquipmentCard = ({ item, selected, disabled, onSelect, actionLabel, action
  {hasPrice ? <p>${item.price}</p> : null}
  </div>
  </div>
- {onSelect && (
- <button
- type="button"
- onClick={() => onSelect(item)}
- className={`w-full rounded-lg px-3 py-2 text-xs font-semibold text-white transition ${actionColorClass}`}
- disabled={disabled}
- >
- {actionLabel}
- </button>
- )}
- </div>
+ </Tag>
  );
 };
 
@@ -1108,7 +1099,6 @@ const EquipmentSection = ({
  key={`${pair.id}-${item.id}`}
  item={item}
  actionLabel="Seleccionar backup"
- actionColor="slate"
  onSelect={(selected) => selectBackup(pair.id, selected)}
  disabled={!canEdit}
  />

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
@@ -8,6 +8,9 @@ import {
   FiZap, FiArrowRight, FiActivity,
   FiShield,
   FiClipboard,
+  FiMaximize2,
+  FiMinimize2,
+  FiBriefcase,
 } from 'react-icons/fi';
 
 import { useAuth } from '../../../../core/auth/AuthContext';
@@ -28,12 +31,21 @@ import ExpedienteAuditTab   from './tabs/ExpedienteAuditTab';
 import PublicPurchaseComplianceTab from './tabs/PublicPurchaseComplianceTab';
 import { hasRole, hasAnyRole, isManager as isManagerRole } from '../purchaseRoleGroups';
 import ProcessNotesFab from '../../../../core/ui/components/ProcessNotesFab';
+import { getAvailabilityStatus } from './availabilityStatus';
 
 const EASE_OUT = [0.23, 1, 0.32, 1];
 
-const purchaseInspectionHandledByBusinessCase = (purchase, type) => {
-  return false;
-};
+// Comodato con BC que aun no pidio la disponibilidad al ACP, o se la rechazaron (desde la creacion, sin esperar la factibilidad).
+const hasInternalReservation = (purchase) => Boolean(purchase?.extra?.internal_reservation?.unit_id) && !purchase?.extra?.internal_reservation?.released_at;
+const needsParallelAvailability = (purchase) => Boolean(purchase?.availability_parallel)
+  && !hasInternalReservation(purchase)
+  && (purchase?.availability_stage === 'rejected' || (!purchase?.availability_stage && !purchase?.forwarded_to_acp_at))
+  && !purchase?.contract_document_id
+  // Desde la creacion, sin esperar la factibilidad del BC (mismo criterio que forwardToAcp).
+  && !['business_case_rejected', 'rejected', 'delivered_signed'].includes(purchase?.status);
+
+// Inspeccion de ambiente del BC completada (F.ST-07 conforme): cubre la inspeccion del flujo de compra.
+const purchaseInspectionHandledByBusinessCase = (purchase) => Boolean(purchase?.inspection_covered_by_bc);
 
 /* ─────────────────────────────────────────────────────────────────────────
    computePendingTabs
@@ -49,6 +61,7 @@ function computePendingTabs(purchase, type, userRoles = []) {
   if (!purchase) return pending;
 
   const status   = purchase.status || '';
+  const availStatus = getAvailabilityStatus(purchase) || ''; // disponibilidad paralela (comodato con BC) o status
   const serialSt = purchase.serial_status || '';
   const inspectionHandledByBc = purchaseInspectionHandledByBusinessCase(purchase, type);
 
@@ -92,6 +105,8 @@ function computePendingTabs(purchase, type, userRoles = []) {
     );
     // ACP confirmed availability → backoffice prepares offer
     mark('flujo_comercial', status === 'acp_availability_confirmed'  && isBkOrMgr);
+    // comodato con BC: falta pedir la disponibilidad (paralela a la oferta)
+    mark('disponibilidad', needsParallelAvailability(purchase) && isComercialOrMgr);
     // backoffice/manager handles offer rejection or price improvement request
     mark('flujo_comercial', status === 'offer_rejected_by_commercial' && isBkOrMgr);
     mark('flujo_comercial', status === 'price_improvement_requested'  && isBkOrMgr);
@@ -108,19 +123,19 @@ function computePendingTabs(purchase, type, userRoles = []) {
     // ACP must send availability email to provider (purchase just arrived to ACP)
     mark('disponibilidad', status === 'sent_to_acp'                     && isAcpOrMgr);
     // ACP must register the provider's response — until response is registered
-    mark('disponibilidad', status === 'acp_availability_requested' && !purchase?.provider_response_at && isAcpOrMgr);
+    mark('disponibilidad', availStatus === 'acp_availability_requested' && !purchase?.provider_response_at && isAcpOrMgr);
     // Once provider response is registered, asesor comercial must confirm with client
-    mark('disponibilidad', status === 'acp_availability_requested' && Boolean(purchase?.provider_response_at) && isComercialOrMgr);
+    mark('disponibilidad', availStatus === 'acp_availability_requested' && Boolean(purchase?.provider_response_at) && isComercialOrMgr);
     // Comercial must register the client's CU decision
-    mark('disponibilidad', status === 'acp_availability_cu_pending'      && isComercialOrMgr);
+    mark('disponibilidad', availStatus === 'acp_availability_cu_pending'      && isComercialOrMgr);
     // Comercial must obtain client's binding import approval
-    mark('disponibilidad', status === 'acp_availability_import_pending'  && isComercialOrMgr);
+    mark('disponibilidad', availStatus === 'acp_availability_import_pending'  && isComercialOrMgr);
     // After availability confirmed, ACP must request the proforma from provider
-    mark('disponibilidad', status === 'acp_availability_confirmed' && !purchase?.extra?.proforma_request_sent_at && isAcpOrMgr);
+    mark('disponibilidad', availStatus === 'acp_availability_confirmed' && !hasInternalReservation(purchase) && !purchase?.extra?.proforma_request_sent_at && isAcpOrMgr);
     // After proforma requested, ACP must upload the unsigned proforma (activates reservation)
-    mark('disponibilidad', status === 'acp_availability_confirmed' && Boolean(purchase?.extra?.proforma_request_sent_at) && !purchase?.extra?.proforma_file_id && isAcpOrMgr);
+    mark('disponibilidad', availStatus === 'acp_availability_confirmed' && !hasInternalReservation(purchase) && Boolean(purchase?.extra?.proforma_request_sent_at) && !purchase?.extra?.proforma_file_id && isAcpOrMgr);
     // After unsigned proforma uploaded, ACP must upload the signed proforma (enables contract)
-    mark('disponibilidad', status === 'acp_availability_confirmed' && Boolean(purchase?.extra?.proforma_file_id) && !purchase?.extra?.proforma_signed_file_id && isAcpOrMgr);
+    mark('disponibilidad', availStatus === 'acp_availability_confirmed' && !hasInternalReservation(purchase) && Boolean(purchase?.extra?.proforma_file_id) && !purchase?.extra?.proforma_signed_file_id && isAcpOrMgr);
 
     // ── Tab: CONTRATO ───────────────────────────────────────────────────
     // Backoffice draft (after signed proforma is uploaded by ACP)
@@ -226,20 +241,22 @@ function computeTabStates(purchase, type) {
     const STAGES = [
       'pending_commercial',
       'pending_backoffice',
+      // Comodato con BC: sin estos estados idx era -1 y todas las pestañas salían como completadas.
+      'business_case_in_progress', 'business_case_under_review', 'business_case_feasibility_approved',
       'sent_to_acp', 'acp_availability_requested', 'acp_availability_confirmed',
-      'acp_availability_cu_pending', 'acp_availability_import_pending',
+      'acp_availability_cu_pending', 'acp_availability_import_pending', 'acp_availability_rejected',
       'offer_sent', 'pending_client_signature', 'offer_signed',
       'offer_rejected_by_commercial', 'price_improvement_requested',
       'client_registration_requested', 'client_registered',
       'inspection_requested', 'inspection_coordinated',
-      'pending_contract_approval', 'pending_contract_client_signature', 'contract_available',
+      'pending_contract_approval', 'pending_contract_client_signature', 'contract_rejected', 'contract_available',
       'delivery_dates_requested', 'delivery_dates_submitted', 'calendar_events_created',
       'waiting_dispatch', 'dispatch_ready',
       'pending_reception', 'received_pending_serial', 'serial_registered',
       'installation_pending', 'installation_in_progress',
       'delivery_act_draft_ready', 'delivery_act_tech_assigned', 'delivery_act_logistics_signed',
       'delivery_act_generated', 'delivered_signed',
-      'completed', 'rejected', 'cancelled',
+      'completed', 'rejected', 'cancelled', 'business_case_rejected',
     ];
 
     const idx = STAGES.indexOf(status);
@@ -262,7 +279,11 @@ function computeTabStates(purchase, type) {
 
     // disponibilidad: unlock from sent_to_acp; done cuando la proforma firmada fue subida (paso final del tab)
     // o cuando el status ya pasó el registro de cliente (flujo sin proforma)
-    if (!atOrPast('sent_to_acp')) locked.add('disponibilidad');
+    // Comodato con BC: disponibilidad en paralelo a la oferta; siempre abierta y completa
+    // solo con la proforma firmada (el status no dice nada de la disponibilidad).
+    if (purchase?.availability_parallel) {
+      if (purchase?.extra?.proforma_signed_file_id || hasInternalReservation(purchase)) done.add('disponibilidad');
+    } else if (!atOrPast('sent_to_acp')) locked.add('disponibilidad');
     else if (
       Boolean(purchase?.extra?.proforma_signed_file_id) ||   // proforma firmada = todos los pasos del tab completos
       atOrPast('client_registration_requested')              // fallback: status avanzó más allá de disponibilidad
@@ -336,7 +357,8 @@ function computeTabStates(purchase, type) {
 
     // contrato: unlock from pending_contract; contract_available ES el paso final
     // del tab (contrato ya disponible/firmado), no algo que deba superarse.
-    if (!atOrPast('pending_contract'))       locked.add('contrato');
+    // Abierto mientras falte registrar al cliente (requisito previo al contrato).
+    if (!atOrPast('pending_contract') && purchase?.client_registered_at) locked.add('contrato');
     else if (atOrPast('contract_available')) done.add('contrato');
 
     // logistica: unlock from contract_available; done when inspection starts
@@ -367,6 +389,7 @@ function computeNextAction(purchase, type, userRoles = []) {
   if (!purchase) return null;
 
   const status   = purchase?.status || '';
+  const availStatus = getAvailabilityStatus(purchase) || ''; // disponibilidad paralela (comodato con BC) o status
   const inspectionHandledByBc = purchaseInspectionHandledByBusinessCase(purchase, type);
 
   const isComercial  = hasRole(userRoles, 'comercial_advisor');
@@ -395,7 +418,7 @@ function computeNextAction(purchase, type, userRoles = []) {
     { tabId: 'flujo_comercial',
       description: 'Solicita disponibilidad a ACP Comercial para preparar la oferta.',
       actor: 'Asesor Comercial',
-      when: status === 'pending_backoffice' && (isComercial || isManager) },
+      when: status === 'pending_backoffice' && !purchase?.business_case_id && (isComercial || isManager) },
 
     // ── ACP → verificar disponibilidad ─────────────────────────────
     { tabId: 'disponibilidad',
@@ -403,17 +426,23 @@ function computeNextAction(purchase, type, userRoles = []) {
       actor: 'ACP Comercial',
       when: status === 'sent_to_acp' && (isAcp || isManager) },
 
+    // ── ACP → enviar el correo de disponibilidad al proveedor (antes de registrar respuesta) ──
+    { tabId: 'disponibilidad',
+      description: 'Envía el correo de disponibilidad al proveedor desde el chat del proceso.',
+      actor: 'ACP Comercial',
+      when: availStatus === 'acp_availability_requested' && !purchase?.availability_email_sent_at && !purchase?.provider_response_at && (isAcp || isManager) },
+
     // ── ACP → registrar respuesta del proveedor ────────────────────
     { tabId: 'disponibilidad',
       description: 'Registra la respuesta del proveedor sobre disponibilidad del equipo.',
       actor: 'ACP Comercial',
-      when: status === 'acp_availability_requested' && !purchase?.provider_response_at && (isAcp || isManager) },
+      when: availStatus === 'acp_availability_requested' && !purchase?.provider_response_at && (isAcp || isManager) },
 
     // ── Asesor Comercial → confirmar respuesta del proveedor con el cliente ───
     { tabId: 'disponibilidad',
       description: 'Confirma con el cliente la respuesta del proveedor y autoriza continuar o cancelar el proceso.',
       actor: 'Asesor Comercial',
-      when: status === 'acp_availability_requested' && Boolean(purchase?.provider_response_at) && (isComercial || isManager) },
+      when: availStatus === 'acp_availability_requested' && Boolean(purchase?.provider_response_at) && (isComercial || isManager) },
 
     // ── Backoffice → preparar oferta ───────────────────────────────
     { tabId: 'flujo_comercial',
@@ -426,14 +455,20 @@ function computeNextAction(purchase, type, userRoles = []) {
       description: 'Registra si el cliente acepta el equipo en condición de uso (CU).',
       actor: 'Asesor Comercial',
       urgent: true,
-      when: status === 'acp_availability_cu_pending' && (isComercial || isManager) },
+      when: availStatus === 'acp_availability_cu_pending' && (isComercial || isManager) },
 
     // ── Comercial → importación vinculante ─────────────────────────
     { tabId: 'disponibilidad',
       description: 'Obtén la confirmación del cliente para proceder con la importación.',
       actor: 'Asesor Comercial',
       urgent: true,
-      when: status === 'acp_availability_import_pending' && (isComercial || isManager) },
+      when: availStatus === 'acp_availability_import_pending' && (isComercial || isManager) },
+
+    // ── Comodato con BC → pedir disponibilidad en paralelo a la oferta ──
+    { tabId: 'disponibilidad',
+      description: 'Verifica el stock interno: reserva una unidad o solicita disponibilidad al proveedor (obligatoria antes del contrato).',
+      actor: 'Asesor Comercial',
+      when: needsParallelAvailability(purchase) && (isComercial || isManager) },
 
     // ── Comercial → subir oferta firmada ───────────────────────────
     { tabId: 'flujo_comercial',
@@ -465,19 +500,19 @@ function computeNextAction(purchase, type, userRoles = []) {
     { tabId: 'disponibilidad',
       description: 'Envía email al proveedor solicitando la proforma para los equipos confirmados.',
       actor: 'ACP Comercial',
-      when: status === 'acp_availability_confirmed' && !purchase?.extra?.proforma_request_sent_at && (isAcp || isManager) },
+      when: availStatus === 'acp_availability_confirmed' && !hasInternalReservation(purchase) && !purchase?.extra?.proforma_request_sent_at && (isAcp || isManager) },
 
     // ── ACP → subir proforma sin firmar + reserva ─────────────────
     { tabId: 'disponibilidad',
       description: 'Sube la proforma sin firmar enviada por el proveedor; se activa la reserva del equipo.',
       actor: 'ACP Comercial',
-      when: status === 'acp_availability_confirmed' && Boolean(purchase?.extra?.proforma_request_sent_at) && !purchase?.extra?.proforma_file_id && (isAcp || isManager) },
+      when: availStatus === 'acp_availability_confirmed' && !hasInternalReservation(purchase) && Boolean(purchase?.extra?.proforma_request_sent_at) && !purchase?.extra?.proforma_file_id && (isAcp || isManager) },
 
     // ── ACP → subir proforma firmada (habilita contrato) ──────────
     { tabId: 'disponibilidad',
       description: 'Firma y sube la proforma del proveedor para habilitar la gestión del contrato.',
       actor: 'Gerencia General / ACP Comercial',
-      when: status === 'acp_availability_confirmed' && Boolean(purchase?.extra?.proforma_file_id) && !purchase?.extra?.proforma_signed_file_id && (isAcp || isManager) },
+      when: availStatus === 'acp_availability_confirmed' && !hasInternalReservation(purchase) && Boolean(purchase?.extra?.proforma_file_id) && !purchase?.extra?.proforma_signed_file_id && (isAcp || isManager) },
 
     // ── Backoffice → generar contrato borrador (después de proforma firmada) ─
     { tabId: 'contrato',
@@ -623,6 +658,7 @@ function computeWaitingState(purchase, type, userRoles = []) {
   if (!purchase) return null;
 
   const status = purchase?.status || '';
+  const availStatus = getAvailabilityStatus(purchase) || ''; // disponibilidad paralela (comodato con BC) o status
   const inspectionHandledByBc = purchaseInspectionHandledByBusinessCase(purchase, type);
 
   const isComercial  = hasRole(userRoles, 'comercial_advisor');
@@ -650,11 +686,11 @@ function computeWaitingState(purchase, type, userRoles = []) {
 
     { waitingFor: 'ACP Comercial',
       description: 'Está registrando la respuesta del proveedor sobre disponibilidad del equipo.',
-      when: status === 'acp_availability_requested' && !purchase?.provider_response_at && (isComercial || isBackoffice) },
+      when: availStatus === 'acp_availability_requested' && !purchase?.provider_response_at && (isComercial || isBackoffice) },
 
     { waitingFor: 'Asesor Comercial',
       description: 'Debe confirmar con el cliente la respuesta del proveedor y autorizar continuar o cancelar el proceso.',
-      when: status === 'acp_availability_requested' && Boolean(purchase?.provider_response_at) && (isBackoffice || isAcp) },
+      when: availStatus === 'acp_availability_requested' && Boolean(purchase?.provider_response_at) && (isBackoffice || isAcp) },
 
     { waitingFor: 'Backoffice Comercial',
       description: 'Está preparando la oferta para enviar al cliente.',
@@ -662,15 +698,15 @@ function computeWaitingState(purchase, type, userRoles = []) {
 
     { waitingFor: 'ACP Comercial',
       description: 'Debe solicitar la proforma al proveedor para los equipos confirmados.',
-      when: status === 'acp_availability_confirmed' && !purchase?.extra?.proforma_request_sent_at && (isComercial || isBackoffice) },
+      when: availStatus === 'acp_availability_confirmed' && !hasInternalReservation(purchase) && !purchase?.extra?.proforma_request_sent_at && (isComercial || isBackoffice) },
 
     { waitingFor: 'ACP Comercial',
       description: 'Está esperando la proforma del proveedor para activar la reserva del equipo.',
-      when: status === 'acp_availability_confirmed' && Boolean(purchase?.extra?.proforma_request_sent_at) && !purchase?.extra?.proforma_file_id && (isComercial || isBackoffice) },
+      when: availStatus === 'acp_availability_confirmed' && !hasInternalReservation(purchase) && Boolean(purchase?.extra?.proforma_request_sent_at) && !purchase?.extra?.proforma_file_id && (isComercial || isBackoffice) },
 
     { waitingFor: 'Gerencia General / ACP Comercial',
       description: 'Debe firmar y aprobar la proforma del proveedor para habilitar la gestión del contrato.',
-      when: status === 'acp_availability_confirmed' && Boolean(purchase?.extra?.proforma_file_id) && !purchase?.extra?.proforma_signed_file_id && (isComercial || isBackoffice) },
+      when: availStatus === 'acp_availability_confirmed' && !hasInternalReservation(purchase) && Boolean(purchase?.extra?.proforma_file_id) && !purchase?.extra?.proforma_signed_file_id && (isComercial || isBackoffice) },
 
     { waitingFor: 'Asesor Comercial',
       description: 'Está gestionando la firma del cliente en la oferta enviada.',
@@ -955,7 +991,7 @@ export const PurchaseAvailabilityPanel = ({ id, type }) => {
   return <AvailabilityTab purchase={purchase} type={type} userRoles={userRoles} hasRole={hasRole} refresh={refresh} />;
 };
 
-const PurchaseExpedienteDetail = ({ id, type }) => {
+const PurchaseExpedienteDetail = ({ id, type, expanded = false, onToggleExpand = null }) => {
   const navigate       = useNavigate();
   const { user }     = useAuth();
   const userRoles    = useMemo(() => normalizeRoles(user), [user]);
@@ -964,7 +1000,25 @@ const PurchaseExpedienteDetail = ({ id, type }) => {
   const { purchase, timeline, loading, error, refresh } = usePurchaseExpediente(id, type);
   const prefersReducedMotion = useReducedMotion();
 
-  const [activeTab, setActiveTab] = useState('resumen');
+  // Un correo al proveedor enviado desde el chat (disponibilidad, proforma, reserva) avanza el
+  // paso en el backend: recargar el expediente para reflejarlo.
+  useEffect(() => {
+    const onSent = (event) => {
+      if (event?.detail?.purpose && String(event.detail.entityId) === String(id)) refresh();
+    };
+    window.addEventListener('process-notes:email-sent', onSent);
+    return () => window.removeEventListener('process-notes:email-sent', onSent);
+  }, [id, refresh]);
+
+  // Recuerda la pestaña por expediente al recargar o volver (antes siempre abría en Resumen).
+  const tabStorageKey = `expediente-tab:${type}:${id}`;
+  const [activeTab, setActiveTabState] = useState(() => {
+    try { return sessionStorage.getItem(tabStorageKey) || 'resumen'; } catch { return 'resumen'; }
+  });
+  const setActiveTab = useCallback((tabId) => {
+    setActiveTabState(tabId);
+    try { sessionStorage.setItem(tabStorageKey, tabId); } catch { /* sin storage: solo en memoria */ }
+  }, [tabStorageKey]);
 
   const canViewAudit = hasRole('jefe_ti') || hasRole('gerencia_general');
   const isManager = useMemo(() => isManagerRole(userRoles), [userRoles]);
@@ -1012,7 +1066,7 @@ const PurchaseExpedienteDetail = ({ id, type }) => {
   // If the active tab is locked (stage not reached yet) or not visible for this
   // role, fall back to 'resumen' — always visible regardless of participation.
   useEffect(() => {
-    if (lockedTabs.has(activeTab) || !tabs.some((t) => t.id === activeTab)) setActiveTab('resumen');
+    if (lockedTabs.has(activeTab) || !tabs.some((t) => t.id === activeTab)) setActiveTabState('resumen');
   }, [lockedTabs, activeTab, tabs]);
 
   const tabProps = { purchase, type, userRoles, hasRole, refresh };
@@ -1030,9 +1084,12 @@ const PurchaseExpedienteDetail = ({ id, type }) => {
     ? 'Compra Pública'
     : (OFFER_KIND_LABELS[purchase.offer_kind] || purchase.offer_kind || '—');
 
+  // La cabecera muestra el cliente en ambos tipos (antes la publica mostraba el proveedor, casi siempre vacio).
   const clientName = type === 'public'
-    ? (purchase.equipment?.[0]?.provider_name || purchase.provider_name || '—')
-    : (purchase.client_data?.commercial_name || purchase.client_data?.legal_person_business_name || '—');
+    ? (purchase.client_business_name || purchase.client_name || purchase.equipment?.[0]?.provider_name || purchase.provider_name || '—')
+    : (purchase.client_data?.commercial_name || purchase.client_data?.legal_person_business_name
+      // client_data se llena al registrar el cliente; antes (expediente nacido de un BC) solo hay client_snapshot.
+      || purchase.client_snapshot?.commercial_name || purchase.client_snapshot?.name || '—');
 
   return (
     <div className="flex flex-col h-full min-h-0">
@@ -1069,20 +1126,33 @@ const PurchaseExpedienteDetail = ({ id, type }) => {
                 {AVAIL_STATUS_LABELS[purchase.availability_status]}
               </span>
             )}
+            {onToggleExpand && (
+              <button
+                type="button"
+                onClick={onToggleExpand}
+                title={expanded ? 'Salir de pantalla completa (Esc)' : 'Pantalla completa'}
+                aria-label={expanded ? 'Salir de pantalla completa' : 'Pantalla completa'}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-ink-slate transition-colors duration-150 hover:bg-slate-100 cursor-pointer"
+              >
+                {expanded ? <FiMinimize2 size={14} aria-hidden="true" /> : <FiMaximize2 size={14} aria-hidden="true" />}
+              </button>
+            )}
             {/* BC como herramienta del expediente: acceso permanente, no solo mientras bloquea. */}
             {(businessCaseGate?.business_case_id || purchase.business_case_id) && (
               <button
                 type="button"
                 onClick={() => navigate(`/dashboard/business-case/workspace/${businessCaseGate?.business_case_id || purchase.business_case_id}`)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-ink-slate transition-colors duration-150 hover:bg-slate-100 cursor-pointer"
+                title="Abrir Business Case"
+                aria-label="Abrir Business Case"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-ink-slate transition-colors duration-150 hover:bg-slate-100 cursor-pointer"
               >
-                Business Case
-                <FiArrowRight size={12} aria-hidden="true" />
+                <FiBriefcase size={14} aria-hidden="true" />
               </button>
             )}
             <button
               onClick={refresh}
               aria-label="Actualizar expediente"
+              title="Actualizar expediente"
               disabled={loading}
               className={`p-1.5 rounded-lg text-warm-ash hover:bg-slate-100 transition-colors duration-150 cursor-pointer ${loading ? 'opacity-40' : ''}`}
             >

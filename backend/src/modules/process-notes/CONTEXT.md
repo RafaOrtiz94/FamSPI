@@ -25,3 +25,7 @@ El control de acceso (lectura y escritura) se resuelve por rol, replicando los m
 ## 4. Frontend
 
 `spi_front/src/core/ui/components/ProcessNotesFab.jsx` — botón flotante genérico y reutilizable, recibe `entityType`/`entityId`/`title`. Montado en `BusinessCaseWorkspace.jsx` (para el BC) y `PurchaseExpedienteDetail.jsx` (para el expediente de compra pública/privada downstream) — son hilos independientes por diseño, ya que un Business Case y su expediente de compra son entidades distintas vinculadas por `business_case_id`, no la misma fila.
+
+## 5. Correos con propósito de flujo (2026-11-04)
+`POST /:entityType/:entityId/email` acepta `purpose`: `availability_request` (privada y pública), `proforma_request` (privada y pública) y `reservation_request` (pública). Cada servicio de compra expone `validateNotesEmail(purpose, id, user)` (rol ACP/jefatura + las validaciones de siempre vía `dryRun`; si falla, el correo no sale) y `completeNotesEmail(purpose, id, user, sentEmail)` (la acción de siempre con `sentEmail`: mismos cambios de estado, hilo Gmail y nota, sin el correo fijo). Los correos automáticos (reserva privada tras la respuesta del proveedor, proforma firmada pública) siguen saliendo solos y quedan en el hilo vía `recordOutboundEmail`.
+Frontend: `ProcessNotesFab` escucha `window` `process-notes:compose-email` (abre el chat con el correo prellenado) y emite `process-notes:email-sent` al enviarlo.

@@ -21,7 +21,8 @@ Módulo de control de asistencia. Permite a colaboradores marcar entrada/salida,
 
 - **GET /api/v1/attendance/live-presence/map**
   - Controller: `attendance.controller.js → getLiveMap` · Service: `attendanceLiveLocation.service.js`
-  - Middleware: `verifyToken`, `requireLiveMapAccess` (solo Talento Humano y Gerencia General), `attendanceReportLimiter`
+  - Middleware: `verifyToken`, `requireLiveMapAccess` (Talento Humano y Gerencia General ven a todos; desde 2026-10-30 los jefes de area ven solo su equipo segun `LIVE_MAP_TEAM_SCOPES`: jefe_servicio/jefe_tecnico -> ing_servicio, esp_app, tecnico; jefe_comercial -> comercial, asesor_comercial), `attendanceReportLimiter`
+  - Frontend jefes: `/dashboard/comercial/mapa-equipo` y `/dashboard/servicio-tecnico/mapa-equipo` (`shared/pages/TeamLiveMapPage.jsx`, reutiliza `LiveOperationalMap`).
   - Ultima ubicacion conocida de quienes estan en salida operacional activa: la mas reciente entre las marcaciones (inicio, llegada, salida, regreso, visitas, almuerzo) y el ultimo ping del Atajo. Cada consulta queda auditada (`attendance_live_map_access`).
 
 - **POST /api/v1/attendance/shortcut/token**
@@ -197,3 +198,11 @@ Módulo de control de asistencia. Permite a colaboradores marcar entrada/salida,
 - Alias en español creados para compatibilidad con iPhone Shortcuts (`/marcar/entrada`, etc.)
 - `ATTENDANCE_PRODUCTION_CHECKLIST.md` existe en el módulo — documentación de despliegue
 - Directorio `__tests__` presente
+
+## Reporte de salidas operacionales (Asistencia por expediente)
+- `GET /attendance/workspace/operational-exits?start&end&search` (solo `hasHrDashboardAccess`): lee `attendance_exceptions` directo
+  (tipos operacion_campo/salida_oficina/viaje/campo) de los colaboradores del alcance y devuelve por salida sus marcas
+  (start, arrival, op_lunch_start, op_lunch_end, departure, return) con hora y lat/lng. No usa las filas diarias porque
+  esas muestran una sola salida por dia y requieren marcacion de jornada.
+- UI: boton "Salidas operacionales" en `talento/pages/AsistenciaReportes.jsx` -> modal con una fila por marcacion
+  (colaborador, fecha, marcacion, modalidad, ciudad, hora, ubicacion con enlace a Google Maps) y descarga CSV/PDF.

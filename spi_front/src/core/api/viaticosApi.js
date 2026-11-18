@@ -81,11 +81,6 @@ export const patchViaticoInvoice = async (invoiceId, payload) => {
  return data?.data || data;
 };
 
-export const upsertViaticoZone = async (payload) => {
- const { data } = await api.post("/viaticos/config/zones", payload);
- return data?.data || data;
-};
-
 export const upsertViaticoFixedProfile = async (payload) => {
  const { data } = await api.post("/viaticos/config/fixed-profiles", payload);
  return data?.data || data;
@@ -135,8 +130,23 @@ export const previewViaticoInvoicesTxt = async (viaticoId, txtContent) => {
   return data?.data || data;
 };
 
+export const setViaticoInvoiceCategory = async (invoiceId, category) => {
+  const { data } = await api.patch(`/viaticos/invoices/${invoiceId}/category`, { category });
+  return data?.data || data;
+};
+
+export const enrichViaticoInvoiceFromSri = async (invoiceId) => {
+ const { data } = await api.post(`/viaticos/invoices/${invoiceId}/enrich-sri`);
+ return data?.data || data;
+};
+
 export const deleteViaticoInvoice = async (invoiceId) => {
  const { data } = await api.delete(`/viaticos/invoices/${invoiceId}`);
+ return data?.data || data;
+};
+
+export const deleteViaticoInvoicesBatch = async (invoiceIds) => {
+ const { data } = await api.post("/viaticos/invoices/batch-delete", { invoice_ids: invoiceIds });
  return data?.data || data;
 };
 
@@ -203,6 +213,100 @@ export const getViaticoKmSettlementPreview = async (period) => {
 export const applyViaticoKmSettlement = async (payload) => {
  const { data } = await api.post("/viaticos/km-settlements", payload);
  return data?.data || data;
+};
+
+// Valor por km automatico (historial de tarifas; solo jefe_financiero registra)
+export const listViaticoKmRates = async () => {
+ const { data } = await api.get("/viaticos/config/km-rates");
+ return data?.data || [];
+};
+
+export const setViaticoKmRate = async (ratePerKm, validFrom) => {
+ const { data } = await api.post("/viaticos/config/km-rates", { rate_per_km: ratePerKm, valid_from: validFrom });
+ return data?.data || null;
+};
+
+// Precio del galon por tipo de combustible (solo jefe_financiero registra; topa la factura de combustible)
+export const listViaticoFuelPrices = async () => {
+  const { data } = await api.get("/viaticos/config/fuel-prices");
+  return data?.data || [];
+};
+
+export const setViaticoFuelPrice = async (fuelType, pricePerGallon, validFrom) => {
+  const { data } = await api.post("/viaticos/config/fuel-prices", { fuel_type: fuelType, price_per_gallon: pricePerGallon, valid_from: validFrom });
+  return data?.data || null;
+};
+
+// Facturas automaticas: TXT del mes (se reparte por fecha) y bandeja del correo de facturas
+export const uploadViaticosMonthTxt = async (txtContent) => {
+ const { data } = await api.post("/viaticos/sri/txt-month", { txt_content: txtContent });
+ return data?.data || null;
+};
+
+export const listViaticoInvoiceInbox = async (status = null) => {
+ const { data } = await api.get("/viaticos/invoice-inbox", { params: status ? { status } : {} });
+ return data?.data || { items: [], mailboxes: [] };
+};
+
+export const assignViaticoInboxInvoice = async (id, allowanceId) => {
+ const { data } = await api.post(`/viaticos/invoice-inbox/${id}/assign`, { allowance_id: allowanceId });
+ return data?.data || null;
+};
+
+export const discardViaticoInboxInvoice = async (id) => {
+ const { data } = await api.post(`/viaticos/invoice-inbox/${id}/discard`);
+ return data?.data || null;
+};
+
+export const syncViaticoInvoiceMail = async () => {
+ const { data } = await api.post("/viaticos/invoice-inbox/sync-mail");
+ return data?.data || null;
+};
+
+// Revision previa al envio: resumen del mes y posibles facturas faltantes o sobrantes
+export const getViaticosMonthReview = async (month) => {
+ const { data } = await api.get("/viaticos/month/review", { params: { month } });
+ return data?.data || null;
+};
+
+// Envio automatico del mes: "Enviar ahora" cierra la ventana de completado del colaborador
+export const finalizeViaticosMonth = async (month) => {
+ const { data } = await api.post("/viaticos/month/finalize", { month });
+ return data?.data || null;
+};
+
+// Plazo semanal: Talento Humano lista los vencidos y reabre uno (una vez, con motivo)
+export const listExpiredViaticos = async () => {
+ const { data } = await api.get("/viaticos/expired");
+ return data?.data || [];
+};
+
+export const reopenExpiredViatico = async (allowanceId, reason) => {
+ const { data } = await api.post(`/viaticos/${allowanceId}/reopen-expired`, { reason });
+ return data?.data || null;
+};
+
+// Tarjeta corporativa por colaborador (Finanzas): define el medio de pago deducido de cada factura
+export const listViaticoCorporateCards = async () => {
+ const { data } = await api.get("/viaticos/config/corporate-cards");
+ return data?.data || [];
+};
+
+export const setViaticoCorporateCard = async (userId, hasCorporateCard) => {
+ const { data } = await api.put(`/viaticos/config/corporate-cards/${userId}`, { has_corporate_card: hasCorporateCard });
+ return data?.data || null;
+};
+
+// Talento Humano: viatico de cada salida operacional y anulacion
+export const getOperationalExitsViaticoStatus = async (exceptionIds = []) => {
+ if (!exceptionIds.length) return [];
+ const { data } = await api.get("/viaticos/operational-exits/status", { params: { ids: exceptionIds.join(",") } });
+ return data?.data || [];
+};
+
+export const annulOperationalExit = async (exceptionId, reason) => {
+ const { data } = await api.post(`/viaticos/operational-exits/${exceptionId}/annul`, { reason });
+ return data?.data || null;
 };
 
 export const updateViaticoWorkflow = async (viaticoId, payload) => {

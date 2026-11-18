@@ -81,8 +81,9 @@ const requireAttendanceTeamAccess = (req, res, next) => {
   });
 };
 
-// Ubicacion de quienes estan en salida operacional: solo Talento Humano y
-// Gerencia General (decision de gerencia, 2026-10-07). Las demas jefaturas no.
+// Ubicacion de quienes estan en salida operacional. Talento Humano y Gerencia
+// General ven a todos (decision de gerencia, 2026-10-07). Desde 2026-10-30 los
+// jefes de area ven solo a su equipo (LIVE_MAP_TEAM_SCOPES: rol del jefe -> roles visibles).
 const LIVE_MAP_ROLES = new Set([
   "talento_humano",
   "jefe_talento_humano",
@@ -96,6 +97,17 @@ const LIVE_MAP_ROLES = new Set([
   "gerente_general",
 ]);
 
+const SERVICE_TEAM = ["ing_servicio", "esp_app", "tecnico"];
+const COMMERCIAL_TEAM = ["comercial", "asesor_comercial"];
+const LIVE_MAP_TEAM_SCOPES = Object.freeze({
+  jefe_servicio: SERVICE_TEAM,
+  jefe_servicio_tecnico: SERVICE_TEAM,
+  jefe_de_servicio_tecnico: SERVICE_TEAM,
+  jefe_tecnico: SERVICE_TEAM,
+  jefe_de_tecnico: SERVICE_TEAM,
+  jefe_comercial: COMMERCIAL_TEAM,
+});
+
 const requireLiveMapAccess = (req, res, next) => {
   const roleTokens = [
     req.user?.role,
@@ -108,7 +120,15 @@ const requireLiveMapAccess = (req, res, next) => {
     .map(normalizeRoleToken)
     .filter(Boolean);
 
-  if (roleTokens.some((role) => LIVE_MAP_ROLES.has(role))) return next();
+  if (roleTokens.some((role) => LIVE_MAP_ROLES.has(role))) {
+    req.liveMapWatchedRoles = null; // todos
+    return next();
+  }
+  const teamRoles = [...new Set(roleTokens.flatMap((role) => LIVE_MAP_TEAM_SCOPES[role] || []))];
+  if (teamRoles.length) {
+    req.liveMapWatchedRoles = teamRoles;
+    return next();
+  }
   return res.status(403).json({
     ok: false,
     code: "ATTENDANCE_LIVE_MAP_FORBIDDEN",
@@ -252,6 +272,7 @@ router.get("/live-presence/map", verifyToken, requireLiveMapAccess, attendanceRe
 router.get("/punctuality/summary", verifyToken, controller.getPunctualitySummary);
 router.get("/workspace/overview", verifyToken, controller.getAttendanceWorkspaceOverview);
 router.get("/workspace/breaches", verifyToken, controller.getAttendanceWorkspaceBreaches);
+router.get("/workspace/operational-exits", verifyToken, controller.getAttendanceWorkspaceOperationalExits);
 router.get("/workspace/collaborators/:userId", verifyToken, controller.getAttendanceWorkspaceCollaborator);
 router.get("/birthday-benefit/qr/:token", controller.validateBirthdayBenefitQr);
 router.post(

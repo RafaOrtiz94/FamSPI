@@ -75,6 +75,20 @@ function createDelegatedJwtClient(subject) {
   });
 }
 
+// Solo lectura de un buzon de facturas (viaticos): toma los XML del SRI que envian los proveedores.
+// Scope propio y minimo; requiere autorizar gmail.readonly a la cuenta de servicio en Google Workspace.
+const gmailReadScopes = ["https://www.googleapis.com/auth/gmail.readonly"];
+
+function createDelegatedGmailReadClient(subject) {
+  if (!key) throw new Error("Credencial de Service Account no disponible para leer Gmail");
+  return new google.auth.JWT({
+    email: key.client_email,
+    key: key.private_key.replace(/\\n/g, "\n"),
+    scopes: gmailReadScopes,
+    subject,
+  });
+}
+
 function createDelegatedGmailThreadClient(subject) {
   return new google.auth.JWT({
     email: key.client_email,
@@ -105,4 +119,4 @@ if (process.env.ENABLE_GOOGLE_SELF_TEST === "true") {
   logger.info("testGoogleAuth deshabilitado");
 }
 
-module.exports = { drive, docs, gmail, calendar, sheets, jwtClient, createDelegatedJwtClient, createDelegatedGmailThreadClient };
+module.exports = { drive, docs, gmail, calendar, sheets, jwtClient, createDelegatedJwtClient, createDelegatedGmailThreadClient, createDelegatedGmailReadClient };

@@ -645,6 +645,36 @@ export const validateOperationalVehicleClosure = ({ requiresClosure, endKm, endP
 // recuperacion ante 409 distinta y unificarla es una decision de producto,
 // no un refactor mecanico).
 
+// Consumo promedio (L/100 km) y tipo de combustible del vehiculo personal. Opcional por ahora; se guarda en el
+// dispositivo para no reescribirlo en cada salida. Viaticos lo usa para topar la factura de combustible.
+const VEHICLE_FUEL_PROFILE_KEY = "attendance_vehicle_fuel_profile";
+export const FUEL_TYPE_OPTIONS = [
+  { value: "extra", label: "Extra" },
+  { value: "ecopais", label: "Ecopais" },
+  { value: "super", label: "Super" },
+  { value: "diesel", label: "Diesel" },
+];
+export const readVehicleFuelProfile = () => {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(VEHICLE_FUEL_PROFILE_KEY) || "null");
+    return { consumption: String(parsed?.consumption ?? ""), fuelType: String(parsed?.fuelType ?? "") };
+  } catch {
+    return { consumption: "", fuelType: "" };
+  }
+};
+export const writeVehicleFuelProfile = (profile) => {
+  try { localStorage.setItem(VEHICLE_FUEL_PROFILE_KEY, JSON.stringify(profile)); } catch { /* sin almacenamiento */ }
+};
+const fuelProfilePayload = (usesPersonalVehicle) => {
+  if (!usesPersonalVehicle) return {};
+  const { consumption, fuelType } = readVehicleFuelProfile();
+  const value = Number(String(consumption).replace(",", "."));
+  return {
+    ...(Number.isFinite(value) && value > 0 ? { fuel_consumption_l_100km: value } : {}),
+    ...(fuelType ? { fuel_type: fuelType } : {}),
+  };
+};
+
 export const buildOperationalStartPayload = ({
   description,
   category,
@@ -665,6 +695,7 @@ export const buildOperationalStartPayload = ({
     uses_personal_vehicle: Boolean(usesPersonalVehicle),
     odometer_start_km: startKm,
     start_odometer_photo: startPhoto,
+    ...fuelProfilePayload(usesPersonalVehicle),
     operational_destination_label: String(destinationLabel || "").trim(),
     operational_destination_city: String(destinationCity || "").trim(),
     ...(teleworkRequestId ? { telework_request_id: Number(teleworkRequestId) } : {}),

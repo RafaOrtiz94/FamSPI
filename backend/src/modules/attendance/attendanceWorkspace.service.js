@@ -1,4 +1,6 @@
 const db = require("../../config/db");
+const logger = require("../../config/logger");
+const { computeOvertimeTotalsByUser } = require("./attendanceOvertimeJustification.service");
 const { PASSIVE_EMPLOYMENT_STATUSES } = require("../../utils/employmentStatus");
 const {
   buildAttendanceRangeQuery,
@@ -280,6 +282,26 @@ const listCollaboratorApprovedPermissions = async ({
   }));
 };
 
+// El rango del workspace es inclusivo; el calculo del informe usa [from, to).
+const nextDayKey = (dateKey) => new Date(Date.parse(`${dateKey}T00:00:00Z`) + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+// Mismas horas que el informe mensual de horas extras: marcaciones + salidas operacionales/teletrabajo - atrasos.
+// Si falla no se rompe el expediente: solo faltan esas dos cifras.
+const loadReportOvertime = async ({ userIds, start, end }) => {
+  try {
+    return await computeOvertimeTotalsByUser({ userIds, from: start, to: nextDayKey(end) });
+  } catch (error) {
+    logger.warn({ err: error }, "[ATTENDANCE WORKSPACE] No se pudieron calcular las horas extras del informe");
+    return new Map();
+  }
+};
+
+const withReportOvertime = (metrics, totals) => ({
+  ...metrics,
+  declared_overtime_seconds: totals ? totals.declaredSeconds : 0,
+  report_overtime_seconds: totals ? totals.netSeconds : 0,
+});
+
 const buildBaseMetrics = () => ({
   attendance_days: 0,
   completed_days: 0,
@@ -293,6 +315,8 @@ const buildBaseMetrics = () => ({
   irregular_exits: 0,
   real_overtime_hours: 0,
   real_overtime_seconds: 0,
+  declared_overtime_seconds: 0,
+  report_overtime_seconds: 0,
   operational_hours: 0,
 });
 
@@ -480,6 +504,8 @@ const validateWorkspaceFilters = (filters = {}) => {
 const buildOverviewSummary = ({ collaborators = [], breaches = [], metricsByUser = new Map() }) => {
   let realOvertimeHours = 0;
   let realOvertimeSeconds = 0;
+  let declaredOvertimeSeconds = 0;
+  let reportOvertimeSeconds = 0;
   let operationalHours = 0;
   let unexpectedExits = 0;
   let collaboratorsWithBreaches = 0;
@@ -488,6 +514,8 @@ const buildOverviewSummary = ({ collaborators = [], breaches = [], metricsByUser
     const metrics = metricsByUser.get(Number(collaborator.user_id)) || buildBaseMetrics();
     realOvertimeHours += Number(metrics.real_overtime_hours || 0);
     realOvertimeSeconds += Number(metrics.real_overtime_seconds || 0);
+    declaredOvertimeSeconds += Number(metrics.declared_overtime_seconds || 0);
+    reportOvertimeSeconds += Number(metrics.report_overtime_seconds || 0);
     operationalHours += Number(metrics.operational_hours || 0);
     unexpectedExits += Number(metrics.unexpected_exits || 0);
     if (Number(metrics.breaches_total || 0) > 0) collaboratorsWithBreaches += 1;
@@ -499,6 +527,8 @@ const buildOverviewSummary = ({ collaborators = [], breaches = [], metricsByUser
     breaches_total: breaches.length,
     real_overtime_hours: Number(realOvertimeHours.toFixed(6)),
     real_overtime_seconds: realOvertimeSeconds,
+    declared_overtime_seconds: declaredOvertimeSeconds,
+    report_overtime_seconds: reportOvertimeSeconds,
     operational_hours: Number(operationalHours.toFixed(2)),
     unexpected_exits: unexpectedExits,
   };
@@ -537,10 +567,14 @@ const getAttendanceWorkspaceOverview = async (filters = {}, requesterUser = {}) 
     return map;
   }, new Map());
 
+  const reportOvertime = await loadReportOvertime({ userIds: collaboratorIds, start: normalized.start, end: normalized.end });
   const metricsByUser = new Map();
   collaborators.forEach((collaborator) => {
     const userRows = groupedRows.get(Number(collaborator.user_id)) || [];
-    metricsByUser.set(Number(collaborator.user_id), buildMetricsFromRows(userRows, justifications));
+    metricsByUser.set(
+      Number(collaborator.user_id),
+      withReportOvertime(buildMetricsFromRows(userRows, justifications), reportOvertime.get(Number(collaborator.user_id))),
+    );
   });
 
   const collaboratorMap = new Map(
@@ -622,6 +656,7 @@ const getAttendanceWorkspaceCollaborator = async (userId, filters = {}, requeste
     start: normalized.start,
     end: normalized.end,
   });
+  const reportOvertime = await loadReportOvertime({ userIds: [Number(userId)], start: normalized.start, end: normalized.end });
   const collaboratorMap = new Map([[Number(userId), collaborator]]);
   const incidents = buildIncidentEntries({
     rows,
@@ -640,7 +675,7 @@ const getAttendanceWorkspaceCollaborator = async (userId, filters = {}, requeste
     ok: true,
     data: {
       collaborator,
-      summary: buildMetricsFromRows(rows, justifications),
+      summary: withReportOvertime(buildMetricsFromRows(rows, justifications), reportOvertime.get(Number(userId))),
       rows,
       incidents,
       permissions,
@@ -712,7 +747,51 @@ const getAttendanceWorkspaceBreaches = async (filters = {}, requesterUser = {}) 
   };
 };
 
+// Reporte de salidas operacionales de todos los colaboradores del alcance. Lee attendance_exceptions
+// directo (no las filas diarias, que muestran solo una salida por dia y exigen marcacion de jornada).
+// El frontend arma una fila por marcacion (inicio, llegada, almuerzo, salida del destino, regreso).
+const OPERATIONAL_EXIT_TYPES = ["operacion_campo", "operacion_de_campo", "salida_oficina", "viaje", "campo"];
+const OPERATIONAL_MARK_FIELDS = ["start", "arrival", "op_lunch_start", "op_lunch_end", "departure", "return"];
+const parseLatLng = (value) => {
+  const [lat, lng] = String(value || "").split(",").map((part) => Number(part.trim()));
+  return Number.isFinite(lat) && Number.isFinite(lng) && (lat || lng) ? { lat, lng } : null;
+};
+const getAttendanceWorkspaceOperationalExits = async (filters = {}) => {
+  const normalized = validateWorkspaceFilters(filters);
+  const collaborators = await listScopedCollaborators({
+    search: filters.search,
+    departmentId: normalized.departmentId,
+    includeInactive: String(filters.includeInactive || "").toLowerCase() === "true",
+  });
+  const names = new Map(collaborators.map((row) => [Number(row.user_id), row.fullname]));
+  const userIds = [...names.keys()].filter((value) => Number.isInteger(value) && value > 0);
+  if (!userIds.length) return { ok: true, data: [], meta: { start: normalized.start, end: normalized.end } };
+  const { rows } = await db.query(
+    `SELECT e.id, e.user_id, e.date, e.operational_category, e.operational_destination_city,
+            ${OPERATIONAL_MARK_FIELDS.map((f) => `e.${f}_time, e.${f}_location`).join(", ")}
+       FROM attendance_exceptions e
+      WHERE e.user_id = ANY($1::int[])
+        AND e.date BETWEEN $2::date AND $3::date
+        AND LOWER(COALESCE(e.type, '')) = ANY($4::text[])
+      ORDER BY e.date, e.start_time NULLS LAST, e.id`,
+    [userIds, normalized.start, normalized.end, OPERATIONAL_EXIT_TYPES],
+  );
+  const data = rows.map((row) => ({
+    exception_id: row.id,
+    user_id: row.user_id,
+    fullname: names.get(Number(row.user_id)) || null,
+    date: row.date,
+    operational_category: row.operational_category,
+    operational_destination_city: row.operational_destination_city,
+    geo_points: OPERATIONAL_MARK_FIELDS
+      .filter((f) => row[`${f}_time`] || row[`${f}_location`])
+      .map((f) => ({ type: f, time: row[`${f}_time`], ...(parseLatLng(row[`${f}_location`]) || {}) })),
+  }));
+  return { ok: true, data, meta: { start: normalized.start, end: normalized.end } };
+};
+
 module.exports = {
+  getAttendanceWorkspaceOperationalExits,
   getAttendanceWorkspaceOverview,
   getAttendanceWorkspaceCollaborator,
   getAttendanceWorkspaceBreaches,

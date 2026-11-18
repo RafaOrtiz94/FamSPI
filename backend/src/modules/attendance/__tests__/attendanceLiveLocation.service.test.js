@@ -87,6 +87,14 @@ describe("getLiveMap", () => {
     const [sql, params] = db.query.mock.calls.at(-1);
     expect(sql).toMatch(/<>\s*'teletrabajo'/);
     expect(sql).toMatch(/<>\s*'COMPLETED'/);
-    expect(params).toEqual([["operacion_campo"]]);
+    expect(params).toEqual([["operacion_campo"], null]);
+  });
+
+  test("un jefe de area solo consulta los roles de su equipo", async () => {
+    db.query.mockResolvedValueOnce({ rows: [] });
+    await getLiveMap({ operationalTypes: ["operacion_campo"], watchedRoles: ["ing_servicio", "esp_app"] });
+    const [sql, params] = db.query.mock.calls.at(-1);
+    expect(sql).toMatch(/LOWER\(COALESCE\(u\.role, ''\)\) = ANY\(\$2::text\[\]\)/);
+    expect(params).toEqual([["operacion_campo"], ["ing_servicio", "esp_app"]]);
   });
 });

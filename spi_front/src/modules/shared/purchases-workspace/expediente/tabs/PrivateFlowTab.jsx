@@ -21,7 +21,9 @@ import {
   FiCheckCircle,
   FiExternalLink,
   FiGlobe,
+  FiLink,
   FiLoader,
+  FiSearch,
   FiSend,
   FiUserCheck,
   FiX,
@@ -42,8 +44,10 @@ import {
   savePrivatePurchaseInspectionRequest,
   sendPrivatePurchaseOffer,
   transitionPrivatePurchaseState,
+  updateClientRegistration,
   uploadPrivateSignedOffer,
 } from '../../../../../core/api/privatePurchasesApi';
+import { searchApprovedClients } from '../../../../../core/api/clientsApi';
 import { promptDialog } from '../../../../../core/ui/utils/promptDialog';
 
 /* ─── estados en que cada acción está habilitada ─────────────────────── */
@@ -51,6 +55,15 @@ const OFFER_SEND_STATES    = ['acp_availability_confirmed', 'price_improvement_r
 const OFFER_SIGN_STATES    = ['offer_sent', 'pending_client_signature'];
 const CLIENT_REG_STATES    = ['offer_signed', 'client_registration_requested'];
 const PRICE_IMPROVE_STATES = ['offer_rejected_by_commercial'];
+
+/* ─── estado de la inspección de ambiente hecha en el Business Case ─── */
+const BC_INSPECTION_LABELS = {
+  requested: 'solicitada',
+  approved: 'agendada',
+  completed: 'completada (conforme)',
+  non_compliant_reinspection_pending: 'no conforme, pendiente de reinspección',
+  rejected: 'rechazada',
+};
 
 /* ─── estados a partir de los cuales el cliente DEBE estar registrado ── */
 const REQUIRES_CLIENT_REG  = new Set([
@@ -70,7 +83,7 @@ function getStageLabel(status) {
   if (['business_case_in_progress', 'business_case_under_review'].includes(status))
     return 'Business Case';
   if (status === 'business_case_feasibility_approved')
-    return 'Backoffice Comercial';
+    return 'Oferta en Business Case';
   if (['offer_sent', 'pending_client_signature', 'offer_signed', 'client_registration_requested'].includes(status))
     return 'Comercial';
   if (['offer_rejected_by_commercial', 'price_improvement_requested'].includes(status))
@@ -271,7 +284,86 @@ const PrivateOfferWorkspacePanel = ({ purchase, userRoles, enabled, refresh }) =
   );
 };
 
-const ClientRegistrationModal = ({ purchase, onClose, onSuccess }) => {
+/* Vincular un cliente ya aprobado (cuando el nombre de la compra no coincide exactamente con el
+   del cliente registrado y el backend no lo encuentra solo). Evita repetir el alta completa. */
+const LinkExistingClient = ({ purchase, onLinked }) => {
+  const [query, setQuery] = useState(purchase?.client_snapshot?.ruc_cedula || '');
+  const [results, setResults] = useState([]);
+  const [searching, setSearching] = useState(false);
+  const [linkingId, setLinkingId] = useState(null);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    if (query.trim().length < 2) { setResults([]); return undefined; }
+    let cancelled = false;
+    setSearching(true);
+    const timer = setTimeout(async () => {
+      try {
+        const rows = await searchApprovedClients(query);
+        if (!cancelled) setResults(rows.slice(0, 8));
+      } catch {
+        if (!cancelled) setResults([]);
+      } finally {
+        if (!cancelled) setSearching(false);
+      }
+    }, 300);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [query]);
+
+  const link = async (client) => {
+    setLinkingId(client.id);
+    setError(null);
+    try {
+      await updateClientRegistration(purchase.id, client.id);
+      await onLinked();
+    } catch (e) {
+      setError(e?.response?.data?.message || e?.message || 'No se pudo vincular el cliente');
+    } finally {
+      setLinkingId(null);
+    }
+  };
+
+  return (
+    <div className="px-6 pt-5 space-y-2">
+      <p className="text-xs font-semibold uppercase tracking-wide text-warm-ash">Vincular cliente existente</p>
+      <div className="relative">
+        <FiSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-warm-ash" size={14} />
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Busca por RUC o nombre del cliente aprobado"
+          className="w-full min-h-10 rounded-xl border border-slate-200 pl-9 pr-9 text-sm focus:outline-none focus:ring-2 focus:ring-action-blue/20 focus:border-action-blue"
+        />
+        {searching && <FiLoader className="absolute right-3 top-1/2 -translate-y-1/2 animate-spin text-warm-ash" size={14} />}
+      </div>
+      {results.length > 0 && (
+        <ul className="rounded-xl border border-slate-200 divide-y divide-slate-100">
+          {results.map((client) => (
+            <li key={client.id} className="flex items-center gap-3 px-3 py-2 text-sm">
+              <span className="flex-1 min-w-0 truncate text-ink-slate">{client.commercial_name || client.name}</span>
+              {client.ruc_cedula && <span className="text-xs text-warm-ash">{client.ruc_cedula}</span>}
+              <button
+                type="button"
+                onClick={() => link(client)}
+                disabled={Boolean(linkingId)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-action-blue px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50 cursor-pointer"
+              >
+                {linkingId === client.id ? <FiLoader className="animate-spin" size={12} /> : <FiLink size={12} />}
+                Vincular
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {!searching && query.trim().length >= 2 && results.length === 0 && (
+        <p className="text-xs text-warm-ash">Sin clientes aprobados con ese dato. Regístralo abajo.</p>
+      )}
+      {error && <p className="text-xs text-alert-red">{error}</p>}
+    </div>
+  );
+};
+
+const ClientRegistrationModal = ({ purchase, onClose, onSuccess, onLinked }) => {
   const initialData = snapshotToInitialData(purchase?.client_snapshot);
 
   const modal = (
@@ -303,8 +395,13 @@ const ClientRegistrationModal = ({ purchase, onClose, onSuccess }) => {
           </button>
         </div>
 
+        <LinkExistingClient purchase={purchase} onLinked={onLinked} />
+
         {/* Formulario completo de registro */}
-        <div className="p-6">
+        <div className="px-6 pt-4">
+          <p className="text-xs font-semibold uppercase tracking-wide text-warm-ash">O registra un cliente nuevo</p>
+        </div>
+        <div className="p-6 pt-3">
           <NewClientRequestForm
             showIntro={false}
             initialData={initialData}
@@ -380,6 +477,22 @@ const PrivateFlowTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
   const hasLinkedBc = Boolean(linkedBcId);
   const inspDone    = Boolean(purchase?.inspection_request_id);
   const isBusinessCaseState = ['business_case_in_progress', 'business_case_under_review', 'business_case_feasibility_approved'].includes(status);
+  // Inspeccion: la de ambiente del BC completada cubre el flujo; en comodato con BC factible la
+  // operativa se puede pedir en cualquier momento (el backend valida lo mismo).
+  const bcInspection = purchase?.business_case_inspection || null;
+  const inspectionCoveredByBc = Boolean(purchase?.inspection_covered_by_bc);
+  const isBcComodato = hasLinkedBc && String(purchase?.offer_kind || '').toLowerCase() === 'comodato';
+  const inspectionAnytime = isBcComodato && !inspDone
+    && !['business_case_in_progress', 'business_case_under_review', 'business_case_rejected', 'rejected', 'delivered_signed'].includes(status);
+  // Disponibilidad ACP: flujo directo desde backoffice, o en comodato con BC factible en paralelo a la
+  // oferta hasta antes del contrato (el backend valida lo mismo).
+  // Disponibilidad rechazada en la pista paralela: el comercial puede volver a pedirla.
+  const availabilityRejected = Boolean(purchase?.availability_parallel) && purchase?.availability_stage === 'rejected';
+  const acpRequested = Boolean(purchase?.forwarded_to_acp_at) && !availabilityRejected;
+  const canRequestAcp = status === 'pending_backoffice' || (
+    Boolean(purchase?.availability_parallel) && (!purchase?.availability_stage || availabilityRejected) && !purchase?.contract_document_id
+    && !['business_case_in_progress', 'business_case_under_review', 'business_case_rejected', 'rejected', 'delivered_signed'].includes(status)
+  );
 
   /** roleStepStatus — estado del paso según el rol del usuario */
   const roleStepStatus = (done, active, ownerRoles) => {
@@ -522,7 +635,7 @@ const PrivateFlowTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
                     <p className={`text-xs ${alreadyRequested ? 'text-amber-700' : 'text-red-700'}`}>
                       {alreadyRequested
                         ? 'La solicitud de registro ya fue enviada al backoffice comercial. Esperá confirmación o reenvíala si es necesario.'
-                        : 'El cliente debe estar registrado en el sistema antes de continuar con el contrato. Completá el proceso de registro para desbloquear los siguientes pasos.'
+                        : 'El cliente debe estar registrado en el sistema antes de continuar con el contrato. Completa el proceso de registro para desbloquear los siguientes pasos.'
                       }
                     </p>
                   </div>
@@ -574,7 +687,7 @@ const PrivateFlowTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
                   <p className={`mt-1 text-xs ${isBusinessCaseState ? 'text-blue-800' : 'text-slate-600'}`}>
                     {isBusinessCaseState
                       ? status === 'business_case_feasibility_approved'
-                        ? 'La factibilidad ya fue aprobada. Este expediente puede continuar con la oferta y el resto del flujo comercial.'
+                        ? 'Factibilidad aprobada. La oferta se arma, firma y envía en el Business Case; al enviarla, este expediente pasa a "Oferta enviada" y la respuesta del cliente se registra aquí o en el Business Case.'
                         : 'Este expediente depende todavía de la resolución del Business Case.'
                       : 'Puedes abrir el Business Case relacionado para revisar antecedentes, cálculos y documentos.'}
                   </p>
@@ -596,18 +709,36 @@ const PrivateFlowTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
             title="Solicitar disponibilidad a ACP"
             actor="Asesor Comercial"
             status={roleStepStatus(
-              Boolean(purchase?.forwarded_to_acp_at),
-              status === 'pending_backoffice',
+              acpRequested,
+              canRequestAcp,
               ['comercial','asesor_comercial','analista_comercial','acp_comercial','gerencia','gerencia_general','jefe_comercial'],
             )}
-            completedAt={purchase?.forwarded_to_acp_at}
+            completedAt={acpRequested ? purchase?.forwarded_to_acp_at : null}
           >
-            {purchase?.forwarded_to_acp_at ? (
+            {availabilityRejected && (
+              <div className="mb-3 p-3 rounded-xl bg-red-50 border border-red-200">
+                <p className="text-sm font-semibold text-red-700">ACP rechazó la disponibilidad</p>
+                {purchase?.extra?.availability_stage_reason && (
+                  <p className="text-xs text-red-700/80 mt-0.5">{purchase.extra.availability_stage_reason}</p>
+                )}
+                <p className="text-xs text-warm-ash mt-1">Puedes volver a solicitarla (otro proveedor o modelo). El intento anterior queda en el historial.</p>
+              </div>
+            )}
+            {purchase?.availability_parallel && !purchase?.forwarded_to_acp_at && (
+              <p className="mb-3 text-xs text-warm-ash">
+                Comodato con Business Case: la disponibilidad se pide en paralelo a la oferta y debe quedar confirmada, con la proforma firmada, antes del contrato.
+              </p>
+            )}
+            {acpRequested ? (
               <div className="flex items-center gap-3 p-3 rounded-xl bg-green-50 border border-green-200">
                 <FiCheckCircle className="text-operative-green shrink-0" size={18} />
                 <div>
                   <p className="text-sm font-semibold text-operative-green">Disponibilidad solicitada a ACP</p>
-                  <p className="text-xs text-warm-ash mt-0.5">ACP Comercial confirmará disponibilidad para continuar con la oferta.</p>
+                  <p className="text-xs text-warm-ash mt-0.5">
+                    {purchase?.availability_parallel
+                      ? 'ACP Comercial gestiona la disponibilidad en la pestaña Disponibilidad; se exige confirmada antes del contrato.'
+                      : 'ACP Comercial confirmará disponibilidad para continuar con la oferta.'}
+                  </p>
                 </div>
               </div>
             ) : (
@@ -618,11 +749,11 @@ const PrivateFlowTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
                 <button
                   type="button"
                   onClick={handleForwardToAcp}
-                  disabled={action === 'forward_acp' || status !== 'pending_backoffice'}
+                  disabled={action === 'forward_acp' || !canRequestAcp}
                   className="min-h-11 inline-flex items-center gap-2 px-4 rounded-xl bg-action-blue text-white text-sm font-medium hover:bg-action-blue/90 disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.97] transition cursor-pointer"
                 >
                   {action === 'forward_acp' ? <FiLoader className="animate-spin" size={15} /> : <FiSend size={15} />}
-                  Solicitar disponibilidad ACP
+                  {availabilityRejected ? 'Volver a solicitar disponibilidad' : 'Solicitar disponibilidad ACP'}
                 </button>
               </RoleGatedAction>
             )}
@@ -852,23 +983,38 @@ const PrivateFlowTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
             title="Solicitar inspección operativa de compra"
             actor="Asesor Comercial / Backoffice"
             status={roleStepStatus(
-              inspDone,
-              isClientRegistered && status === 'client_registered',
+              inspDone || inspectionCoveredByBc,
+              inspectionAnytime || (isClientRegistered && status === 'client_registered'),
               ['comercial','asesor_comercial','analista_comercial',
                'backoffice','backoffice_comercial',
                'acp_comercial','gerencia','gerencia_general','jefe_comercial'],
             )}
-            completedAt={purchase?.inspection_requested_at}
+            completedAt={purchase?.inspection_requested_at || bcInspection?.result_registered_at}
           >
             <RoleGatedAction
               allowedRoles={['comercial','asesor_comercial','analista_comercial','backoffice','backoffice_comercial']}
               userRoles={userRoles}
             >
               <div className="space-y-4">
-                {hasLinkedBc && (
+                {bcInspection ? (
+                  <div className={`rounded-xl border px-4 py-3 text-xs ${inspectionCoveredByBc ? 'border-green-200 bg-green-50 text-green-800' : 'border-sky-200 bg-sky-50 text-sky-800'}`}>
+                    <p className="font-semibold">
+                      Inspección de ambiente del Business Case: {BC_INSPECTION_LABELS[bcInspection.status] || bcInspection.status}
+                    </p>
+                    <p className="mt-0.5">
+                      {inspectionCoveredByBc
+                        ? 'Ya cubre la inspección para continuar al contrato. Si hace falta, igual puedes solicitar una inspección operativa nueva.'
+                        : 'Aún no está completada; mientras tanto puedes solicitar la inspección operativa de la compra.'}
+                    </p>
+                    {bcInspection.report_link && (
+                      <a href={bcInspection.report_link} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex items-center gap-1 font-medium hover:underline">
+                        <FiExternalLink size={11} /> Ver informe F.ST-07
+                      </a>
+                    )}
+                  </div>
+                ) : hasLinkedBc && (
                   <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-800">
-                    Este expediente tiene un Business Case vinculado con una inspección por costos o factibilidad.
-                    La solicitud de esta sección corresponde a la inspección operativa de la compra privada.
+                    El Business Case vinculado no tiene inspección de ambiente. Solicita aquí la inspección operativa de la compra.
                   </div>
                 )}
 
@@ -895,7 +1041,7 @@ const PrivateFlowTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
                       </a>
                     )}
                   </div>
-                ) : !isClientRegistered ? (
+                ) : !isClientRegistered && !inspectionAnytime ? (
                   <p className="text-xs text-amber-600 flex items-center gap-1.5">
                     <FiAlertTriangle size={12} />
                     Disponible después de registrar el cliente en el sistema.
@@ -984,6 +1130,10 @@ const PrivateFlowTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
         <ClientRegistrationModal
           purchase={purchase}
           onClose={() => setShowRegModal(false)}
+          onLinked={async () => {
+            setShowRegModal(false);
+            await refresh();
+          }}
           onSuccess={async () => {
             // El formulario creó la solicitud de cliente. Ahora transicionamos
             // el estado de la compra privada a client_registration_requested

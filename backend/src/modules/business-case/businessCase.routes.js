@@ -14,6 +14,7 @@ const observabilityService = require("./businessCaseObservability.service");
 const sheetGenerationCtrl = require("./businessCaseSheetGeneration.controller");
 const matrixCalculationCtrl = require("./matrixBusinessCaseCalculation.controller");
 const pricingLabCtrl = require("./businessCasePricingLab.controller");
+const priceSuggestionsCtrl = require("./priceSuggestions.controller");
 
 // BC-01: Roles que pueden VER y participar en el BC (todos los involucrados)
 // BC-02/BC-10: analista_comercial = asesor_comercial = comercial / jefe_ti agregado
@@ -237,6 +238,17 @@ router.post("/:id/equipment", verifyToken, requireRole(businessCaseRoles), ctrl.
 router.get("/:id/determinations", verifyToken, requireRole(businessCaseRoles), ctrl.getDeterminations);
 router.get("/:id/determinations/stat-document", verifyToken, requireRole(businessCaseRoles), ctrl.getDeterminationsGateInfo);
 // Prediccion del motor (calibradores, controles, materiales): todos la ven; Jefe de Servicio la valida.
+// Motor de precios: sugerencia por producto vs ultima oferta aceptada/enviada.
+// Valida jefe_comercial (aceptar o cambiar con motivo; historico en bc_price_validations).
+const PRICE_SUGGESTION_VIEW_ROLES = ["jefe_comercial", "gerencia", "gerencia_general", "jefe_ti", "jefe_de_ti"];
+router.get("/:id/pricing/suggestions", verifyToken, requireRole(PRICE_SUGGESTION_VIEW_ROLES), priceSuggestionsCtrl.getSuggestions);
+router.put(
+  "/:id/pricing/suggestions",
+  verifyToken,
+  requireRole(["jefe_comercial"]),
+  priceSuggestionsCtrl.validateSuggestions,
+);
+
 router.get("/:id/determinations/predictions", verifyToken, requireRole(businessCaseRoles), pricingLabCtrl.getDeterminationPredictions);
 router.put(
   "/:id/determinations/predictions",
@@ -244,6 +256,13 @@ router.put(
   requireRole(["jefe_servicio", "jefe_ti", "jefe_de_ti"]),
   auditSection("determinations", "write"),
   pricingLabCtrl.validateDeterminationPredictions,
+);
+router.post(
+  "/:id/determinations/predictions/fill-sheet",
+  verifyToken,
+  requireRole(["jefe_servicio", "jefe_ti", "jefe_de_ti"]),
+  auditSection("determinations", "write"),
+  pricingLabCtrl.fillDeterminationPredictions,
 );
 // Entregas reales del proceso anterior del cliente (verdad del motor): todos las ven; Jefe de Servicio y TI las cargan.
 router.get("/:id/determinations/delivery-history", verifyToken, requireRole(businessCaseRoles), pricingLabCtrl.getDeliveryHistory);
@@ -392,6 +411,7 @@ router.post(
   "/:id/offer-workspace/:offerId/decision",
   verifyToken,
   requireRole(["comercial", "asesor_comercial", "analista_comercial"]),
+  upload.single("file"),
   ctrl.decideOfferVersion,
 );
 router.get("/:id/ownership", verifyToken, requireRole(businessCaseRoles), ctrl.getDataOwnership);

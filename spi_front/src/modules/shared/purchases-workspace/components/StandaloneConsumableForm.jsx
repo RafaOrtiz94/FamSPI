@@ -268,7 +268,7 @@ const StandaloneConsumableForm = ({
       {showProcessFields && (
         <div className="grid gap-4 lg:grid-cols-2">
           <label className="space-y-2">
-            <span className="text-xs font-medium text-[#1F2937]">Nombre del proceso</span>
+            <span className="text-xs font-medium text-[#1F2937]">Nombre del proceso *</span>
             <input
               value={value?.processName || ""}
               onChange={(event) => setField("processName", event.target.value)}
@@ -309,7 +309,7 @@ const StandaloneConsumableForm = ({
       ) : (
       <div className="grid gap-4 lg:grid-cols-[1.1fr_0.9fr]">
         <label className="space-y-2">
-          <span className="text-xs font-medium text-[#1F2937]">Entidad contratante</span>
+          <span className="text-xs font-medium text-[#1F2937]">Entidad contratante * <span className="font-normal text-[#6B7280]">(o marca que es el mismo cliente)</span></span>
           <input
             value={value?.sameEntityAsClient && value?.clientLabel ? value.clientLabel : value?.contractingEntity || ""}
             onChange={(event) => setField("contractingEntity", event.target.value)}
@@ -352,7 +352,7 @@ const StandaloneConsumableForm = ({
                   onChange={(event) => setClientQuery(event.target.value)}
                   disabled={disabled}
                   placeholder="Buscar cliente por nombre o razon social"
-                  className={`${inputClassName} pl-9`}
+                  className={`${inputClassName} !pl-9`}
                 />
               </div>
               {clientsLoading ? (
@@ -430,7 +430,7 @@ const StandaloneConsumableForm = ({
         >
           <div className="flex flex-col gap-1">
             <h4 className="text-sm font-semibold text-[#1F2937]">
-              Equipos vinculados {selectedEquipmentIds.length ? `(${selectedEquipmentIds.length})` : ""}
+              Equipos vinculados * {selectedEquipmentIds.length ? `(${selectedEquipmentIds.length})` : ""}
             </h4>
             <p className="text-xs text-[#6B7280]">
               Selecciona uno o varios equipos. El sistema agrupa automaticamente reactivos, calibradores, controles y materiales por area.
@@ -467,7 +467,7 @@ const StandaloneConsumableForm = ({
             onChange={(event) => setEquipmentQuery(event.target.value)}
             disabled={disabled}
             placeholder="Buscar equipo por nombre, modelo o categoria"
-            className={`${inputClassName} pl-9`}
+            className={`${inputClassName} !pl-9`}
           />
         </div>
 

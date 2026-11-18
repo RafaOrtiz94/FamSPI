@@ -411,6 +411,17 @@ const CaseHeader = ({ uiGuidance, onRefresh, onOpenReopenRequest, onOpenReopenDe
  </div>
  </div>
 
+ {/* Fin del preflow comercial: decir que se envio y a quien le toca. */}
+ {preflow && !hasActivePostStatisticsSla && (preflow.readyToStartProcess || String(preflow.activePhase || "").toLowerCase() === "review") && (
+ <div className="flex items-start gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-900" role="status">
+ <FiCheckCircle className="mt-0.5 flex-shrink-0 text-emerald-600" size={18} />
+ <div className="min-w-0 text-sm">
+ <p className="font-bold">Enviado a {String(preflow.activePhase || "").toLowerCase() === "review" && preflow.activeRole ? roleToLabel(preflow.activeRole) : "Jefatura comercial"}</p>
+ <p className="mt-0.5 text-xs text-emerald-800">Las secciones comerciales están completas. Recibirás un aviso cuando el caso avance o requiera cambios.</p>
+ </div>
+ </div>
+ )}
+
  {/* Ventana de revision activa (preflow 48h) — todo lo relacionado a esta
      ventana agrupado en un solo bloque, en vez de disperso por el header */}
  {preflow?.isActive && (!postStatisticsSla?.completedAt || !postStatisticsSla?.startedAt) && (

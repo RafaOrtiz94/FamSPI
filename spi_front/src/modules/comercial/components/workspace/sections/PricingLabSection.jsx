@@ -1042,7 +1042,8 @@ const SimulationProducts = ({ products, filters }) => {
 const AUTOMATIC_LABELS = {
  simulated: "Se simuló ahora porque cambiaron las estadísticas del cliente.",
  current: "Al día: las estadísticas del cliente no cambiaron desde la última simulación.",
- no_statistics: "Aún no hay estadísticas del cliente (reactivos con demanda, plazo y equipo): se simulará sola cuando existan.",
+ stale: "Las estadísticas del cliente cambiaron desde la última simulación: pulse Simular para recalcular.",
+ no_statistics: "Aún no hay estadísticas del cliente (reactivos con demanda, plazo y equipo): se podrá simular cuando existan.",
  manual: "Recalculada a pedido con las convenciones de la pantalla.",
 };
 

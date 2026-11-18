@@ -51,12 +51,14 @@ export const normalizeRoles = (user) => {
  * hasRole(userRoles, 'tecnico') -- 'tecnico' se expande al grupo completo
  * (tecnico, ing_servicio, jefe_servicio, jefe_servicio_tecnico, ...).
  * hasRole(userRoles, 'jefe_ti') -- token sin grupo, se usa tal cual.
- * Match por substring (igual al patrón ya usado en todo el módulo), así
- * 'jefe_servicio_tecnico' matchea el token 'jefe_servicio' y viceversa.
+ * Match exacto o por alias más específico con prefijo ('jefe_servicio_tecnico' matchea el token
+ * 'jefe_servicio'). Antes también matcheaba por substring en ambos sentidos: 'comercial' caía en
+ * 'jefe_comercial' y 'acp_comercial', y 'tecnico' en 'jefe_tecnico' -- el asesor veía como suyas
+ * las tareas de gerencia/ACP en "Tu próxima acción".
  */
 export const hasRole = (userRoles = [], groupOrToken) => {
   const tokens = PURCHASE_ROLE_GROUPS[groupOrToken] || [groupOrToken];
-  return userRoles.some((role) => tokens.some((t) => role === t || role.includes(t) || t.includes(role)));
+  return userRoles.some((role) => tokens.some((t) => role === t || role.startsWith(`${t}_`)));
 };
 
 export const hasAnyRole = (userRoles = [], groupsOrTokens = []) =>

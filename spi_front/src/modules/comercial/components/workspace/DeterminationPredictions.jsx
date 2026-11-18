@@ -34,9 +34,13 @@ const BASIS_LABELS = {
  calibrated_scenarios: "Escenarios calibrados con procesos reales",
  calibrated_by_similar_clients: "Ajustada con clientes parecidos",
  qc_calendar: "Estimación por calendario de QC (equipo sin referencias)",
+ no_prediction: "Sin predicción: ningún otro proceso tiene este producto",
+ learned_sheets: "Aprendido de Sheets, historial y expedientes de otros procesos",
+ rarely_delivered: "Casi ningún proceso lo entrega: no se entrega",
+ not_required: "Las reglas del equipo no lo piden: no se entrega",
 };
 
-const formatQuantity = (value) => (Number.isFinite(Number(value)) ? Number(value).toLocaleString("es-EC") : "—");
+const formatQuantity = (value) => (value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value)) ? Number(value).toLocaleString("es-EC") : "—");
 
 export function useDeterminationPredictions(businessCaseId) {
  const [data, setData] = useState(null);
@@ -63,12 +67,30 @@ export function useDeterminationPredictions(businessCaseId) {
   predictionKey(item.equipmentId, item.itemType, item.supplierCode), item,
  ])), [data]);
 
+ // Se envia la prediccion que el jefe vio: si el motor ya predice otra, el backend responde 409.
  const validate = useCallback(async (items) => {
-  await api.put(`/business-case/${businessCaseId}/determinations/predictions`, { items });
-  await load();
+  const withSeen = items.map((item) => {
+   const seen = byKey.get(predictionKey(item.equipmentId, item.itemType, item.supplierCode));
+   return seen ? { ...item, predicted: seen.predicted ?? null } : item;
+  });
+  try {
+   await api.put(`/business-case/${businessCaseId}/determinations/predictions`, { items: withSeen });
+  } finally {
+   await load();
+  }
+ }, [businessCaseId, byKey, load]);
+
+ // Llena PRODUCTO A ENTREGAR vacio del Sheet con la prediccion (no pisa lo que ya tiene valor).
+ const fill = useCallback(async () => {
+  try {
+   const response = await api.post(`/business-case/${businessCaseId}/determinations/predictions/fill-sheet`);
+   return response?.data?.data || response?.data || {};
+  } finally {
+   await load();
+  }
  }, [businessCaseId, load]);
 
- return { data, byKey, loading, error, reload: load, validate };
+ return { data, byKey, loading, error, reload: load, validate, fill };
 }
 
 // Celda de una fila: prediccion, estado de validacion y acciones.
@@ -101,22 +123,36 @@ export function PredictionCell({ prediction, canValidate, onValidate, onChange, 
    {validation?.changed && validation.reason && (
     <div className="max-w-[260px] text-[11px] text-gray-600" title={validation.reason}>Motivo: {validation.reason}</div>
    )}
-   {prediction.needsJustification && (
-    <div className="w-fit rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-800">
-     Sheet {formatQuantity(prediction.sheetPlanned)} ({prediction.sheetDifference > 0 ? "+" : ""}{formatQuantity(prediction.sheetDifference)}): falta justificar
+   {prediction.confidence?.level === "review" && Number(prediction.predicted) > 0 && (
+    <div className="w-fit rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900" title={prediction.confidence.reason || undefined}>
+     Revisar{prediction.confidence.reason ? `: ${prediction.confidence.reason}` : ""}
     </div>
    )}
-   {canValidate && prediction.needsJustification && onJustify && (
+   {prediction.confidence?.level === "high" && (
+    <div className="w-fit rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">Confiable</div>
+   )}
+   {prediction.sheetDeviation === "within_tolerance" && (
+    <div className="w-fit text-[11px] text-gray-500">
+     Coincide con el Sheet ({formatQuantity(prediction.sheetPlanned)})
+    </div>
+   )}
+   {prediction.sheetDeviation === "out_of_tolerance" && (
+    <div className="w-fit rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-semibold text-gray-700" title="Diferencia mayor a ±10 % (o ±1). Es informativa: no bloquea el cierre.">
+     Sheet {formatQuantity(prediction.sheetPlanned)} ({prediction.sheetDifference > 0 ? "+" : ""}{formatQuantity(prediction.sheetDifference)})
+    </div>
+   )}
+   {canValidate && prediction.sheetDeviation === "out_of_tolerance" && onJustify && (
     <button
      type="button"
      disabled={busy}
      onClick={() => onJustify(prediction)}
-     className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2 py-1 text-[11px] font-semibold text-rose-800 hover:bg-rose-50 disabled:opacity-60"
+     className="inline-flex items-center gap-1 text-[11px] font-medium text-gray-500 underline-offset-2 hover:text-gray-800 hover:underline disabled:opacity-60"
+     title="Opcional: enseña al motor por qué el Sheet difiere"
     >
-     <FiEdit2 className="h-3 w-3" /> Justificar diferencia
+     <FiEdit2 className="h-3 w-3" /> Explicar diferencia (opcional)
     </button>
    )}
-   {canValidate && !prediction.needsJustification && (
+   {canValidate && (
     <div className="flex flex-wrap gap-1 pt-0.5">
      {!validation && (
       <button
@@ -159,7 +195,7 @@ export function PredictionChangeModal({ prediction, onClose, onSave }) {
  if (!prediction) return null;
  const numeric = Number(quantity);
  const validNumber = quantity !== "" && Number.isFinite(numeric) && numeric >= 0;
- const changed = validNumber && numeric !== Number(prediction.predicted);
+ const changed = validNumber && (prediction.predicted === null || numeric !== Number(prediction.predicted));
  const reasonOk = !changed || reason.trim().length >= MIN_REASON_LENGTH;
 
  const save = async () => {
@@ -283,7 +319,7 @@ export function SheetDifferenceModal({ prediction, reasons = DEFAULT_REASONS, pr
  if (!prediction) return null;
  const sheet = Number(prediction.sheetPlanned);
  const deliveries = Math.max(Number(prediction.partialDeliveries) || 1, 1);
- const expected = Number(prediction.expectedConsumption ?? prediction.predicted) || 0;
+ const expected = Number(prediction.justificationBase ?? prediction.expectedConsumption ?? prediction.predicted) || 0;
  const months = Number(processMonths) || 0;
  const selected = reasons.find((entry) => entry.key === reason) || null;
  const numeric = value === "" ? null : Number(value);

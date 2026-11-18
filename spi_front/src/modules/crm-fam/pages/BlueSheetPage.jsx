@@ -1,19 +1,21 @@
-// Blue Sheet guiado: once pasos en el orden en que se piensa una venta compleja, con su estado a la
-// vista, guardado automático en los pasos de texto y la completitud siempre presente. Antes era un
-// formulario de nueve pestañas sin orden ni indicación de qué faltaba.
+// Blue Sheet guiado: UNO POR CLIENTE (cuenta), compartido por todas sus oportunidades. Once pasos
+// en el orden en que se piensa una venta compleja, con su estado a la vista, guardado automático en
+// los pasos de texto y la completitud siempre presente.
+// La ruta vieja /opportunities/:opportunityId/blue-sheet redirige al Blue Sheet del cliente.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, Navigate, useParams } from "react-router-dom";
 import { FiCheck, FiChevronLeft, FiChevronRight, FiDownload, FiSend } from "react-icons/fi";
 import Modal from "../../../core/ui/components/Modal";
 import {
-  approveBlueSheet, createBlueSheet, downloadBlueSheetPdf, fetchBlueSheetByOpportunity, fetchBlueSheetCompleteness,
-  fetchOpportunityById, observeBlueSheet, reopenBlueSheet, submitBlueSheet,
+  approveBlueSheet, createBlueSheetForAccount, downloadBlueSheetPdf, fetchAccountById, fetchBlueSheetByAccount,
+  fetchBlueSheetCompleteness, fetchOpportunityById, observeBlueSheet, reopenBlueSheet, submitBlueSheet,
 } from "../../../core/api/crmFamApi";
+import { accountBlueSheetPath } from "../ui/paths";
 import { useAuth } from "../../../core/auth/AuthContext";
 import { useUI } from "../../../core/ui/UIContext";
 import { ReasonDialog } from "../ui/dialogs";
 import { Badge, Btn, cx, ErrorNote, Field, PageHeader, Panel, SelectInput, Skeleton, StatusBadge, TextArea } from "../ui/kit";
-import { errorMessage } from "../ui/format";
+import { errorMessage, money } from "../ui/format";
 import { isManager } from "../ui/roles";
 import { blueSheetStatus } from "../ui/status";
 import { useUrlState } from "../ui/useUrlState";
@@ -107,13 +109,45 @@ function ObserveModal({ sections, onClose, onSubmit }) {
   );
 }
 
+// Ruta vieja por oportunidad: lleva al Blue Sheet de su cliente.
+function OpportunityBlueSheetRedirect({ opportunityId }) {
+  const [state, setState] = useState({ loading: true, opp: null, error: "" });
+  useEffect(() => {
+    let cancelled = false;
+    fetchOpportunityById(opportunityId)
+      .then((opp) => { if (!cancelled) setState({ loading: false, opp, error: "" }); })
+      .catch((err) => { if (!cancelled) setState({ loading: false, opp: null, error: errorMessage(err, "No se pudo cargar la oportunidad.") }); });
+    return () => { cancelled = true; };
+  }, [opportunityId]);
+
+  if (state.loading) return <div className="space-y-4"><Skeleton className="h-4 w-56" /><Skeleton className="h-8 w-72" /></div>;
+  if (state.opp?.account_id) return <Navigate to={accountBlueSheetPath(state.opp.account_id)} replace />;
+  return (
+    <div className="flex min-w-0 flex-col">
+      <PageHeader title="Blue Sheet" context={<Link to={`${BASE}/opportunities`} className="underline underline-offset-2">Embudo</Link>} />
+      {state.error ? <ErrorNote message={state.error} /> : (
+        <Panel className="max-w-2xl">
+          <h2 className="text-base font-semibold text-fam-text">Esta oportunidad no tiene cliente</h2>
+          <p className="mt-1 text-sm text-fam-muted">El Blue Sheet es uno por cliente y lo comparten todas sus oportunidades. Vincula la oportunidad a una cuenta para poder trabajarlo.</p>
+          <div className="mt-5"><Btn variant="primary" to={`${BASE}/opportunities/${opportunityId}`}>Ir a la oportunidad</Btn></div>
+        </Panel>
+      )}
+    </div>
+  );
+}
+
 export default function BlueSheetPage() {
-  const { opportunityId } = useParams();
+  const { accountId, opportunityId } = useParams();
+  if (!accountId) return <OpportunityBlueSheetRedirect opportunityId={opportunityId} />;
+  return <AccountBlueSheet accountId={accountId} />;
+}
+
+function AccountBlueSheet({ accountId }) {
   const { user } = useAuth();
   const { showToast } = useUI();
   const manager = isManager(user);
   const [url, setUrl] = useUrlState({ paso: "objetivo" });
-  const [state, setState] = useState({ loading: true, opp: null, bs: null, error: "" });
+  const [state, setState] = useState({ loading: true, account: null, bs: null, error: "" });
   const [completeness, setCompleteness] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [template, setTemplate] = useState("blank");
@@ -122,18 +156,19 @@ export default function BlueSheetPage() {
 
   const load = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setState((s) => ({ ...s, loading: true, error: "" }));
-    const [o, b] = await Promise.allSettled([fetchOpportunityById(opportunityId), fetchBlueSheetByOpportunity(opportunityId)]);
-    if (o.status === "rejected") {
-      setState({ loading: false, opp: null, bs: null, error: errorMessage(o.reason, "No se pudo cargar la oportunidad.") });
+    const [a, b] = await Promise.allSettled([fetchAccountById(accountId), fetchBlueSheetByAccount(accountId)]);
+    if (a.status === "rejected") {
+      const code = a.reason?.response?.status;
+      setState({ loading: false, account: null, bs: null, error: code === 404 ? "Este cliente no existe o fue eliminado." : code === 403 ? "No tienes acceso a este cliente." : errorMessage(a.reason, "No se pudo cargar el cliente.") });
       return;
     }
     // Sin Blue Sheet el servidor responde 404: no es un error, es el estado inicial.
-    setState({ loading: false, opp: o.value, bs: b.status === "fulfilled" ? b.value : null, error: "" });
-  }, [opportunityId]);
+    setState({ loading: false, account: a.value, bs: b.status === "fulfilled" ? b.value : null, error: "" });
+  }, [accountId]);
   useEffect(() => { load(); }, [load]);
 
   const bs = state.bs;
-  const opp = state.opp;
+  const account = state.account;
   const redFlags = useElementRedFlags(bs?.id, (msg) => showToast(msg, "error"));
   const counts = useBlueSheetCounts(bs?.id, refreshKey);
 
@@ -155,7 +190,7 @@ export default function BlueSheetPage() {
   if (state.error) {
     return (
       <div className="flex min-w-0 flex-col">
-        <PageHeader title="Blue Sheet" context={<Link to={`${BASE}/opportunities`} className="underline underline-offset-2">Embudo</Link>} />
+        <PageHeader title="Blue Sheet" context={<Link to={`${BASE}/accounts`} className="underline underline-offset-2">Cuentas</Link>} />
         <ErrorNote message={state.error} onRetry={() => load()} />
       </div>
     );
@@ -163,24 +198,25 @@ export default function BlueSheetPage() {
 
   const context = (
     <>
-      <Link to={`${BASE}/opportunities`} className="underline underline-offset-2">Embudo</Link> / <Link to={`${BASE}/opportunities/${opportunityId}`} className="underline underline-offset-2">{opp.name}</Link> / Blue Sheet
+      <Link to={`${BASE}/accounts`} className="underline underline-offset-2">Cuentas</Link> / <Link to={`${BASE}/accounts/${accountId}`} className="underline underline-offset-2">{account.account_name}</Link> / Blue Sheet
     </>
   );
+  const openOpps = Array.isArray(account.open_opportunities) ? account.open_opportunities : [];
 
   // ── Sin Blue Sheet todavía ──
   if (!bs) {
     const create = async () => {
       setBusy("create");
-      try { await createBlueSheet(opportunityId, TEMPLATES[template].data); await load({ silent: true }); showToast("Blue Sheet creado", "success"); }
+      try { await createBlueSheetForAccount(accountId, TEMPLATES[template].data); await load({ silent: true }); showToast("Blue Sheet creado", "success"); }
       catch (err) { showToast(errorMessage(err, "No se pudo crear el Blue Sheet."), "error"); }
       finally { setBusy(""); }
     };
     return (
       <div className="flex min-w-0 flex-col">
-        <PageHeader title="Blue Sheet" context={context} />
+        <PageHeader title={`Blue Sheet · ${account.account_name}`} context={context} />
         <Panel className="max-w-2xl">
-          <h2 className="text-base font-semibold text-fam-text">Esta oportunidad aún no tiene Blue Sheet</h2>
-          <p className="mt-1 text-sm text-fam-muted">Es la hoja de estrategia de la venta: quién decide, qué gana cada uno, contra quién competimos y qué haremos. Se completa en {STEPS.length} pasos y se guarda sola.</p>
+          <h2 className="text-base font-semibold text-fam-text">Este cliente aún no tiene Blue Sheet</h2>
+          <p className="mt-1 text-sm text-fam-muted">Es la hoja de estrategia con el cliente: quién decide, qué gana cada uno, contra quién competimos y qué haremos. Hay uno solo por cliente y lo comparten todas sus oportunidades. Se completa en {STEPS.length} pasos y se guarda solo.</p>
           <div className="mt-4 max-w-xs">
             <Field label="Empezar con" hint="La plantilla solo sugiere un texto inicial que luego editas.">
               {(p) => <SelectInput {...p} value={template} onChange={(e) => setTemplate(e.target.value)}>{Object.entries(TEMPLATES).map(([k, t]) => <option key={k} value={k}>{t.label}</option>)}</SelectInput>}
@@ -226,7 +262,7 @@ export default function BlueSheetPage() {
   return (
     <div className="flex min-w-0 flex-col">
       <PageHeader
-        title="Blue Sheet"
+        title={`Blue Sheet · ${account.account_name}`}
         context={context}
         actions={(
           <>
@@ -262,7 +298,7 @@ export default function BlueSheetPage() {
       </PageHeader>
 
       {bs.status === "needs_update" && bs.reopen_reason && <p className="mb-4 rounded-lg bg-fam-danger-bg px-4 py-3 text-sm text-fam-danger"><strong>Reabierto:</strong> {bs.reopen_reason}</p>}
-      {bs.status === "needs_update" && !bs.reopen_reason && <p className="mb-4 rounded-lg bg-fam-warning-bg px-4 py-3 text-sm text-fam-warning">La oportunidad cambió de monto o de fecha de cierre: revisa el Blue Sheet y vuelve a enviarlo.</p>}
+      {bs.status === "needs_update" && !bs.reopen_reason && <p className="mb-4 rounded-lg bg-fam-warning-bg px-4 py-3 text-sm text-fam-warning">Una oportunidad de este cliente cambió de monto o de fecha de cierre: revisa el Blue Sheet y vuelve a enviarlo.</p>}
       {bs.status === "observed" && <p className="mb-4 rounded-lg bg-fam-warning-bg px-4 py-3 text-sm text-fam-warning">Tu jefe observó este Blue Sheet. Revisa los comentarios en el paso <button type="button" onClick={() => goTo("revision")} className="underline underline-offset-2">Revisión</button>, corrige y vuelve a enviarlo.</p>}
       {bs.status === "ready_for_review" && !manager && <p className="mb-4 rounded-lg bg-fam-info-bg px-4 py-3 text-sm text-fam-info">En revisión: no se puede editar hasta que sea aprobado u observado.</p>}
       {bs.status === "approved" && bs.approval_notes && <p className="mb-4 rounded-lg bg-fam-success-bg px-4 py-3 text-sm text-fam-success"><strong>Aprobado:</strong> {bs.approval_notes}</p>}
@@ -290,7 +326,7 @@ export default function BlueSheetPage() {
             </SelectInput>
           </div>
 
-          <ol className="hidden space-y-0.5 lg:block">
+          <ol className="hidden space-y-0.5 lg:block" aria-label="Pasos">
             {STEPS.map((s, i) => {
               const st = stepState(s);
               const current = s.id === step.id;
@@ -316,6 +352,23 @@ export default function BlueSheetPage() {
               );
             })}
           </ol>
+
+          {/* El Blue Sheet cubre todo el negocio con el cliente: sus oportunidades a la vista. */}
+          <div className="mt-6 hidden border-t border-fam-border pt-4 lg:block">
+            <p className="text-[13px] font-medium text-fam-text">Oportunidades abiertas del cliente</p>
+            {openOpps.length === 0 ? (
+              <p className="mt-1 text-[13px] text-fam-muted">Ninguna en curso.</p>
+            ) : (
+              <ul className="mt-2 space-y-1.5">
+                {openOpps.map((o) => (
+                  <li key={o.id} className="flex items-baseline justify-between gap-2 text-[13px]">
+                    <Link to={`${BASE}/opportunities/${o.id}`} className="min-w-0 truncate text-fam-action underline underline-offset-2">{o.name}</Link>
+                    <span className="fam-numeric shrink-0 text-fam-muted">{money(o.estimated_amount)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </aside>
 
         {/* Contenido del paso */}

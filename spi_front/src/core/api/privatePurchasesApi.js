@@ -838,6 +838,15 @@ export const registerPrivateClient = async (id) => {
  * @param {string} id - ID de la solicitud
  * @returns {Promise<Object>} Resultado del envío
  */
+/**
+ * Comodato con BC: reservar una unidad del stock interno (pasa a "reservado" en inventario).
+ */
+export const reservePrivatePurchaseInternalUnit = async (id, unitId) => {
+ const response = await api.post(`/private-purchases/${id}/reserve-internal-unit`, { unit_id: unitId });
+ if (!response.data?.ok) throw new Error(response.data?.message || 'Error reservando la unidad');
+ return response.data.data;
+};
+
 export const forwardPrivatePurchaseToAcp = async (id, config = {}) => {
  try {
  const response = await api.post(
@@ -987,6 +996,19 @@ export const uploadPrivatePurchaseContract = async (id, contractData) => {
  console.error(`[PrivatePurchasesAPI] Error subiendo contrato ${id}:`, error);
  throw error;
  }
+};
+
+// Documento de identidad del cliente (CLIENT_ID) exigido por gerencia; si la compra estaba
+// trabada esperandolo, el backend la reenvia a gerencia (data.resumed).
+export const uploadPrivatePurchaseClientIdDocument = async (id, { file_base64, file_name, mime_type }) => {
+  try {
+    const response = await api.post(`/private-purchases/${id}/client-id-document`, { file_base64, file_name, mime_type });
+    return response.data?.data;
+  } catch (error) {
+    const apiMessage = error.response?.data?.error || error.response?.data?.message;
+    if (apiMessage) error.message = apiMessage;
+    throw error;
+  }
 };
 
 /**

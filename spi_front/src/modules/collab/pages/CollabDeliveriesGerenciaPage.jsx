@@ -8,12 +8,13 @@ import { getCollabSummary, listCollabRenewals } from "../../../core/api/collabDe
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-const CATEGORY_LABELS = { ropa: "Ropa de trabajo", epp: "EPP", herramienta: "Herramientas", logistica: "Logística" };
+const CATEGORY_LABELS = { ropa: "Ropa de trabajo", epp: "EPP", herramienta: "Herramientas", logistica: "Logística", tarjeta_corporativa: "Tarjeta corporativa" };
 const CATEGORY_COLORS = {
   ropa:        { bg: "bg-white", border: "border-slate-200", text: "text-slate-600", bar: "bg-slate-400" },
   epp:         { bg: "bg-white", border: "border-slate-200", text: "text-orange-700", bar: "bg-orange-400" },
   herramienta: { bg: "bg-white", border: "border-slate-200", text: "text-amber-700", bar: "bg-amber-400" },
   logistica:   { bg: "bg-white", border: "border-slate-200", text: "text-blue-700",  bar: "bg-blue-500"  },
+  tarjeta_corporativa: { bg: "bg-white", border: "border-slate-200", text: "text-indigo-700", bar: "bg-indigo-500" },
 };
 
 
@@ -91,7 +92,7 @@ const CollabDeliveriesGerenciaPage = () => {
           {loading ? (
             [0,1,2].map((i) => <div key={i} className="h-32 rounded-xl border border-slate-100 bg-slate-50 animate-pulse" />)
           ) : (
-            ["ropa","epp","herramienta","logistica"].map((cat) => {
+            ["ropa","epp","herramienta","logistica","tarjeta_corporativa"].map((cat) => {
               const row = (summary?.by_category || []).find((r) => r.category === cat);
               const colors = CATEGORY_COLORS[cat];
               const activos = Number(row?.activos || 0);

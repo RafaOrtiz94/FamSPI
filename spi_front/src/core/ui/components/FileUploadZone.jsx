@@ -221,7 +221,7 @@ const FileUploadZone = ({
 
         <div>
           <p className={`text-sm font-semibold transition-colors ${dragging ? 'text-action-blue' : 'text-ink-slate'}`}>
-            {dragging ? 'Suelta el archivo aquí' : 'Arrastrá o hacé clic para seleccionar'}
+            {dragging ? 'Suelta el archivo aquí' : 'Arrastra o haz clic para seleccionar'}
           </p>
           {description && (
             <p className="text-xs text-warm-ash mt-1">{description}</p>

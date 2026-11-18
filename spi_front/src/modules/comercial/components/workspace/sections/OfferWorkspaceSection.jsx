@@ -6,6 +6,9 @@ import {
   FiDatabase,
   FiDownload,
   FiExternalLink,
+  FiEye,
+  FiGrid,
+  FiX,
   FiFileText,
   FiRefreshCw,
   FiRotateCcw,
@@ -17,6 +20,7 @@ import {
   createBusinessCaseOfferDraft,
   decideBusinessCaseOfferVersion,
   downloadBusinessCaseOfferPdf,
+  getBusinessCaseOfferPdfObjectUrl,
   getBusinessCaseOfferWorkspace,
   publishBusinessCaseOfferVersion,
   sendSignedBusinessCaseOfferVersion,
@@ -85,6 +89,67 @@ export default function OfferWorkspaceSection({ businessCase, permissions, owner
   const [workspace, setWorkspace] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState("");
+  // Vista previa via backend (/files/:id/download): el preview de Drive pedia cuenta de Google.
+  const [pdfViewer, setPdfViewer] = useState(null);
+
+  const openPdfViewer = async (offer) => {
+    if (!offer?.pdf_file_id) return;
+    setPdfViewer({ title: `Oferta V${offer.version_number}`, url: null });
+    try {
+      const url = await getBusinessCaseOfferPdfObjectUrl(offer.pdf_file_id);
+      setPdfViewer((prev) => (prev ? { ...prev, url } : prev));
+    } catch (error) {
+      setPdfViewer(null);
+      showToast(error?.response?.data?.message || "No se pudo cargar el PDF", "error");
+    }
+  };
+
+  const closePdfViewer = () => {
+    if (pdfViewer?.url) URL.revokeObjectURL(pdfViewer.url);
+    setPdfViewer(null);
+  };
+
+  const iconBtn = "inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 hover:text-blue-700 disabled:opacity-50";
+  // Acciones secundarias como iconos con tooltip; la accion principal va aparte.
+  const OfferToolbar = ({ offer }) => {
+    const editable = canManage && ["draft", "rejected"].includes(offer.status);
+    const regeneratable = canManage && ["draft", "rejected", "ready_to_send"].includes(offer.status);
+    return (
+      <div className="flex flex-wrap items-center gap-1.5" role="toolbar" aria-label="Acciones de la oferta">
+        {offer.sheet_url && (
+          <a href={offer.sheet_url} target="_blank" rel="noreferrer" className={iconBtn} title="Abrir hoja editable" aria-label="Abrir hoja editable">
+            <FiGrid size={16} />
+          </a>
+        )}
+        {offer.pdf_file_id ? (
+          <button type="button" onClick={() => openPdfViewer(offer)} className={iconBtn} title="Ver PDF" aria-label="Ver PDF">
+            <FiEye size={16} />
+          </button>
+        ) : offer.pdf_url ? (
+          <a href={offer.pdf_url} target="_blank" rel="noreferrer" className={iconBtn} title="Abrir PDF" aria-label="Abrir PDF">
+            <FiExternalLink size={16} />
+          </a>
+        ) : null}
+        {offer.pdf_file_id && (
+          <button type="button" onClick={() => handleDownloadPdf(offer)} className={iconBtn} title="Descargar PDF" aria-label="Descargar PDF">
+            <FiDownload size={16} />
+          </button>
+        )}
+        {editable && (
+          <button type="button" onClick={() => handleSyncPricing(offer)} disabled={busyAction !== ""} className={iconBtn}
+            title="Sincronizar precios y PDF: lee precios y plazo de la hoja sin reconstruirla" aria-label="Sincronizar precios y PDF">
+            <FiRefreshCw size={16} className={busyAction.startsWith("sync") ? "animate-spin" : ""} />
+          </button>
+        )}
+        {regeneratable && (
+          <button type="button" onClick={() => handleRegenerate(offer)} disabled={busyAction !== ""} className={iconBtn}
+            title="Regenerar oferta: reconstruye hoja y documento PDF conservando precios, plazo y propuesta específica" aria-label="Regenerar oferta">
+            <FiRotateCcw size={16} className={busyAction.startsWith("regenerate") ? "animate-spin" : ""} />
+          </button>
+        )}
+      </div>
+    );
+  };
   const [decisionReason, setDecisionReason] = useState("");
 
   const loadWorkspace = useCallback(async () => {
@@ -232,10 +297,13 @@ export default function OfferWorkspaceSection({ businessCase, permissions, owner
 
   const [signTarget, setSignTarget] = useState(null);
   const [signedFile, setSignedFile] = useState(null);
+  const [signMode, setSignMode] = useState("send");
 
-  const openSignModal = (offer = latestOffer) => {
+  // mode "send": PDF firmado por FAM (envia la oferta). mode "accept": PDF firmado por el cliente (acepta).
+  const openSignModal = (offer = latestOffer, mode = "send") => {
     if (!offer?.id) return;
     setSignedFile(null);
+    setSignMode(mode);
     setSignTarget(offer);
   };
 
@@ -247,6 +315,10 @@ export default function OfferWorkspaceSection({ businessCase, permissions, owner
   const handleSendSigned = async () => {
     const offer = signTarget;
     if (!offer?.id || !signedFile) return;
+    if (signMode === "accept") {
+      await handleDecision("accepted", offer, signedFile);
+      return;
+    }
     setBusyAction(`send-signed:${offer.id}`);
     try {
       await sendSignedBusinessCaseOfferVersion(businessCaseId, offer.id, signedFile);
@@ -261,19 +333,20 @@ export default function OfferWorkspaceSection({ businessCase, permissions, owner
     }
   };
 
-  const handleDecision = async (decision, offer = latestOffer) => {
+  const handleDecision = async (decision, offer = latestOffer, clientSignedFile = null) => {
     if (!offer?.id) return;
     setBusyAction(`${decision}:${offer.id}`);
     try {
       await decideBusinessCaseOfferVersion(businessCaseId, offer.id, {
         decision,
         reason: decision === "rejected" ? decisionReason : "",
-      });
+      }, clientSignedFile);
       showToast(
         decision === "accepted" ? "La oferta fue aceptada" : "La oferta fue rechazada",
         "success",
       );
       if (decision === "rejected") setDecisionReason("");
+      if (decision === "accepted") closeSignModal();
       await loadWorkspace();
       onSave?.({ markComplete: false });
     } catch (error) {
@@ -387,10 +460,10 @@ export default function OfferWorkspaceSection({ businessCase, permissions, owner
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 shadow-sm">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <p className="text-sm font-semibold text-emerald-900">Expediente privado sincronizado</p>
+              <p className="text-sm font-semibold text-emerald-900">Expediente {linkedPurchaseLabel} sincronizado</p>
               <p className="text-xs text-emerald-800">
                 Estado actual: <span className="font-mono">{linkedPurchase.status || "sin estado"}</span>
-                {linkedPrivatePurchase?.offer_document_id ? " - la oferta ya esta visible en compras privadas" : ""}
+                {linkedPurchase?.offer_document_id ? ` - la oferta ya está visible en compras (${linkedPurchaseLabel})` : ""}
               </p>
             </div>
             {linkedPurchase.workspace_path && (
@@ -479,61 +552,7 @@ export default function OfferWorkspaceSection({ businessCase, permissions, owner
                       </div>
 
                       <div className="mt-4 flex flex-wrap gap-2">
-                        {offer.sheet_url && (
-                          <a
-                            href={offer.sheet_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 transition hover:bg-blue-100"
-                          >
-                            <FiExternalLink size={14} />
-                            Hoja editable
-                          </a>
-                        )}
-                        {offer.pdf_url && (
-                          <a
-                            href={offer.pdf_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100"
-                          >
-                            <FiExternalLink size={14} />
-                            PDF
-                          </a>
-                        )}
-                        {offer.pdf_file_id && (
-                          <button
-                            type="button"
-                            onClick={() => handleDownloadPdf(offer)}
-                            className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
-                          >
-                            <FiDownload size={14} />
-                            Descargar
-                          </button>
-                        )}
-                        {canManage && ["draft", "rejected"].includes(offer.status) && (
-                          <button
-                            type="button"
-                            onClick={() => handleSyncPricing(offer)}
-                            disabled={busyAction !== ""}
-                            title="Lee precios y plazo de esta hoja sin reconstruirla, y genera el PDF actualizado."
-                            className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:opacity-60"
-                          >
-                            <FiRefreshCw size={14} />
-                            Sincronizar precios
-                          </button>
-                        )}
-                        {canManage && ["draft", "rejected"].includes(offer.status) && (
-                          <button
-                            type="button"
-                            onClick={() => handleRegenerate(offer)}
-                            disabled={busyAction !== ""}
-                            className="inline-flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-700 transition hover:bg-amber-100 disabled:opacity-60"
-                          >
-                            <FiRotateCcw size={14} />
-                            Regenerar
-                          </button>
-                        )}
+                        <OfferToolbar offer={offer} />
                         {canManage && ["draft", "rejected"].includes(offer.status) && (
                           <button
                             type="button"
@@ -570,7 +589,7 @@ export default function OfferWorkspaceSection({ businessCase, permissions, owner
                           <div className="mt-3 flex flex-wrap gap-2">
                             <button
                               type="button"
-                              onClick={() => handleDecision("accepted", offer)}
+                              onClick={() => openSignModal(offer, "accept")}
                               disabled={busyAction !== ""}
                               className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
                             >
@@ -635,62 +654,7 @@ export default function OfferWorkspaceSection({ businessCase, permissions, owner
               </div>
 
               <div className="mt-5 flex flex-wrap gap-2">
-                {latestOffer.sheet_url && (
-                  <a
-                    href={latestOffer.sheet_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-2 text-sm font-semibold text-blue-700 transition hover:bg-blue-100"
-                  >
-                    <FiExternalLink size={15} />
-                    Abrir hoja editable
-                  </a>
-                )}
-                {latestOffer.pdf_url && (
-                  <a
-                    href={latestOffer.pdf_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm font-semibold text-emerald-700 transition hover:bg-emerald-100"
-                  >
-                    <FiExternalLink size={15} />
-                    Abrir PDF
-                  </a>
-                )}
-                {latestOffer.pdf_file_id && (
-                  <button
-                    type="button"
-                    onClick={() => handleDownloadPdf(latestOffer)}
-                    className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
-                  >
-                    <FiDownload size={15} />
-                    Descargar
-                  </button>
-                )}
-                {canManage && ["draft", "rejected"].includes(latestOffer.status) && (
-                  <button
-                    type="button"
-                    onClick={() => handleSyncPricing()}
-                    disabled={busyAction !== ""}
-                    title="Lee precios y plazo de la hoja actual, sin reconstruirla, y genera el PDF actualizado."
-                    className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:opacity-60"
-                  >
-                    <FiRefreshCw size={15} />
-                    Sincronizar precios y PDF
-                  </button>
-                )}
-                {canManage && ["draft", "rejected"].includes(latestOffer.status) && (
-                  <button
-                    type="button"
-                    onClick={() => handleRegenerate()}
-                    disabled={busyAction !== ""}
-                    title="Reconstruye la hoja y el PDF con los consumos y el layout actuales, conservando los precios ya cargados."
-                    className="inline-flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-700 transition hover:bg-amber-100 disabled:opacity-60"
-                  >
-                    <FiRotateCcw size={15} />
-                    Regenerar oferta
-                  </button>
-                )}
+                <OfferToolbar offer={latestOffer} />
               </div>
 
               {canManage && ["draft", "rejected"].includes(latestOffer.status) && (
@@ -735,7 +699,7 @@ export default function OfferWorkspaceSection({ businessCase, permissions, owner
                   <div className="mt-4 flex flex-wrap gap-2">
                     <button
                       type="button"
-                      onClick={() => handleDecision("accepted")}
+                      onClick={() => openSignModal(latestOffer, "accept")}
                       disabled={busyAction !== ""}
                       className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
                     >
@@ -826,7 +790,16 @@ export default function OfferWorkspaceSection({ businessCase, permissions, owner
               {ownership?.metadata?.latest_status ? <StatusBadge status={ownership.metadata.latest_status} /> : null}
             </div>
 
-            {latestOffer.pdf_preview_url ? (
+            {latestOffer.pdf_file_id ? (
+              <button
+                type="button"
+                onClick={() => openPdfViewer(latestOffer)}
+                className="mt-4 flex w-full flex-col items-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 p-8 text-slate-700 transition hover:border-blue-300 hover:bg-blue-50/40"
+              >
+                <FiEye size={28} className="text-blue-600" />
+                <span className="text-sm font-semibold">Ver PDF a pantalla completa</span>
+              </button>
+            ) : latestOffer.pdf_preview_url ? (
               <div className="mt-4 overflow-hidden rounded-2xl border border-slate-200">
                 <iframe
                   title="Vista previa de oferta comercial"
@@ -842,6 +815,25 @@ export default function OfferWorkspaceSection({ businessCase, permissions, owner
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {pdfViewer && (
+        <div className="fixed inset-0 z-[120] flex flex-col bg-slate-900/90" role="dialog" aria-modal="true" aria-label={pdfViewer.title}>
+          <div className="flex items-center justify-between px-4 py-3 text-white">
+            <p className="text-sm font-semibold">{pdfViewer.title}</p>
+            <button type="button" onClick={closePdfViewer} className="rounded-lg p-2 hover:bg-white/10" title="Cerrar" aria-label="Cerrar vista previa">
+              <FiX size={20} />
+            </button>
+          </div>
+          {pdfViewer.url ? (
+            <iframe title={pdfViewer.title} src={pdfViewer.url} className="min-h-0 w-full flex-1 bg-white" />
+          ) : (
+            <div className="flex flex-1 items-center justify-center gap-3 text-sm text-white">
+              <span className="h-5 w-5 animate-spin rounded-full border-2 border-white/30 border-t-white" aria-hidden="true" />
+              Cargando PDF...
+            </div>
+          )}
         </div>
       )}
 
@@ -895,17 +887,20 @@ export default function OfferWorkspaceSection({ businessCase, permissions, owner
       <Modal
         open={Boolean(signTarget)}
         onClose={() => busyAction === "" && closeSignModal()}
-        title="Subir documento firmado"
+        title={signMode === "accept" ? "Aceptar oferta" : "Subir documento firmado"}
         maxWidth="max-w-lg"
         disableClose={busyAction !== ""}
       >
         <div className="space-y-4">
           <p className="text-sm leading-6 text-slate-600">
-            Descarga el documento unido, fírmalo electrónicamente fuera del SPI, y sube aquí el PDF ya firmado.
-            Esto reemplaza el documento visible y marca la oferta como enviada.
+            {signMode === "accept"
+              ? "Sube la oferta firmada por el cliente. Queda registrada como aceptada aquí y en el expediente de compras, que avanza a la siguiente etapa."
+              : "Descarga el documento unido, fírmalo electrónicamente fuera del SPI, y sube aquí el PDF ya firmado. Esto reemplaza el documento visible y marca la oferta como enviada."}
           </p>
           <label className="flex flex-col gap-1.5">
-            <span className="text-sm font-semibold text-slate-700">Documento firmado (PDF)</span>
+            <span className="text-sm font-semibold text-slate-700">
+              {signMode === "accept" ? "Oferta firmada por el cliente (PDF)" : "Documento firmado (PDF)"}
+            </span>
             <input
               type="file"
               accept="application/pdf"
@@ -931,8 +926,8 @@ export default function OfferWorkspaceSection({ businessCase, permissions, owner
               disabled={busyAction !== "" || !signedFile}
               className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
             >
-              <FiSend size={15} />
-              Enviar oferta firmada
+              {signMode === "accept" ? <FiThumbsUp size={15} /> : <FiSend size={15} />}
+              {signMode === "accept" ? "Aceptar oferta" : "Enviar oferta firmada"}
             </button>
           </div>
         </div>

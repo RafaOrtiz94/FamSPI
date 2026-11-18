@@ -35,6 +35,7 @@ import {
   getCollaboratorBirthdayBenefit,
   getAttendanceWorkspaceCollaborator,
   getAttendanceWorkspaceOverview,
+  getAttendanceWorkspaceOperationalExits,
   getCollaboratorJustificationsPanel,
   scheduleAttendanceFollowUpMeeting,
   transitionAttendanceRegularization,
@@ -44,6 +45,7 @@ import {
   revokeTeleworkAccessCode,
 } from "../../../core/api/attendanceApi";
 import { getUsers } from "../../../core/api/usersApi";
+import { annulOperationalExit, getOperationalExitsViaticoStatus } from "../../../core/api/viaticosApi";
 import Modal from "../../../core/ui/components/Modal";
 import { WORKSPACE_PAGE_CLASS } from "../../../core/ui/workspaceLayout";
 import AttendanceMapView from "../components/attendance-reports/AttendanceMapView";
@@ -454,7 +456,54 @@ const MileagePhoto = ({ label, url }) => {
   );
 };
 
+const TALENTO_ANNUL_ROLES = new Set(["talento_humano", "jefe_talento_humano"]);
+const MIN_ANNUL_REASON = 10;
+const fmtMoney = (value) => `$${Number(value || 0).toFixed(2)}`;
+
+// Viatico por km de la salida (km x valor) y su anulacion por Talento Humano.
+const ExitViaticoStatus = ({ status, canAnnul, onAnnul }) => {
+  if (!status) return null;
+  if (status.annulled_manually) {
+    return (
+      <div className="mt-3 rounded-[12px] border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs text-[#B91C1C]">
+        <span className="font-semibold">Salida anulada</span>
+        {status.annulled_by_name ? ` por ${status.annulled_by_name}` : ""}: {status.annulled_reason}
+      </div>
+    );
+  }
+  const locked = status.status === "paid" || status.processing_state === "liquidado_total";
+  return (
+    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[#E5E7EB] bg-[#F9FAFB] px-3 py-2">
+      <span className="font-mono text-xs text-[#374151]">
+        {status.km_rate_applied != null
+          ? `Viatico por km: ${Number(status.distance_km || 0).toFixed(1)} km x ${fmtMoney(status.km_rate_applied)} = ${fmtMoney(status.km_reimbursement_amount)}`
+          : "Sin valor por km vigente para esta fecha"}
+        {locked ? " · pagado" : ""}
+      </span>
+      {canAnnul && !locked && (
+        <button
+          type="button"
+          onClick={onAnnul}
+          className="inline-flex items-center gap-1 rounded-full border border-[#FECACA] bg-white px-3 py-1 text-[11px] font-semibold text-[#DC2626] hover:bg-[#FEF2F2]"
+        >
+          <FiSlash size={11} /> Anular salida
+        </button>
+      )}
+    </div>
+  );
+};
+
 const MileageTab = ({ rows, periodLabel }) => {
+  const { user } = useAuth();
+  const canAnnul = useMemo(() => {
+    const raw = user?.roles ?? user?.role_name ?? user?.role ?? [];
+    return (Array.isArray(raw) ? raw : [raw]).some((role) => TALENTO_ANNUL_ROLES.has(String(role || "").toLowerCase().trim()));
+  }, [user]);
+  const [statusByExit, setStatusByExit] = useState({});
+  const [annulTarget, setAnnulTarget] = useState(null);
+  const [annulReason, setAnnulReason] = useState("");
+  const [annulling, setAnnulling] = useState(false);
+
   const mileageRows = useMemo(() => {
     const seenOperationalExits = new Set();
 
@@ -482,6 +531,36 @@ const MileageTab = ({ rows, periodLabel }) => {
       return items;
     }, []);
   }, [rows]);
+
+  const exitIdsKey = mileageRows.map((row) => row.exception_id).filter(Boolean).join(",");
+  const loadExitStatus = useCallback(async () => {
+    const ids = exitIdsKey ? exitIdsKey.split(",") : [];
+    if (!ids.length) { setStatusByExit({}); return; }
+    try {
+      const data = await getOperationalExitsViaticoStatus(ids);
+      setStatusByExit(Object.fromEntries(data.map((item) => [String(item.exception_id), item])));
+    } catch {
+      setStatusByExit({}); // sin acceso o sin viaticos: la pestaña sigue mostrando el kilometraje
+    }
+  }, [exitIdsKey]);
+  useEffect(() => { loadExitStatus(); }, [loadExitStatus]);
+
+  const confirmAnnul = async () => {
+    const reason = annulReason.trim();
+    if (reason.length < MIN_ANNUL_REASON) { toast.error(`Indica el motivo (minimo ${MIN_ANNUL_REASON} caracteres).`); return; }
+    setAnnulling(true);
+    try {
+      await annulOperationalExit(annulTarget.exception_id, reason);
+      toast.success("Salida anulada: ya no genera viatico.");
+      setAnnulTarget(null);
+      setAnnulReason("");
+      await loadExitStatus();
+    } catch (error) {
+      toast.error(error?.response?.data?.message || "No se pudo anular la salida.");
+    } finally {
+      setAnnulling(false);
+    }
+  };
 
   const totalDistanceKm = mileageRows.reduce(
     (total, row) => total + (Number.isFinite(row.mileageDistanceKm) ? row.mileageDistanceKm : 0),
@@ -573,9 +652,40 @@ const MileageTab = ({ rows, periodLabel }) => {
             <p className="mt-3 font-mono text-[11px] text-[#586A79]">
               Lectura inicial → final: {formatKilometers(row.odometer_start_km)} → {formatKilometers(row.odometer_end_km)}
             </p>
+            <ExitViaticoStatus
+              status={statusByExit[String(row.exception_id)]}
+              canAnnul={canAnnul}
+              onAnnul={() => { setAnnulTarget(row); setAnnulReason(""); }}
+            />
           </article>
         );
       })}
+
+      <Modal open={Boolean(annulTarget)} onClose={() => !annulling && setAnnulTarget(null)} title="Anular salida operacional" maxWidth="max-w-lg">
+        {annulTarget && (
+          <div className="space-y-3">
+            <p className="text-sm text-[#374151]">
+              {fmtDate(annulTarget.mileageDate)} · {annulTarget.exception_description || "Salida operacional"} · {formatKilometers(annulTarget.mileageDistanceKm)}
+            </p>
+            <p className="text-xs text-[#6B7280]">
+              La salida deja de generar viatico (valor por km y gastos) y sale de las colas de revision. Usala cuando el kilometraje no coincide, las fotos no corresponden o las ubicaciones no son las de la ruta.
+            </p>
+            <textarea
+              value={annulReason}
+              onChange={(e) => setAnnulReason(e.target.value)}
+              rows={3}
+              placeholder="Motivo de la anulacion (queda registrado)"
+              className="w-full rounded-[12px] border border-[#E5E7EB] px-3 py-2 text-sm outline-none focus:border-[#2563EB]"
+            />
+            <div className="flex justify-end gap-2">
+              <button type="button" disabled={annulling} onClick={() => setAnnulTarget(null)} className="rounded-[12px] border border-[#E5E7EB] bg-white px-3.5 py-2 text-xs font-semibold text-[#1F2937]">Cancelar</button>
+              <button type="button" disabled={annulling || annulReason.trim().length < MIN_ANNUL_REASON} onClick={confirmAnnul} className="rounded-[12px] bg-[#DC2626] px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-50">
+                {annulling ? "Anulando..." : "Anular salida"}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 };
@@ -2661,7 +2771,9 @@ const ExpedientePanel = ({ detail, loading, onScheduleMeeting, onDownloadRh, pLa
     { label: "Marcaciones",     value: summary.attendance_days ?? "--",  tone: "default" },
     { label: "Cerradas",        value: summary.completed_days ?? "--",   tone: "green" },
     { label: "Incumplimientos", value: breachCount,                       tone: breachCount > 0 ? "red" : "green" },
-    { label: "Extra real",      value: fmtOvertime(summary), tone: "default" },
+    { label: "Extra por marcación", value: fmtOvertime(summary), tone: "default" },
+    { label: "Extra por salidas y teletrabajo", value: fmtDuration({ seconds: summary.declared_overtime_seconds }), tone: "default" },
+    { label: "Total horas extra", value: fmtDuration({ seconds: summary.report_overtime_seconds }), tone: "default" },
     { label: "Horas oper.",     value: fmtHours(summary.operational_hours),   tone: "default" },
   ];
 
@@ -2805,11 +2917,211 @@ const ExpedientePanel = ({ detail, loading, onScheduleMeeting, onDownloadRh, pLa
 
 // ─── Main component ───────────────────────────────────────────────────────────
 
+// ─── Reporte general de salidas operacionales ────────────────────────────────
+// Una fila por marcacion de todos los colaboradores del periodo: colaborador, fecha, marcacion,
+// modalidad, ciudad, hora y ubicacion (coordenadas con enlace a Google Maps). Exporta CSV y PDF.
+const OPERATIONAL_REPORT_COLUMNS = ["Colaborador", "Fecha", "Marcacion", "Modalidad", "Ciudad", "Hora", "Ubicacion"];
+
+const mapsUrl = (point) => `https://www.google.com/maps?q=${point.lat},${point.lng}`;
+const lastDayOfMonth = (ym) => {
+  const [y, m] = ym.split("-").map(Number);
+  return `${ym}-${String(new Date(y, m, 0).getDate()).padStart(2, "0")}`;
+};
+const fmtMonthLabel = (ym) =>
+  new Date(`${ym}-01T00:00:00`).toLocaleDateString("es-EC", { month: "short", year: "numeric" });
+
+const OperationalExitsReportModal = ({ open, onClose, range, search }) => {
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [filter, setFilter] = useState("");
+  // Rango propio del reporte por meses (Desde / Hasta); arranca con el periodo de la pantalla.
+  const [fromMonth, setFromMonth] = useState("");
+  const [toMonth, setToMonth] = useState("");
+  useEffect(() => {
+    if (!open) return;
+    setFromMonth(String(range?.startDate || "").slice(0, 7));
+    setToMonth(String(range?.endDate || "").slice(0, 7));
+  }, [open, range?.startDate, range?.endDate]);
+  const [firstMonth, lastMonth] = [fromMonth, toMonth].sort();
+  const startDate = firstMonth ? `${firstMonth}-01` : "";
+  const endDate = lastMonth ? lastDayOfMonth(lastMonth) : "";
+  const periodLabel = !firstMonth
+    ? ""
+    : firstMonth === lastMonth
+      ? fmtMonthLabel(firstMonth)
+      : `${fmtMonthLabel(firstMonth)} a ${fmtMonthLabel(lastMonth)}`;
+
+  useEffect(() => {
+    if (!open || !startDate || !endDate) return undefined;
+    let alive = true;
+    setLoading(true);
+    getAttendanceWorkspaceOperationalExits({ startDate, endDate, search })
+      .then((res) => {
+        if (!alive) return;
+        const flat = [];
+        (res?.data || []).forEach((row) => {
+          const modalidad = normalizeToken(row.operational_category) === "teletrabajo" ? "Teletrabajo" : "Presencial / campo";
+          // Orden del recorrido (inicio -> llegada -> almuerzo -> salida del destino -> regreso), no por hora.
+          (row.geo_points || []).map((p, idx) => ({
+            key: `${p.type}-${idx}`,
+            label: OPERATIONAL_MARK_LABELS[p.type] || p.type,
+            time: p.time,
+            point: Number.isFinite(p.lat) && Number.isFinite(p.lng) ? p : null,
+          })).forEach((mark) => {
+            flat.push({
+              key: `${row.exception_id || row.user_id}-${row.date}-${mark.key}`,
+              colaborador: row.fullname || "--",
+              fecha: fmtDate(row.date),
+              rawDate: String(row.date || "").slice(0, 10),
+              time: mark.time,
+              marcacion: mark.label,
+              modalidad,
+              ciudad: row.operational_destination_city || "--",
+              hora: fmtTime(mark.time),
+              ubicacion: mark.point ? `${mark.point.lat.toFixed(5)}, ${mark.point.lng.toFixed(5)}` : "--",
+              point: mark.point,
+            });
+          });
+        });
+        flat.sort((a, b) => a.colaborador.localeCompare(b.colaborador) || a.rawDate.localeCompare(b.rawDate));
+        setRows(flat);
+      })
+      .catch((err) => alive && toast.error(err?.response?.data?.message || "No se pudo cargar el reporte de salidas operacionales."))
+      .finally(() => alive && setLoading(false));
+    return () => { alive = false; };
+  }, [open, startDate, endDate, search]);
+
+  const filtered = useMemo(() => {
+    const q = normalizeToken(filter);
+    if (!q) return rows;
+    return rows.filter((r) => normalizeToken(`${r.colaborador} ${r.ciudad} ${r.marcacion}`).includes(q));
+  }, [rows, filter]);
+
+  const toCells = (r) => [r.colaborador, r.fecha, r.marcacion, r.modalidad, r.ciudad, r.hora, r.ubicacion];
+  const fileBase = `salidas_operacionales_${startDate}_${endDate}`;
+
+  // Excel: tabla HTML con extension .xls para que la ubicacion sea un hipervinculo clicable (CSV no lo permite).
+  const downloadExcel = () => {
+    const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const head = OPERATIONAL_REPORT_COLUMNS.map((h) => `<th>${esc(h)}</th>`).join("");
+    const body = filtered
+      .map((r) => {
+        const cells = toCells(r).slice(0, -1).map((v) => `<td>${esc(v)}</td>`).join("");
+        const loc = r.point ? `<a href="${mapsUrl(r.point)}">${esc(r.ubicacion)}</a>` : "--";
+        return `<tr>${cells}<td>${loc}</td></tr>`;
+      })
+      .join("");
+    const html = `<html><head><meta charset="utf-8"></head><body><table border="1"><tr>${head}</tr>${body}</table></body></html>`;
+    const url = URL.createObjectURL(new Blob(["﻿" + html], { type: "application/vnd.ms-excel;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${fileBase}.xls`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const downloadPdf = async () => {
+    const [{ jsPDF }, { default: autoTable }] = await Promise.all([import("jspdf"), import("jspdf-autotable")]);
+    const doc = new jsPDF({ orientation: "landscape" });
+    doc.setFontSize(14);
+    doc.text("Reporte de salidas operacionales", 14, 15);
+    doc.setFontSize(9);
+    doc.text(`${periodLabel || ""} · ${filtered.length} marcaciones`, 14, 21);
+    autoTable(doc, {
+      startY: 26,
+      head: [OPERATIONAL_REPORT_COLUMNS],
+      body: filtered.map(toCells),
+      styles: { fontSize: 8 },
+      headStyles: { fillColor: [15, 23, 42] },
+      // Ubicacion en azul y con enlace a Google Maps.
+      didParseCell: (data) => {
+        if (data.section === "body" && data.column.index === 6 && filtered[data.row.index]?.point) data.cell.styles.textColor = [37, 99, 235];
+      },
+      didDrawCell: (data) => {
+        const point = data.section === "body" && data.column.index === 6 ? filtered[data.row.index]?.point : null;
+        if (point) doc.link(data.cell.x, data.cell.y, data.cell.width, data.cell.height, { url: mapsUrl(point) });
+      },
+    });
+    doc.save(`${fileBase}.pdf`);
+  };
+
+  const BTN = "cursor-pointer inline-flex items-center gap-1.5 rounded-[12px] border border-[#E5E7EB] bg-white px-3 py-1.5 text-xs font-semibold text-[#1F2937] hover:bg-[#F9FAFB] disabled:opacity-50";
+  return (
+    <Modal open={open} onClose={onClose} title="Reporte de salidas operacionales" maxWidth="max-w-6xl">
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-1 text-xs text-[#6B7280]">
+            Desde
+            <input type="month" value={fromMonth} onChange={(e) => e.target.value && setFromMonth(e.target.value)} className="rounded-[10px] border border-[#E5E7EB] px-2 py-1 text-xs text-[#1F2937]" />
+          </label>
+          <label className="flex items-center gap-1 text-xs text-[#6B7280]">
+            Hasta
+            <input type="month" value={toMonth} onChange={(e) => e.target.value && setToMonth(e.target.value)} className="rounded-[10px] border border-[#E5E7EB] px-2 py-1 text-xs text-[#1F2937]" />
+          </label>
+          <p className="text-xs text-[#6B7280]">{periodLabel} · {filtered.length} marcaciones</p>
+          <input
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder="Filtrar por colaborador, ciudad o marcacion..."
+            className="ml-auto w-56 rounded-[10px] border border-[#E5E7EB] px-3 py-1.5 text-xs"
+          />
+          <button type="button" onClick={downloadExcel} disabled={!filtered.length} className={BTN}><FiDownload size={12} /> Excel</button>
+          <button type="button" onClick={downloadPdf} disabled={!filtered.length} className={BTN}><FiDownload size={12} /> PDF</button>
+        </div>
+        {loading ? (
+          <p className="py-6 text-center text-sm text-[#9CA3AF]">Cargando...</p>
+        ) : !filtered.length ? (
+          <EmptySection icon={FiMapPin} title="Sin salidas operacionales" description="No hay marcaciones operacionales en el periodo seleccionado." />
+        ) : (
+          <div className="max-h-[60vh] overflow-auto rounded-[12px] border border-[#F3F4F6]">
+            <table className="min-w-full text-sm">
+              <thead className="sticky top-0 bg-white">
+                <tr className="border-b border-[#F3F4F6]">
+                  {OPERATIONAL_REPORT_COLUMNS.map((h) => (
+                    <th key={h} className="px-3 py-2 text-left text-[10px] font-semibold uppercase tracking-wider text-[#6B7280]">{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#F9FAFB]">
+                {filtered.map((r) => (
+                  <tr key={r.key} className="hover:bg-[#F9FAFB]">
+                    <td className="px-3 py-2 text-xs font-semibold text-[#1F2937]">{r.colaborador}</td>
+                    <td className="px-3 py-2 text-xs text-[#1F2937]">{r.fecha}</td>
+                    <td className="px-3 py-2 text-xs text-[#1F2937]">{r.marcacion}</td>
+                    <td className="px-3 py-2"><Badge tone={r.modalidad === "Teletrabajo" ? "blue" : "neutral"}>{r.modalidad}</Badge></td>
+                    <td className="px-3 py-2 text-xs text-[#1F2937]">{r.ciudad}</td>
+                    <td className="px-3 py-2 font-mono text-xs text-[#1F2937]">{r.hora}</td>
+                    <td className="px-3 py-2">
+                      {r.point ? (
+                        <a
+                          href={mapsUrl(r.point)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 font-mono text-[11px] text-[#2563EB] underline decoration-dotted underline-offset-2"
+                        >
+                          <FiMapPin size={11} /> {r.ubicacion}
+                        </a>
+                      ) : (
+                        <span className="text-xs text-[#D1D5DB]">--</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </Modal>
+  );
+};
+
 const AsistenciaReportes = () => {
   const { user } = useAuth();
   const canManageTelework = hasExactTalentHumanRole(user);
   const showLiveMap = canViewLiveMap(user);
   const [liveMapOpen, setLiveMapOpen] = useState(false);
+  const [operationalReportOpen, setOperationalReportOpen] = useState(false);
   const [periodMode, setPeriodMode] = useState(PM.MONTH);
   const [dayValue, setDayValue] = useState(todayIso());
   const [monthValue, setMonthValue] = useState(currentMonth());
@@ -2952,7 +3264,8 @@ const AsistenciaReportes = () => {
     { label: "Expedientes",      value: s.collaborators_total ?? "--",        tone: "default" },
     { label: "Con incumpl.",     value: s.collaborators_with_breaches ?? "--", tone: Number(s.collaborators_with_breaches || 0) > 0 ? "amber" : "default" },
     { label: "Incumplimientos",  value: s.breaches_total ?? "--",              tone: Number(s.breaches_total || 0) > 0 ? "red" : "default" },
-    { label: "Extra real",       value: fmtOvertime(s),       tone: "default" },
+    { label: "Extra por marcación", value: fmtOvertime(s),       tone: "default" },
+    { label: "Total horas extra", value: fmtDuration({ seconds: s.report_overtime_seconds }), tone: "default" },
     { label: "Horas oper.",      value: fmtHours(s.operational_hours),         tone: "default" },
   ];
   const STAT_COLOR = { red: "text-[#DC2626]", amber: "text-[#D97706]", default: "text-[#1F2937]" };
@@ -2979,6 +3292,14 @@ const AsistenciaReportes = () => {
               Mapa en vivo
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setOperationalReportOpen(true)}
+            className="cursor-pointer inline-flex items-center gap-1.5 rounded-[12px] border border-[#E5E7EB] bg-white px-3.5 py-2 text-xs font-semibold text-[#1F2937] shadow-[0_2px_10px_rgba(0,0,0,0.06)] transition hover:bg-[#F9FAFB] active:scale-[0.97]"
+          >
+            <FiMapPin size={12} />
+            Salidas operacionales
+          </button>
           <button
             type="button"
             onClick={() => setGeneralRegularizationsOpen(true)}
@@ -3163,9 +3484,14 @@ const AsistenciaReportes = () => {
                               OK
                             </span>
                           )}
-                          {Number(collab.metrics?.real_overtime_hours || 0) > 0 && (
-                            <span className={`font-mono text-[10px] ${isActive ? "text-white/40" : "text-[#6B7280]"}`}>
-                              +{fmtOvertime(collab.metrics)}
+                          {Number(collab.metrics?.report_overtime_seconds || collab.metrics?.real_overtime_hours || 0) > 0 && (
+                            <span
+                              title="Total de horas extras (marcaciones + salidas operacionales y teletrabajo)"
+                              className={`font-mono text-[10px] ${isActive ? "text-white/40" : "text-[#6B7280]"}`}
+                            >
+                              +{Number(collab.metrics?.report_overtime_seconds || 0) > 0
+                                ? fmtDuration({ seconds: collab.metrics.report_overtime_seconds })
+                                : fmtOvertime(collab.metrics)}
                             </span>
                           )}
                         </div>
@@ -3225,6 +3551,12 @@ const AsistenciaReportes = () => {
           }}
         />
       )}
+      <OperationalExitsReportModal
+        open={operationalReportOpen}
+        onClose={() => setOperationalReportOpen(false)}
+        range={range}
+        search={search}
+      />
       <GeneralRegularizationsModal
         open={generalRegularizationsOpen}
         onClose={() => setGeneralRegularizationsOpen(false)}

@@ -33,7 +33,7 @@ import { TiActaEditModal, TiWorkflowStartModal } from "../../ti/components/TiAct
 
 // ── Constantes ────────────────────────────────────────────────────────────────
 
-const COLLAB_CATEGORIES = ["ropa", "epp", "herramienta", "logistica", "suministros", "poliza"];
+const COLLAB_CATEGORIES = ["ropa", "epp", "herramienta", "logistica", "suministros", "poliza", "tarjeta_corporativa"];
 
 const TALLAS = ["XS","S","M","L","XL","XXL","XXXL","28","30","32","34","36","38","40","42","44","46"];
 const UNIDADES = ["unidad","par","juego","caja","resma","paquete","rollo"];
@@ -41,7 +41,7 @@ const TIPOS_SEGURO = ["Salud", "Vida", "Salud y Vida"];
 
 // Categorias que generan acta y pueden iniciar workflow de firma FamSign en
 // una entrega (todas menos "suministros", que no genera acta).
-const WORKFLOW_ELIGIBLE_CATEGORIES = new Set(["herramienta", "ropa", "epp", "logistica", "poliza"]);
+const WORKFLOW_ELIGIBLE_CATEGORIES = new Set(["herramienta", "ropa", "epp", "logistica", "poliza", "tarjeta_corporativa"]);
 
 // Campos estandarizados por categoría — fuente de verdad para catálogo y sesiones.
 // Tipos especiales: "serial" → serial_number, "condition" → physical_condition, "renewal" → renewal_date.
@@ -52,6 +52,7 @@ const CATEGORY_FIELDS = {
     { key: "marca",    label: "Marca / Modelo",      type: "text" },
     { key: "talla",    label: "Talla",               type: "talla_select" },
     { key: "color",    label: "Color",               type: "text" },
+    { key: "_condition", label: "Estado",            type: "new_used" },
     { key: "_renewal", label: "Fecha de renovación", type: "renewal" },
   ],
   epp: [
@@ -90,13 +91,18 @@ const CATEGORY_FIELDS = {
     { key: "vigencia", label: "Vigencia", type: "text" },
     { key: "monto_asegurado", label: "Monto asegurado", type: "text" },
   ],
+  tarjeta_corporativa: [
+    { key: "banco_emisor", label: "Banco emisor", type: "text" },
+    { key: "tipo_tarjeta", label: "Tipo de tarjeta", type: "text" },
+    { key: "cupo_aprobado", label: "Cupo aprobado", type: "text" },
+  ],
 };
 
 // Permisos por rol: qué categorías y tipos puede gestionar cada rol
 const ROLE_SESSION_PERMISSIONS = {
   financiero:      { logistica: ["entrega","retiro"], suministros: ["entrega","retiro"] },
   jefe_financiero: { logistica: ["entrega","retiro"], suministros: ["entrega","retiro"] },
-  talento_humano:  { ropa: ["entrega","retiro"], epp: ["entrega","retiro"], herramienta: ["entrega","retiro"], suministros: ["entrega","retiro"], poliza: ["entrega"] },
+  talento_humano:  { ropa: ["entrega","retiro"], epp: ["entrega","retiro"], herramienta: ["entrega","retiro"], suministros: ["entrega","retiro"], poliza: ["entrega"], tarjeta_corporativa: ["entrega","retiro"] },
   jefe_tecnico:    { herramienta: ["entrega","retiro"] },
 };
 const FULL_ACCESS_ROLES = ["financiero","jefe_financiero"];
@@ -110,12 +116,14 @@ function canCreateSessions(role) {
   return role in ROLE_SESSION_PERMISSIONS;
 }
 const CATEGORY_LABELS = {
+  tarjeta_corporativa: "Tarjeta corporativa",
   ropa: "Ropa de trabajo", epp: "EPP", herramienta: "Herramientas de trabajo",
   logistica: "Logística", ti: "Herramientas de comunicación",
   suministros: "Suministros de oficina",
   poliza: "Poliza de salud y vida",
 };
 const CATEGORY_COLORS = {
+  tarjeta_corporativa: "bg-indigo-50 text-indigo-700 border-indigo-200",
   ropa:        "bg-slate-100 text-slate-600 border-slate-200",
   epp:         "bg-orange-50 text-orange-700 border-orange-100",
   herramienta: "bg-amber-50 text-amber-700 border-amber-100",
@@ -486,8 +494,8 @@ function CollabWorkflowStartModal({ open, acta, session, users = [], submitting,
 
 const EMPTY_ITEM = { catalog_item_id: "", serial_number: "", physical_condition: "", is_new: true, renewal_date: "", attributes: {} };
 
-function createEmptySessionItem() {
-  return { ...EMPTY_ITEM, attributes: {} };
+function createEmptySessionItem(category = null) {
+  return { ...EMPTY_ITEM, is_new: category === "ropa" ? null : true, attributes: {} };
 }
 
 // ponytail: borrador solo en localStorage (un slot, este navegador/dispositivo).
@@ -524,7 +532,7 @@ function mapDeliveryToSessionItem(delivery) {
     catalog_item_id: delivery?.catalog_item_id ? String(delivery.catalog_item_id) : "",
     serial_number: delivery?.serial_number || "",
     physical_condition: delivery?.physical_condition != null ? String(delivery.physical_condition) : "",
-    is_new: delivery?.is_new != null ? Boolean(delivery.is_new) : true,
+    is_new: delivery?.is_new != null ? Boolean(delivery.is_new) : null,
     renewal_date: delivery?.renewal_date ? String(delivery.renewal_date).slice(0, 10) : "",
     attributes: delivery?.attributes && typeof delivery.attributes === "object" ? { ...delivery.attributes } : {},
   };
@@ -586,7 +594,7 @@ function SessionModal({ catalog, users, tiAssets, onSave, onClose, actorRole }) 
   const isFullAccess = FULL_ACCESS_ROLES.includes(actorRole);
   const catCatalog = useMemo(() => catalog.filter((c) => c.category === sessionType && c.active !== false), [catalog, sessionType]);
 
-  const addItem = () => setItems((p) => [...p, createEmptySessionItem()]);
+  const addItem = () => setItems((p) => [...p, createEmptySessionItem(sessionType)]);
   const removeItem = (i) => setItems((p) => p.filter((_, idx) => idx !== i));
   const setItem = (i, key, val) => setItems((p) => p.map((it, idx) => idx === i ? { ...it, [key]: val } : it));
   const setAttr = (i, key, val) => setItems((p) => p.map((it, idx) => idx === i ? { ...it, attributes: { ...it.attributes, [key]: val } } : it));
@@ -612,10 +620,18 @@ function SessionModal({ catalog, users, tiAssets, onSave, onClose, actorRole }) 
         const schema = cat?.attribute_schema || {};
         const needsSerial = "_serial" in schema || cat?.requires_serial;
         if (needsSerial && !it.serial_number.trim()) return showToast(`Ítem ${i + 1} (${cat?.name}): requiere número de serie`, "warning");
+        if (sessionType === "ropa" && typeof it.is_new !== "boolean") {
+          return showToast(`Ítem ${i + 1}: selecciona si la prenda es nueva o usada`, "warning");
+        }
         if (sessionType === "poliza") {
           const missing = ["tipo_seguro", "aseguradora", "numero_poliza", "vigencia", "monto_asegurado"]
             .filter((key) => !String(it.attributes?.[key] || "").trim());
           if (missing.length) return showToast(`Ítem ${i + 1}: completa los datos de la póliza`, "warning");
+        }
+        if (sessionType === "tarjeta_corporativa") {
+          const missing = ["banco_emisor", "tipo_tarjeta", "cupo_aprobado"]
+            .filter((key) => !String(it.attributes?.[key] || "").trim());
+          if (missing.length) return showToast(`Ítem ${i + 1}: completa los datos de la tarjeta corporativa`, "warning");
         }
       }
     }
@@ -641,7 +657,7 @@ function SessionModal({ catalog, users, tiAssets, onSave, onClose, actorRole }) 
             catalog_item_id: Number(it.catalog_item_id),
             serial_number: it.serial_number || null,
             physical_condition: it.physical_condition ? Number(it.physical_condition) : null,
-            is_new: sessionType === "herramienta" ? Boolean(it.is_new) : null,
+            is_new: ["herramienta", "ropa"].includes(sessionType) ? it.is_new : null,
             renewal_date: it.renewal_date || null,
             attributes: it.attributes || {},
           })),
@@ -713,11 +729,15 @@ function SessionModal({ catalog, users, tiAssets, onSave, onClose, actorRole }) 
                   { key: "logistica",   icon: FiPackage, desc: "Mochilas, candados, accesorios" },
                   { key: "suministros", icon: FiPackage, desc: "Papelería, útiles de oficina — sin acta" },
                   { key: "poliza",      icon: FiShield,  desc: "Beneficio corporativo de salud y vida — genera acta" },
+                  { key: "tarjeta_corporativa", icon: FiPackage, desc: "Viáticos extraordinarios y emergentes — genera acta" },
                   { key: "ti",          icon: FiCpu,     desc: "Celulares, laptops, tablets, equipos TI" },
                 ].filter(({ key }) => key === "ti" ? isFullAccess : key in rolePerms)
                 .map(({ key, icon: Icon, desc }) => (
                   <button key={key} type="button" onClick={() => {
                     setType(key);
+                    if (key === "ropa") {
+                      setItems((current) => current.map((item) => ({ ...item, is_new: null })));
+                    }
                     // Si el rol no puede hacer retiro en esta categoría, forzar entrega
                     const tiposDisp = key === "ti" ? ["entrega","retiro"] : (rolePerms[key] || ["entrega"]);
                     if (!tiposDisp.includes(tipo)) setTipo(tiposDisp[0]);
@@ -830,8 +850,8 @@ function SessionModal({ catalog, users, tiAssets, onSave, onClose, actorRole }) 
                 // Incluye campos especiales con retrocompat para ítems con formato antiguo
                 const activeFields = catFields.filter(({ key }) => {
                   if (key === "_serial")    return "_serial" in schema || sel?.requires_serial;
-                  if (key === "_condition") return "_condition" in schema || sel?.requires_condition;
-                  return sessionType === "poliza" || key in schema;
+                  if (key === "_condition") return sessionType === "ropa" || "_condition" in schema || sel?.requires_condition;
+                  return sessionType === "poliza" || sessionType === "tarjeta_corporativa" || key in schema;
                 });
                 return (
                   <div key={i} className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
@@ -858,7 +878,9 @@ function SessionModal({ catalog, users, tiAssets, onSave, onClose, actorRole }) 
                       {activeFields.map(({ key, label, type }) => {
                         const stored = schema[key];
                         const VALID = ["text","date","number","talla_select","unidad_select","seguro_select","serial","condition","new_used","renewal"];
-                        const fieldType = VALID.includes(stored) ? stored : type;
+                        const fieldType = key === "_condition" && sessionType === "ropa"
+                          ? "new_used"
+                          : (VALID.includes(stored) ? stored : type);
 
                         if (fieldType === "serial") return (
                           <div key={key}>
@@ -874,7 +896,7 @@ function SessionModal({ catalog, users, tiAssets, onSave, onClose, actorRole }) 
                         );
                         if (fieldType === "new_used") return (
                           <div key={key} className="sm:col-span-2">
-                            <label className={labelCls}>Condición</label>
+                            <label className={labelCls}>Estado de la prenda *</label>
                             <div className="flex flex-wrap gap-3">
                               {[{ v: true, l: "Nuevo" }, { v: false, l: "Usado" }].map(({ v, l }) => (
                                 <button
@@ -1045,7 +1067,7 @@ function EditCollabSessionModal({ open, session, catalog, onClose, onSaved }) {
   const category = session?.category || "";
   const catCatalog = useMemo(() => catalog.filter((item) => item.category === category && item.active !== false), [catalog, category]);
 
-  const addItem = () => setItems((prev) => [...prev, createEmptySessionItem()]);
+  const addItem = () => setItems((prev) => [...prev, createEmptySessionItem(category)]);
   const removeItem = (index) => setItems((prev) => prev.filter((_, idx) => idx !== index));
   const setItem = (index, key, value) => setItems((prev) => prev.map((item, idx) => (idx === index ? { ...item, [key]: value } : item)));
   const setAttr = (index, key, value) => setItems((prev) => prev.map((item, idx) => (
@@ -1067,10 +1089,18 @@ function EditCollabSessionModal({ open, session, catalog, onClose, onSaved }) {
       if (requiresSerial && !String(item.serial_number || "").trim()) {
         return showToast(`Ítem ${index + 1} (${selectedCatalog?.name || "catálogo"}): requiere número de serie`, "warning");
       }
+      if (category === "ropa" && typeof item.is_new !== "boolean") {
+        return showToast(`Ítem ${index + 1}: selecciona si la prenda es nueva o usada`, "warning");
+      }
       if (category === "poliza") {
         const missing = ["tipo_seguro", "aseguradora", "numero_poliza", "vigencia", "monto_asegurado"]
           .filter((key) => !String(item.attributes?.[key] || "").trim());
         if (missing.length) return showToast(`Ítem ${index + 1}: completa los datos de la póliza`, "warning");
+      }
+      if (category === "tarjeta_corporativa") {
+        const missing = ["banco_emisor", "tipo_tarjeta", "cupo_aprobado"]
+          .filter((key) => !String(item.attributes?.[key] || "").trim());
+        if (missing.length) return showToast(`Ítem ${index + 1}: completa los datos de la tarjeta corporativa`, "warning");
       }
     }
 
@@ -1087,7 +1117,7 @@ function EditCollabSessionModal({ open, session, catalog, onClose, onSaved }) {
           catalog_item_id: Number(item.catalog_item_id),
           serial_number: item.serial_number?.trim() || null,
           physical_condition: item.physical_condition ? Number(item.physical_condition) : null,
-          is_new: category === "herramienta" ? Boolean(item.is_new) : null,
+          is_new: ["herramienta", "ropa"].includes(category) ? item.is_new : null,
           renewal_date: item.renewal_date || null,
           attributes: item.attributes || {},
         })),
@@ -1164,8 +1194,8 @@ function EditCollabSessionModal({ open, session, catalog, onClose, onSaved }) {
             const categoryFields = CATEGORY_FIELDS[category] || [];
             const activeFields = categoryFields.filter(({ key }) => {
               if (key === "_serial") return "_serial" in schema || selectedCatalog?.requires_serial;
-              if (key === "_condition") return "_condition" in schema || selectedCatalog?.requires_condition;
-              return category === "poliza" || key in schema;
+              if (key === "_condition") return category === "ropa" || "_condition" in schema || selectedCatalog?.requires_condition;
+              return category === "poliza" || category === "tarjeta_corporativa" || key in schema;
             });
 
             return (
@@ -1197,7 +1227,9 @@ function EditCollabSessionModal({ open, session, catalog, onClose, onSaved }) {
 
                   {activeFields.map(({ key, label, type }) => {
                     const storedType = schema[key];
-                    const fieldType = ["text", "date", "number", "talla_select", "unidad_select", "seguro_select", "serial", "condition", "new_used", "renewal"].includes(storedType) ? storedType : type;
+                    const fieldType = key === "_condition" && category === "ropa"
+                      ? "new_used"
+                      : (["text", "date", "number", "talla_select", "unidad_select", "seguro_select", "serial", "condition", "new_used", "renewal"].includes(storedType) ? storedType : type);
 
                     if (fieldType === "serial") {
                       return (
@@ -1218,7 +1250,7 @@ function EditCollabSessionModal({ open, session, catalog, onClose, onSaved }) {
                     if (fieldType === "new_used") {
                       return (
                         <div key={key} className="sm:col-span-2">
-                          <label className={labelCls}>Condición</label>
+                          <label className={labelCls}>Estado de la prenda *</label>
                           <div className="flex flex-wrap gap-3">
                             {[{ v: true, l: "Nuevo" }, { v: false, l: "Usado" }].map(({ v, l }) => (
                               <button
@@ -3736,7 +3768,7 @@ function CollabGestionTab({ tiAssets, tiActas = [], users, catalog, onRefresh, a
   }, [tiActas, selectedUser]);
 
   const groupedDeliveries = useMemo(() => {
-    const groups = { ropa: [], epp: [], herramienta: [], logistica: [], suministros: [], poliza: [] };
+    const groups = { ropa: [], epp: [], herramienta: [], logistica: [], suministros: [], poliza: [], tarjeta_corporativa: [] };
     for (const d of deliveries) {
       if (groups[d.category]) groups[d.category].push(d);
     }
@@ -3947,6 +3979,7 @@ function CollabGestionTab({ tiAssets, tiActas = [], users, catalog, onRefresh, a
                 { key: "herramienta", icon: FiPackage, iconColor: "text-amber-500" },
                 { key: "logistica",   icon: FiPackage, iconColor: "text-blue-500" },
                 { key: "suministros", icon: FiPackage, iconColor: "text-green-600" },
+                { key: "tarjeta_corporativa", icon: FiPackage, iconColor: "text-indigo-600" },
               ].map(({ key, icon: Icon, iconColor }) => {
                 const items = groupedDeliveries[key] || [];
                 return (

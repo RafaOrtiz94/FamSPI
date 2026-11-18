@@ -1,5 +1,6 @@
 const crypto = require("crypto");
 const db = require("../../config/db");
+const logger = require("../../config/logger");
 const notificationManager = require("../notifications/notificationManager");
 const businessCaseService = require("./businessCase.service");
 const equipmentPurchasesService = require("../equipment-purchases/equipmentPurchases.service");
@@ -461,6 +462,19 @@ async function ensurePreflowWorkspaceProcess({ businessCaseId, actorUser, durati
           businessCaseId,
         });
         processId = created?.id || null;
+      }
+      // Con businessCaseId, createPurchaseRequest no mueve el estado ni pide disponibilidad:
+      // la compra quedaba en pending_backoffice (la factibilidad no la movia) y sin solicitud al ACP.
+      if (processId) {
+        try {
+          const { rows: statusRows } = await db.query("SELECT status FROM private_purchase_requests WHERE id = $1", [processId]);
+          if (statusRows[0]?.status === "pending_backoffice") {
+            await privatePurchasesService.transitionState(processId, "business_case_in_progress", actorUser, `Business Case ${businessCaseId} en curso`);
+          }
+        } catch (transitionError) {
+          logger.warn({ transitionError, processId, businessCaseId }, "No se pudo pasar la compra a business_case_in_progress");
+        }
+        await privatePurchasesService.startAvailabilityTrack(processId, actorUser);
       }
     } else {
       return { skipped: true, reason: "unsupported_preflow_type", type: normalizedType };

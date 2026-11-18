@@ -36,11 +36,16 @@ const MANAGER_ROLES = new Set(["acp_comercial", "jefe_comercial", "jefe_de_comer
 const PRIVATE_OFFER_MANAGER_ROLES = new Set(["acp_comercial", "jefe_comercial", "jefe_de_comercial", "gerencia", "gerencia_general"]);
 const OFFER_CREATOR_ALLOWED_STATUSES = new Set(["accepted", "rejected"]);
 const OFFER_PUBLISHABLE_STATUSES = new Set(["draft", "rejected"]);
+const OFFER_REGENERATABLE_STATUSES = new Set(["draft", "rejected", "ready_to_send", "sent"]);
 const ELECTROLYTE_KEYWORDS = ["electrol", "ise", "electrodo", "reference electrode"];
 const PRIVATE_OFFER_WORKSPACE_STATES = new Set([
   "acp_availability_confirmed",
   "price_improvement_requested",
 ]);
+
+function isOfferRegeneratableStatus(status) {
+  return OFFER_REGENERATABLE_STATUSES.has(String(status || "").trim().toLowerCase());
+}
 
 const OFFER_SECTION_LAYOUT = {
   reactivo: { headerRow: 12, templateRow: 13, endRow: 77 },
@@ -61,12 +66,7 @@ const OFFER_FOOTER_START_ROW = 150;
 const OFFER_FOOTER_END_ROW = 162;
 const OFFER_HEADER_END_ROW = 11;
 const OFFER_LAST_COLUMN = 9;
-const PRIVATE_PURCHASE_STATES = {
-  ACP_AVAILABILITY_CONFIRMED: "acp_availability_confirmed",
-  PRICE_IMPROVEMENT_REQUESTED: "price_improvement_requested",
-  BUSINESS_CASE_FEASIBILITY_APPROVED: "business_case_feasibility_approved",
-  OFFER_SENT: "offer_sent",
-};
+const { PRIVATE_PURCHASE_STATES } = require("../private-purchases/privatePurchaseStates.constants");
 
 function toObject(value) {
   if (!value) return {};
@@ -824,7 +824,7 @@ function derivePrivateOfferPermissions(context, user, latestOffer) {
       access.canManage &&
       canStartOffer &&
       latestOffer &&
-      ["draft", "rejected", "sent"].includes(String(latestOffer.status || "").trim().toLowerCase()),
+      isOfferRegeneratableStatus(latestOffer.status),
     canDecide: false,
   };
 }
@@ -1119,6 +1119,12 @@ async function buildOfferTemplatePayload(context, items, user) {
     Object.keys(grouped).forEach((key) => {
       if (key !== "reactivo") grouped[key] = [];
     });
+    // En una oferta por determinacion, la lista comercial debe representar
+    // lo que el usuario realmente cuantifico en el BC. La sincronizacion
+    // previa carga todas las filas de la plantilla para conservar identidad y
+    // orden, incluso cuando no tienen Cantidad Anual; esas filas de catalogo
+    // no deben convertirse en productos ofrecidos en el Sheet ni en el PDF.
+    grouped.reactivo = grouped.reactivo.filter((row) => Number(row.annualQty) > 0);
   }
 
   const equipmentPresentation = await loadEquipmentCategoryPresentation(items);
@@ -2221,35 +2227,28 @@ async function syncPublishedOfferToLinkedPrivatePurchase({ businessCaseId, pdfFi
     [linkedPurchase.id, pdfFileId],
   );
 
-  const currentStatus = String(linkedPurchase.status || "").trim().toLowerCase();
-  const canAutoAdvanceToOffer =
-    currentStatus === PRIVATE_PURCHASE_STATES.BUSINESS_CASE_FEASIBILITY_APPROVED ||
-    currentStatus === PRIVATE_PURCHASE_STATES.ACP_AVAILABILITY_CONFIRMED ||
-    currentStatus === PRIVATE_PURCHASE_STATES.PRICE_IMPROVEMENT_REQUESTED;
-
-  if (canAutoAdvanceToOffer) {
-    try {
-      const { PrivatePurchaseStateMachine } = require("../private-purchases/privatePurchaseStateMachine");
-      if (PrivatePurchaseStateMachine.canTransition(linkedPurchase.status, PRIVATE_PURCHASE_STATES.OFFER_SENT)) {
-        await PrivatePurchaseStateMachine.transition(
-          linkedPurchase.id,
-          PRIVATE_PURCHASE_STATES.OFFER_SENT,
-          Number(user?.id) || -1,
-          `Oferta publicada desde Business Case ${businessCaseId}`,
-          {
-            source: "business_case.offer",
-            businessCaseId,
-            user_email: user?.email || null,
-            offer_document_id: pdfFileId,
-          },
-        );
-      }
-    } catch (error) {
-      logger.warn(
-        { businessCaseId, privatePurchaseId: linkedPurchase.id, error: error?.message || String(error) },
-        "No se pudo sincronizar el estado de oferta con la compra privada vinculada",
+  // La state machine decide desde que estados se puede pasar a offer_sent (incluye pending_backoffice).
+  try {
+    const { PrivatePurchaseStateMachine } = require("../private-purchases/privatePurchaseStateMachine");
+    if (PrivatePurchaseStateMachine.canTransition(linkedPurchase.status, PRIVATE_PURCHASE_STATES.OFFER_SENT)) {
+      await PrivatePurchaseStateMachine.transition(
+        linkedPurchase.id,
+        PRIVATE_PURCHASE_STATES.OFFER_SENT,
+        Number(user?.id) || -1,
+        `Oferta publicada desde Business Case ${businessCaseId}`,
+        {
+          source: "business_case.offer",
+          businessCaseId,
+          user_email: user?.email || null,
+          offer_document_id: pdfFileId,
+        },
       );
     }
+  } catch (error) {
+    logger.warn(
+      { businessCaseId, privatePurchaseId: linkedPurchase.id, error: error?.message || String(error) },
+      "No se pudo sincronizar el estado de oferta con la compra privada vinculada",
+    );
   }
 
   return mapLinkedPrivatePurchase({
@@ -2258,18 +2257,114 @@ async function syncPublishedOfferToLinkedPrivatePurchase({ businessCaseId, pdfFi
   });
 }
 
-async function syncPublishedOfferToLinkedPublicPurchase({ businessCaseId, pdfFileId }) {
+// Embudo CRM de la compra publica (la privada lo sincroniza en sus transiciones de estado).
+async function syncPublicPurchaseCrmStage(purchaseId, stageKey, user) {
+  if (!purchaseId) return;
+  try {
+    const crmPurchaseSyncService = require("../crm-fam/crmPurchaseSync.service");
+    await crmPurchaseSyncService.syncPublicPurchaseStage(purchaseId, crmPurchaseSyncService.STAGE_NAMES[stageKey], user);
+  } catch (error) {
+    logger.warn({ purchaseId, stageKey, error: error?.message || String(error) }, "No se pudo sincronizar la compra publica con CRM");
+  }
+}
+
+async function syncPublishedOfferToLinkedPublicPurchase({ businessCaseId, pdfFileId, user = null }) {
   if (!businessCaseId || !pdfFileId) return null;
   const linkedPurchase = await getLinkedPublicPurchase(businessCaseId);
   if (!linkedPurchase?.id) return null;
   await db.query(
     `UPDATE equipment_purchase_requests
         SET offer_document_id = $2,
+            status_unified = CASE
+              WHEN status_unified::text IN ('business_case_feasibility_approved', 'offer_rejected_by_commercial')
+                THEN 'offer_sent'::equipment_purchase_status
+              ELSE status_unified
+            END,
             updated_at = NOW()
       WHERE id = $1`,
     [linkedPurchase.id, pdfFileId],
   );
+  await syncPublicPurchaseCrmStage(linkedPurchase.id, "PROPOSAL_PRESENTATION", user);
   return mapLinkedPublicPurchase({ ...linkedPurchase, offer_document_id: pdfFileId });
+}
+
+// Pasa la ultima oferta enviada del BC a los expedientes vinculados (expediente creado
+// despues del envio, o datos atascados antes de este cambio).
+async function syncSentOffersToLinkedPurchases(businessCaseId, user) {
+  const { rows } = await db.query(
+    `SELECT pdf_file_id
+       FROM bc_offer_versions
+      WHERE business_case_id = $1
+        AND status = 'sent'
+        AND pdf_file_id IS NOT NULL
+      ORDER BY sent_at DESC NULLS LAST, id DESC
+      LIMIT 1`,
+    [businessCaseId],
+  );
+  const pdfFileId = rows[0]?.pdf_file_id;
+  if (!pdfFileId) return null;
+  return {
+    private: await syncPublishedOfferToLinkedPrivatePurchase({ businessCaseId, pdfFileId, user }),
+    public: await syncPublishedOfferToLinkedPublicPurchase({ businessCaseId, pdfFileId, user }),
+  };
+}
+
+// Respuesta del cliente registrada en el BC -> mismo efecto en el expediente de compras.
+async function syncOfferDecisionToLinkedPurchases({ businessCaseId, decision, reason, clientSignedFileId, user }) {
+  const privatePurchase = await getLinkedPrivatePurchase(businessCaseId);
+  const privateStatus = String(privatePurchase?.status || "").trim().toLowerCase();
+  const awaitingClient = [PRIVATE_PURCHASE_STATES.OFFER_SENT, PRIVATE_PURCHASE_STATES.PENDING_CLIENT_SIGNATURE].includes(privateStatus);
+  if (privatePurchase?.id && awaitingClient) {
+    const privatePurchasesService = require("../private-purchases/privatePurchases.service");
+    if (decision === "accepted" && !privatePurchase.offer_signed_document_id) {
+      await privatePurchasesService.uploadSignedOffer(privatePurchase.id, { fileId: clientSignedFileId }, user, { fromBusinessCase: true });
+    } else if (decision === "rejected") {
+      await privatePurchasesService.transitionState(
+        privatePurchase.id,
+        PRIVATE_PURCHASE_STATES.OFFER_REJECTED_BY_COMMERCIAL,
+        user,
+        reason || "Oferta rechazada desde Business Case",
+        { fromBusinessCase: true },
+      );
+    }
+  }
+
+  const { rows: publicRows } = await db.query(
+    `UPDATE equipment_purchase_requests
+        SET status_unified = $2::equipment_purchase_status,
+            extra = CASE WHEN $3::text IS NULL THEN extra
+                         ELSE COALESCE(extra, '{}'::jsonb) || jsonb_build_object('client_signed_offer_file_id', $3::text) END,
+            updated_at = NOW()
+      WHERE business_case_id = $1
+        AND COALESCE(request_type, 'purchase') <> 'business_case'
+        AND status_unified::text = 'offer_sent'
+      RETURNING id`,
+    [businessCaseId, decision === "accepted" ? "offer_signed" : "offer_rejected_by_commercial", clientSignedFileId || null],
+  );
+  if (decision === "accepted") {
+    for (const row of publicRows) await syncPublicPurchaseCrmStage(row.id, "CONTRACTS", user);
+  }
+}
+
+// Respuesta del cliente registrada en compras privadas -> la oferta enviada del BC queda decidida igual.
+async function applyPurchaseOfferDecisionToBusinessCase({ businessCaseId, decision, reason = null, user }) {
+  if (!businessCaseId) return;
+  await db.query(
+    `UPDATE bc_offer_versions
+        SET status = $2,
+            rejection_reason = $3,
+            decided_by = $4,
+            decided_at = NOW(),
+            updated_at = NOW()
+      WHERE business_case_id = $1
+        AND status = 'sent'`,
+    [businessCaseId, decision, decision === "rejected" ? reason : null, Number(user?.id) || null],
+  );
+  await updateOfferSummaryMetadata(businessCaseId, {
+    current_offer_status: decision,
+    current_offer_rejection_reason: decision === "rejected" ? reason : null,
+    commercial_accepted_offer_at: decision === "accepted" ? new Date().toISOString() : null,
+  });
 }
 
 async function getOfferVersionById(ownerOrId, offerId) {
@@ -3468,17 +3563,17 @@ async function sendSignedOfferForContext(context, offerId, user, signedFile) {
     current_offer_target_equipment_name: offerTarget.targetEquipmentName,
   });
 
-  if (offerTarget.offerKey === "default") {
-    await syncPublishedOfferToLinkedPrivatePurchase({
-      businessCaseId: context.id,
-      pdfFileId: uploadedPdf.id,
-      user,
-    });
-    await syncPublishedOfferToLinkedPublicPurchase({
-      businessCaseId: context.id,
-      pdfFileId: uploadedPdf.id,
-    });
-  }
+  // Tambien las ofertas por equipo (offer_key equipment:N): un BC multiequipo solo tiene ofertas por equipo.
+  await syncPublishedOfferToLinkedPrivatePurchase({
+    businessCaseId: context.id,
+    pdfFileId: uploadedPdf.id,
+    user,
+  });
+  await syncPublishedOfferToLinkedPublicPurchase({
+    businessCaseId: context.id,
+    pdfFileId: uploadedPdf.id,
+    user,
+  });
 
   try {
     const crmPurchaseSyncService = require("../crm-fam/crmPurchaseSync.service");
@@ -3599,8 +3694,8 @@ async function regenerateOfferVersionForContext(context, offerId, user) {
   const owner = resolveOfferOwner(context);
   const offer = await getOfferVersionById(context, offerId);
   const currentStatus = String(offer.status || "").trim().toLowerCase();
-  if (!["draft", "rejected", "sent"].includes(currentStatus)) {
-    const error = new Error("Solo se puede regenerar una oferta en draft, rejected o sent");
+  if (!isOfferRegeneratableStatus(currentStatus)) {
+    const error = new Error("Solo se puede regenerar una oferta en draft, rejected, ready_to_send o sent");
     error.status = 409;
     error.code = "BC_OFFER_REGENERATE_STATE_INVALID";
     throw error;
@@ -3655,7 +3750,7 @@ async function regenerateOfferVersionForContext(context, offerId, user) {
   let nextPdfUrl = offer.pdf_url || null;
   let nextPricingPayload = toObject(offer.pricing_payload);
 
-  if (currentStatus === "sent") {
+  if (["ready_to_send", "sent"].includes(currentStatus)) {
     const pricingPayload = await readPricingPayloadFromSheet({
       ...offer,
       sheet_file_id: imported.sheetFileId,
@@ -3671,12 +3766,35 @@ async function regenerateOfferVersionForContext(context, offerId, user) {
     }
 
     const fileName = sanitizeFileName(`${context.client_name || "Cliente"} - Oferta ${sourceLabel}${targetLabel} V${offer.version_number}.pdf`);
-    const pdfBuffer = await buildFormalOfferPdfBuffer({
+    const offerTablesPdfBuffer = await buildFormalOfferPdfBuffer({
       context,
       offer,
       templatePayload: finalTemplatePayload,
       pricingPayload,
     });
+    let pdfBuffer = offerTablesPdfBuffer;
+
+    // ready_to_send ya contiene el documento unido, pero todavia no el PDF
+    // firmado por FAM. Al regenerar se reconstruye ese mismo documento con la
+    // propuesta especifica que ya fue cargada, sin pedirla otra vez ni bajar
+    // el estado a draft.
+    if (currentStatus === "ready_to_send" && context?.source_type !== "private_purchase") {
+      if (!offer.specific_proposal_file_id) {
+        const error = new Error("La oferta no conserva la propuesta especifica necesaria para regenerar el documento unido.");
+        error.status = 409;
+        error.code = "BC_OFFER_SPECIFIC_PROPOSAL_MISSING";
+        throw error;
+      }
+      const [valuePropositionPdfBuffer, specificProposalPdfBuffer] = await Promise.all([
+        getValuePropositionPdfBuffer(),
+        downloadFileBuffer(offer.specific_proposal_file_id),
+      ]);
+      pdfBuffer = await mergeOfferPdfBuffers([
+        valuePropositionPdfBuffer,
+        specificProposalPdfBuffer,
+        offerTablesPdfBuffer,
+      ]);
+    }
     const { data: uploadedPdf } = await drive.files.create({
       supportsAllDrives: true,
       requestBody: {
@@ -3752,7 +3870,7 @@ async function regenerateOfferVersionForContext(context, offerId, user) {
   return mapOfferRow(rows[0]);
 }
 
-async function decideOfferVersion(businessCaseId, offerId, { decision, reason = "" } = {}, user) {
+async function decideOfferVersion(businessCaseId, offerId, { decision, reason = "" } = {}, user, clientSignedFile = null) {
   await ensureOfferTable();
   const context = await getBusinessCaseOfferContext(businessCaseId);
   assertOfferDecisionUser(context, user);
@@ -3779,6 +3897,45 @@ async function decideOfferVersion(businessCaseId, offerId, { decision, reason = 
     error.code = "BC_OFFER_DECISION_STATE_INVALID";
     throw error;
   }
+
+  // Aceptar = el cliente firmo la oferta. Es la misma evidencia que pide compras privadas
+  // ("Subir oferta firmada del cliente"), asi la aceptacion se registra una sola vez.
+  let clientSignedPdf = null;
+  if (normalizedDecision === "accepted") {
+    if (!clientSignedFile?.buffer?.length) {
+      const error = new Error("Debes subir la oferta firmada por el cliente para aceptarla.");
+      error.status = 400;
+      error.code = "BC_OFFER_CLIENT_SIGNED_REQUIRED";
+      throw error;
+    }
+    if (String(clientSignedFile.mimetype || "").toLowerCase() !== "application/pdf") {
+      const error = new Error("La oferta firmada por el cliente debe ser un archivo PDF.");
+      error.status = 400;
+      error.code = "BC_OFFER_CLIENT_SIGNED_INVALID_TYPE";
+      throw error;
+    }
+    const driveContext = await ensureOfferDriveFolder(context);
+    const targetLabel = offerTarget.offerKey === "default" ? "" : ` - ${offerTarget.offerLabel || offerTarget.targetEquipmentName || offerTarget.offerKey}`;
+    const { data } = await drive.files.create({
+      supportsAllDrives: true,
+      requestBody: {
+        name: sanitizeFileName(`${context.client_name || "Cliente"} - Oferta BC${targetLabel} V${offer.version_number} (firmada cliente).pdf`),
+        parents: driveContext.folderId ? [driveContext.folderId] : undefined,
+      },
+      media: { mimeType: "application/pdf", body: bufferToStream(clientSignedFile.buffer) },
+      fields: "id,name,webViewLink",
+    });
+    clientSignedPdf = data;
+  }
+
+  // Primero el expediente: si la compra no puede avanzar, la decision no se guarda a medias en el BC.
+  await syncOfferDecisionToLinkedPurchases({
+    businessCaseId,
+    decision: normalizedDecision,
+    reason: String(reason || "").trim(),
+    clientSignedFileId: clientSignedPdf?.id || null,
+    user,
+  });
 
   const { rows } = await db.query(
     `UPDATE bc_offer_versions
@@ -3808,6 +3965,8 @@ async function decideOfferVersion(businessCaseId, offerId, { decision, reason = 
     current_offer_target_equipment_name: offerTarget.targetEquipmentName,
     current_offer_rejection_reason: normalizedDecision === "rejected" ? String(reason || "").trim() : null,
     commercial_accepted_offer_at: normalizedDecision === "accepted" ? new Date().toISOString() : null,
+    current_offer_client_signed_file_id: clientSignedPdf?.id || null,
+    current_offer_client_signed_url: clientSignedPdf?.webViewLink || null,
   });
 
   if (normalizedDecision === "accepted" && offerTarget.offerKey === "default") {
@@ -3842,6 +4001,8 @@ module.exports = {
   publishPrivatePurchaseOfferVersion,
   sendSignedOfferVersion,
   decideOfferVersion,
+  syncSentOffersToLinkedPurchases,
+  applyPurchaseOfferDecisionToBusinessCase,
   ensureOfferTable,
   regenerateOfferVersionInPlace,
   syncOfferPricingAndPdfInPlace,
@@ -3852,6 +4013,7 @@ module.exports = {
     isTodoCompradoContractObject,
     resolveOfferContractObjectType,
     resolveOfferClientLocation,
+    isOfferRegeneratableStatus,
     normalizePdfText,
     mergeOfferPdfBuffers,
     getValuePropositionPdfBuffer,

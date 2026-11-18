@@ -22,6 +22,7 @@ import { setPurchaseType, setPrivateModality } from '../../../../../core/api/equ
 import { getEquipmentPurchaseApiError } from '../../../../../core/api/equipmentPurchasesApi';
 import { getBusinessCase } from '../../../../../core/api/businessCaseApi';
 import { getEquipmentModelDetail } from '../../../../../core/api/equipmentManagementApi';
+import { getPurchaseStatusLabel } from '../../purchaseStatusLabels';
 
 const EASE_OUT = [0.23, 1, 0.32, 1];
 
@@ -76,7 +77,7 @@ const DetailField = ({ icon: Icon, label, value }) => {
 const fmtDate = (iso) => {
   if (!iso) return null;
   try {
-    return new Intl.DateTimeFormat('es-EC', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(iso));
+    return new Intl.DateTimeFormat('es-EC', { day: 'numeric', month: 'short', year: 'numeric' }).format(/^\d{4}-\d{2}-\d{2}$/.test(String(iso)) ? new Date(`${iso}T00:00:00`) : new Date(iso));
   } catch { return null; }
 };
 
@@ -324,7 +325,7 @@ const CommercialTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
               <DetailField
                 icon={null}
                 label="Estado actual"
-                value={purchase.status}
+                value={getPurchaseStatusLabel(purchase.status)}
               />
             )}
             {purchase?.offer_valid_until && (

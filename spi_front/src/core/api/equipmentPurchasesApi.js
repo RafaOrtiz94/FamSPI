@@ -220,6 +220,12 @@ export const uploadContract = async (id, file, { expected_updated_at } = {}) => 
  return data.data;
 };
 
+// Vincula el cliente aprobado o deja solicitado su registro (requisito antes del contrato).
+export const registerEquipmentPurchaseClient = async (id) => {
+ const { data } = await api.post(`/equipment-purchases/${id}/client-registration`);
+ return data.data;
+};
+
 export const requestDeliveryDates = async (id, { notes, expected_updated_at } = {}) => {
  const { data } = await api.post(`/equipment-purchases/${id}/request-delivery-dates`, {
  notes,

@@ -76,3 +76,45 @@ Módulo de compras privadas (equipos para clientes finales). Cubre el flujo comp
 - `privatePurchaseEvents.js` gestiona SSE
 - Módulo transversal: involucra comercial, técnico, operaciones, logística
 - Igual que en `equipment-purchases`: el backend es único y vigente, sin versión legacy propia. La migración legacy→producción ocurrió solo en el frontend (páginas por rol viejas → workspace unificado con tabs `public`/`private`).
+
+## 10. Comodato con Business Case (2026-11-04)
+- **Disponibilidad en paralelo a la oferta**: en comodato con BC (fuera de los status `acp_availability_*`) la disponibilidad no mueve el `status`; se guarda en `extra.availability_stage` (`requested|cu_pending|import_pending|confirmed|rejected`). Helpers `_usesParallelAvailability`, `_effectiveAvailabilityStage`, `_advanceAvailability`. `getById` expone `availability_stage` y `availability_parallel`. Se puede pedir desde que el BC es factible hasta antes del contrato.
+- **Contrato** (`uploadContract`): en comodato con BC exige proforma firmada (`AVAILABILITY_REQUIRED_BEFORE_CONTRACT`) e inspección (`INSPECTION_REQUIRED_BEFORE_CONTRACT`): la de ambiente del BC completada (`modern_bc_metadata.environment_inspection_request.status = 'completed'`) o una operativa solicitada.
+- **Inspección operativa**: en comodato con BC se puede pedir en cualquier estado posterior a la factibilidad; solo mueve el status en el paso lineal `client_registered → inspection_requested`. `getById` expone `business_case_inspection` e `inspection_covered_by_bc`.
+- **Respuesta del cliente** sincronizada con el BC (`bc_offer_versions`) en ambos sentidos: `uploadSignedOffer` / rechazo ↔ `decideOfferVersion`.
+
+## Huecos del flujo corregidos (2026-11-04)
+- **Disponibilidad rechazada (pista paralela)**: `forwardToAcp` permite volver a pedirla si `availability_stage = 'rejected'`. Limpia `forwarded_to_acp_at`, `availability_email_sent_at`, `provider_response(_at)` y guarda el intento en `extra.availability_history[]`. La UI (PrivateFlowTab paso 1) muestra el motivo y "Volver a solicitar disponibilidad".
+- **Lista del ACP** (`listByRole('acp_comercial')`): además de los status de disponibilidad (incluye CU/importación), trae la pista paralela: `extra.availability_stage` en requested/cu_pending/import_pending/rejected, o confirmed sin `reservation_email_sent_at`. Las filas exponen `availability_stage` y `availability_parallel`.
+- **Documento de identidad (CLIENT_ID)**: casi ningún cliente aprobado lo tiene (local: 5 de 1708) y gerencia lo exige a clientes privados.
+  - `POST /:id/client-id-document` (`file_base64`, `file_name`, `mime_type`) lo guarda en `client_snapshot.id_file_id` y en `client_requests.id_file_id` si estaba vacío. Si la compra estaba trabada, la reenvía a gerencia (`resumed`).
+  - `uploadClientSignedContract` valida los documentos de gerencia ANTES de guardar. Antes guardaba el archivo, la transición fallaba y el reintento chocaba con `DOC_ALREADY_EXISTS`. Si el archivo ya estaba cargado, reintentar solo hace la transición.
+  - `getById` expone `gerencia_missing_docs`. ContractTab paso 2 lista los faltantes, permite subir la cédula y muestra "Enviar a aprobación de gerencia".
+- Tests: `__tests__/privatePurchases.flowGaps.test.js`.
+- Técnico `ing_servicio` (rol migrado desde `tecnico`): agregado en las guardas de F.ST-07, workflow de instalación, F.ST-14, F.ST-09 y notificaciones de inspección. Antes recibía 403 aunque la UI le ofrecía el paso.
+- `POST /:id/delivery-act/finalize`: la ruta admite `tecnico/ing_servicio/esp_app` + jefaturas (antes solo jefaturas); el servicio sigue exigiendo el técnico asignado. Se regeneró el inventario RBAC (`scripts/rbac/generate_access_inventory.js`). En un entorno con `RBAC_CENTRAL_ENFORCE` hay que re-sembrar el catálogo.
+- Verificado con E2E Playwright multirrol en staging local (2026-11-05): comodato con BC, desde la disponibilidad hasta `delivered_signed`.
+
+## Huecos de flujo y mejoras UI tras E2E (2026-11-05)
+- `setDeliveryDates` acepta `delivery_start_at`/`delivery_end_at` (lo que envía el frontend); antes leía `start`/`end` y dejaba las columnas en NULL ("undefined - undefined").
+- CRM: `contract_available` pasa la oportunidad a "Entrega e instalación" (antes quedaba en "Contratos" hasta pedir fechas).
+- Mensaje 409 a gerencia con nombres legibles de documentos; acentos rotos (mojibake) corregidos en este servicio y en `equipmentPurchases.service.js`.
+- Front (`spi_front/src/modules/shared/purchases-workspace`):
+  - `hasRole` usa coincidencia exacta o por prefijo; antes, por substring, 'comercial' contaba como jefe_comercial/acp_comercial.
+  - Vincular cliente aprobado desde el modal de registro (`PUT client-registration` con `client_id`).
+  - Las fechas `YYYY-MM-DD` se muestran como locales.
+  - F.ST-09: la decisión es de la jefatura.
+  - Ya no hay pestañas completadas falsamente con estados de BC.
+  - Avisos de prerequisitos y loaders en Logística.
+  - Se recuerda la pestaña activa por expediente.
+- `setDeliveryDates`: valida la transicion a `delivery_dates_submitted` ANTES de escribir (antes guardaba `delivery_dates_json` y luego fallaba la transicion; los reintentos daban 409 "ya fueron establecidas"). Las fechas `YYYY-MM-DD` del `<input type="date">` se guardan como medianoche de Ecuador (`-05:00`), no medianoche UTC (se veian un dia antes).
+- Disponibilidad en paralelo (comodato con BC) **desde la creacion del expediente**, sin esperar la factibilidad del BC (decision 2026-11-05: el proveedor tarda hasta 90 dias; el plazo y la reserva son contexto de negociacion y la reserva no compromete, solo vence y se puede pedir aumento de plazo). `forwardToAcp` solo la rechaza en `rejected`, `delivered_signed`, `business_case_rejected` o desde la etapa de contrato; al crear el comodato se envia sola al ACP. El comercial ve el inventario interno en tiempo real (vista de solo lectura en la pestaña Disponibilidad).
+- Filas antiguas atascadas: compras comodato con BC en `pending_backoffice` (no pasaron a `business_case_in_progress`). La decision de factibilidad solo transiciona desde `business_case_in_progress`/`under_review`, asi que esas filas no avanzan solas. El alta actual si transiciona (verificado en local).
+- **Stock interno primero (comodato con BC, 2026-11-05)**: al crear, `findInternalStockCandidates` busca unidades `no_asignado` del inventario cuyo modelo coincide con el equipo (mismo criterio que `AvailabilityTab#matchesAnyModel`). Si no hay, se envía solo al ACP (`forwardToAcp`); si hay, espera a que el asesor elija en la pestaña Disponibilidad: `POST /:id/reserve-internal-unit` (`reserveInternalUnit`: unidad → `reservado` en inventario con historial, `extra.internal_reservation`, etapa `confirmed`, aviso por correo/chat al creador, ACP, jefe comercial y jefe de operaciones) o "solicitar al proveedor" (`send-to-acp`). Solo el asesor dueño o ACP/jefatura/gerencia reservan. Con reserva activa el contrato no exige proforma firmada y se ocultan los pasos del proveedor. `saveFeasibilityDecision` no factible llama `releaseInternalReservation` (unidad → `no_asignado`, `released_at`, aviso) después de reescribir `extra`.
+- **E2E UI de disponibilidad (2026-11-05)**, hallazgos corregidos:
+  - Camino principal (Nuevo expediente → Comodato) crea primero el BC; la compra la crea `ensurePreflowWorkspaceProcess` con `businessCaseId`, y `createPurchaseRequest` en ese caso no movía el estado ni pedía disponibilidad → compras atascadas en `pending_backoffice` sin solicitud al ACP. Ahora el preflow la pasa a `business_case_in_progress` y llama `startAvailabilityTrack` (stock interno primero; si no hay, `forwardToAcp`). El handoff de BC factible también la llama. `saveFeasibilityDecision` repara las filas en `pending_backoffice` antes de transicionar.
+  - Próxima acción del ACP: primero "Envía el correo de disponibilidad al proveedor" (antes pedía registrar la respuesta sin haber escrito).
+  - Fecha tentativa del proveedor: `YYYY-MM-DD` se guarda como medianoche de Ecuador; la UI lee como fecha de calendario los registros antiguos guardados a medianoche UTC (se veían un día antes).
+  - Errores de Google (Gaxios/googleapis) en el manejador global de `app.js` → 502 `GOOGLE_SERVICE_ERROR` con mensaje en español (antes llegaba el 401 de Google en inglés).
+  - `businessCasePreflow.service.js` usaba `logger` sin importarlo (ReferenceError latente).
+  - En staging no corren: envío de correo desde el chat (502 por correo apagado, correcto) ni subida de proformas a Drive.

@@ -643,7 +643,7 @@ function buildQuantityEquipmentResult({ equipment, modality, quantityPackage, it
   }
 }
 
-async function buildPreview(businessCaseId, { refreshFromSheet = false, conventions = null } = {}) {
+async function buildPreview(businessCaseId, { refreshFromSheet = false, conventions = null, pricesOnly = false } = {}) {
   const data = await loadPricingContext(businessCaseId);
   let sheetSync = { requested: refreshFromSheet, ok: null, readOnly: true };
   if (refreshFromSheet) {
@@ -783,6 +783,9 @@ async function buildPreview(businessCaseId, { refreshFromSheet = false, conventi
       return blockedEquipmentResult(equipment, scope, error, derived);
     }
   });
+
+  // Motor de precios (priceSuggestions.service): solo la matriz; sin simulacion ni reglas de consumibles.
+  if (pricesOnly) return { equipment: equipmentResults, generatedAt: new Date().toISOString() };
 
   const predictiveByEquipment = await predictiveLabService.buildPredictivePreview({
     businessCaseId,

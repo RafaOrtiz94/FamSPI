@@ -4,9 +4,10 @@ import TabBadge from '../../components/TabBadge';
 import BlockerAlert from '../../components/BlockerAlert';
 import WorkflowStep from '../../components/WorkflowStep';
 import FileUploadZone from '../../../../../core/ui/components/FileUploadZone';
-import { getEquipmentPurchaseApiError, uploadContract } from '../../../../../core/api/equipmentPurchasesApi';
+import { getEquipmentPurchaseApiError, registerEquipmentPurchaseClient, uploadContract } from '../../../../../core/api/equipmentPurchasesApi';
 import {
   uploadPrivatePurchaseClientSignedContract,
+  uploadPrivatePurchaseClientIdDocument,
   uploadPrivatePurchaseContract,
   markPrivatePurchaseProviderContractReceived,
   uploadPrivatePurchaseProviderSignedContract,
@@ -27,6 +28,18 @@ const fileToBase64Payload = (file) => new Promise((resolve, reject) => {
   reader.readAsDataURL(file);
 });
 
+// Documentos que gerencia exige (backend: _checkRequiredDocumentsForGerencia).
+const GERENCIA_DOC_LABELS = {
+  CLIENT_REGISTRATION: 'Registro del cliente',
+  LOPDP_APPROVAL: 'Consentimiento LOPDP',
+  CLIENT_ID: 'Documento de identidad del cliente',
+  ACP_RESPONSE: 'Respuesta de disponibilidad del ACP',
+  OFFER_DOCUMENT: 'Oferta',
+  SIGNED_OFFER: 'Oferta firmada por el cliente',
+  CONTRACT_DRAFT: 'Contrato borrador',
+  CONTRACT_CLIENT_SIGNED: 'Contrato firmado por el cliente',
+};
+
 const driveLink = (id) => (id ? `https://drive.google.com/file/d/${id}/view` : null);
 
 const ContractTab = ({ purchase, type, userRoles, refresh }) => {
@@ -40,9 +53,12 @@ const ContractTab = ({ purchase, type, userRoles, refresh }) => {
   const [error, setError] = useState(null);
   const [selectedFile, setSelectedFile] = useState(null);
   const [clientSignedFile, setClientSignedFile] = useState(null);
+  const [clientIdFile, setClientIdFile] = useState(null);
+  const [clientIdLoading, setClientIdLoading] = useState(false);
   const [acpSignedFile, setAcpSignedFile] = useState(null);
   const [rejectionReason, setRejectionReason] = useState('');
   const [providerContractFile, setProviderContractFile] = useState(null);
+  const [publicClientLoading, setPublicClientLoading] = useState(false);
 
   const isPurchasePublic = purchase?.purchase_type === 'public' || type === 'public';
   const isPurchasePrivate = purchase?.purchase_type === 'private' || type === 'private';
@@ -55,10 +71,12 @@ const ContractTab = ({ purchase, type, userRoles, refresh }) => {
   );
   const canCommercialClientSign = hasRole('comercial');
   const linkedBusinessCaseId = purchase?.extra?.auto_business_case_id || purchase?.business_case_id || null;
-  const privateInspectionHandledByBusinessCase =
+  const isBcComodato =
     isPurchasePrivate &&
     String(purchase?.offer_kind || '').toLowerCase() === 'comodato' &&
     Boolean(linkedBusinessCaseId);
+  // Inspeccion cubierta: la de ambiente del BC completada, o una operativa ya solicitada en compras.
+  const inspectionCovered = Boolean(purchase?.inspection_covered_by_bc) || Boolean(purchase?.inspection_request_id);
   // Nueva precondición: proforma firmada por el proveedor cargada en AvailabilityTab
   const signedProformaUploaded = Boolean(purchase?.extra?.proforma_signed_file_id);
 
@@ -66,7 +84,7 @@ const ContractTab = ({ purchase, type, userRoles, refresh }) => {
     isPurchasePrivate &&
     signedProformaUploaded &&
     (['inspection_requested', 'inspection_coordinated'].includes(purchase?.status) ||
-      (privateInspectionHandledByBusinessCase && purchase?.status === 'client_registered')) &&
+      (isBcComodato && inspectionCovered && purchase?.status === 'client_registered')) &&
     canUploadDraftRole &&
     !purchase?.contract_document_id;
 
@@ -108,7 +126,12 @@ const ContractTab = ({ purchase, type, userRoles, refresh }) => {
       return 'El contrato se habilita una vez que el cliente esté registrado en el sistema y la proforma firmada.';
     }
     if (isPurchasePrivate && !signedProformaUploaded && !purchase?.contract_document_id) {
-      return 'Gerencia o ACP deben firmar y subir la proforma antes de gestionar el contrato.';
+      return isBcComodato
+        ? 'Falta la disponibilidad del equipo: pídela en Flujo Comercial (paso 1) y completa en Disponibilidad la confirmación del ACP y la proforma firmada.'
+        : 'Gerencia o ACP deben firmar y subir la proforma antes de gestionar el contrato.';
+    }
+    if (isBcComodato && !inspectionCovered && !purchase?.contract_document_id) {
+      return 'Falta la inspección: el Business Case no tiene una inspección de ambiente completada; solicita la inspección operativa en Flujo Comercial (paso 5).';
     }
     return null;
   })();
@@ -123,6 +146,19 @@ const ContractTab = ({ purchase, type, userRoles, refresh }) => {
     const isMyStep = Array.isArray(ownerRoles) && userRoles.some((r) => ownerRoles.includes(r));
     if (isMyStep) return active ? 'active' : 'pending';
     return active ? 'waiting' : 'pending';
+  };
+
+  const handleRegisterPublicClient = async () => {
+    setPublicClientLoading(true);
+    setError(null);
+    try {
+      await registerEquipmentPurchaseClient(purchase.id);
+      await refresh();
+    } catch (err) {
+      setError(uploadErrorMessage(err, 'No se pudo registrar el cliente'));
+    } finally {
+      setPublicClientLoading(false);
+    }
   };
 
   const handleRestartContract = async () => {
@@ -254,6 +290,46 @@ const ContractTab = ({ purchase, type, userRoles, refresh }) => {
     }
   };
 
+  // Gerencia: faltantes previos al contrato firmado (el backend rechaza la subida si hay alguno).
+  const gerenciaMissing = Array.isArray(purchase?.gerencia_missing_docs) ? purchase.gerencia_missing_docs : [];
+  const missingBeforeClientSigned = gerenciaMissing.filter((doc) => !['CONTRACT_CLIENT_SIGNED', 'CONTRACT_DRAFT'].includes(doc));
+  const clientIdMissing = gerenciaMissing.includes('CLIENT_ID');
+  // Compra trabada: contrato firmado cargado pero no paso a gerencia (faltaba un documento).
+  const stuckAfterClientSigned = Boolean(clientContractLink) && purchase?.status === 'pending_contract_client_signature';
+
+  const handleUploadClientId = async () => {
+    if (!clientIdFile) return;
+    setClientIdLoading(true);
+    setError(null);
+    try {
+      const payload = await fileToBase64Payload(clientIdFile);
+      await uploadPrivatePurchaseClientIdDocument(purchase.id, {
+        file_base64: payload,
+        file_name: clientIdFile.name,
+        mime_type: clientIdFile.type || 'application/pdf',
+      });
+      setClientIdFile(null);
+      await refresh();
+    } catch (err) {
+      setError(uploadErrorMessage(err, 'No se pudo subir el documento de identidad'));
+    } finally {
+      setClientIdLoading(false);
+    }
+  };
+
+  const handleResendToGerencia = async () => {
+    setClientLoading(true);
+    setError(null);
+    try {
+      await uploadPrivatePurchaseClientSignedContract(purchase.id, {});
+      await refresh();
+    } catch (err) {
+      setError(uploadErrorMessage(err, 'No se pudo enviar a gerencia'));
+    } finally {
+      setClientLoading(false);
+    }
+  };
+
   return (
     <div className="flex flex-col min-w-0">
       <div className="flex items-center justify-between px-6 py-4 bg-white border-b border-slate-200">
@@ -271,7 +347,9 @@ const ContractTab = ({ purchase, type, userRoles, refresh }) => {
           </div>
         )}
 
-        {!isEnabled && blockerMessage && <BlockerAlert message={blockerMessage} />}
+        {/* El motivo del bloqueo se muestra siempre: antes, con el cliente registrado, el tab
+            quedaba con 4 candados sin decir que faltaba (disponibilidad/proforma o inspeccion). */}
+        {blockerMessage && <BlockerAlert message={blockerMessage} />}
 
         {isEnabled && isPurchasePrivate && (
           <>
@@ -389,6 +467,42 @@ const ContractTab = ({ purchase, type, userRoles, refresh }) => {
               )}
               completedAt={purchase?.contract_client_signed_uploaded_at || undefined}
             >
+              {missingBeforeClientSigned.length > 0 && (
+                <div className="mb-3 p-3 rounded-xl bg-amber-50 border border-amber-200">
+                  <p className="text-sm font-semibold text-amber-800">Antes de pasar a gerencia falta:</p>
+                  <ul className="mt-1 text-xs text-amber-800 list-disc pl-5">
+                    {missingBeforeClientSigned.map((doc) => <li key={doc}>{GERENCIA_DOC_LABELS[doc] || doc}</li>)}
+                  </ul>
+                </div>
+              )}
+              {clientIdMissing && (
+                <RoleGatedAction allowedRoles={['comercial', 'asesor_comercial', 'analista_comercial', 'backoffice', 'backoffice_comercial']} userRoles={userRoles}>
+                  <div className="mb-3">
+                    <FileUploadZone
+                      id="client-id-file"
+                      accept=".pdf,.jpg,.jpeg,.png"
+                      label="Subir documento de identidad del cliente"
+                      description="Cédula/RUC del representante legal. Queda también en la ficha del cliente para próximas compras."
+                      file={clientIdFile}
+                      onFileChange={setClientIdFile}
+                      onUpload={handleUploadClientId}
+                      uploading={clientIdLoading}
+                    />
+                  </div>
+                </RoleGatedAction>
+              )}
+              {stuckAfterClientSigned && missingBeforeClientSigned.length === 0 && (
+                <RoleGatedAction allowedRoles={['comercial', 'asesor_comercial', 'analista_comercial']} userRoles={userRoles}>
+                  <button
+                    type="button"
+                    onClick={handleResendToGerencia}
+                    disabled={clientLoading}
+                    className="mb-3 min-h-11 inline-flex items-center gap-2 px-4 rounded-xl bg-action-blue text-white text-sm font-medium hover:bg-action-blue/90 disabled:opacity-50"
+                  >
+                    Enviar a aprobación de gerencia
+                  </button>
+                </RoleGatedAction>
+              )}
               <RoleGatedAction allowedRoles={['comercial', 'asesor_comercial', 'analista_comercial']} userRoles={userRoles}>
                 <FileUploadZone
                   id="client-contract-file"
@@ -609,6 +723,51 @@ const ContractTab = ({ purchase, type, userRoles, refresh }) => {
           </>
         )}
 
+        {!isPurchasePrivate && (
+          /* ── Públicas: registro del cliente, requisito antes del contrato ── */
+          <WorkflowStep
+            stepNumber={0}
+            title="Registro del cliente en el sistema"
+            actor="Asesor Comercial / Backoffice"
+            status={roleStepStatus(
+              Boolean(purchase?.client_registered_at),
+              !purchase?.client_registered_at,
+              ['comercial', 'asesor_comercial', 'analista_comercial', 'backoffice', 'backoffice_comercial', 'acp_comercial', 'gerencia', 'gerencia_general', 'jefe_comercial'],
+            )}
+            completedAt={purchase?.client_registered_at}
+          >
+            {purchase?.client_registered_at ? (
+              <p className="text-sm text-operative-green">Cliente registrado en el sistema; el contrato puede continuar.</p>
+            ) : (
+              <div className="space-y-3">
+                <p className="text-xs text-warm-ash">
+                  El contrato exige el cliente registrado. Si el cliente ya existe aprobado se vincula al verificar;
+                  si no, crea la solicitud de cliente nuevo y backoffice la aprueba.
+                </p>
+                {purchase?.client_registration_requested_at && (
+                  <p className="text-xs text-amber-700">Registro solicitado; en espera de que el cliente quede aprobado.</p>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={handleRegisterPublicClient}
+                    disabled={publicClientLoading}
+                    className="min-h-10 inline-flex items-center gap-2 px-4 rounded-xl bg-action-blue text-white text-sm font-medium disabled:opacity-50"
+                  >
+                    {publicClientLoading ? 'Verificando…' : 'Verificar / registrar cliente'}
+                  </button>
+                  <a
+                    href="/dashboard/comercial/new-client-request"
+                    className="min-h-10 inline-flex items-center gap-2 px-4 rounded-xl border border-slate-300 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    Crear solicitud de cliente nuevo
+                  </a>
+                </div>
+              </div>
+            )}
+          </WorkflowStep>
+        )}
+
         {isEnabled && !isPurchasePrivate && (
           <>
             {/* ── Públicas: contrato preparado por la empresa + firma vía portal ── */}
@@ -618,7 +777,7 @@ const ContractTab = ({ purchase, type, userRoles, refresh }) => {
               actor="Jefe Comercial / Backoffice"
               status={roleStepStatus(
                 Boolean(contractLink),
-                true,
+                Boolean(purchase?.client_registered_at),
                 ['jefe_comercial','backoffice_comercial','gerencia','gerencia_general'],
               )}
               completedAt={purchase?.contract_signed_uploaded_at || undefined}
@@ -636,6 +795,8 @@ const ContractTab = ({ purchase, type, userRoles, refresh }) => {
                   onFileChange={setSelectedFile}
                   onUpload={handleUploadContract}
                   uploading={loading}
+                  disabled={!purchase?.client_registered_at && !contractLink}
+                  errorMessage={!purchase?.client_registered_at && !contractLink ? 'Primero registra al cliente (paso 0).' : undefined}
                   uploadedLink={contractLink || null}
                   uploadedLabel="Contrato cargado"
                 />

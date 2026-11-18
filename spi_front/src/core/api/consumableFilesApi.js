@@ -186,3 +186,82 @@ export const setConsumableLinePrice = async (lineId, unitPrice) => {
   const { data } = await api.patch(`/consumable-files/lines/${lineId}/price`, { unit_price: unitPrice });
   return data.data;
 };
+
+export const applyConsumableBusinessCasePrices = async (fileId) => {
+  const { data } = await api.post(`/consumable-files/${fileId}/prices/from-business-case`);
+  return data.data;
+};
+
+// Canjes de saldo entre lineas del expediente.
+export const listConsumableSwaps = async (fileId) => {
+  const { data } = await api.get(`/consumable-files/${fileId}/swaps`);
+  return data.data || [];
+};
+
+export const suggestConsumableSwap = async (fileId, { targetLineId, targetUnits }) => {
+  const { data } = await api.get(`/consumable-files/${fileId}/swaps/suggest`, {
+    params: { target_line_id: targetLineId, target_units: targetUnits },
+  });
+  return data.data;
+};
+
+export const createConsumableSwap = async (fileId, { targetLineId, targetUnits, sources, reason }) => {
+  const { data } = await api.post(`/consumable-files/${fileId}/swaps`, {
+    target_line_id: targetLineId, target_units: targetUnits, sources, reason,
+  });
+  return data.data;
+};
+
+export const reviewConsumableSwap = async (swapId, { decision, notes }) => {
+  const { data } = await api.post(`/consumable-files/swaps/${swapId}/review`, { decision, notes });
+  return data.data;
+};
+
+export const searchConsumableDispatchesByLot = async (lot) => {
+  const { data } = await api.get("/consumable-files/dispatches/by-lot", { params: { lot } });
+  return data.data || [];
+};
+
+export const getConsumableFileTimeline = async (fileId) => {
+  const { data } = await api.get(`/consumable-files/${fileId}/timeline`);
+  return data.data || [];
+};
+
+export const setConsumableContractTerm = async (fileId, { contractStart, contractEnd }) => {
+  const { data } = await api.put(`/consumable-files/${fileId}/contract-term`, {
+    contract_start: contractStart || null, contract_end: contractEnd || null,
+  });
+  return data.data;
+};
+
+export const ensureConsumableDispatchReceipt = async (batchId) => {
+  const { data } = await api.post(`/consumable-files/dispatches/${batchId}/receipt`);
+  return data.data;
+};
+
+export const getConsumableKpis = async () => {
+  const { data } = await api.get("/consumable-files/kpis");
+  return data.data || {};
+};
+
+// Versiones de producto (mismo producto, otro codigo / DET-KIT).
+export const getCatalogFamilies = async (catalogIds = []) => {
+  if (!catalogIds.length) return {};
+  const { data } = await api.get("/consumable-files/catalog/families", { params: { ids: catalogIds.join(",") } });
+  return data.data || {};
+};
+
+export const listCatalogVersions = async (catalogId) => {
+  const { data } = await api.get(`/consumable-files/catalog/${catalogId}/versions`);
+  return data.data || [];
+};
+
+export const createCatalogVersion = async (catalogId, payload) => {
+  const { data } = await api.post(`/consumable-files/catalog/${catalogId}/versions`, payload);
+  return data.data || [];
+};
+
+export const retireCatalogVersion = async (catalogId, versionId) => {
+  const { data } = await api.patch(`/consumable-files/catalog/${catalogId}/versions/${versionId}/retire`);
+  return data.data || [];
+};

@@ -51,6 +51,15 @@ Las 3 últimas fases (desde "Desarrollo de la oferta") tienen `requires_blue_she
 
 ---
 
+## Blue Sheet = UNO POR CLIENTE (desde migración 354)
+
+`crm.crm_blue_sheets.account_id` es el dueño (índice único parcial `ux_crm_blue_sheets_account_active` sobre los vivos). `opportunity_id` quedó como "oportunidad de origen", opcional y no único. Las tablas hijas siguen colgando de `blue_sheet_id`.
+- Oportunidad → su Blue Sheet: `bs.account_id = o.account_id AND bs.deleted_at IS NULL` (nunca `bs.opportunity_id = o.id`).
+- Acceso (`_getBsWithAccess`/`_assertBsAccess`): manager, dueño de la cuenta, dueño de alguna oportunidad de la cuenta, o cuenta `visibility='company'`.
+- Rutas: `GET/POST /accounts/:accountId/blue-sheet`, `GET /blue-sheets?status=a,b` (bandejas de Mi día). Las de `/opportunities/:id/blue-sheet` siguen como compatibilidad (resuelven la cuenta; 409 si la oportunidad no tiene cuenta). POST es idempotente: si ya existe devuelve el existente.
+- Frontend: `/dashboard/crm-fam/accounts/:accountId/blue-sheet`; la ruta vieja redirige. Enlaces con `ui/paths.js` (`accountBlueSheetPath`, `blueSheetPathFor`).
+- `mergeAccounts` traspasa el Blue Sheet solo si la cuenta destino no tiene uno.
+
 ## Ciclo de vida del Blue Sheet
 
 ```
@@ -84,7 +93,7 @@ Solo managers (`isManager(user)` en `crm.service.js`) pueden aprobar/observar/re
 
 6. **Cuentas: planes y KPI de pipeline.** Una cuenta tiene VARIOS planes (`crm.crm_account_plans`: meta, periodo opcional, vendedor, estado). `crm_accounts.sales_target_amount` es solo histórico: no lo escribas. El KPI "pipeline a generar" sale de `calculateRequiredPipeline` con el win rate y el promedio del VENDEDOR del plan (todas sus oportunidades), no de la cuenta. "Vendido" = `status='won'` O abierta en la etapa *Contratos* (mover de etapa no cierra la oportunidad; `closeWon` es aparte). `mergeAccounts` también reasigna planes, destinatarios de campañas y `work_management.projects.crm_account_id`, omitiendo tablas que no existan en el entorno.
 
-7. **Campañas de email con envío real.** Ya NO son solo borradores (migración 319). Todo envío masivo pasa por `mailer.sendBulkMail` (solo service account, sin fallback a Chat/SMTP) y por `crmCampaignDelivery.service.js`; respeta la lista `crm.crm_email_suppressions` y el tope `CRM_CAMPAIGN_DAILY_LIMIT`. Las rutas `/api/v1/crm-campaigns/*` son PÚBLICAS (token del destinatario): no les agregues datos sensibles ni redirecciones a URLs que no salgan del contenido guardado. No envíes desde pruebas locales: `DISABLE_MAIL=true` en staging.
+7. **Campañas de email con envío real.** Ya NO son solo borradores (migración 319). Todo envío masivo pasa por `mailer.sendBulkMail` (solo service account, sin fallback a Chat/SMTP) y por `crmCampaignDelivery.service.js`; respeta la lista `crm.crm_email_suppressions` y el tope `CRM_CAMPAIGN_DAILY_LIMIT`. Las rutas `/api/v1/crm-campaigns/*` son PÚBLICAS (token del destinatario): no les agregues datos sensibles ni redirecciones a URLs que no salgan del contenido guardado. No envíes desde pruebas locales: `DISABLE_MAIL=true` en staging. UI (`CrmCampaignsPage.jsx`, sobre el kit): vistas por URL `?vista=drafts|sent|templates` (backend `listEmailCampaigns({ view })` devuelve también `counts`), plantillas = campañas con `is_template` (no se envían; "Usar plantilla" duplica), audiencia SOLO vía `/email-campaigns/audience` (filtros + `q` por cliente/contacto/correo; ya no se precargan contactos/cuentas), laboratorio editable por destinatario, modal de Bajas. El buscador de audiencia vive DENTRO del `<form>` del editor: no lo conviertas en `<form>` (anidado = envía la página).
 
 8. **FODA de la cuenta.** Vive en `crmAccountSwot.service.js` + `crmAccountSwot.rules.js` (reglas puras, testeables sin base). Las sugerencias se recalculan siempre en el servidor y se identifican por `source_key`; aceptar o descartar deja una fila para que no reaparezca. Para estadísticas del plan reutiliza `getAccountSalesStats`. OJO: la migración 233 (`strengths.relevance_score`, `competitors.threat_level`, `updated_by`) NO está aplicada en producción — verifica columnas antes de usarlas (ver gotcha #2); `createStrength`/`updateStrength` de `crm.service.js` que las usan fallan ahí. Lo mismo pasa con compradores, resultados de ganancia, competidores, red flags, scorecard y completar acciones del Blue Sheet: en producción responden 500 hasta aplicar **233 y luego `321_crm_blue_sheet_schema_completion.sql`** (columnas que ni 233 cubría: `scorecard_answers.notes/scored_by`, `action_items.completion_notes`, `win_results.result_description` opcional). Comprueba el estado real con `information_schema` antes de asumir que ya se aplicaron.
 

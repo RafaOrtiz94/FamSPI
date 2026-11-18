@@ -18,8 +18,10 @@
  */
 
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { FiCheck, FiCheckCircle, FiChevronDown, FiClock, FiLock } from 'react-icons/fi';
+import { FiCheck, FiCheckCircle, FiChevronDown, FiClock, FiLock, FiMaximize2 } from 'react-icons/fi';
+import Modal from '../../../../core/ui/components/Modal';
 
 const EASE = [0.23, 1, 0.32, 1];
 
@@ -45,6 +47,9 @@ const WorkflowStep = ({
   defaultExpanded = false,
 }) => {
   const [expanded, setExpanded] = useState(defaultExpanded);
+  // "Abrir en grande": el contenido del paso (formularios, cargas, documentos) se ve en un modal
+  // amplio. Mientras esta abierto no se renderiza tambien inline (evita ids/inputs duplicados).
+  const [modalOpen, setModalOpen] = useState(false);
 
   const isDone    = status === 'completed';
   const isActive  = status === 'active';
@@ -72,6 +77,7 @@ const WorkflowStep = ({
   ].join(' ');
 
   const isExpandable = isDone || isWaiting;
+  const bodyVisible = isActive || (isExpandable && expanded);
 
   return (
     <div className={containerClass}>
@@ -118,6 +124,17 @@ const WorkflowStep = ({
 
         {/* Badge de estado + flecha */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {bodyVisible && children && (
+            <button
+              type="button"
+              onClick={(event) => { event.stopPropagation(); setModalOpen(true); }}
+              title="Abrir este paso en grande"
+              aria-label={`Abrir en grande: ${title}`}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-ink-slate cursor-pointer"
+            >
+              <FiMaximize2 size={13} />
+            </button>
+          )}
           {isDone ? (
             <>
               {ts && (
@@ -154,7 +171,7 @@ const WorkflowStep = ({
 
       {/* ── Contenido del paso ───────────────────────────────────────── */}
       <AnimatePresence initial={false}>
-        {(isActive || (isExpandable && expanded)) && (
+        {bodyVisible && !modalOpen && (
           <motion.div
             key="step-body"
             initial={{ opacity: 0, height: 0 }}
@@ -185,6 +202,20 @@ const WorkflowStep = ({
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Portal: los contenedores animados (framer-motion) usan transform y atraparian el fixed del modal. */}
+      {modalOpen && bodyVisible && createPortal(
+        <Modal
+          open
+          onClose={() => setModalOpen(false)}
+          title={`${typeof stepNumber !== 'undefined' ? `${stepNumber}. ` : ''}${title}`}
+          maxWidth="max-w-5xl"
+        >
+          {actor && <p className="mb-4 text-xs text-warm-ash">Responsable: {actor}</p>}
+          {children}
+        </Modal>,
+        document.body,
+      )}
 
       {/* ── Mensaje de paso pendiente ─────────────────────────────────── */}
       {isPending && (

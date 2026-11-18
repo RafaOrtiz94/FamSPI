@@ -4954,7 +4954,7 @@ async function decideOfferVersion(req, res) {
     }
 
     const offerId = Number(req.params.offerId);
-    const data = await businessCaseOfferService.decideOfferVersion(req.params.id, offerId, value, req.user);
+    const data = await businessCaseOfferService.decideOfferVersion(req.params.id, offerId, value, req.user, req.file);
     res.json({ ok: true, data });
   } catch (error) {
     logger.error({ error: error.message, businessCaseId: req.params.id, offerId: req.params.offerId }, "Error deciding BC offer version");
@@ -5465,22 +5465,13 @@ async function registerEnvironmentInspectionResult(req, res) {
   }
 }
 
-// PRODUCTO A ENTREGAR distinto de la prediccion del motor sin justificar: no se cierra la subseccion.
-const SUBSECTION_PREDICTED_TYPE = { controles: "control", calibradores: "calibrador", materiales: "material" };
-async function sheetDifferencesResponse(businessCaseId, subsections) {
-  const itemTypes = subsections.map((key) => SUBSECTION_PREDICTED_TYPE[key]).filter(Boolean);
-  if (!itemTypes.length) return null;
-  const pending = await require("./determinationPredictions.service").pendingJustifications(businessCaseId, itemTypes);
-  if (!pending.length) return null;
-  return {
-    ok: false,
-    code: "SHEET_DIFFERENCE_UNJUSTIFIED",
-    message: `Justifique antes de cerrar: ${pending.length} producto(s) tienen en PRODUCTO A ENTREGAR una cantidad distinta a la prediccion del motor (${pending.slice(0, 3).map((item) => item.name).join(", ")}${pending.length > 3 ? ", ..." : ""}).`,
-    pending: pending.map((item) => ({
-      equipmentId: item.equipmentId, itemType: item.itemType, supplierCode: item.supplierCode, name: item.name,
-      predicted: item.predicted, sheetPlanned: item.sheetPlanned,
-    })),
-  };
+// Al pasar a revision tecnica el motor llena PRODUCTO A ENTREGAR vacio de calibradores, controles y
+// materiales; Jefe de Servicio solo corrige lo marcado "revisar". No bloquea la respuesta: si el Sheet
+// no esta disponible queda el boton manual.
+function autoFillPredictedQuantities(businessCaseId) {
+  require("./determinationPredictions.service").fillSheetWithPredictions(businessCaseId)
+    .then((result) => logger.info({ businessCaseId, ...result }, "[BC][PREDICTIONS] PRODUCTO A ENTREGAR llenado por el motor"))
+    .catch((error) => logger.warn({ businessCaseId, error: error.message }, "[BC][PREDICTIONS] no se pudo llenar el Sheet con la prediccion"));
 }
 
 async function lockDeterminationsSubsection(req, res) {
@@ -5502,8 +5493,6 @@ async function lockDeterminationsSubsection(req, res) {
     await businessCaseService.syncConsumptionQuantitiesFromSheet(id, {
       itemTypes: DETERMINATIONS_SHEET_ITEM_TYPES[subsection],
     });
-    const unjustified = await sheetDifferencesResponse(id, [subsection]);
-    if (unjustified) return res.status(409).json(unjustified);
     const currentConsumption = await businessCaseService.getConsumptionItems(id);
     const items = Array.isArray(currentConsumption?.items) ? currentConsumption.items : [];
     const scoped = items.filter((item) => subsectionFromConsumptionType(item?.type) === subsection);
@@ -5657,8 +5646,6 @@ async function lockAllDeterminationsTechnicalSubsections(req, res) {
       });
     }
 
-    const unjustified = await sheetDifferencesResponse(id, pendingSubsections);
-    if (unjustified) return res.status(409).json(unjustified);
 
     // Todas listas: proteger celdas en el Sheet (subsecciones sin items se
     // saltan, no hay nada que proteger) y marcar el lock.
@@ -7077,6 +7064,7 @@ async function recordSectionCompletion(req, res) {
           role: userRole,
           user,
         });
+        autoFillPredictedQuantities(id);
         const refreshed = await businessCaseService.getBusinessCaseById(id);
         const gate = determinationsGateService.buildGateInfo({
           businessCase: refreshed,

@@ -617,6 +617,11 @@ async function buildAutoGenerationInput({ businessCaseId, bcRow, input = {} }) {
   // mas abajo) -- no si existe backup. Un equipo backup seleccionado (con o
   // sin instalacion simultanea) siempre debe mostrar su nombre y estado.
   const backupId = Number(primaryPair?.backup_id) || null;
+  // Bug 2026-11-05: con varios equipos seleccionados la hoja principal solo mostraba
+  // el primero. Nombres y estados de TODOS los pares, en el mismo orden, separados por comas.
+  const pairsWithPrimary = equipmentPairs.filter((pair) => Number(pair?.primary_id) > 0);
+  const pairsWithBackup = pairsWithPrimary.filter((pair) => Number(pair?.backup_id) > 0);
+  const joinSheetList = (values) => values.map((v) => (v == null ? "" : String(v).trim())).filter(Boolean).join(", ") || null;
 
   const [
     labEnvironment,
@@ -634,7 +639,12 @@ async function buildAutoGenerationInput({ businessCaseId, bcRow, input = {} }) {
     bcRequirementsService.getRequirements(businessCaseId),
     bcDeliveriesService.getDeliveries(businessCaseId),
     investmentsService.getCatalogWithSelections(businessCaseId),
-    getEquipmentNamesMapByIds([primaryId, backupId]),
+    getEquipmentNamesMapByIds([
+      primaryId,
+      backupId,
+      ...pairsWithPrimary.map((pair) => Number(pair.primary_id)),
+      ...pairsWithBackup.map((pair) => Number(pair.backup_id)),
+    ]),
     getEquipmentCatalogMapByIds(
       sheetEquipmentPairs.flatMap((pair) => [pair?.primary_id, pair?.backup_id]),
     ),
@@ -661,16 +671,19 @@ async function buildAutoGenerationInput({ businessCaseId, bcRow, input = {} }) {
   setFieldIfPresent(fields, "PruebasEspeciales", labEnvironment?.special_tests);
   setFieldIfPresent(fields, "FrecuenciaControlesEspeciales", labEnvironment?.special_qc_frequency);
 
-  setFieldIfPresent(fields, "NombreEquipoPrincipal", equipmentNamesMap.get(primaryId));
-  setFieldIfPresent(fields, "EstadoEquipoPrincipal", pickFirst(
-    primaryPair?.equipment_status,
-    normalizeEquipmentTypeLabel(primaryPair?.primary_type),
-  ));
-  setFieldIfPresent(fields, "NombreEquipoBackUp", equipmentNamesMap.get(backupId));
-  setFieldIfPresent(fields, "EstadoEquipoBackUp", pickFirst(
-    primaryPair?.backup_status,
-    normalizeEquipmentTypeLabel(primaryPair?.backup_type),
-  ));
+  const primaryStatusOf = (pair) => pickFirst(pair?.equipment_status, normalizeEquipmentTypeLabel(pair?.primary_type));
+  const backupStatusOf = (pair) => pickFirst(pair?.backup_status, normalizeEquipmentTypeLabel(pair?.backup_type));
+  if (pairsWithPrimary.length > 1) {
+    setFieldIfPresent(fields, "NombreEquipoPrincipal", joinSheetList(pairsWithPrimary.map((pair) => equipmentNamesMap.get(Number(pair.primary_id)))));
+    setFieldIfPresent(fields, "EstadoEquipoPrincipal", joinSheetList(pairsWithPrimary.map(primaryStatusOf)));
+    setFieldIfPresent(fields, "NombreEquipoBackUp", joinSheetList(pairsWithBackup.map((pair) => equipmentNamesMap.get(Number(pair.backup_id)))));
+    setFieldIfPresent(fields, "EstadoEquipoBackUp", joinSheetList(pairsWithBackup.map(backupStatusOf)));
+  } else {
+    setFieldIfPresent(fields, "NombreEquipoPrincipal", equipmentNamesMap.get(primaryId));
+    setFieldIfPresent(fields, "EstadoEquipoPrincipal", primaryStatusOf(primaryPair));
+    setFieldIfPresent(fields, "NombreEquipoBackUp", equipmentNamesMap.get(backupId));
+    setFieldIfPresent(fields, "EstadoEquipoBackUp", backupStatusOf(primaryPair));
+  }
   setFieldIfPresent(fields, "InstalarJuntoPrincipal", normalizeBool(primaryPair?.backup_install_simultaneous));
   setFieldIfPresent(fields, "UbicacionEquipos", primaryPair?.installation_location);
   setFieldIfPresent(fields, "PermiteEquipoProvisional", normalizeBool(primaryPair?.allows_provisional));

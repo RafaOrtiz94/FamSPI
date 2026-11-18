@@ -6,7 +6,7 @@ import Modal from "../../../../core/ui/components/Modal";
 import {
   acceptRedFlag, completeActionItem, createActionItem, createBuyingInfluence, createCompetitor, createRedFlag,
   createStrength, createWinResult, deleteActionItem, deleteBuyingInfluence, deleteCompetitor, deleteRedFlag,
-  deleteStrength, deleteWinResult, fetchActionItems, fetchBuyingInfluences, fetchCompetitors, fetchRedFlags,
+  deleteStrength, deleteWinResult, fetchActionItems, fetchBuyingInfluences, fetchCompetitors, fetchContacts, fetchRedFlags,
   fetchStrengths, fetchWinResults,
 } from "../../../../core/api/crmFamApi";
 import { useUI } from "../../../../core/ui/UIContext";
@@ -110,9 +110,25 @@ export function StepBuyers({ bs, editable, redFlags, onChanged }) {
   const { loading, data, error, reload } = useLoad(() => fetchBuyingInfluences(bs.id), [bs.id]);
   const list = asList(data);
   const [adding, setAdding] = useState(false);
-  const [form, setForm] = useState({ full_name: "", job_title: "", influence_role: "economic_buyer", receptivity: "even_keel", access_level: "direct" });
+  const blankForm = { contact_id: "", full_name: "", job_title: "", influence_role: "economic_buyer", receptivity: "even_keel", access_level: "direct" };
+  const [form, setForm] = useState(blankForm);
   const set = (name) => (e) => setForm((f) => ({ ...f, [name]: e.target.value }));
   const [askRemove, removeDialog] = useRemove(deleteBuyingInfluence, reload, onChanged);
+  // El Blue Sheet es del cliente: sus contactos se pueden elegir sin volver a escribirlos.
+  const [contacts, setContacts] = useState([]);
+  useEffect(() => {
+    if (!adding || !bs.account_id) return undefined;
+    let cancelled = false;
+    fetchContacts({ account_id: bs.account_id, limit: 200 })
+      .then((res) => { if (!cancelled) setContacts(asList(res?.data ?? res)); })
+      .catch(() => { if (!cancelled) setContacts([]); });
+    return () => { cancelled = true; };
+  }, [adding, bs.account_id]);
+  const usedContacts = new Set(list.map((b) => b.contact_id).filter(Boolean));
+  const pickContact = (e) => {
+    const c = contacts.find((x) => x.id === e.target.value);
+    setForm((f) => ({ ...f, contact_id: c?.id || "", full_name: c ? c.full_name || "" : f.full_name, job_title: c ? c.job_title || "" : f.job_title }));
+  };
   const missingRoles = ["economic_buyer", "coach"].filter((r) => !list.some((b) => b.influence_role === r));
 
   return (
@@ -151,14 +167,24 @@ export function StepBuyers({ bs, editable, redFlags, onChanged }) {
         <AddModal
           title="Agregar comprador"
           validate={() => (!form.full_name.trim() ? "Escribe el nombre." : "")}
-          onClose={() => setAdding(false)}
+          onClose={() => { setAdding(false); setForm(blankForm); }}
           onSubmit={async () => {
-            await createBuyingInfluence(bs.id, { ...form, full_name: form.full_name.trim(), job_title: form.job_title.trim() || null });
+            await createBuyingInfluence(bs.id, { ...form, contact_id: form.contact_id || null, full_name: form.full_name.trim(), job_title: form.job_title.trim() || null });
             setAdding(false);
-            setForm({ full_name: "", job_title: "", influence_role: "economic_buyer", receptivity: "even_keel", access_level: "direct" });
+            setForm(blankForm);
             await reload(); onChanged?.(); showToast("Comprador agregado", "success");
           }}
         >
+          {contacts.length > 0 && (
+            <Field label="Desde contactos del cliente" optional hint="Elige uno para no escribir su nombre y cargo, o déjalo en blanco para agregar a otra persona.">
+              {(p) => (
+                <SelectInput {...p} value={form.contact_id} onChange={pickContact}>
+                  <option value="">Otra persona</option>
+                  {contacts.map((c) => <option key={c.id} value={c.id} disabled={usedContacts.has(c.id)}>{c.full_name}{c.job_title ? ` · ${c.job_title}` : ""}{usedContacts.has(c.id) ? " (ya agregado)" : ""}</option>)}
+                </SelectInput>
+              )}
+            </Field>
+          )}
           <Field label="Nombre">{(p) => <TextInput {...p} value={form.full_name} onChange={set("full_name")} maxLength={255} autoFocus />}</Field>
           <Field label="Cargo" optional>{(p) => <TextInput {...p} value={form.job_title} onChange={set("job_title")} maxLength={150} />}</Field>
           <Field label="Rol en la decisión" hint={ROLE_HINTS[form.influence_role]}>
@@ -291,7 +317,7 @@ export function StepCompetitors({ bs, editable, redFlags, onChanged }) {
   return (
     <ListFrame
       title="Competencia"
-      intro="Contra quién competimos en esta oportunidad, incluida la opción de que el cliente no haga nada."
+      intro="Contra quién competimos con este cliente, incluida la opción de que no haga nada."
       count={list.length} addLabel="Agregar competidor" onAdd={() => setAdding(true)} editable={editable}
       loading={loading && !data} error={error} onRetry={reload}
       emptyTitle="Aún no hay competidores" emptyHint="Registra al menos uno: el proveedor actual, otra marca o “no hacer nada”."
@@ -350,7 +376,7 @@ export function StepStrengths({ bs, editable, onChanged }) {
   return (
     <ListFrame
       title="Fortalezas"
-      intro="Lo que nos diferencia de verdad en esta oportunidad y que le importa a algún comprador."
+      intro="Lo que nos diferencia de verdad con este cliente y que le importa a algún comprador."
       count={list.length} addLabel="Agregar fortaleza" onAdd={() => setAdding(true)} editable={editable}
       loading={loading && !data} error={error} onRetry={reload}
       emptyTitle="Aún no hay fortalezas" emptyHint="Una fortaleza solo cuenta si mejora nuestra posición frente a la competencia aquí, no en general."

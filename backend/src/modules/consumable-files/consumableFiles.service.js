@@ -2,6 +2,7 @@ const { v4: uuidv4 } = require("uuid");
 
 const db = require("../../config/db");
 const logger = require("../../config/logger");
+const { resolveDispatchVersion } = require("./consumableVersions.service");
 const notificationManager = require("../notifications/notificationManager");
 const { uploadBase64File, ensureFolder } = require("../../utils/drive");
 const XLSX = require("xlsx");
@@ -43,6 +44,7 @@ const STANDALONE_ADVISOR_ROLES = new Set([
 // ponytail: solo 'comercial' inicia el flujo de Control de Consumibles (decision de negocio,
 // no ampliar a otros roles de venta sin pedirlo explicitamente).
 const STANDALONE_CREATE_ROLES = new Set(["comercial"]);
+const OWN_FILES_ONLY_ROLES = new Set(["comercial", "asesor_comercial"]);
 
 // Documentos previos: el proceso ya ocurrio fuera del sistema (oferta, contrato, inspeccion,
 // entrega ya realizadas). Aqui solo se sube evidencia, no se repiten los pasos del flujo de
@@ -70,13 +72,12 @@ const STANDALONE_SECTION_MAP = {
   default: { area_code: "otros", label: "Otros", sort_order: 90 },
 };
 
+// Lugar unico de gestion: Control de Consumibles, con el expediente abierto.
 function buildWorkspacePath(file) {
-  const purchaseType = String(file?.purchase_type || "").trim().toLowerCase();
-  const purchaseRequestId = purchaseType === "public"
-    ? file?.equipment_purchase_request_id
-    : file?.private_purchase_request_id;
-  if (!purchaseType || !purchaseRequestId) return "/dashboard/purchases/workspace?tab=standalone";
-  return `/dashboard/purchases/workspace?requestId=${purchaseRequestId}&requestType=${purchaseType}`;
+  const tab = file?.status === "draft" ? "drafts" : "files";
+  return file?.id
+    ? `/dashboard/purchases/workspace/consumibles?tab=${tab}&file=${file.id}`
+    : "/dashboard/purchases/workspace/consumibles";
 }
 
 function buildError(message, { status = 400, code = "CONSUMABLE_FILES_ERROR", details = null } = {}) {
@@ -870,6 +871,26 @@ async function buildFileSummary(consumableFileId, client = null) {
   };
 }
 
+// Comercial/asesor solo acceden a sus expedientes (creados por ellos o donde son el asesor).
+// Se aplica a todas las rutas por expediente, seccion, linea u orden (router.param).
+const OWNER_LOOKUP_SQL = {
+  id: "SELECT f.created_by, f.metadata->'standalone'->>'advisor_user_id' AS advisor FROM public.consumable_files f WHERE f.id::text = $1",
+  sectionId: "SELECT f.created_by, f.metadata->'standalone'->>'advisor_user_id' AS advisor FROM public.consumable_file_sections s JOIN public.consumable_files f ON f.id = s.consumable_file_id WHERE s.id::text = $1",
+  lineId: "SELECT f.created_by, f.metadata->'standalone'->>'advisor_user_id' AS advisor FROM public.consumable_file_lines l JOIN public.consumable_file_sections s ON s.id = l.consumable_file_section_id JOIN public.consumable_files f ON f.id = s.consumable_file_id WHERE l.id::text = $1",
+  orderId: "SELECT f.created_by, f.metadata->'standalone'->>'advisor_user_id' AS advisor FROM public.consumable_orders o JOIN public.consumable_files f ON f.id = o.consumable_file_id WHERE o.id::text = $1",
+};
+async function assertOwnFileAccess(user, param, value) {
+  if (!hasAnyRole(user, OWN_FILES_ONLY_ROLES) || hasAnyRole(user, new Set(["jefe_comercial", "admin", "administrador"]))) return;
+  const sql = OWNER_LOOKUP_SQL[param];
+  if (!sql) return;
+  const { rows } = await db.query(sql, [String(value)]);
+  if (!rows.length) return; // el servicio responde 404
+  const uid = Number(user?.id);
+  if (Number(rows[0].created_by) !== uid && Number(rows[0].advisor) !== uid) {
+    throw buildError("Este expediente pertenece a otro asesor", { status: 403, code: "FORBIDDEN_CONSUMABLE_FILE_OWNER" });
+  }
+}
+
 async function listFilesOverview({ user = null } = {}) {
   const viewerScoped = hasAnyRole(user, new Set(["jefe_operaciones", "operaciones", "jefe_logistica", "logistica"]))
     || hasAnyRole(user, new Set(["gerencia", "gerencia_general"]));
@@ -895,10 +916,16 @@ async function listFilesOverview({ user = null } = {}) {
        FROM public.consumable_orders o
        ORDER BY o.consumable_file_id, o.created_at DESC, o.id DESC
      ),
+     swap_summary AS (
+       SELECT consumable_file_id, COUNT(*)::int AS swaps_pending
+         FROM public.consumable_swaps
+        WHERE status = 'pending'
+        GROUP BY consumable_file_id
+     ),
      lines_summary AS (
        SELECT
          s.consumable_file_id,
-         COUNT(l.id)::int AS total_lines,
+         COUNT(l.id) FILTER (WHERE l.max_units > 0)::int AS total_lines,
          COALESCE(SUM(l.max_units), 0)::numeric AS total_max_units
        FROM public.consumable_file_sections s
        LEFT JOIN public.consumable_file_lines l ON l.consumable_file_section_id = s.id
@@ -923,14 +950,24 @@ async function listFilesOverview({ user = null } = {}) {
        COALESCE(os.orders_pending_extra, 0) AS orders_pending_extra,
        COALESCE(os.orders_partial, 0) AS orders_partial,
        COALESCE(os.orders_ready_dispatch, 0) AS orders_ready_dispatch,
+       COALESCE(ss.swaps_pending, 0) AS swaps_pending,
        lo.latest_order_id,
        lo.latest_order_period,
        lo.latest_order_status,
-       lo.latest_order_created_at
+       lo.latest_order_created_at,
+       f.created_by,
+       f.metadata->'standalone'->>'advisor_user_id' AS advisor_user_id,
+       COALESCE(f.metadata->'standalone'->>'advisor_name', cu.fullname) AS advisor_name,
+       (SELECT string_agg(s.label, ' · ' ORDER BY s.sort_order, s.id)
+          FROM public.consumable_file_sections s
+         WHERE s.consumable_file_id = f.id
+           AND EXISTS (SELECT 1 FROM public.consumable_file_lines l WHERE l.consumable_file_section_id = s.id)) AS section_labels
      FROM public.consumable_files f
+     LEFT JOIN public.users cu ON cu.id = f.created_by
      LEFT JOIN lines_summary ls ON ls.consumable_file_id = f.id
      LEFT JOIN order_summary os ON os.consumable_file_id = f.id
      LEFT JOIN latest_order lo ON lo.consumable_file_id = f.id
+     LEFT JOIN swap_summary ss ON ss.consumable_file_id = f.id
      ORDER BY COALESCE(lo.latest_order_created_at, f.updated_at, f.created_at) DESC, f.process_name ASC`,
   );
 
@@ -954,16 +991,22 @@ async function listFilesOverview({ user = null } = {}) {
     orders_pending_extra: Number(row.orders_pending_extra || 0),
     orders_partial: Number(row.orders_partial || 0),
     orders_ready_dispatch: Number(row.orders_ready_dispatch || 0),
+    swaps_pending: Number(row.swaps_pending || 0),
     latest_order_id: row.latest_order_id ? Number(row.latest_order_id) : null,
     latest_order_period: row.latest_order_period || null,
     latest_order_status: row.latest_order_status || null,
     latest_order_created_at: row.latest_order_created_at || null,
+    advisor_name: row.advisor_name || null,
+    section_labels: row.section_labels || null,
     workspace_path: buildWorkspacePath(row),
   }));
 
-  const visibleItems = viewerScoped
+  // Comercial y asesor ven solo sus expedientes (creados por ellos o donde son el asesor).
+  const ownerIds = new Map(rows.map((row) => [row.id, [Number(row.created_by), Number(row.advisor_user_id)]]));
+  const ownOnly = hasAnyRole(user, OWN_FILES_ONLY_ROLES) && !viewerScoped && !hasAnyRole(user, new Set(["jefe_comercial"]));
+  const visibleItems = (viewerScoped
     ? items.filter((item) => item.total_orders > 0 || item.total_lines > 0)
-    : items;
+    : items).filter((item) => !ownOnly || ownerIds.get(item.id).includes(Number(user?.id)));
 
   const summary = visibleItems.reduce((acc, item) => {
     acc.total_files += 1;
@@ -1154,9 +1197,14 @@ async function getFileDetail(fileId, client = null) {
   const { rows: dispatchLines } = orderIds.length
     ? await queryWithClient(
       client,
-      `SELECT dl.*, u.fullname AS dispatched_by_name
+      `SELECT dl.*, u.fullname AS dispatched_by_name,
+              r.status AS receipt_status, r.receiver_name AS receipt_receiver_name,
+              r.responded_at AS receipt_responded_at, r.notes AS receipt_notes,
+              vc.supplier_code AS version_code, vc.version AS version_label
          FROM public.consumable_dispatch_lines dl
+         LEFT JOIN public.catalog_consumables vc ON vc.id = dl.catalog_consumable_id
          LEFT JOIN public.users u ON u.id = dl.dispatched_by
+         LEFT JOIN public.consumable_dispatch_receipts r ON r.dispatch_batch_id = dl.dispatch_batch_id
         WHERE dl.consumable_order_id = ANY($1::bigint[])
         ORDER BY dl.dispatched_at DESC, dl.id DESC`,
       [orderIds],
@@ -1242,8 +1290,21 @@ async function getFileDetail(fileId, client = null) {
       carried_forward_at: row.carried_forward_at || null,
       dispatch_date: toDateOnly(row.dispatch_date),
       egreso_number: row.egreso_number || null,
+      lot: row.lot || null,
+      lot_expires_at: toDateOnly(row.lot_expires_at),
+      receipt: row.receipt_status ? {
+        status: row.receipt_status,
+        receiver_name: row.receipt_receiver_name || null,
+        responded_at: row.receipt_responded_at || null,
+        notes: row.receipt_notes || null,
+      } : null,
       dispatch_batch_id: row.dispatch_batch_id || null,
       dispatched_by_name: row.dispatched_by_name || null,
+      catalog_consumable_id: row.catalog_consumable_id || null,
+      version_code: row.version_code || null,
+      version_label: row.version_label || null,
+      units_per_box: row.units_per_box !== null && row.units_per_box !== undefined ? Number(row.units_per_box) : null,
+      packages: row.packages !== null && row.packages !== undefined ? Number(row.packages) : null,
       unit_price: row.unit_price !== null && row.unit_price !== undefined ? Number(row.unit_price) : null,
     });
     if (Number(row.sent_units || 0) > 0) {
@@ -1283,15 +1344,23 @@ async function getFileDetail(fileId, client = null) {
     }
   }
 
+  flagOrderAnomalies(orders.map((order) => ({ id: order.id, period: order.period, status: order.status, lines: orderLinesByOrder.get(Number(order.id)) || [] })));
   const control = buildControlLines(
     sections.map((section) => ({ label: section.label, lines: linesBySection.get(Number(section.id)) || [] })),
-    orders.map((order) => ({ status: order.status, lines: orderLinesByOrder.get(Number(order.id)) || [] })),
+    orders.map((order) => ({ id: order.id, period: order.period, status: order.status, lines: orderLinesByOrder.get(Number(order.id)) || [] })),
+    {
+      start: toDateOnly(file.contract_start) || toDateOnly(file.registered_at),
+      end: toDateOnly(file.contract_end),
+      today: toDateOnly(new Date()),
+    },
   );
 
   return {
     control,
     file: {
       ...file,
+      contract_start: toDateOnly(file.contract_start),
+      contract_end: toDateOnly(file.contract_end),
       summary,
     },
     sections: sections.map((section) => ({
@@ -1332,17 +1401,20 @@ function toDateOnly(value) {
 }
 
 const CONTROL_ALERT_RATIO = 0.8;
+const { projectConsumption, suggestOrder, flagOrderAnomalies } = require("./consumableTrace.service");
 const round3 = (value) => Number(Number(value || 0).toFixed(3));
 
 // Control por item (reemplaza la hoja del Apps Script): cuanto del maximo ya se pidio,
 // cuanto salio fisicamente, cuanto falta despachar y el saldo libre. Una sola fuente para UI y Excel.
-function buildControlLines(sections, orders) {
+function buildControlLines(sections, orders, term = {}) {
   const byFileLine = new Map();
-  for (const order of orders) {
+  const chronological = [...orders].sort((a, b) => String(a.period || "").localeCompare(String(b.period || "")) || Number(a.id || 0) - Number(b.id || 0));
+  for (const order of chronological) {
     if (order.status === "cancelled") continue;
     for (const line of order.lines) {
       const key = Number(line.consumable_file_line_id);
-      const acc = byFileLine.get(key) || { approvedExtra: 0, dispatched: 0, pending: 0, value: 0, unpriced: 0 };
+      const acc = byFileLine.get(key) || { approvedExtra: 0, dispatched: 0, pending: 0, value: 0, unpriced: 0, history: [] };
+      acc.history.push(Number(line.requested_new_units || 0));
       acc.value += Number(line.dispatched_value || 0);
       acc.unpriced += Number(line.unpriced_dispatched_units || 0);
       if (line.extra_status === "approved") acc.approvedExtra += Number(line.approved_extra_units || 0);
@@ -1352,7 +1424,7 @@ function buildControlLines(sections, orders) {
     }
   }
   return sections.flatMap((section) => section.lines.map((line) => {
-    const acc = byFileLine.get(Number(line.id)) || { approvedExtra: 0, dispatched: 0, pending: 0, value: 0, unpriced: 0 };
+    const acc = byFileLine.get(Number(line.id)) || { approvedExtra: 0, dispatched: 0, pending: 0, value: 0, unpriced: 0, history: [] };
     const maxUnits = Number(line.max_units || 0);
     const orderedUnits = round3(Number(line.base_consumed_units || 0) + acc.approvedExtra);
     const usage = maxUnits > 0 ? orderedUnits / maxUnits : 0;
@@ -1362,6 +1434,8 @@ function buildControlLines(sections, orders) {
     return {
       file_line_id: Number(line.id),
       section_label: section.label,
+      catalog_consumable_id: line.catalog_consumable_id || null,
+      units_per_box: Number(line.units_per_box || 1),
       item_name: line.item_name,
       item_type: line.item_type,
       max_units: maxUnits,
@@ -1378,14 +1452,33 @@ function buildControlLines(sections, orders) {
       price_status: line.unit_price === null || line.unit_price === undefined
         ? "sin_precio"
         : acc.unpriced > 0 ? "parcial" : "con_precio",
+      forecast: projectConsumption({ maxUnits, dispatchedUnits: acc.dispatched, ...term }),
+      suggestion: suggestOrder({
+        history: acc.history,
+        maxUnits,
+        availableUnits: line.available_units,
+        pendingUnits: acc.pending,
+        start: term.start,
+        end: term.end,
+      }),
     };
-  }));
+  // Sugeridos por equipo que quedaron en 0 y nunca se pidieron no aportan al control.
+  })).filter((row) => row.max_units > 0 || row.ordered_units > 0 || row.dispatched_units > 0 || row.pending_dispatch_units > 0);
 }
 
-async function exportFileXlsx(fileId) {
+// Precios y valores solo para operaciones y gerencia (mismo criterio que /economics).
+const MONEY_ROLES = new Set(["jefe_operaciones", "operaciones", "gerencia", "gerencia_general", "admin", "administrador"]);
+const RECEIPT_LABELS = { pending: "Pendiente", received: "Recibido", discrepancy: "Diferencia" };
+
+async function exportFileXlsx(fileId, user = null) {
   const detail = await getFileDetail(fileId);
+  const showMoney = hasAnyRole(user, MONEY_ROLES);
+  const moneyOnly = (row, keys) => {
+    if (!showMoney) keys.forEach((key) => delete row[key]);
+    return row;
+  };
   const linesById = new Map(detail.sections.flatMap((s) => s.lines).map((l) => [l.id, l]));
-  const control = detail.control.map((row) => ({
+  const control = detail.control.map((row) => moneyOnly({
     Area: row.section_label,
     Item: row.item_name,
     Tipo: row.item_type,
@@ -1400,23 +1493,29 @@ async function exportFileXlsx(fileId) {
     "Precio unitario": row.unit_price ?? "",
     "Valor enviado": row.dispatched_value,
     "Unidades sin precio": row.unpriced_dispatched_units,
-  }));
+  }, ["Precio unitario", "Valor enviado", "Unidades sin precio"]));
   const despachos = detail.orders.flatMap((order) => {
     const fileLineByOrderLine = new Map(order.lines.map((l) => [l.id, l.consumable_file_line_id]));
     return order.dispatches
       .filter((d) => Number(d.sent_units) > 0)
-      .map((d) => ({
+      .map((d) => moneyOnly({
         Pedido: order.id,
         Periodo: order.period,
         "Fecha envio": d.dispatch_date || toDateOnly(d.dispatched_at) || "",
         Egreso: d.egreso_number || "",
         Item: linesById.get(fileLineByOrderLine.get(d.consumable_order_line_id))?.item_name || "",
+        Version: d.version_code ? `${d.version_code}${d.version_label ? ` (${d.version_label})` : ""}` : "",
+        Cajas: d.packages ?? "",
+        "DET/KIT": d.units_per_box ?? "",
         Enviado: d.sent_units,
+        Lote: d.lot || "",
+        Vence: d.lot_expires_at || "",
+        Recepcion: d.receipt ? `${RECEIPT_LABELS[d.receipt.status] || d.receipt.status}${d.receipt.receiver_name ? ` (${d.receipt.receiver_name})` : ""}` : "Sin acta",
         "Precio unitario": d.unit_price ?? "",
         Valor: d.unit_price !== null && d.unit_price !== undefined ? Math.round(d.sent_units * d.unit_price * 100) / 100 : "",
         "Registrado por": d.dispatched_by_name || "",
         Notas: d.notes || "",
-      }));
+      }, ["Precio unitario", "Valor"]));
   });
   const book = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(control), "Control");
@@ -1505,6 +1604,85 @@ async function setLinePrice({ lineId, unitPrice, user }) {
     );
     await client.query("COMMIT");
     return getFileDetail(rows[0].consumable_file_id);
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+// Precio desde la oferta del BC: completa SOLO las lineas sin precio (no pisa lo que fijo operaciones).
+// Oferta vigente = aceptada > enviada > borrador, la version mas alta. Cruce por item_key, codigo o nombre.
+// Precio de linea = precio del kit / unidades por caja. En comodato muchos reactivos se cobran por
+// determinacion (sin precio de kit): esos quedan sin precio para que operaciones los defina.
+async function applyBusinessCasePrices({ fileId, user, client = null, propagate = true }) {
+  const q = (sql, params) => queryWithClient(client, sql, params);
+  const { rows: [file] } = await q("SELECT business_case_id FROM public.consumable_files WHERE id = $1", [fileId]);
+  if (!file?.business_case_id) return { applied: 0, offer_version: null };
+  const { rows: [offer] } = await q(
+    `SELECT version_number, status, pricing_payload FROM public.bc_offer_versions
+      WHERE business_case_id = $1 AND status <> 'rejected' AND pricing_payload IS NOT NULL
+      ORDER BY CASE status WHEN 'accepted' THEN 0 WHEN 'sent' THEN 1 ELSE 2 END, version_number DESC
+      LIMIT 1`,
+    [file.business_case_id],
+  );
+  if (!offer) return { applied: 0, offer_version: null };
+  const norm = (value) => String(value || "").trim().toLowerCase();
+  const prices = new Map();
+  Object.values(offer.pricing_payload?.sections || {}).flat().forEach((row) => {
+    const kitPrice = Number(row?.kitPrice);
+    if (!Number.isFinite(kitPrice) || kitPrice <= 0) return;
+    [["ik", row.itemKey], ["code", row.code], ["name", row.product]].forEach(([kind, value]) => {
+      const key = `${kind}:${norm(value)}`;
+      if (norm(value) && !prices.has(key)) prices.set(key, kitPrice);
+    });
+  });
+  const { rows: lines } = await q(
+    `SELECT l.id, l.business_case_item_key, l.item_name, l.units_per_box, cc.supplier_code
+       FROM public.consumable_file_lines l
+       JOIN public.consumable_file_sections s ON s.id = l.consumable_file_section_id
+       LEFT JOIN public.catalog_consumables cc ON cc.id = l.catalog_consumable_id
+      WHERE s.consumable_file_id = $1 AND l.unit_price IS NULL`,
+    [fileId],
+  );
+  let applied = 0;
+  for (const line of lines) {
+    const kitPrice = prices.get(`ik:${norm(line.business_case_item_key)}`)
+      ?? prices.get(`code:${norm(line.supplier_code)}`)
+      ?? prices.get(`name:${norm(line.item_name)}`);
+    if (kitPrice === undefined) continue;
+    const unitPrice = Math.round((kitPrice / (Number(line.units_per_box) || 1)) * 10000) / 10000;
+    await q(
+      `UPDATE public.consumable_file_lines
+          SET unit_price = $2, updated_at = NOW(),
+              snapshot = COALESCE(snapshot, '{}'::jsonb) || jsonb_build_object('price_source', $3::jsonb)
+        WHERE id = $1 AND unit_price IS NULL`,
+      [line.id, unitPrice, JSON.stringify({ from: "bc_offer", offer_version: offer.version_number, offer_status: offer.status, kit_price: kitPrice, applied_by: user?.id || null, applied_at: new Date().toISOString() })],
+    );
+    if (propagate) {
+      await q(
+        `UPDATE public.consumable_dispatch_lines dl SET unit_price = $2
+           FROM public.consumable_order_lines ol
+          WHERE ol.id = dl.consumable_order_line_id AND ol.consumable_file_line_id = $1 AND dl.unit_price IS NULL`,
+        [line.id, unitPrice],
+      );
+    }
+    applied += 1;
+  }
+  return { applied, pending: lines.length - applied, offer_version: offer.version_number, offer_status: offer.status };
+}
+
+async function applyBusinessCasePricesToFile({ fileId, user }) {
+  if (!hasAnyRole(user, PRICE_ROLES)) {
+    throw buildError("Tu rol no puede definir precios de consumibles", { status: 403, code: "FORBIDDEN_CONSUMABLE_PRICE" });
+  }
+  const client = await db.getClient();
+  try {
+    await client.query("BEGIN");
+    const result = await applyBusinessCasePrices({ fileId, user, client });
+    await client.query("COMMIT");
+    return { ...(await getFileDetail(fileId)), bc_prices: result };
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;
@@ -1799,6 +1977,7 @@ async function importBusinessCaseLines({ sectionId, user }) {
       );
     }
 
+    await applyBusinessCasePrices({ fileId: section.consumable_file_id, user, client, propagate: false });
     await client.query("COMMIT");
     return getFileDetail(section.consumable_file_id);
   } catch (error) {
@@ -1876,7 +2055,28 @@ async function addLine({ sectionId, payload, user }) {
     const catalogItem = payload.catalog_consumable_id
       ? await resolveCatalogItem(payload.catalog_consumable_id, client)
       : null;
-    const line = buildLinePayload({ catalogItem, payload });
+    // Si el item de catalogo ya esta en la seccion (p. ej. sugerido por equipo en 0), se
+    // actualiza esa linea en vez de crear un duplicado con otra item_key.
+    let effectivePayload = payload;
+    if (catalogItem && !normalizeText(payload.item_key)) {
+      const { rows: existing } = await client.query(
+        `SELECT item_key, equipment_id, source_type
+           FROM public.consumable_file_lines
+          WHERE consumable_file_section_id = $1 AND catalog_consumable_id = $2
+          ORDER BY max_units DESC, id ASC
+          LIMIT 1`,
+        [sectionId, catalogItem.id],
+      );
+      if (existing[0]) {
+        effectivePayload = {
+          ...payload,
+          item_key: existing[0].item_key,
+          equipment_id: payload.equipment_id ?? existing[0].equipment_id,
+          source_type: payload.source_type ?? existing[0].source_type,
+        };
+      }
+    }
+    const line = buildLinePayload({ catalogItem, payload: effectivePayload });
     const { rows } = await client.query(
       `INSERT INTO public.consumable_file_lines (
          consumable_file_section_id,
@@ -2132,15 +2332,16 @@ async function importEquipmentLines({ sectionId, equipmentId, boxQty = 1, user }
 async function registerFile({ fileId, user }) {
   const file = await ensureEditableFile(fileId, user);
   if (file.origin_type === "standalone") validateStandaloneRegistration(file);
+  // Las lineas sugeridas por equipo nacen en 0: solo cuentan las que tienen cantidad maxima.
   const { rows: lineRows } = await db.query(
-    `SELECT COUNT(*)::int AS total
+    `SELECT COUNT(*) FILTER (WHERE l.max_units > 0)::int AS total
        FROM public.consumable_file_lines l
        INNER JOIN public.consumable_file_sections s ON s.id = l.consumable_file_section_id
       WHERE s.consumable_file_id = $1`,
     [fileId],
   );
   if (!Number(lineRows[0]?.total || 0)) {
-    throw buildError("No puedes registrar un expediente sin lineas base", {
+    throw buildError("No puedes registrar un expediente sin lineas con cantidad maxima", {
       code: "CONSUMABLE_FILE_EMPTY",
     });
   }
@@ -2194,7 +2395,14 @@ async function uploadStandaloneDocument({ fileId, docType, fileBase64, fileName,
   const client = await db.getClient();
   try {
     await client.query("BEGIN");
-    const file = await ensureEditableFile(fileId, user, client);
+    // Expedientes migrados del Sheets entran registrados con los documentos pendientes: se pueden completar despues.
+    const header = await getFileHeaderById(fileId, client);
+    const file = header.status === "registered" && header.metadata?.legacy_import
+      ? header
+      : await ensureEditableFile(fileId, user, client);
+    if (!hasAnyRole(user, FILE_EDIT_ROLES)) {
+      throw buildError("Tu rol no puede editar este expediente", { status: 403, code: "FORBIDDEN_CONSUMABLE_FILE_EDIT" });
+    }
     if (file.origin_type !== "standalone") {
       throw buildError("Este expediente no admite documentos previos", { code: "STANDALONE_DOC_NOT_APPLICABLE" });
     }
@@ -2204,22 +2412,29 @@ async function uploadStandaloneDocument({ fileId, docType, fileBase64, fileName,
     const standalone = file.metadata?.standalone && typeof file.metadata.standalone === "object"
       ? file.metadata.standalone
       : {};
+    const nextDocuments = {
+      ...(standalone.documents && typeof standalone.documents === "object" ? standalone.documents : {}),
+      [docType]: {
+        file_id: stored.id,
+        file_name: fileName,
+        uploaded_at: new Date().toISOString(),
+        uploaded_by: user.id,
+      },
+    };
     const nextMetadata = {
       ...(file.metadata && typeof file.metadata === "object" ? file.metadata : {}),
       standalone: {
         ...standalone,
         drive_folder_id: folderId,
-        documents: {
-          ...(standalone.documents && typeof standalone.documents === "object" ? standalone.documents : {}),
-          [docType]: {
-            file_id: stored.id,
-            file_name: fileName,
-            uploaded_at: new Date().toISOString(),
-            uploaded_by: user.id,
-          },
-        },
+        documents: nextDocuments,
       },
     };
+    if (nextMetadata.legacy_import) {
+      nextMetadata.legacy_import = {
+        ...nextMetadata.legacy_import,
+        documents_pending: STANDALONE_REQUIRED_DOC_TYPES.some((type) => !nextDocuments[type]?.file_id),
+      };
+    }
     await client.query(
       `UPDATE public.consumable_files SET metadata = $1::jsonb, updated_at = NOW() WHERE id = $2`,
       [JSON.stringify(nextMetadata), fileId],
@@ -3137,18 +3352,30 @@ async function dispatchOrder({ orderId, lines = [], notes = null, dispatchDate =
       throw buildError("Debes registrar una fecha de envio valida", { status: 400, code: "DISPATCH_DATE_REQUIRED" });
     }
     // Solo se despacha lo que llega explicitamente; una linea ausente cuenta como 0 (antes se despachaba completa).
-    const customByLine = new Map();
+    // Una linea del pedido puede llegar en varias filas (una por version/lote). Con version + cajas,
+    // las determinaciones se calculan con el DET/KIT de la version (docs/plans/versionamiento_producto.md).
+    const rowsByLine = new Map();
     for (const row of Array.isArray(lines) ? lines : []) {
       const lineId = Number(row.order_line_id || row.id);
+      const versionId = row.catalog_consumable_id ? Number(row.catalog_consumable_id) : null;
+      const packages = row.packages !== undefined && row.packages !== null && row.packages !== "" ? Number(row.packages) : null;
       const sentUnits = Number(row.sent_units || 0);
-      if (!Number.isFinite(lineId) || !Number.isFinite(sentUnits) || sentUnits < 0) {
+      if (!Number.isFinite(lineId) || !Number.isFinite(sentUnits) || sentUnits < 0
+        || (packages !== null && (!Number.isFinite(packages) || packages < 0)) || (versionId !== null && !Number.isInteger(versionId))) {
         throw buildError("Cantidad enviada invalida", { status: 400, code: "DISPATCH_INVALID_UNITS" });
       }
-      customByLine.set(lineId, sentUnits);
+      const lot = normalizeText(row.lot);
+      const lotExpires = row.lot_expires_at ? String(row.lot_expires_at).slice(0, 10) : null;
+      if (lotExpires && (!/^\d{4}-\d{2}-\d{2}$/.test(lotExpires) || Number.isNaN(Date.parse(lotExpires)))) {
+        throw buildError("Fecha de vencimiento del lote invalida", { status: 400, code: "DISPATCH_INVALID_LOT_EXPIRY" });
+      }
+      if (!rowsByLine.has(lineId)) rowsByLine.set(lineId, []);
+      rowsByLine.get(lineId).push({ sentUnits, packages, versionId, lot, lotExpires });
     }
     const batchId = uuidv4();
     const { rows: orderLines } = await client.query(
-      `SELECT ol.*, COALESCE(l.unit_price, c.unit_price) AS current_unit_price
+      `SELECT ol.*, COALESCE(l.unit_price, c.unit_price) AS current_unit_price,
+              l.catalog_consumable_id AS file_catalog_id, l.units_per_box AS file_units_per_box
          FROM public.consumable_order_lines ol
          LEFT JOIN public.consumable_file_lines l ON l.id = ol.consumable_file_line_id
          LEFT JOIN public.catalog_consumables c ON c.id = l.catalog_consumable_id
@@ -3179,7 +3406,23 @@ async function dispatchOrder({ orderId, lines = [], notes = null, dispatchDate =
       const approvedTotal = Number((Number(line.carryover_units || 0) + Number(line.base_requested_units || 0) + approvedExtra).toFixed(3));
       const alreadySent = Number(sentByLine.get(Number(line.id)) || 0);
       const remainingBeforeDispatch = Math.max(0, Number((approvedTotal - alreadySent).toFixed(3)));
-      const sentUnits = Number(customByLine.get(Number(line.id)) || 0);
+      const parts = [];
+      for (const part of rowsByLine.get(Number(line.id)) || []) {
+        let { sentUnits } = part;
+        let upb = Number(line.file_units_per_box) || null;
+        let versionId = null;
+        if (part.versionId) {
+          if (!line.file_catalog_id) {
+            throw buildError("La linea no esta enlazada al catalogo: no se puede elegir version", { status: 409, code: "DISPATCH_VERSION_MISMATCH" });
+          }
+          const version = await resolveDispatchVersion(client, line.file_catalog_id, part.versionId);
+          versionId = Number(version.id);
+          upb = Number(version.units_per_kit) || 1;
+        }
+        if (part.packages !== null) sentUnits = Number((part.packages * (upb || 1)).toFixed(3));
+        if (sentUnits > 0 || part.packages) parts.push({ ...part, sentUnits, upb, versionId });
+      }
+      const sentUnits = Number(parts.reduce((sum, p) => sum + p.sentUnits, 0).toFixed(3));
       if (sentUnits > remainingBeforeDispatch + 0.0005) {
         throw buildError("No puedes enviar mas de lo pendiente en una linea del pedido", {
           status: 409,
@@ -3199,24 +3442,23 @@ async function dispatchOrder({ orderId, lines = [], notes = null, dispatchDate =
             AND carried_forward_order_id IS NULL`,
         [orderId, line.id],
       );
-      await client.query(
-        `INSERT INTO public.consumable_dispatch_lines (
-           consumable_order_id,
-           consumable_order_line_id,
-           sent_units,
-           pending_units,
-           notes,
-           dispatched_by,
-           dispatched_at,
-           created_at,
-           dispatch_date,
-           egreso_number,
-           dispatch_batch_id,
-           unit_price
-         ) VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW(), $7, $8, $9, $10)`,
-        [orderId, line.id, sentUnits, pendingUnits, normalizeText(notes), user.id, dispatchDay, egreso, batchId,
-          line.current_unit_price !== null && line.current_unit_price !== undefined ? Number(line.current_unit_price) : null],
-      );
+      if (!parts.length) parts.push({ sentUnits: 0, packages: null, upb: null, versionId: null, lot: null, lotExpires: null });
+      for (const [index, part] of parts.entries()) {
+        const isLast = index === parts.length - 1;
+        await client.query(
+          `INSERT INTO public.consumable_dispatch_lines (
+             consumable_order_id, consumable_order_line_id, sent_units, pending_units, notes, dispatched_by,
+             dispatched_at, created_at, dispatch_date, egreso_number, dispatch_batch_id, unit_price, lot, lot_expires_at,
+             catalog_consumable_id, units_per_box, packages
+           ) VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW(), $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+          [orderId, line.id, part.sentUnits, isLast ? pendingUnits : 0, normalizeText(notes), user.id, dispatchDay, egreso, batchId,
+            line.current_unit_price !== null && line.current_unit_price !== undefined ? Number(line.current_unit_price) : null,
+            part.sentUnits > 0 ? part.lot || null : null,
+            part.sentUnits > 0 ? part.lotExpires || null : null,
+            part.versionId, part.sentUnits > 0 ? part.upb : null,
+            part.sentUnits > 0 ? (part.packages ?? (part.upb ? Number((part.sentUnits / part.upb).toFixed(3)) : null)) : null],
+        );
+      }
     }
     if (!dispatchedAnyUnits) {
       throw buildError("Debes registrar al menos una unidad enviada para continuar", {
@@ -3306,6 +3548,7 @@ async function cancelOrder({ orderId, user, reason = null }) {
 }
 
 module.exports = {
+  assertOwnFileAccess,
   normalizeText,
   normalizeNumeric,
   normalizeItemType,
@@ -3333,6 +3576,7 @@ module.exports = {
   dispatchOrder,
   exportFileXlsx,
   setLinePrice,
+  applyBusinessCasePricesToFile,
   listEconomics,
   buildControlLines,
   uploadStandaloneDocument,

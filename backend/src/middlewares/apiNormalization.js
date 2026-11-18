@@ -203,6 +203,10 @@ const canonicalizeOutputData = (data) => {
     // Always use canonical field names in output
     const canonicalKey = FIELD_MAPPINGS[key] || key;
     canonicalized[canonicalKey] = canonicalizeOutputData(value);
+    // business_case_id se emite tambien con su nombre de columna: el workspace de compras
+    // (expediente, consumibles, contrato, tecnica...) lo lee asi y sin el creia que la compra
+    // no tenia Business Case vinculado.
+    if (key === 'business_case_id') canonicalized[key] = canonicalized[canonicalKey];
   }
 
   return canonicalized;

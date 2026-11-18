@@ -331,7 +331,7 @@ exports.cancelOrder = async (req, res, next) => {
 
 exports.exportXlsx = async (req, res, next) => {
   try {
-    const { buffer, filename } = await service.exportFileXlsx(req.params.id);
+    const { buffer, filename } = await service.exportFileXlsx(req.params.id, req.user);
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
     res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
     res.send(buffer);
@@ -360,3 +360,64 @@ exports.setLinePrice = async (req, res, next) => {
     next(error);
   }
 };
+
+exports.applyBusinessCasePrices = async (req, res, next) => {
+  try {
+    res.json({ ok: true, data: await service.applyBusinessCasePricesToFile({ fileId: req.params.id, user: req.user }) });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Canjes de saldo entre lineas (consumableSwaps.service).
+const swaps = require("./consumableSwaps.service");
+const wrap = (fn) => async (req, res, next) => {
+  try {
+    res.json({ ok: true, data: await fn(req) });
+  } catch (error) {
+    next(error);
+  }
+};
+exports.listSwaps = wrap((req) => swaps.listSwaps(req.params.id));
+exports.suggestSwap = wrap((req) => swaps.suggestSwap({
+  fileId: req.params.id,
+  targetLineId: req.query?.target_line_id,
+  targetUnits: req.query?.target_units,
+}));
+exports.createSwap = wrap((req) => swaps.createSwap({
+  fileId: req.params.id,
+  targetLineId: req.body?.target_line_id,
+  targetUnits: req.body?.target_units,
+  sources: req.body?.sources,
+  reason: req.body?.reason,
+  user: req.user,
+}));
+exports.reviewSwap = wrap((req) => swaps.reviewSwap({
+  swapId: req.params.swapId,
+  decision: req.body?.decision,
+  notes: req.body?.notes,
+  user: req.user,
+}));
+
+// Trazabilidad: lote, historial y plazo del contrato (consumableTrace.service).
+const trace = require("./consumableTrace.service");
+exports.searchByLot = wrap((req) => trace.searchDispatchesByLot({ lot: req.query?.lot }));
+exports.getTimeline = wrap((req) => trace.getFileTimeline(req.params.id));
+exports.setContractTerm = wrap((req) => trace.setContractTerm({
+  fileId: req.params.id,
+  contractStart: req.body?.contract_start,
+  contractEnd: req.body?.contract_end,
+  user: req.user,
+}));
+
+// Recepcion por el cliente (consumableReceipts.service).
+exports.ensureReceipt = wrap((req) => require("./consumableReceipts.service").ensureReceipt({ batchId: req.params.batchId, user: req.user }));
+exports.getKpis = wrap((req) => require("./consumableKpis.service").getKpis({ user: req.user }));
+const versions = () => require("./consumableVersions.service");
+exports.listVersions = wrap((req) => versions().listVersions(req.params.catalogId));
+exports.createVersion = wrap((req) => versions().createVersion({
+  catalogId: req.params.catalogId, supplierCode: req.body?.supplier_code, unitsPerKit: req.body?.units_per_kit,
+  version: req.body?.version, validFrom: req.body?.valid_from, user: req.user,
+}));
+exports.retireVersion = wrap((req) => versions().retireVersion({ catalogId: req.params.catalogId, versionId: req.params.versionId, user: req.user }));
+exports.listFamilies = wrap((req) => versions().listFamilies(req.query?.ids));

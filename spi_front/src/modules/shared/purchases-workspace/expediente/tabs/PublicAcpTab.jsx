@@ -2,8 +2,8 @@ import React, { useState, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   FiFileText, FiGlobe, FiUpload, FiCalendar,
-  FiClock, FiRefreshCw, FiAlertCircle, FiCheckCircle,
-  FiLoader, FiChevronDown, FiChevronUp, FiArrowRight,
+  FiClock, FiRefreshCw, FiAlertCircle,
+  FiLoader, FiChevronDown, FiChevronUp, FiArrowRight, FiMail,
 } from 'react-icons/fi';
 import RoleGatedAction from '../../components/RoleGatedAction';
 import TabBadge from '../../components/TabBadge';
@@ -12,8 +12,6 @@ import {
   getEquipmentPurchaseApiError,
   registerPublicPortalOutcome,
   requestPublicPurchaseInspection,
-  requestProforma,
-  reserveEquipment,
   renewReservation,
   getFreedReservations,
   transferReservation,
@@ -22,6 +20,7 @@ import {
   updatePurchaseChecklist,
   uploadProforma,
 } from '../../../../../core/api/equipmentPurchasesApi';
+import { openProcessEmail, providerEmailBody } from '../processEmail';
 
 /* ─── helpers ─── */
 function daysUntil(dateStr) {
@@ -54,7 +53,6 @@ const ACP_STATUS_LABELS = {
    renovación y transferencia desde reservas liberadas.
 ══════════════════════════════════════════════════════════ */
 function ReservationPanel({ purchase, userRoles, refresh }) {
-  const [reserveLoading,   setReserveLoading]   = useState(false);
   const [renewLoading,     setRenewLoading]     = useState(false);
   const [transferLoading,  setTransferLoading]  = useState(null); // id being transferred
   const [fetchingFreed,    setFetchingFreed]    = useState(false);
@@ -71,17 +69,17 @@ function ReservationPanel({ purchase, userRoles, refresh }) {
   const isExpiringSoon       = daysLeft !== null && daysLeft > 0 && daysLeft <= 3;
   const transferredFrom      = purchase?.extra?.reservation_transferred_from;
 
-  const handleReserve = async () => {
-    setReserveLoading(true);
-    setError(null);
-    try {
-      await reserveEquipment(purchase.id, purchase.updated_at);
-      await refresh();
-    } catch (err) {
-      setError(getEquipmentPurchaseApiError(err).message);
-    } finally {
-      setReserveLoading(false);
-    }
+  // Reserva por el chat del proceso: al enviar el correo el backend registra la reserva
+  // (vencimiento, recordatorio). Adjunta la proforma desde el chat si corresponde.
+  const handleReserve = () => {
+    openProcessEmail({
+      entityType: 'public_purchase',
+      entityId: purchase.id,
+      purpose: 'reservation_request',
+      to: purchase?.provider_email || '',
+      subject: `Re: Solicitud de equipos - ${purchase?.client_name || 'Cliente'} (#${String(purchase?.id || '').slice(0, 8)})`,
+      body: providerEmailBody('Solicitamos reservar los equipos cotizados según la proforma recibida:', purchase?.equipment || []),
+    });
   };
 
   const handleRenew = async () => {
@@ -234,11 +232,10 @@ function ReservationPanel({ purchase, userRoles, refresh }) {
             <button
               type="button"
               onClick={handleReserve}
-              disabled={reserveLoading}
               className="w-full min-h-10 inline-flex items-center justify-center gap-2 rounded-xl bg-action-blue text-white text-sm font-medium disabled:opacity-50 active:scale-[0.97] transition"
             >
-              {reserveLoading ? <FiLoader className="animate-spin" size={14} /> : <FiCheckCircle size={14} />}
-              Solicitar reserva al proveedor
+              <FiMail size={14} />
+              Redactar reserva en el chat
             </button>
           )}
         </div>
@@ -400,8 +397,14 @@ const PublicAcpTab = ({ purchase, type, userRoles, refresh }) => {
     }
   };
 
-  const handleRequestProforma = () => runProformaAction('request_proforma', async () => {
-    await requestProforma(purchase.id, purchase.updated_at);
+  // Solicitud de proforma por el chat del proceso; al enviar, el backend avanza a "esperando proforma".
+  const handleRequestProforma = () => openProcessEmail({
+    entityType: 'public_purchase',
+    entityId: purchase.id,
+    purpose: 'proforma_request',
+    to: purchase?.provider_email || '',
+    subject: `Re: Solicitud de equipos - ${purchase?.client_name || 'Cliente'} (#${String(purchase?.id || '').slice(0, 8)})`,
+    body: providerEmailBody('Por favor envíenos la proforma de los siguientes equipos:', purchase?.equipment || []),
   });
 
   const handleUploadProforma = () => runProformaAction('upload_proforma', async () => {
@@ -529,10 +532,10 @@ const PublicAcpTab = ({ purchase, type, userRoles, refresh }) => {
                 <button
                   type="button"
                   onClick={handleRequestProforma}
-                  disabled={proformaLoading === 'request_proforma'}
-                  className="w-full min-h-11 rounded-xl bg-action-blue text-white text-sm font-medium disabled:opacity-50 active:scale-[0.97]"
+                  className="w-full min-h-11 inline-flex items-center justify-center gap-2 rounded-xl bg-action-blue text-white text-sm font-medium disabled:opacity-50 active:scale-[0.97]"
                 >
-                  {proformaLoading === 'request_proforma' ? 'Solicitando...' : 'Solicitar proforma'}
+                  <FiMail size={14} />
+                  Redactar solicitud en el chat
                 </button>
               </div>
 

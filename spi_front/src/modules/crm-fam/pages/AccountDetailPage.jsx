@@ -3,7 +3,7 @@
 // La pestaña activa y el plan seleccionado viven en la URL.
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { FiEdit2 } from "react-icons/fi";
+import { FiEdit2, FiFileText } from "react-icons/fi";
 import {
   fetchAccountById, fetchAccountDuplicates, fetchAccountPlans, fetchAccountSalesStats, mergeAccounts,
 } from "../../../core/api/crmFamApi";
@@ -13,7 +13,8 @@ import AccountFormModal from "../components/AccountFormModal";
 import AccountSwotCard from "../components/AccountSwotCard";
 import { Badge, Btn, DefList, ErrorNote, PageHeader, Panel, Skeleton, StatStrip, StatusBadge, Tabs } from "../ui/kit";
 import { errorMessage, money } from "../ui/format";
-import { accountClassification, accountType } from "../ui/status";
+import { accountClassification, accountType, blueSheetStatus } from "../ui/status";
+import { accountBlueSheetPath } from "../ui/paths";
 import { useUrlState } from "../ui/useUrlState";
 import AccountPlans, { planPeriod } from "./account/AccountPlans";
 import { AccountContacts, AccountOpportunities, AccountTimeline } from "./account/AccountTabs";
@@ -138,7 +139,12 @@ export default function AccountDetailPage() {
       <PageHeader
         title={a.account_name}
         context={<><Link to={`${BASE}/accounts`} className="underline underline-offset-2">Cuentas</Link> / Cuenta</>}
-        actions={<Btn icon={FiEdit2} onClick={() => setEditing(true)}>Editar</Btn>}
+        actions={(
+          <>
+            <Btn icon={FiEdit2} onClick={() => setEditing(true)}>Editar</Btn>
+            <Btn variant="primary" icon={FiFileText} to={accountBlueSheetPath(id)}>{a.blue_sheet ? "Blue Sheet" : "Iniciar Blue Sheet"}</Btn>
+          </>
+        )}
       >
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px] text-fam-muted">
           {a.classification && <StatusBadge of={accountClassification} value={a.classification} />}
@@ -146,6 +152,7 @@ export default function AccountDetailPage() {
           {a.ruc && <span>RUC <span className="fam-id text-fam-text">{a.ruc}</span></span>}
           {a.city && <span>{a.city}</span>}
           {a.owner_name && <span>Propietario: <span className="text-fam-text">{a.owner_name}</span></span>}
+          {a.blue_sheet && <Badge tone={blueSheetStatus(a.blue_sheet.status).tone}>Blue Sheet: {blueSheetStatus(a.blue_sheet.status).label.toLowerCase()}</Badge>}
         </div>
       </PageHeader>
 
@@ -185,6 +192,22 @@ export default function AccountDetailPage() {
             </Panel>
             <AccountTimeline accountId={id} limit={6} title="Últimos movimientos" />
           </div>
+          <div className="space-y-6">
+          <Panel title="Blue Sheet" hint="Una sola estrategia para todas sus oportunidades" actions={<Btn variant="link" to={accountBlueSheetPath(id)}>{a.blue_sheet ? "Abrir" : "Iniciar"}</Btn>}>
+            {a.blue_sheet ? (
+              <DefList
+                columns={2}
+                items={[
+                  { label: "Estado", value: <StatusBadge of={blueSheetStatus} value={a.blue_sheet.status} /> },
+                  { label: "Completitud", value: `${Math.round(Number(a.blue_sheet.completeness_score) || 0)}%`, numeric: true },
+                  { label: "Salud", value: Number(a.blue_sheet.health_score) > 0 ? `${Math.round(Number(a.blue_sheet.health_score))} / 100` : "Sin calcular", numeric: true },
+                  { label: "Versión", value: a.blue_sheet.version_number || 1, numeric: true },
+                ]}
+              />
+            ) : (
+              <p className="text-sm text-fam-muted">Aún no tiene Blue Sheet. Inícialo para documentar quién decide, contra quién competimos y qué haremos.</p>
+            )}
+          </Panel>
           <Panel title="Ficha">
             <DefList
               items={[
@@ -198,6 +221,7 @@ export default function AccountDetailPage() {
               ]}
             />
           </Panel>
+          </div>
         </div>
       )}
 

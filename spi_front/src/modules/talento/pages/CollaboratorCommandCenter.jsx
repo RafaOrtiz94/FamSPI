@@ -25,6 +25,7 @@ import OrphanApplicantsPanel from "../components/pipeline/OrphanApplicantsPanel"
 import PersonnelRequestComments from "../components/workspace/PersonnelRequestComments";
 import PersonnelRequestProgress from "../components/workspace/PersonnelRequestProgress";
 import WorkspaceErrorBoundary from "../components/workspace/WorkspaceErrorBoundary";
+import PersonalReportModal from "../components/PersonalReportModal";
 import {
   canUploadDocumentInAccess,
   computeChecklistCompletionBySections,
@@ -185,9 +186,25 @@ const EmptyState = ({ onOpen, currentView }) => (
 
 const WorkspaceEmptyState = EmptyState;
 
+// Grupo talento_humano de backend/src/middlewares/roles.js + gerencia_general y admins.
+const PERSONAL_REPORT_ROLES = new Set([
+  "talento_humano",
+  "jefe_talento_humano",
+  "jefe_de_talento_humano",
+  "analista_talento_humano",
+  "asistente_talento_humano",
+  "auxiliar_talento_humano",
+  "rh",
+  "rrhh",
+  "gerencia_general",
+  "admin",
+  "administrador",
+]);
+
 const CollaboratorCommandCenter = ({ initialView = "requests" }) => {
   const navigate = useNavigate();
   const [browserOpen, setBrowserOpen] = useState(false);
+  const [personalReportOpen, setPersonalReportOpen] = useState(false);
   const [browserModalView, setBrowserModalView] = useState("requests");
   const [requestApplicantFilter, setRequestApplicantFilter] = useState("");
   const [requestApplicationDateFilter, setRequestApplicationDateFilter] = useState("");
@@ -1052,6 +1069,16 @@ const CollaboratorCommandCenter = ({ initialView = "requests" }) => {
                   Reporte de documentacion
                 </button>
               )}
+              {PERSONAL_REPORT_ROLES.has(String(currentUserRole || '').toLowerCase()) && (
+                <button
+                  type="button"
+                  onClick={() => setPersonalReportOpen(true)}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 active:scale-[0.97]"
+                >
+                  <FiFileText size={13} />
+                  Reporte de personal
+                </button>
+              )}
               {canRequestPersonnel && (
                 <Button onClick={handleCreateRequest} leftIcon={<FiPlus size={14} />} size="sm">
                   Nueva solicitud
@@ -1260,6 +1287,7 @@ const CollaboratorCommandCenter = ({ initialView = "requests" }) => {
       )}
 
       {/* ── Modal: navegador de la vista activa ───────────────────────────────── */}
+      <PersonalReportModal isOpen={personalReportOpen} onClose={() => setPersonalReportOpen(false)} />
       <Modal isOpen={browserOpen} onClose={() => setBrowserOpen(false)}
         title="Navegador de expedientes" maxWidth="max-w-4xl">
         <div className="mb-4 flex flex-wrap gap-2">

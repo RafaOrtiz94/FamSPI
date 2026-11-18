@@ -37,10 +37,14 @@ const { startPermisosApprovalEscalationJob } = require("./jobs/permisosApprovalE
 const { startPermisosJustificanteVencimientoJob } = require("./jobs/permisosJustificanteVencimientoScheduler");
 const { startExternalCaseSyncJob } = require("./jobs/externalCaseSyncScheduler");
 const { startCrmSyncJob } = require("./jobs/crmSyncScheduler");
+const { startViaticosInvoiceMailJob } = require("./jobs/viaticosInvoiceMailScheduler");
+const { startViaticosMonthlyAutoSubmitJob } = require("./jobs/viaticosMonthlyAutoSubmitScheduler");
+const { startViaticosSriEnrichmentJob } = require("./jobs/viaticosSriEnrichmentScheduler");
 const { startSignatureWorkflowReminderJob } = require("./jobs/signatureWorkflowReminderScheduler");
 const { startSignatureWorkflowExpiryJob } = require("./jobs/signatureWorkflowExpiryScheduler");
 const { startTrainingSignatureReminderJob } = require("./jobs/trainingSignatureReminderScheduler");
 const { startScheduleVisitCompletionReminderJob } = require("./jobs/scheduleVisitCompletionReminderScheduler");
+const { startConsumableRemindersJob } = require("./jobs/consumableRemindersScheduler");
 const { startKickoffScheduler } = require("./modules/kickoff/kickoff.scheduler");
 const { startOffHoursCoordinator } = require("./jobs/offHoursCoordinator");
 
@@ -87,10 +91,14 @@ const server = app.listen(PORT, "0.0.0.0", async () => {
       { name: "db_backup", fn: startDatabaseBackupJob },
       { name: "external_case_sync", fn: startExternalCaseSyncJob },
       { name: "crm_sync", fn: startCrmSyncJob },
+      { name: "viaticos_invoice_mail", fn: startViaticosInvoiceMailJob },
+      { name: "viaticos_monthly_auto_submit", fn: startViaticosMonthlyAutoSubmitJob },
+      { name: "viaticos_sri_enrichment", fn: startViaticosSriEnrichmentJob },
       { name: "signature_workflow_reminder", fn: startSignatureWorkflowReminderJob },
       { name: "signature_workflow_expiry", fn: startSignatureWorkflowExpiryJob },
       { name: "training_signature_reminder", fn: startTrainingSignatureReminderJob },
       { name: "schedule_visit_completion_reminder", fn: startScheduleVisitCompletionReminderJob },
+      { name: "consumable_reminders", fn: startConsumableRemindersJob },
       { name: "kickoff_autostart_overdue", fn: startKickoffScheduler },
     ];
 

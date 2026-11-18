@@ -273,7 +273,7 @@ async function getCollaboratorReport(req, res) {
 // sync con COLLAB_CATEGORIES del frontend (CollabDeliveriesFinancieroPage.jsx)
 // + "ti" (activos TI, que en esta misma pantalla se mezclan con las entregas
 // de colaboradores pero viven en una tabla/consulta aparte).
-const REPORT_CATEGORIES = new Set(["ropa", "epp", "herramienta", "logistica", "suministros", "poliza", "ti"]);
+const REPORT_CATEGORIES = new Set(["ropa", "epp", "herramienta", "logistica", "suministros", "poliza", "tarjeta_corporativa", "ti"]);
 
 function resolveReportCategory(raw) {
   const category = String(raw || "").trim().toLowerCase();

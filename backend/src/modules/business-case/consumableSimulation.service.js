@@ -335,10 +335,23 @@ async function ensureCurrent(businessCaseId) {
   return { status: "simulated" };
 }
 
+// Lectura: nunca simula aqui (5000 escenarios tardaban 34 s de media y hasta 153 s dentro del GET, con
+// 1 vCPU frenando al resto). Si las estadisticas cambiaron, informa "stale"; se recalcula con el boton
+// Simular (runForBusinessCase) o con el job runPending.
+async function automaticStatus(businessCaseId) {
+  const fingerprint = await statisticsFingerprint(businessCaseId);
+  if (!fingerprint) return { status: "no_statistics" };
+  const { rows } = await db.query(
+    "SELECT input_fingerprint FROM bc_consumable_simulations WHERE business_case_id = $1 ORDER BY created_at DESC LIMIT 1",
+    [businessCaseId],
+  );
+  return { status: rows[0]?.input_fingerprint === fingerprint ? "current" : "stale" };
+}
+
 async function getForBusinessCase(businessCaseId) {
   let automatic = { status: "unavailable" };
   try {
-    automatic = await ensureCurrent(businessCaseId);
+    automatic = await automaticStatus(businessCaseId);
   } catch (error) {
     if (isMissingTable(error)) return { stored: false, automatic, minScenarios: simulation.MIN_SCENARIOS, equipment: [] };
     throw error;

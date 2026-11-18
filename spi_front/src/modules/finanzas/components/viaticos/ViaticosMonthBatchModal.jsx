@@ -19,11 +19,10 @@ import Modal from "../../../../core/ui/components/Modal";
 import ViaticosActionModal from "./ViaticosActionModal";
 import {
   toMoney, fmtDate,
-  EXPENSE_CATEGORIES, FOCUS,
+  EXPENSE_CATEGORIES, categoryOptionsFor, FOCUS,
   BTN_PRIMARY, BTN_GHOST, BTN_SUCCESS, BTN_DANGER, BTN_WARN,
   Spinner, EmptyState, StatusBadge, WorkflowBadge, AnticipoBadge,
-  fileToBase64,
-} from "./viaticosShared";
+  fileToBase64, InvoiceAmount, LimitNotice } from "./viaticosShared";
 
 const getTrackedDistanceKm = (viatico) => {
   const tracked = viatico?.odometer_distance_km ?? viatico?.distance_km;
@@ -32,6 +31,50 @@ const getTrackedDistanceKm = (viatico) => {
   const end = Number(viatico?.odometer_end_km);
   return Number.isFinite(start) && Number.isFinite(end) ? Math.max(0, end - start) : 0;
 };
+
+// Verificacion de la factura contra el SRI para el revisor (Talento Humano / Finanzas):
+// autorizacion, comprador, fecha dentro del viaje y categoria declarada frente al detalle del SRI.
+function SriCheck({ ok, label, detail }) {
+  const tone = ok === true ? "text-fam-success" : ok === false ? "text-fam-danger" : "text-fam-muted";
+  return (
+    <span className={`inline-flex items-center gap-1 ${tone}`} title={detail || ""}>
+      {ok === true ? "✓" : ok === false ? "✗" : "?"} {label}
+    </span>
+  );
+}
+
+function SriVerification({ invoice }) {
+  const c = invoice.sri_checks || {};
+  const lines = Array.isArray(invoice.lines) ? invoice.lines : [];
+  const authAt = invoice.authorization_date
+    ? new Date(invoice.authorization_date).toLocaleString("es-EC", { timeZone: "America/Guayaquil" })
+    : "-";
+  return (
+    <div className="rounded-lg border border-fam-border bg-fam-subtle px-3 py-2 text-[11px]" aria-label="Verificacion SRI">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <span className="font-semibold text-fam-text">Verificacion SRI</span>
+        <SriCheck ok={c.sri_authorized} label={c.sri_authorized ? "Autorizada" : c.sri_authorized === false ? "Requiere revision" : "Sin XML del SRI"} detail={invoice.sri_enrichment_last_error} />
+        <SriCheck ok={c.buyer_matches} label={c.buyer_matches == null ? "Comprador sin verificar" : "Comprador = colaborador"} detail={`Comprador: ${invoice.buyer_id || "-"}`} />
+        <SriCheck ok={c.issue_date_in_trip} label="Fecha dentro del viaje" detail={`Emision ${fmtDate(invoice.issue_date)} · viaje ${fmtDate(c.trip_start)} a ${fmtDate(c.trip_end)}`} />
+        <SriCheck ok={c.authorized_during_trip} label={`Autorizada ${authAt}`} detail="Hora de autorizacion SRI dentro de la salida (margen 15 min)" />
+        <SriCheck ok={c.category_matches_detail} label={c.detail_category ? `Detalle sugiere ${c.detail_category}` : "Detalle sin categoria sugerida"} detail={`Declarado: ${invoice.category || "-"}`} />
+      </div>
+      {lines.length > 0 && (
+        <details className="mt-1">
+          <summary className="cursor-pointer text-fam-action">Ver detalle de la factura ({lines.length} linea{lines.length !== 1 ? "s" : ""})</summary>
+          <ul className="mt-1 space-y-0.5">
+            {lines.map((line) => (
+              <li key={line.id || line.line_number} className="flex justify-between gap-3 text-fam-text">
+                <span className="min-w-0 flex-1">{line.quantity ? `${Number(line.quantity)} × ` : ""}{line.description}</span>
+                <span className="font-mono">{toMoney(line.subtotal)}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
 
 function ViaticosMonthBatchModal({
   viaticos,
@@ -214,8 +257,9 @@ function ViaticosMonthBatchModal({
     : approvable.length > 0;
 
   const allCerrado = viaticos.every((v) => v.workflow_status === "cerrado");
-  const allPaid    = viaticos.every((v) => v.status === "paid");
-  const somePendingCierre = viaticos.some((v) => v.workflow_status !== "cerrado");
+  // El comprobante corresponde al pago registrado: cierra las salidas pagadas aun abiertas, aunque otras del mes
+  // (p. ej. una semana posterior) sigan en revision.
+  const paidOpen = viaticos.filter((v) => v.status === "paid" && v.workflow_status !== "cerrado");
 
   return (
     <Modal open onClose={onClose} maxWidth="max-w-4xl" hideHeader>
@@ -239,18 +283,18 @@ function ViaticosMonthBatchModal({
         loading={acting}
       />
       {/* Header */}
-      <div className="bg-[#1E293B] px-5 py-4 shrink-0">
+      <div className="border-b border-fam-border bg-fam-surface px-5 py-4 shrink-0">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-xs font-semibold text-slate-400">{collaboratorName}</p>
-            <h2 className="mt-0.5 text-lg font-bold text-white">Expediente {monthLabel}</h2>
-            <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-400">
+            <p className="text-xs font-semibold text-fam-muted">{collaboratorName}</p>
+            <h2 className="mt-0.5 text-lg font-bold text-fam-text">Expediente {monthLabel}</h2>
+            <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-fam-muted">
               <span className="font-mono">{viaticos.length} salidas operacionales</span>
-              <span className="font-mono font-semibold text-slate-200">{toMoney(batchDeclared)} declarado</span>
+              <span className="font-mono font-semibold text-fam-text">{toMoney(batchDeclared)} declarado</span>
               {!loading && <span className="font-mono">{toMoney(invoiceTotal)} en facturas</span>}
-              {batchKm > 0 && <span className="font-mono text-sky-300">{batchKm.toFixed(1)} km</span>}
+              {batchKm > 0 && <span className="font-mono text-fam-info">{batchKm.toFixed(1)} km</span>}
               {reviewerMode !== "all" && (
-                <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${reviewerMode === "talento" ? "bg-violet-500/20 text-violet-200" : "bg-blue-500/20 text-blue-200"}`}>
+                <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${reviewerMode === "talento" ? "bg-fam-info-bg text-fam-info" : "bg-fam-info-bg text-fam-info"}`}>
                   {reviewerMode === "talento" ? "Vista Talento" : "Vista Finanzas"}
                 </span>
               )}
@@ -261,11 +305,11 @@ function ViaticosMonthBatchModal({
               onClick={handleExportPdf}
               disabled={exportingPdf || loading}
               title="Exportar PDF del expediente"
-              className={`rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-700 hover:text-white disabled:opacity-50 ${FOCUS}`}
+              className={`rounded-lg p-1.5 text-fam-muted transition hover:bg-fam-subtle hover:text-fam-text disabled:opacity-50 ${FOCUS}`}
             >
               {exportingPdf ? <Spinner size={16} /> : <FiDownload size={16} />}
             </button>
-            <button onClick={onClose} className={`rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-700 hover:text-white ${FOCUS}`}>
+            <button onClick={onClose} className={`rounded-lg p-1.5 text-fam-muted transition hover:bg-fam-subtle hover:text-fam-text ${FOCUS}`}>
               <FiX size={16} />
             </button>
           </div>
@@ -274,16 +318,16 @@ function ViaticosMonthBatchModal({
 
       {/* Stats strip */}
       {!loading && (
-        <div className="grid grid-cols-5 divide-x divide-slate-100 border-b border-slate-100 bg-white shrink-0">
+        <div className="grid grid-cols-5 divide-x divide-fam-border border-b border-fam-border bg-fam-surface shrink-0">
           {[
-            { label: "Facturas SRI",    val: toMoney(invoiceTotal),  cls: "text-slate-900" },
-            { label: "Notas manuales",  val: toMoney(notesTotal),    cls: "text-slate-900" },
-            { label: "Compras sin factura", val: toMoney(purchasesTotal), cls: "text-slate-900" },
-            { label: "Km recorridos",   val: `${batchKm.toFixed(1)} km`, cls: "text-sky-700" },
-            { label: "Total declarado", val: toMoney(batchDeclared), cls: "font-semibold text-slate-900" },
+            { label: "Facturas SRI",    val: toMoney(invoiceTotal),  cls: "text-fam-text" },
+            { label: "Notas manuales",  val: toMoney(notesTotal),    cls: "text-fam-text" },
+            { label: "Compras sin factura", val: toMoney(purchasesTotal), cls: "text-fam-text" },
+            { label: "Km recorridos",   val: `${batchKm.toFixed(1)} km`, cls: "text-fam-info" },
+            { label: "Total declarado", val: toMoney(batchDeclared), cls: "font-semibold text-fam-text" },
           ].map(({ label, val, cls }) => (
             <div key={label} className="px-3 py-2.5">
-              <p className="text-[10px] text-slate-400 uppercase tracking-wider">{label}</p>
+              <p className="text-[10px] text-fam-muted uppercase tracking-wider">{label}</p>
               <p className={`mt-0.5 font-mono text-sm ${cls}`}>{val}</p>
             </div>
           ))}
@@ -291,10 +335,10 @@ function ViaticosMonthBatchModal({
       )}
 
       {/* Tabs */}
-      <div className="flex gap-0.5 border-b border-slate-100 px-4 pt-1.5 overflow-x-auto shrink-0">
+      <div className="flex gap-0.5 border-b border-fam-border px-4 pt-1.5 overflow-x-auto shrink-0">
         {tabs.map((t) => (
           <button key={t.id} onClick={() => setActiveTab(t.id)}
-            className={`shrink-0 rounded-t-lg px-3 py-2 text-xs font-semibold transition ${FOCUS} ${activeTab === t.id ? "border-b-2 border-[#2563EB] text-[#2563EB]" : "text-slate-500 hover:text-slate-700"}`}>
+            className={`shrink-0 rounded-t-lg px-3 py-2 text-xs font-semibold transition ${FOCUS} ${activeTab === t.id ? "border-b-2 border-fam-action text-fam-action" : "text-fam-muted hover:text-fam-text"}`}>
             {t.label}
           </button>
         ))}
@@ -303,14 +347,14 @@ function ViaticosMonthBatchModal({
       {/* Content */}
       <div className="flex-1 overflow-y-auto">
         {loading ? (
-          <div className="flex items-center justify-center gap-2 py-12 text-sm text-slate-400">
+          <div className="flex items-center justify-center gap-2 py-12 text-sm text-fam-muted">
             <Spinner /> Cargando datos del mes...
           </div>
         ) : (
           <>
             {/* ── Resumen ── */}
             {activeTab === "resumen" && (
-              <div className="divide-y divide-slate-100">
+              <div className="divide-y divide-fam-border">
                 {viaticos.map((v) => {
                   const wf = String(v.workflow_status || "");
                   const needsFinanceApprove = (wf === "aprobado_jefe" || wf === "pendiente_financiero") && v.finance_approval_status !== "approved";
@@ -321,43 +365,51 @@ function ViaticosMonthBatchModal({
                   return (
                     <div key={v.id} className="px-5 py-4">
                       <div className="flex items-start gap-3">
-                        <div className={`mt-2 h-2 w-2 shrink-0 rounded-full ${v.status === "approved" ? "bg-[#16A34A]" : v.status === "paid" ? "bg-[#2563EB]" : v.status === "rejected" ? "bg-[#DC2626]" : "bg-[#D97706]"}`} />
+                        <div className={`mt-2 h-2 w-2 shrink-0 rounded-full ${v.status === "approved" ? "bg-fam-success" : v.status === "paid" ? "bg-fam-action" : v.status === "rejected" ? "bg-fam-danger-solid" : "bg-fam-warning"}`} />
                         <div className="flex-1 min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono text-xs text-slate-500">{fmtDate(v.visit_date)}</span>
-                            {v.city && <span className="text-xs text-slate-700">{v.city}</span>}
+                            <span className="font-mono text-xs text-fam-muted">{fmtDate(v.visit_date)}</span>
+                            {v.city && <span className="text-xs text-fam-text">{v.city}</span>}
                             <StatusBadge status={v.status} />
                             <WorkflowBadge status={v.workflow_status} />
                           </div>
-                          <div className="mt-0.5 flex flex-wrap gap-x-3 text-[11px] text-slate-400">
+                          <div className="mt-0.5 flex flex-wrap gap-x-3 text-[11px] text-fam-muted">
                             <span className="font-mono">{toMoney(v.amount || 0)}</span>
                             {Number(v.invoices_count || 0) > 0 && <span>{v.invoices_count} facturas</span>}
+                            {Number(v.limit_excess_amount || 0) > 0 && (
+                              <span className="rounded-full bg-fam-warning-bg px-2 py-0.5 font-semibold text-fam-warning" title="Excedente sobre los topes de alimentacion y combustible; no se paga">
+                                Excede topes: {toMoney(v.limit_excess_amount)} no se paga
+                              </span>
+                            )}
+                            {v.fuel_budget_amount != null && (
+                              <span className="text-fam-muted">Combustible calculado: {Number(v.fuel_gallons || 0).toFixed(2)} gal = {toMoney(v.fuel_budget_amount)}</span>
+                            )}
                             {Number(v.final_balance_amount || 0) > 0 && (
-                              <span className={`font-mono font-semibold ${v.final_balance_result === "por_devolver" ? "text-[#DC2626]" : "text-[#16A34A]"}`}>
+                              <span className={`font-mono font-semibold ${v.final_balance_result === "por_devolver" ? "text-fam-danger" : "text-fam-success"}`}>
                                 {v.final_balance_result === "por_devolver" ? "Saldo a devolver" : "Valor a pagar"}: {toMoney(v.final_balance_amount)}
                               </span>
                             )}
                             {v.uses_personal_vehicle ? (
-                              <span className="inline-flex items-center gap-1 font-mono text-sky-700">
+                              <span className="inline-flex items-center gap-1 font-mono text-fam-info">
                                 <FiTruck size={11} /> {getTrackedDistanceKm(v).toFixed(1)} km en vehiculo personal
                               </span>
                             ) : (
-                              <span className="inline-flex items-center gap-1 text-slate-500"><FiTruck size={11} /> Sin vehiculo personal</span>
+                              <span className="inline-flex items-center gap-1 text-fam-muted"><FiTruck size={11} /> Sin vehiculo personal</span>
                             )}
                           </div>
                           {v.uses_personal_vehicle && (
                             <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
-                              {v.odometer_start_km != null && <span className="font-mono text-slate-600">Inicio: {Number(v.odometer_start_km).toFixed(1)} km</span>}
-                              {v.odometer_end_km != null && <span className="font-mono text-slate-600">Fin: {Number(v.odometer_end_km).toFixed(1)} km</span>}
+                              {v.odometer_start_km != null && <span className="font-mono text-fam-muted">Inicio: {Number(v.odometer_start_km).toFixed(1)} km</span>}
+                              {v.odometer_end_km != null && <span className="font-mono text-fam-muted">Fin: {Number(v.odometer_end_km).toFixed(1)} km</span>}
                               {v.odometer_start_photo_drive_url && (
                                 <a href={v.odometer_start_photo_drive_url} target="_blank" rel="noopener noreferrer"
-                                  className={`inline-flex min-h-8 items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 font-semibold text-slate-700 hover:border-sky-300 hover:text-sky-700 active:scale-[0.97] ${FOCUS}`}>
+                                  className={`inline-flex min-h-8 items-center gap-1 rounded-xl border border-fam-border bg-fam-surface px-2.5 font-semibold text-fam-text hover:border-fam-border hover:text-fam-info active:scale-[0.97] ${FOCUS}`}>
                                   <FiCamera size={11} /> Foto inicial
                                 </a>
                               )}
                               {v.odometer_end_photo_drive_url && (
                                 <a href={v.odometer_end_photo_drive_url} target="_blank" rel="noopener noreferrer"
-                                  className={`inline-flex min-h-8 items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 font-semibold text-slate-700 hover:border-sky-300 hover:text-sky-700 active:scale-[0.97] ${FOCUS}`}>
+                                  className={`inline-flex min-h-8 items-center gap-1 rounded-xl border border-fam-border bg-fam-surface px-2.5 font-semibold text-fam-text hover:border-fam-border hover:text-fam-info active:scale-[0.97] ${FOCUS}`}>
                                   <FiCamera size={11} /> Foto final
                                 </a>
                               )}
@@ -400,14 +452,14 @@ function ViaticosMonthBatchModal({
                       </div>
 
                       {isCorrecting && (
-                        <div className="mt-3 ml-5 rounded-xl border border-amber-200 bg-amber-50 p-3 space-y-2">
-                          <p className="text-xs font-semibold text-amber-800">Indicar que debe corregir el declarante</p>
+                        <div className="mt-3 ml-5 rounded-xl border border-fam-border bg-fam-warning-bg p-3 space-y-2">
+                          <p className="text-xs font-semibold text-fam-warning">Indicar que debe corregir el declarante</p>
                           <textarea
                             rows={3}
                             value={correctionNote}
                             onChange={(e) => setCorrectionNote(e.target.value)}
                             placeholder="Ej: La factura no esta en rango de fechas. Por favor reemplazar."
-                            className="w-full resize-none rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-amber-300"
+                            className="w-full resize-none rounded-lg border border-fam-border bg-fam-surface px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-amber-300"
                           />
                           <div className="flex gap-2">
                             <button disabled={correctionSaving || !correctionNote.trim()}
@@ -416,7 +468,7 @@ function ViaticosMonthBatchModal({
                               {correctionSaving ? <Spinner size={12} /> : <FiCheck size={12} />}
                               Enviar correccion
                             </button>
-                            <button onClick={() => setCorrectionTarget(null)} className="text-xs text-slate-500 hover:text-slate-700">Cancelar</button>
+                            <button onClick={() => setCorrectionTarget(null)} className="text-xs text-fam-muted hover:text-fam-text">Cancelar</button>
                           </div>
                         </div>
                       )}
@@ -436,9 +488,9 @@ function ViaticosMonthBatchModal({
                     : "Sin facturas en este mes"
                   } />
                 ) : (
-                  <div className="overflow-x-auto rounded-xl border border-slate-200">
+                  <div className="overflow-x-auto rounded-xl border border-fam-border">
                     <table className="w-full text-xs">
-                      <thead className="bg-[#1E293B] text-[10px] uppercase tracking-wider text-slate-300">
+                      <thead className="bg-fam-subtle text-[11px] uppercase tracking-wider text-fam-muted">
                         <tr>
                           <th className="px-3 py-2.5 text-left">Salida</th>
                           <th className="px-3 py-2.5 text-left">Emisor</th>
@@ -451,43 +503,44 @@ function ViaticosMonthBatchModal({
                           <th className="px-3 py-2.5 text-center">Doc.</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100">
+                      <tbody className="divide-y divide-fam-border">
                         {filteredInvoices.map((inv) => {
                           const docLink = inv.document_drive_link || null;
                           return (
-                          <tr key={inv.id} className={`hover:bg-slate-50 ${!inv.in_trip_date_range ? "opacity-60" : ""}`}>
-                            <td className="px-3 py-2 font-mono text-[11px] text-slate-400 whitespace-nowrap">{fmtDate(inv._v?.visit_date)}</td>
+                          <React.Fragment key={inv.id}>
+                          <tr className={`hover:bg-fam-subtle ${!inv.in_trip_date_range ? "opacity-60" : ""}`}>
+                            <td className="px-3 py-2 font-mono text-[11px] text-fam-muted whitespace-nowrap">{fmtDate(inv._v?.visit_date)}</td>
                             <td className="px-3 py-2">
-                              <p className="font-medium text-slate-800 truncate max-w-[130px]">{inv.supplier_name || "—"}</p>
-                              <p className="font-mono text-[10px] text-slate-400">{inv.supplier_ruc}</p>
+                              <p className="font-medium text-fam-text truncate max-w-[130px]">{inv.supplier_name || "—"}</p>
+                              <p className="font-mono text-[10px] text-fam-muted">{inv.supplier_ruc}</p>
                             </td>
-                            <td className="px-3 py-2 font-mono text-[10px] text-slate-500 whitespace-nowrap">
+                            <td className="px-3 py-2 font-mono text-[10px] text-fam-muted whitespace-nowrap">
                               {[inv.establishment, inv.emission_point, inv.sequential].filter(Boolean).join("-") || "—"}
                             </td>
-                            <td className="px-3 py-2 font-mono text-slate-600 whitespace-nowrap">{fmtDate(inv.issue_date)}</td>
+                            <td className="px-3 py-2 font-mono text-fam-muted whitespace-nowrap">{fmtDate(inv.issue_date)}</td>
                             <td className="px-3 py-2">
                               <select value={inv.category || ""}
                                 onChange={(e) => patchInvoiceCat(inv.id, e.target.value)}
-                                className="min-h-8 w-full rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px]">
+                                className="min-h-8 w-full rounded-lg border border-fam-border bg-fam-surface px-2 py-1 text-[11px]">
                                 <option value="">Sin clasificar</option>
-                                {EXPENSE_CATEGORIES.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                                {categoryOptionsFor(EXPENSE_CATEGORIES, inv.category).map((o) => <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>)}
                               </select>
                             </td>
                             <td className="px-3 py-2">
-                              <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${inv.expense_mode === "with_card" ? "bg-indigo-100 text-indigo-700" : "bg-amber-100 text-amber-700"}`}>
+                              <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${inv.expense_mode === "with_card" ? "bg-fam-info-bg text-fam-info" : "bg-fam-warning-bg text-fam-warning"}`}>
                                 {inv.expense_mode === "with_card" ? "Con tarjeta" : "Sin tarjeta"}
                               </span>
                             </td>
-                            <td className="px-3 py-2 text-right font-mono font-semibold text-slate-800">{toMoney(inv.total)}</td>
+                            <td className="px-3 py-2 text-right font-mono"><InvoiceAmount invoice={inv} className="font-mono font-semibold text-fam-text" /></td>
                             <td className="px-3 py-2 text-center">
                               {inv.in_trip_date_range
-                                ? <FiCheckCircle size={13} className="mx-auto text-[#16A34A]" />
-                                : <FiAlertTriangle size={13} className="mx-auto text-[#D97706]" />}
+                                ? <FiCheckCircle size={13} className="mx-auto text-fam-success" />
+                                : <FiAlertTriangle size={13} className="mx-auto text-fam-warning" />}
                             </td>
                             <td className="px-3 py-2 text-center">
                               {docLink ? (
                                 <a href={docLink} target="_blank" rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 text-[#2563EB] hover:underline">
+                                  className="inline-flex items-center gap-1 text-fam-action hover:underline">
                                   <FiCamera size={12} />
                                 </a>
                               ) : (
@@ -495,13 +548,20 @@ function ViaticosMonthBatchModal({
                               )}
                             </td>
                           </tr>
+                          {inv.limit_note && (
+                            <tr><td colSpan={9} className="px-3 pb-1 pt-0"><LimitNotice invoice={inv} /></td></tr>
+                          )}
+                          {inv.access_key && (
+                            <tr><td colSpan={9} className="px-3 pb-3 pt-0"><SriVerification invoice={inv} /></td></tr>
+                          )}
+                          </React.Fragment>
                           );
                         })}
                       </tbody>
                       <tfoot>
-                        <tr className="bg-slate-50">
-                          <td colSpan={6} className="px-3 py-2 text-right text-[11px] font-semibold text-slate-500">Total</td>
-                          <td className="px-3 py-2 text-right font-mono text-sm font-bold text-slate-900">
+                        <tr className="bg-fam-subtle">
+                          <td colSpan={6} className="px-3 py-2 text-right text-[11px] font-semibold text-fam-muted">Total</td>
+                          <td className="px-3 py-2 text-right font-mono text-sm font-bold text-fam-text">
                             {toMoney(filteredInvoices.reduce((s, i) => s + Number(i.total || 0), 0))}
                           </td>
                           <td colSpan={2} />
@@ -523,13 +583,13 @@ function ViaticosMonthBatchModal({
                     {allNotes.map((n, idx) => {
                       const docLink = n.document_drive_link || n.drive_link || null;
                       return (
-                      <div key={n.id || idx} className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3">
+                      <div key={n.id || idx} className="flex items-center justify-between rounded-xl border border-fam-border bg-fam-surface px-4 py-3">
                         <div className="min-w-0">
-                          <p className="text-sm font-medium text-slate-800 truncate">{n.supplier_name || n.details_text || "—"}</p>
-                          <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-400">
+                          <p className="text-sm font-medium text-fam-text truncate">{n.supplier_name || n.details_text || "—"}</p>
+                          <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-fam-muted">
                             <span className="font-mono">{fmtDate(n.issue_date || n._v?.visit_date)}</span>
                             <span className="font-mono">{n.supplier_ruc}</span>
-                            <span className={`rounded-full px-1.5 py-0.5 font-semibold ${n.expense_mode === "with_card" ? "bg-indigo-100 text-indigo-700" : "bg-amber-100 text-amber-700"}`}>
+                            <span className={`rounded-full px-1.5 py-0.5 font-semibold ${n.expense_mode === "with_card" ? "bg-fam-info-bg text-fam-info" : "bg-fam-warning-bg text-fam-warning"}`}>
                               {n.expense_mode === "with_card" ? "Con tarjeta" : "Sin tarjeta"}
                             </span>
                           </div>
@@ -537,17 +597,17 @@ function ViaticosMonthBatchModal({
                         <div className="flex shrink-0 items-center gap-3">
                           {docLink && (
                             <a href={docLink} target="_blank" rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-xs font-semibold text-[#2563EB] hover:underline">
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-fam-action hover:underline">
                               <FiCamera size={12} /> Ver
                             </a>
                           )}
-                          <span className="font-mono text-sm font-semibold text-slate-800">{toMoney(n.total)}</span>
+                          <span className="font-mono text-sm font-semibold text-fam-text">{toMoney(n.total)}</span>
                         </div>
                       </div>
                       );
                     })}
                     <div className="flex justify-end pt-1">
-                      <span className="text-xs text-slate-500">Total: <span className="font-mono font-semibold">{toMoney(notesTotal)}</span></span>
+                      <span className="text-xs text-fam-muted">Total: <span className="font-mono font-semibold">{toMoney(notesTotal)}</span></span>
                     </div>
                   </div>
                 )}
@@ -564,30 +624,30 @@ function ViaticosMonthBatchModal({
                     {filteredPurchases.map((p) => {
                       const docLink = p.document_drive_link || null;
                       return (
-                        <div key={p.id} className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+                        <div key={p.id} className="rounded-xl border border-fam-border bg-fam-surface px-4 py-3">
                           <div className="flex items-start justify-between gap-3">
                             <div className="min-w-0">
-                              <p className="text-sm font-medium text-slate-800">{p.description || "—"}</p>
-                              <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-400">
+                              <p className="text-sm font-medium text-fam-text">{p.description || "—"}</p>
+                              <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-fam-muted">
                                 <span className="font-mono">{fmtDate(p.purchase_date)}</span>
-                                <span className={`rounded-full px-1.5 py-0.5 font-semibold ${p.expense_mode === "with_card" ? "bg-indigo-100 text-indigo-700" : "bg-amber-100 text-amber-700"}`}>
+                                <span className={`rounded-full px-1.5 py-0.5 font-semibold ${p.expense_mode === "with_card" ? "bg-fam-info-bg text-fam-info" : "bg-fam-warning-bg text-fam-warning"}`}>
                                   {p.expense_mode === "with_card" ? "Con tarjeta" : "Sin tarjeta"}
                                 </span>
                                 <span className="font-mono">{fmtDate(p._v?.visit_date)}</span>
                               </div>
                               {p.justification && (
-                                <p className="mt-1 text-[11px] italic text-slate-500">{p.justification}</p>
+                                <p className="mt-1 text-[11px] italic text-fam-muted">{p.justification}</p>
                               )}
                             </div>
                             <div className="flex shrink-0 flex-col items-end gap-1.5">
-                              <span className="font-mono text-sm font-semibold text-slate-800">{toMoney(p.total)}</span>
+                              <span className="font-mono text-sm font-semibold text-fam-text">{toMoney(p.total)}</span>
                               {docLink ? (
                                 <a href={docLink} target="_blank" rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#2563EB] hover:underline">
+                                  className="inline-flex items-center gap-1 text-xs font-semibold text-fam-action hover:underline">
                                   <FiCamera size={12} /> Ver justificante
                                 </a>
                               ) : (
-                                <span className="inline-flex items-center gap-1 text-[11px] text-amber-600">
+                                <span className="inline-flex items-center gap-1 text-[11px] text-fam-warning">
                                   <FiAlertTriangle size={11} /> Sin justificante
                                 </span>
                               )}
@@ -597,7 +657,7 @@ function ViaticosMonthBatchModal({
                       );
                     })}
                     <div className="flex justify-end pt-1">
-                      <span className="text-xs text-slate-500">Total: <span className="font-mono font-semibold">{toMoney(filteredPurchases.reduce((s, p) => s + Number(p.total || 0), 0))}</span></span>
+                      <span className="text-xs text-fam-muted">Total: <span className="font-mono font-semibold">{toMoney(filteredPurchases.reduce((s, p) => s + Number(p.total || 0), 0))}</span></span>
                     </div>
                   </div>
                 )}
@@ -612,23 +672,23 @@ function ViaticosMonthBatchModal({
                 ) : (
                   <div className="space-y-3">
                     {allAnticipos.map((a) => (
-                      <div key={a.id} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2">
+                      <div key={a.id} className="rounded-xl border border-fam-border bg-fam-surface p-4 space-y-2">
                         <div className="flex items-center justify-between">
-                          <span className="font-mono text-base font-bold text-slate-900">{toMoney(a.amount)}</span>
+                          <span className="font-mono text-base font-bold text-fam-text">{toMoney(a.amount)}</span>
                           <AnticipoBadge status={a.status} />
                         </div>
-                        {a.purpose && <p className="text-xs text-slate-600">{a.purpose}</p>}
+                        {a.purpose && <p className="text-xs text-fam-muted">{a.purpose}</p>}
                         {a.status === "applied" && a.applied_amount != null && (
-                          <div className="rounded-lg bg-slate-50 p-2.5 text-xs space-y-1 border border-slate-100">
-                            <div className="flex justify-between"><span className="text-slate-500">Anticipo:</span><span className="font-mono">{toMoney(a.amount)}</span></div>
-                            <div className="flex justify-between"><span className="text-slate-500">Gasto real:</span><span className="font-mono">{toMoney(a.applied_amount)}</span></div>
-                            <div className={`flex justify-between font-semibold ${Number(a.difference_amount || 0) >= 0 ? "text-[#16A34A]" : "text-[#DC2626]"}`}>
+                          <div className="rounded-lg bg-fam-subtle p-2.5 text-xs space-y-1 border border-fam-border">
+                            <div className="flex justify-between"><span className="text-fam-muted">Anticipo:</span><span className="font-mono">{toMoney(a.amount)}</span></div>
+                            <div className="flex justify-between"><span className="text-fam-muted">Gasto real:</span><span className="font-mono">{toMoney(a.applied_amount)}</span></div>
+                            <div className={`flex justify-between font-semibold ${Number(a.difference_amount || 0) >= 0 ? "text-fam-success" : "text-fam-danger"}`}>
                               <span>{Number(a.difference_amount || 0) >= 0 ? "Devolucion:" : "Diferencia:"}</span>
                               <span className="font-mono">{toMoney(Math.abs(Number(a.difference_amount || 0)))}</span>
                             </div>
                           </div>
                         )}
-                        <p className="text-[11px] text-slate-400">{fmtDate(a.created_at)}</p>
+                        <p className="text-[11px] text-fam-muted">{fmtDate(a.created_at)}</p>
                       </div>
                     ))}
                   </div>
@@ -640,20 +700,20 @@ function ViaticosMonthBatchModal({
       </div>
 
       {/* Footer */}
-      <div className="border-t border-slate-100 bg-white px-5 py-3.5 shrink-0 space-y-3">
+      <div className="border-t border-fam-border bg-fam-surface px-5 py-3.5 shrink-0 space-y-3">
         {/* Cierre con comprobante — talento */}
-        {reviewerMode === "talento" && allPaid && somePendingCierre && (
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 space-y-2.5">
+        {reviewerMode === "talento" && paidOpen.length > 0 && (
+          <div className="rounded-xl border border-fam-border bg-fam-success-bg px-4 py-3 space-y-2.5">
             <div className="flex items-start gap-2">
-              <FiCheckCircle size={14} className="mt-0.5 shrink-0 text-[#16A34A]" />
+              <FiCheckCircle size={14} className="mt-0.5 shrink-0 text-fam-success" />
               <div>
-                <p className="text-xs font-semibold text-emerald-800">Mes pagado — sube el comprobante para cerrar</p>
-                <p className="text-[11px] text-emerald-700">El comprobante sera visible para el declarante.</p>
+                <p className="text-xs font-semibold text-fam-success">{paidOpen.length} salida(s) pagada(s) — sube el comprobante para cerrarlas</p>
+                <p className="text-[11px] text-fam-success">El comprobante sera visible para el declarante.</p>
               </div>
             </div>
             <div className="flex items-center gap-2 flex-wrap">
-              <label className="flex items-center gap-2 cursor-pointer rounded-lg border border-emerald-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-emerald-50 transition">
-                <FiUpload size={12} className="text-emerald-600" />
+              <label className="flex items-center gap-2 cursor-pointer rounded-lg border border-fam-border bg-fam-surface px-3 py-2 text-xs font-medium text-fam-text hover:bg-fam-success-bg transition">
+                <FiUpload size={12} className="text-fam-success" />
                 {receiptFile ? receiptFile.name : "Elegir comprobante (PDF / imagen)"}
                 <input type="file" accept=".pdf,.jpg,.jpeg,.png" className="hidden"
                   onChange={(e) => setReceiptFile(e.target.files?.[0] || null)} />
@@ -664,7 +724,7 @@ function ViaticosMonthBatchModal({
                     setReceiptUploading(true);
                     try {
                       const base64 = await fileToBase64(receiptFile);
-                      await uploadBatchReceipt({ allowance_ids: viaticos.map((v) => v.id), file_base64: base64, file_name: receiptFile.name });
+                      await uploadBatchReceipt({ allowance_ids: paidOpen.map((v) => v.id), file_base64: base64, file_name: receiptFile.name });
                       showToast("Comprobante subido — expediente cerrado", "success");
                       setReceiptFile(null);
                       onRefresh(); onClose();
@@ -677,7 +737,7 @@ function ViaticosMonthBatchModal({
                 </button>
               )}
               {receiptFile && (
-                <button onClick={() => setReceiptFile(null)} className="text-xs text-slate-400 hover:text-slate-600">Cancelar</button>
+                <button onClick={() => setReceiptFile(null)} className="text-xs text-fam-muted hover:text-fam-muted">Cancelar</button>
               )}
             </div>
           </div>
@@ -685,12 +745,12 @@ function ViaticosMonthBatchModal({
 
         {/* Expediente ya cerrado */}
         {allCerrado && (
-          <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5">
-            <FiCheckCircle size={14} className="text-[#16A34A]" />
-            <span className="text-xs font-semibold text-slate-700">Expediente cerrado</span>
+          <div className="flex items-center gap-2 rounded-xl border border-fam-border bg-fam-subtle px-4 py-2.5">
+            <FiCheckCircle size={14} className="text-fam-success" />
+            <span className="text-xs font-semibold text-fam-text">Expediente cerrado</span>
             {viaticos[0]?.payment_receipt_drive_url && (
               <a href={viaticos[0].payment_receipt_drive_url} target="_blank" rel="noopener noreferrer"
-                className="ml-auto flex items-center gap-1 text-xs font-semibold text-[#2563EB] hover:underline">
+                className="ml-auto flex items-center gap-1 text-xs font-semibold text-fam-action hover:underline">
                 <FiDownload size={11} /> Ver comprobante
               </a>
             )}

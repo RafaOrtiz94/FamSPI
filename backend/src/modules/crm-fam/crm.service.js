@@ -233,7 +233,7 @@ async function notifyBlueSheetSubmitted(blueSheet, opportunity, submitter) {
     message: `${opportunity.name} — enviado por ${submitter.full_name || submitter.email}`,
     type: 'info',
     priority: 'high',
-    meta: { blue_sheet_id: blueSheet.id, opportunity_id: opportunity.id },
+    meta: { blue_sheet_id: blueSheet.id, account_id: opportunity.account_id },
   });
 }
 
@@ -243,7 +243,7 @@ async function notifyBlueSheetObserved(blueSheet, opportunity, reviewer) {
     message: `${opportunity.name} — revisado por ${reviewer.full_name || reviewer.email}`,
     type: 'warning',
     priority: 'high',
-    meta: { blue_sheet_id: blueSheet.id, opportunity_id: opportunity.id },
+    meta: { blue_sheet_id: blueSheet.id, account_id: opportunity.account_id },
   });
 }
 
@@ -253,21 +253,21 @@ async function notifyBlueSheetApproved(blueSheet, opportunity, approver) {
     message: `${opportunity.name} — aprobado por ${approver.full_name || approver.email}`,
     type: 'success',
     priority: 'normal',
-    meta: { blue_sheet_id: blueSheet.id, opportunity_id: opportunity.id },
+    meta: { blue_sheet_id: blueSheet.id, account_id: opportunity.account_id },
   });
 }
 
-async function notifyRedFlagCritical(redFlag, blueSheet, opportunity) {
+async function notifyRedFlagCritical(redFlag, opportunity) {
   const managerIds = await resolveUserIdsByRole([
     'jefe_comercial','jefe_ti','jefe_de_ti',
   ]);
   const allIds = [...new Set([opportunity.owner_user_id, ...managerIds])];
   await crmNotify(allIds, {
     title: '⚠ Red Flag crítica detectada',
-    message: `${redFlag.flag_title} — ${opportunity.name}`,
+    message: `${redFlag.flag_title || redFlag.flag_description || 'Red flag'} — ${opportunity.name}`,
     type: 'error',
     priority: 'urgent',
-    meta: { red_flag_id: redFlag.id, blue_sheet_id: blueSheet.id, opportunity_id: opportunity.id },
+    meta: { red_flag_id: redFlag.id, blue_sheet_id: redFlag.blue_sheet_id, account_id: opportunity.account_id },
   });
 }
 
@@ -370,7 +370,7 @@ const getAccountById = async (id, user) => {
     const e = new Error('Access denied'); e.status = 403; throw e;
   }
 
-  const [{ rows: contacts }, { rows: opps }] = await Promise.all([
+  const [{ rows: contacts }, { rows: opps }, { rows: bsRows }] = await Promise.all([
     db.query(
       `SELECT * FROM crm.crm_contacts WHERE account_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 5`,
       [id]
@@ -381,9 +381,14 @@ const getAccountById = async (id, user) => {
        ORDER BY estimated_close_date ASC LIMIT 3`,
       [id]
     ),
+    db.query(
+      `SELECT id, status, completeness_score, health_score, scorecard_score, version_number, updated_at
+         FROM crm.crm_blue_sheets WHERE account_id = $1 AND deleted_at IS NULL`,
+      [id]
+    ),
   ]);
 
-  return { ...acct, contacts, open_opportunities: opps };
+  return { ...acct, contacts, open_opportunities: opps, blue_sheet: bsRows[0] || null };
 };
 
 const createAccount = async (data, user) => {
@@ -906,6 +911,13 @@ const mergeAccounts = async (targetId, sourceId, user) => {
       plans: await reassign('crm.crm_account_plans', 'account_id'),
       email_recipients: await reassign('crm.crm_email_campaign_recipients', 'account_id'),
       work_projects: await reassign('work_management.projects', 'crm_account_id'),
+      // Un cliente = un Blue Sheet: el de la cuenta fusionada solo pasa si el destino no tiene.
+      blue_sheets: (await client.query(
+        `UPDATE crm.crm_blue_sheets SET account_id = $1, updated_at = now()
+          WHERE account_id = $2 AND deleted_at IS NULL
+            AND NOT EXISTS (SELECT 1 FROM crm.crm_blue_sheets x WHERE x.account_id = $1 AND x.deleted_at IS NULL)`,
+        [targetId, sourceId],
+      )).rowCount,
     };
 
     await client.query(
@@ -1167,10 +1179,17 @@ const getEmailCampaignById = async (id, user) => {
   return { ...campaign, recipients };
 };
 
-const listEmailCampaigns = async ({ q, limit = 50, offset = 0 } = {}, user) => {
+const CAMPAIGN_VIEWS = {
+  drafts: "c.status = 'draft' AND NOT c.is_template",
+  sent: "c.status IN ('sending','sent')",
+  templates: 'c.is_template',
+};
+
+const listEmailCampaigns = async ({ q, view, limit = 50, offset = 0 } = {}, user) => {
   ensureCampaignManager(user);
   const params = [];
   const conditions = ['c.deleted_at IS NULL'];
+  if (CAMPAIGN_VIEWS[view]) conditions.push(CAMPAIGN_VIEWS[view]);
   if (q) {
     params.push(`%${q}%`);
     conditions.push(`(c.campaign_name ILIKE $${params.length} OR c.subject ILIKE $${params.length})`);
@@ -1183,6 +1202,7 @@ const listEmailCampaigns = async ({ q, limit = 50, offset = 0 } = {}, user) => {
             c.created_at, c.updated_at, u.fullname AS created_by_name, COUNT(r.id)::int AS recipient_count,
             COUNT(r.id) FILTER (WHERE r.delivery_status = 'sent')::int AS sent_count,
             COUNT(r.id) FILTER (WHERE r.delivery_status = 'failed')::int AS failed_count,
+            COUNT(r.id) FILTER (WHERE r.delivery_status = 'skipped')::int AS skipped_count,
             COUNT(r.id) FILTER (WHERE r.open_count > 0)::int AS opened_count,
             COUNT(r.id) FILTER (WHERE r.click_count > 0)::int AS clicked_count,
             COUNT(*) OVER()::int AS total_count
@@ -1196,7 +1216,15 @@ const listEmailCampaigns = async ({ q, limit = 50, offset = 0 } = {}, user) => {
     params,
   );
   const total = rows[0]?.total_count || 0;
-  return { data: rows.map(({ total_count, ...campaign }) => campaign), total, limit: safeLimit, offset: safeOffset };
+  // Contadores de cada vista (sin búsqueda) para las pestañas.
+  const { rows: countRows } = await db.query(
+    `SELECT COUNT(*)::int AS total,
+            COUNT(*) FILTER (WHERE ${CAMPAIGN_VIEWS.drafts})::int AS drafts,
+            COUNT(*) FILTER (WHERE ${CAMPAIGN_VIEWS.sent})::int AS sent,
+            COUNT(*) FILTER (WHERE ${CAMPAIGN_VIEWS.templates})::int AS templates
+       FROM crm.crm_email_campaigns c WHERE c.deleted_at IS NULL`,
+  );
+  return { data: rows.map(({ total_count, ...campaign }) => campaign), total, counts: countRows[0], limit: safeLimit, offset: safeOffset };
 };
 
 const saveCampaignRecipients = async (client, campaignId, recipients) => {
@@ -1792,7 +1820,7 @@ const listOpportunities = async ({ status, stage_id, owner_user_id, account_id, 
     LEFT JOIN crm.crm_accounts a ON a.id = o.account_id
     LEFT JOIN crm.crm_pipeline_stages s ON s.id = o.stage_id
     LEFT JOIN public.users u ON u.id = o.owner_user_id
-    LEFT JOIN crm.crm_blue_sheets bs ON bs.opportunity_id = o.id
+    LEFT JOIN crm.crm_blue_sheets bs ON bs.account_id = o.account_id AND bs.deleted_at IS NULL
     LEFT JOIN crm.crm_lost_reasons lr ON lr.id = o.lost_reason_id
     LEFT JOIN LATERAL (
       -- Plan de cuenta activo al que aporta la oportunidad (prefiere el del mismo vendedor).
@@ -1821,7 +1849,7 @@ const getOpportunityById = async (id, user) => {
     LEFT JOIN crm.crm_accounts a ON a.id = o.account_id
     LEFT JOIN crm.crm_pipeline_stages s ON s.id = o.stage_id
     LEFT JOIN public.users u ON u.id = o.owner_user_id
-    LEFT JOIN crm.crm_blue_sheets bs ON bs.opportunity_id = o.id
+    LEFT JOIN crm.crm_blue_sheets bs ON bs.account_id = o.account_id AND bs.deleted_at IS NULL
     LEFT JOIN crm.crm_lost_reasons lr ON lr.id = o.lost_reason_id
     WHERE o.id = $1 AND o.deleted_at IS NULL`, [id]
   );
@@ -1946,7 +1974,7 @@ const updateOpportunity = async (id, data, user) => {
     Math.abs(new Date(data.estimated_close_date) - new Date(opp.estimated_close_date)) > 30 * 86400000;
   if (amtChanged || dateChanged) {
     await db.query(
-      `UPDATE crm.crm_blue_sheets SET status='needs_update', updated_at=now() WHERE opportunity_id=$1 AND status IN ('approved','active')`,
+      `UPDATE crm.crm_blue_sheets SET status='needs_update', updated_at=now() WHERE account_id=(SELECT account_id FROM crm.crm_opportunities WHERE id=$1) AND status IN ('approved','active') AND deleted_at IS NULL`,
       [id]
     );
   }
@@ -1961,7 +1989,7 @@ const changeOpportunityStage = async (id, { stage_id, notes } = {}, user) => {
   let warning = null;
   if (stageRows[0].requires_blue_sheet) {
     const { rows: bsRows } = await db.query(
-      `SELECT id FROM crm.crm_blue_sheets WHERE opportunity_id=$1 AND status IN ('approved','active') AND deleted_at IS NULL`, [id]
+      `SELECT id FROM crm.crm_blue_sheets WHERE account_id=(SELECT account_id FROM crm.crm_opportunities WHERE id=$1) AND status IN ('approved','active') AND deleted_at IS NULL`, [id]
     );
     if (!bsRows.length) warning = 'Esta etapa requiere Blue Sheet aprobado';
   }
@@ -1981,7 +2009,7 @@ const closeWon = async (id, { won_amount, notes, actual_close_date } = {}, user)
   let warning = null;
   if (opp.requires_blue_sheet) {
     const { rows: bsRows } = await db.query(
-      `SELECT id FROM crm.crm_blue_sheets WHERE opportunity_id=$1 AND status IN ('approved','active') AND deleted_at IS NULL`, [id]
+      `SELECT id FROM crm.crm_blue_sheets WHERE account_id=(SELECT account_id FROM crm.crm_opportunities WHERE id=$1) AND status IN ('approved','active') AND deleted_at IS NULL`, [id]
     );
     if (!bsRows.length) warning = 'Blue Sheet no aprobado — se recomienda aprobarlo antes de cerrar';
   }
@@ -2027,7 +2055,7 @@ const suspendOpportunity = async (id, { notes } = {}, user) => {
 const getOpportunityHealth = async (id, user) => {
   await _checkOppAccess(id, user);
   const { rows: bsRows } = await db.query(
-    `SELECT id, scorecard_score, completeness_score FROM crm.crm_blue_sheets WHERE opportunity_id=$1 AND deleted_at IS NULL`, [id]
+    `SELECT id, scorecard_score, completeness_score FROM crm.crm_blue_sheets WHERE account_id=(SELECT account_id FROM crm.crm_opportunities WHERE id=$1) AND deleted_at IS NULL`, [id]
   );
   if (!bsRows.length) return { health_score: null, health_status: 'gray', message: 'Sin Blue Sheet', opportunity_id: id };
   const bs = bsRows[0];
@@ -2048,19 +2076,34 @@ const getOpportunityHealth = async (id, user) => {
 
 const EDITABLE_STATES = ['draft', 'in_progress', 'needs_update', 'observed'];
 
-// Helper: fetch BS + verify user has access via the opportunity owner
+// El Blue Sheet es UNO POR CLIENTE. Ven y editan: managers, el dueño de la cuenta,
+// quien tenga una oportunidad en la cuenta, o cualquiera si la cuenta es de empresa
+// (misma regla de visibilidad que getAccountById).
+const BS_ACCESS_SELECT = `bs.*, a.account_name, a.owner_user_id, a.visibility,
+  EXISTS (SELECT 1 FROM crm.crm_opportunities ox
+           WHERE ox.account_id = bs.account_id AND ox.deleted_at IS NULL AND ox.owner_user_id = $2) AS user_has_opportunity
+  FROM crm.crm_blue_sheets bs
+  JOIN crm.crm_accounts a ON a.id = bs.account_id`;
+
+function _assertBsAccess(bs, user) {
+  if (isManager(user) || bs.owner_user_id === user.id || bs.user_has_opportunity || bs.visibility === 'company') return bs;
+  throw mkErr('Acceso denegado', 403);
+}
+
 async function _getBsWithAccess(id, user) {
-  const { rows } = await db.query(
-    `SELECT bs.*, o.owner_user_id, o.name as opportunity_name, o.id as opp_id
-     FROM crm.crm_blue_sheets bs
-     JOIN crm.crm_opportunities o ON o.id = bs.opportunity_id
-     WHERE bs.id = $1 AND bs.deleted_at IS NULL`,
-    [id]
-  );
+  const { rows } = await db.query(`SELECT ${BS_ACCESS_SELECT} WHERE bs.id = $1 AND bs.deleted_at IS NULL`, [id, user.id]);
   if (!rows.length) throw mkErr('Blue Sheet no encontrado', 404);
-  const bs = rows[0];
-  if (!isManager(user) && bs.owner_user_id !== user.id) throw mkErr('Acceso denegado', 403);
-  return bs;
+  return _assertBsAccess(rows[0], user);
+}
+
+// Destino de las notificaciones: el cliente y su dueño (o quien envió/creó el Blue Sheet).
+async function _bsNotifyTarget(blueSheetId) {
+  const { rows } = await db.query(
+    `SELECT a.id AS account_id, a.account_name AS name,
+            COALESCE(a.owner_user_id, bs.submitted_by, bs.created_by) AS owner_user_id
+       FROM crm.crm_blue_sheets bs JOIN crm.crm_accounts a ON a.id = bs.account_id
+      WHERE bs.id = $1`, [blueSheetId]);
+  return rows[0] || null;
 }
 
 // Helper: dynamic UPDATE for blue sheet sections; handles draft→in_progress transition
@@ -2095,79 +2138,83 @@ async function _updateBsFields(id, allowed, data, user) {
   return rows[0];
 }
 
-const createBlueSheet = async (opportunityId, data, user) => {
-  // 1. Opportunity exists
-  const { rows: oppRows } = await db.query(
-    `SELECT id, owner_user_id FROM crm.crm_opportunities WHERE id = $1 AND deleted_at IS NULL`,
-    [opportunityId]
-  );
-  if (!oppRows.length) throw mkErr('Oportunidad no encontrada', 404);
-  const opp = oppRows[0];
+const _findAccountBs = async (accountId, user) => {
+  const { rows } = await db.query(`SELECT ${BS_ACCESS_SELECT} WHERE bs.account_id = $1 AND bs.deleted_at IS NULL`, [accountId, user.id]);
+  return rows[0] ? _assertBsAccess(rows[0], user) : null;
+};
 
-  // 2. Access
-  if (!isManager(user) && opp.owner_user_id !== user.id) throw mkErr('Acceso denegado', 403);
+const getBlueSheetByAccount = async (accountId, user) => {
+  await getAccountById(accountId, user); // 404/403 de la cuenta
+  const bs = await _findAccountBs(accountId, user);
+  if (!bs) throw mkErr('Este cliente aún no tiene Blue Sheet', 404);
+  return bs;
+};
 
-  // 3. No existing BS
-  const { rows: existing } = await db.query(
-    `SELECT id FROM crm.crm_blue_sheets WHERE opportunity_id = $1 AND deleted_at IS NULL`,
-    [opportunityId]
-  );
-  if (existing.length) throw mkErr('Ya existe un Blue Sheet para esta oportunidad', 409);
+// Crea el Blue Sheet del cliente. opportunityId es opcional (oportunidad de origen).
+const createBlueSheetForAccount = async (accountId, data, user, opportunityId = null) => {
+  await getAccountById(accountId, user);
+  const existing = await _findAccountBs(accountId, user);
+  if (existing) return existing;
 
   // 4. INSERT -- acepta campos de texto iniciales (data.sales_objective_text,
   // etc.) para poder prellenar desde una plantilla ligera en el frontend; si
   // no se pasan, queda igual que antes (Blue Sheet en blanco).
   const { rows } = await db.query(
     `INSERT INTO crm.crm_blue_sheets (
-       opportunity_id, version_number, status, created_by, updated_by,
+       account_id, opportunity_id, version_number, status, created_by, updated_by,
        sales_objective_text, customer_situation_current, customer_situation_desired
      )
-     VALUES ($1, 1, 'draft', $2, $2, $3, $4, $5) RETURNING *`,
+     VALUES ($6, $1, 1, 'draft', $2, $2, $3, $4, $5) RETURNING *`,
     [
       opportunityId, user.id,
       data?.sales_objective_text || null,
       data?.customer_situation_current || null,
       data?.customer_situation_desired || null,
+      accountId,
     ]
   );
-
-  // 5. Mark opportunity health gray
-  await db.query(
-    `UPDATE crm.crm_opportunities SET health_status = 'gray' WHERE id = $1`,
-    [opportunityId]
-  );
-
-  return rows[0];
+  return _getBsWithAccess(rows[0].id, user);
 };
 
-const getBlueSheetByOpportunity = async (opportunityId, user) => {
-  // Access via opportunity
-  await _checkOppAccess(opportunityId, user);
-
-  const { rows } = await db.query(
-    `SELECT bs.*, o.name as opportunity_name, o.owner_user_id, o.requires_blue_sheet
-     FROM crm.crm_blue_sheets bs
-     JOIN crm.crm_opportunities o ON o.id = bs.opportunity_id
-     WHERE bs.opportunity_id = $1 AND bs.deleted_at IS NULL`,
-    [opportunityId]
-  );
-  if (!rows.length) throw mkErr('Blue Sheet no encontrado', 404);
-  return rows[0];
+const _oppAccountId = async (opportunityId, user) => {
+  const opp = await _checkOppAccess(opportunityId, user);
+  if (!opp.account_id) throw mkErr('La oportunidad no tiene cliente; vincúlala a una cuenta para usar el Blue Sheet', 409);
+  return opp.account_id;
 };
 
-const getBlueSheetById = async (id, user) => {
+// Compatibilidad: desde una oportunidad se usa el Blue Sheet de su cliente.
+const createBlueSheet = async (opportunityId, data, user) =>
+  createBlueSheetForAccount(await _oppAccountId(opportunityId, user), data, user, opportunityId);
+
+const getBlueSheetByOpportunity = async (opportunityId, user) =>
+  getBlueSheetByAccount(await _oppAccountId(opportunityId, user), user);
+
+const getBlueSheetById = (id, user) => _getBsWithAccess(id, user);
+
+// Bandejas de "Mi día": Blue Sheets por estado, uno por cliente. El manager ve todos;
+// el resto, los de cuentas propias o donde tiene oportunidades.
+const listBlueSheets = async ({ status } = {}, user) => {
+  const statuses = String(status || '').split(',').map((s) => s.trim()).filter(Boolean);
+  const params = [];
+  const conditions = ['bs.deleted_at IS NULL', 'a.deleted_at IS NULL'];
+  if (statuses.length) { params.push(statuses); conditions.push(`bs.status = ANY($${params.length}::text[])`); }
+  if (!isManager(user)) {
+    params.push(user.id);
+    const me = `$${params.length}`;
+    conditions.push(`(a.owner_user_id = ${me} OR EXISTS (SELECT 1 FROM crm.crm_opportunities o
+      WHERE o.account_id = bs.account_id AND o.deleted_at IS NULL AND o.owner_user_id = ${me}))`);
+  }
   const { rows } = await db.query(
-    `SELECT bs.*, o.name as opportunity_name, o.owner_user_id, a.account_name
-     FROM crm.crm_blue_sheets bs
-     JOIN crm.crm_opportunities o ON o.id = bs.opportunity_id
-     LEFT JOIN crm.crm_accounts a ON a.id = o.account_id
-     WHERE bs.id = $1 AND bs.deleted_at IS NULL`,
-    [id]
-  );
-  if (!rows.length) throw mkErr('Blue Sheet no encontrado', 404);
-  const bs = rows[0];
-  if (!isManager(user) && bs.owner_user_id !== user.id) throw mkErr('Acceso denegado', 403);
-  return bs;
+    `SELECT bs.id, bs.account_id, bs.status, bs.completeness_score, bs.submitted_at, bs.updated_at,
+            a.account_name, a.owner_user_id, u.fullname AS owner_name, su.fullname AS submitted_by_name
+       FROM crm.crm_blue_sheets bs
+       JOIN crm.crm_accounts a ON a.id = bs.account_id
+       LEFT JOIN public.users u ON u.id = a.owner_user_id
+       LEFT JOIN public.users su ON su.id = bs.submitted_by
+      WHERE ${conditions.join(' AND ')}
+      ORDER BY COALESCE(bs.submitted_at, bs.updated_at) DESC
+      LIMIT 100`, params);
+  return rows;
 };
 
 const updateBlueSheetGeneral = (id, data, user) => _updateBsFields(id, [
@@ -2223,12 +2270,8 @@ const submitBlueSheetForReview = async (id, user) => {
   );
   const updated = rows[0];
 
-  // Notification — fetch opportunity
-  const { rows: oppRows } = await db.query(
-    `SELECT id, name, owner_user_id FROM crm.crm_opportunities WHERE id = $1`,
-    [updated.opportunity_id]
-  );
-  await notifyBlueSheetSubmitted(updated, oppRows[0], user).catch(() => null);
+  const target = await _bsNotifyTarget(id);
+  if (target) await notifyBlueSheetSubmitted(updated, target, user).catch(() => null);
 
   return updated;
 };
@@ -2274,20 +2317,8 @@ const approveBlueSheet = async (id, { notes } = {}, user) => {
     [id]
   );
 
-  // Fetch opportunity for notification + health update
-  const { rows: oppRows } = await db.query(
-    `SELECT id, name, owner_user_id FROM crm.crm_opportunities WHERE id = $1`,
-    [approved.opportunity_id]
-  );
-  const opp = oppRows[0];
-
-  await Promise.all([
-    notifyBlueSheetApproved(approved, opp, user).catch(() => null),
-    db.query(
-      `UPDATE crm.crm_opportunities SET health_status = CASE WHEN $2::numeric > 0 THEN 'green' ELSE health_status END WHERE id = $1`,
-      [opp.id, Number(approved.scorecard_score) || 0]
-    ),
-  ]);
+  const target = await _bsNotifyTarget(id);
+  if (target) await notifyBlueSheetApproved(approved, target, user).catch(() => null);
 
   return approved;
 };
@@ -2319,11 +2350,8 @@ const observeBlueSheet = async (id, { comments = [] } = {}, user) => {
   );
   const observed = rows[0];
 
-  const { rows: oppRows } = await db.query(
-    `SELECT id, name, owner_user_id FROM crm.crm_opportunities WHERE id = $1`,
-    [observed.opportunity_id]
-  );
-  await notifyBlueSheetObserved(observed, oppRows[0], user).catch(() => null);
+  const target = await _bsNotifyTarget(id);
+  if (target) await notifyBlueSheetObserved(observed, target, user).catch(() => null);
 
   return observed;
 };
@@ -2463,18 +2491,13 @@ const getBlueSheetFullData = async (id, user) => {
     db.query(`SELECT * FROM crm.crm_strengths WHERE blue_sheet_id=$1 AND deleted_at IS NULL`, [id]),
     db.query(`SELECT * FROM crm.crm_red_flags WHERE blue_sheet_id=$1 AND deleted_at IS NULL ORDER BY severity DESC`, [id]),
     db.query(
-      `SELECT sa.*, sc.name as criterion_name FROM crm.crm_scorecard_answers sa
+      `SELECT sa.*, sc.criterion_name FROM crm.crm_scorecard_answers sa
          JOIN crm.crm_scorecard_criteria sc ON sc.id = sa.criterion_id
-        WHERE sa.blue_sheet_id=$1 ORDER BY sc.name ASC`,
+        WHERE sa.blue_sheet_id=$1 ORDER BY sc.display_order ASC, sc.criterion_name ASC`,
       [id],
     ),
     db.query(`SELECT * FROM crm.crm_action_items WHERE blue_sheet_id=$1 AND deleted_at IS NULL ORDER BY due_date ASC NULLS LAST`, [id]),
-    db.query(
-      `SELECT a.account_name FROM crm.crm_opportunities o
-         LEFT JOIN crm.crm_accounts a ON a.id = o.account_id
-        WHERE o.id = $1`,
-      [bs.opportunity_id],
-    ),
+    db.query(`SELECT account_name FROM crm.crm_accounts WHERE id = $1`, [bs.account_id]),
   ]);
 
   return {
@@ -2492,12 +2515,7 @@ const getBlueSheetFullData = async (id, user) => {
 
 // ─── BS child-entity access helper ───────────────────────────────────────────
 const _bsAccess = async (blueSheetId, user) => {
-  const { rows } = await db.query(
-    `SELECT bs.id, o.owner_user_id FROM crm.crm_blue_sheets bs JOIN crm.crm_opportunities o ON o.id=bs.opportunity_id WHERE bs.id=$1 AND bs.deleted_at IS NULL`, [blueSheetId]
-  );
-  if (!rows.length) throw mkErr('Blue Sheet no encontrado', 404);
-  if (!isManager(user) && rows[0].owner_user_id !== user.id) throw mkErr('Acceso denegado', 403);
-  return rows[0];
+  return _getBsWithAccess(blueSheetId, user);
 };
 
 // ─── Buying Influences ────────────────────────────────────────────────────────
@@ -2717,8 +2735,8 @@ const createRedFlag = async (blueSheetId, data, user) => {
     [blueSheetId, data.flag_description, data.severity||'medium', data.mitigation_plan||null, user.id]
   );
   if (rows[0].severity === 'critical') {
-    const { rows: opp } = await db.query(`SELECT o.id, o.name, o.owner_user_id FROM crm.crm_opportunities o JOIN crm.crm_blue_sheets bs ON bs.opportunity_id=o.id WHERE bs.id=$1`, [blueSheetId]);
-    if (opp.length) await notifyRedFlagCritical(rows[0], opp[0], user).catch(() => null);
+    const target = await _bsNotifyTarget(blueSheetId);
+    if (target) await notifyRedFlagCritical(rows[0], target).catch(() => null);
   }
   return rows[0];
 };
@@ -2786,11 +2804,8 @@ const toggleElementRedFlag = async ({ blue_sheet_id, related_entity_type, relate
   );
 
   if (severity === 'critical') {
-    const { rows: opp } = await db.query(
-      `SELECT o.id, o.name, o.owner_user_id FROM crm.crm_opportunities o JOIN crm.crm_blue_sheets bs ON bs.opportunity_id=o.id WHERE bs.id=$1`,
-      [blue_sheet_id],
-    );
-    if (opp.length) await notifyRedFlagCritical(rows[0], opp[0], user).catch(() => null);
+    const target = await _bsNotifyTarget(blue_sheet_id);
+    if (target) await notifyRedFlagCritical(rows[0], target).catch(() => null);
   }
 
   return { active: true, id: rows[0].id, severity };
@@ -3348,8 +3363,8 @@ const getDashboardSummary = async (user) => {
       ? db.query(`SELECT status, COUNT(*)::int as count, COALESCE(SUM(estimated_amount), 0)::numeric as total_amount FROM crm.crm_opportunities WHERE deleted_at IS NULL GROUP BY status`)
       : db.query(`SELECT status, COUNT(*)::int as count, COALESCE(SUM(estimated_amount), 0)::numeric as total_amount FROM crm.crm_opportunities WHERE deleted_at IS NULL AND owner_user_id=$1 GROUP BY status`, [user.id]),
     managed
-      ? db.query(`SELECT bs.status, COUNT(*) as count FROM crm.crm_blue_sheets bs JOIN crm.crm_opportunities o ON o.id=bs.opportunity_id WHERE bs.deleted_at IS NULL GROUP BY bs.status`)
-      : db.query(`SELECT bs.status, COUNT(*) as count FROM crm.crm_blue_sheets bs JOIN crm.crm_opportunities o ON o.id=bs.opportunity_id WHERE bs.deleted_at IS NULL AND o.owner_user_id=$1 GROUP BY bs.status`, [user.id]),
+      ? db.query(`SELECT bs.status, COUNT(*) as count FROM crm.crm_blue_sheets bs WHERE bs.deleted_at IS NULL GROUP BY bs.status`)
+      : db.query(`SELECT bs.status, COUNT(*) as count FROM crm.crm_blue_sheets bs JOIN crm.crm_accounts a ON a.id=bs.account_id WHERE bs.deleted_at IS NULL AND (a.owner_user_id=$1 OR EXISTS (SELECT 1 FROM crm.crm_opportunities o WHERE o.account_id=bs.account_id AND o.deleted_at IS NULL AND o.owner_user_id=$1)) GROUP BY bs.status`, [user.id]),
     db.query(`SELECT COUNT(*) as count FROM crm.crm_action_items WHERE owner_user_id=$1 AND status IN ('pending','in_progress') AND deleted_at IS NULL`, [user.id]),
   ]);
   return { opportunities: oppStats, blue_sheets: bsStats, my_open_actions: Number(myActions[0]?.count||0) };
@@ -3402,15 +3417,19 @@ const getForecast = async ({ period = 'quarter', year, month } = {}, user) => {
 const getBlueSheetKpis = async (user) => {
   if (!isManager(user)) throw mkErr('Acceso denegado', 403);
   const { rows } = await db.query(`
-    SELECT bs.status, bs.health_status,
-      AVG(bs.completeness_score) as avg_completeness,
-      AVG(bs.scorecard_score) as avg_scorecard,
-      AVG(bs.health_score) as avg_health,
+    SELECT k.status, k.health_status,
+      AVG(k.completeness_score) as avg_completeness,
+      AVG(k.scorecard_score) as avg_scorecard,
+      AVG(k.health_score) as avg_health,
       COUNT(*) as count
-    FROM crm.crm_blue_sheets bs
-    WHERE bs.deleted_at IS NULL
-    GROUP BY bs.status, bs.health_status
-    ORDER BY bs.status, bs.health_status
+    FROM (
+      -- crm_blue_sheets no tiene health_status: se deriva del puntaje (mismos cortes que getHealthStatus).
+      SELECT bs.*, CASE WHEN bs.health_score IS NULL THEN 'gray' WHEN bs.health_score >= 75 THEN 'green'
+                        WHEN bs.health_score >= 50 THEN 'yellow' ELSE 'red' END AS health_status
+        FROM crm.crm_blue_sheets bs WHERE bs.deleted_at IS NULL
+    ) k
+    GROUP BY k.status, k.health_status
+    ORDER BY k.status, k.health_status
   `);
   return rows;
 };
@@ -3438,11 +3457,11 @@ const getRedFlagsReport = async ({ severity, status: rfStatus } = {}, user) => {
   if (severity) { params.push(severity); conditions.push(`rf.severity=$${params.length}`); }
   if (rfStatus) { params.push(rfStatus); conditions.push(`rf.status=$${params.length}`); }
   const { rows } = await db.query(`
-    SELECT rf.*, o.name as opportunity_name, o.owner_user_id, u.fullname as owner_name
+    SELECT rf.*, a.account_name, a.account_name as opportunity_name, a.owner_user_id, u.fullname as owner_name
     FROM crm.crm_red_flags rf
     JOIN crm.crm_blue_sheets bs ON bs.id=rf.blue_sheet_id
-    JOIN crm.crm_opportunities o ON o.id=bs.opportunity_id
-    LEFT JOIN public.users u ON u.id=o.owner_user_id
+    JOIN crm.crm_accounts a ON a.id=bs.account_id
+    LEFT JOIN public.users u ON u.id=a.owner_user_id
     WHERE ${conditions.join(' AND ')} ORDER BY rf.severity DESC, rf.created_at DESC
   `, params);
   return rows;
@@ -3471,7 +3490,7 @@ const getWinLossPatternsReport = async ({ date_from, date_to } = {}, user) => {
       AVG((SELECT COUNT(*) FROM crm.crm_red_flags rf WHERE rf.blue_sheet_id=bs.id AND rf.deleted_at IS NULL AND rf.status='open')) as avg_open_red_flags,
       AVG((SELECT COUNT(*) FROM crm.crm_win_results wr JOIN crm.crm_buying_influences bi2 ON bi2.id=wr.buying_influence_id WHERE bi2.blue_sheet_id=bs.id AND wr.deleted_at IS NULL AND wr.result_type='win')) as avg_wins_per_bs
     FROM crm.crm_opportunities o
-    JOIN crm.crm_blue_sheets bs ON bs.opportunity_id=o.id
+    JOIN crm.crm_blue_sheets bs ON bs.account_id=o.account_id
     WHERE ${conditions.join(' AND ')}
     GROUP BY o.status
   `, params);
@@ -3479,7 +3498,7 @@ const getWinLossPatternsReport = async ({ date_from, date_to } = {}, user) => {
   const { rows: byReceptivity } = await db.query(`
     SELECT o.status, bi.receptivity, COUNT(*) as count
     FROM crm.crm_opportunities o
-    JOIN crm.crm_blue_sheets bs ON bs.opportunity_id=o.id
+    JOIN crm.crm_blue_sheets bs ON bs.account_id=o.account_id
     JOIN crm.crm_buying_influences bi ON bi.blue_sheet_id=bs.id AND bi.deleted_at IS NULL
     WHERE ${conditions.join(' AND ')}
     GROUP BY o.status, bi.receptivity
@@ -3511,7 +3530,7 @@ module.exports = {
   notifyBlueSheetSubmitted, notifyBlueSheetObserved, notifyBlueSheetApproved,
   notifyRedFlagCritical, notifyAssignment,
   // Blue Sheets
-  createBlueSheet, getBlueSheetByOpportunity, getBlueSheetById,
+  createBlueSheet, getBlueSheetByOpportunity, getBlueSheetById, getBlueSheetByAccount, createBlueSheetForAccount, listBlueSheets,
   updateBlueSheetGeneral, updateBlueSheetBuyingProcess, updateBlueSheetStrategy,
   submitBlueSheetForReview, approveBlueSheet, observeBlueSheet, reopenBlueSheet,
   getBlueSheetVersions, getBlueSheetCompleteness, getBlueSheetFullData,

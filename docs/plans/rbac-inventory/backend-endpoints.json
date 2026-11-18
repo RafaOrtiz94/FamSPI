@@ -1,14 +1,14 @@
 {
   "summary": {
-    "total": 1554,
+    "total": 1621,
     "byClassification": {
-      "publico": 32,
-      "rol": 1075,
-      "solo_autenticado": 390,
+      "publico": 36,
+      "rol": 1132,
+      "solo_autenticado": 395,
       "permiso_central": 21,
-      "interno": 36
+      "interno": 37
     },
-    "modules": 62,
+    "modules": 63,
     "distinctRoles": [
       "acp_comercial",
       "admin",
@@ -93,6 +93,28 @@
     },
     {
       "scope": "public",
+      "method": "PATCH",
+      "path": "/api/applicants/:id/personnel-request",
+      "handler": "linkApplicantToRequest",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "admin",
+          "gerencia",
+          "gerencia_general",
+          "talento_humano"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [
+        "jsonParser"
+      ],
+      "declaredPublic": true,
+      "classification": "rol"
+    },
+    {
+      "scope": "public",
       "method": "POST",
       "path": "/api/applicants/import",
       "handler": "importApplicant",
@@ -106,6 +128,28 @@
       ],
       "declaredPublic": true,
       "classification": "publico"
+    },
+    {
+      "scope": "public",
+      "method": "GET",
+      "path": "/api/applicants/orphans",
+      "handler": "listOrphanApplicants",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "admin",
+          "gerencia",
+          "gerencia_general",
+          "talento_humano"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [
+        "jsonParser"
+      ],
+      "declaredPublic": true,
+      "classification": "rol"
     },
     {
       "scope": "public",
@@ -2497,6 +2541,64 @@
     },
     {
       "scope": "private",
+      "method": "GET",
+      "path": "/api/v1/business-case/:id/determinations/delivery-history",
+      "handler": "(anonima)",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "acp_comercial",
+          "analista_comercial",
+          "asesor_comercial",
+          "backoffice",
+          "backoffice_comercial",
+          "comercial",
+          "esp_app",
+          "gerencia",
+          "gerencia_general",
+          "ing_servicio",
+          "jefe_comercial",
+          "jefe_financiero",
+          "jefe_logistica",
+          "jefe_operaciones",
+          "jefe_servicio",
+          "jefe_tecnico",
+          "jefe_ti",
+          "operaciones"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "POST",
+      "path": "/api/v1/business-case/:id/determinations/delivery-history",
+      "handler": "(anonima)",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "jefe_de_ti",
+          "jefe_servicio",
+          "jefe_ti"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [
+        "(anonima)",
+        "multerMiddleware"
+      ],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
       "method": "POST",
       "path": "/api/v1/business-case/:id/determinations/inspection-request",
       "handler": "requestEnvironmentInspection",
@@ -2521,6 +2623,63 @@
           "jefe_tecnico",
           "jefe_ti",
           "operaciones"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "GET",
+      "path": "/api/v1/business-case/:id/determinations/lab-statistics",
+      "handler": "(anonima)",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "acp_comercial",
+          "analista_comercial",
+          "asesor_comercial",
+          "backoffice",
+          "backoffice_comercial",
+          "comercial",
+          "esp_app",
+          "gerencia",
+          "gerencia_general",
+          "ing_servicio",
+          "jefe_comercial",
+          "jefe_financiero",
+          "jefe_logistica",
+          "jefe_operaciones",
+          "jefe_servicio",
+          "jefe_tecnico",
+          "jefe_ti",
+          "operaciones"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "PUT",
+      "path": "/api/v1/business-case/:id/determinations/lab-statistics",
+      "handler": "(anonima)",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "jefe_de_ti",
+          "jefe_servicio",
+          "jefe_ti"
         ]
       ],
       "permissions": [],
@@ -2620,6 +2779,63 @@
       "otherMiddlewares": [
         "(anonima)",
         "multerMiddleware"
+      ],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "GET",
+      "path": "/api/v1/business-case/:id/determinations/predictions",
+      "handler": "(anonima)",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "acp_comercial",
+          "analista_comercial",
+          "asesor_comercial",
+          "backoffice",
+          "backoffice_comercial",
+          "comercial",
+          "esp_app",
+          "gerencia",
+          "gerencia_general",
+          "ing_servicio",
+          "jefe_comercial",
+          "jefe_financiero",
+          "jefe_logistica",
+          "jefe_operaciones",
+          "jefe_servicio",
+          "jefe_tecnico",
+          "jefe_ti",
+          "operaciones"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "PUT",
+      "path": "/api/v1/business-case/:id/determinations/predictions",
+      "handler": "(anonima)",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "jefe_de_ti",
+          "jefe_servicio",
+          "jefe_ti"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [
+        "(anonima)"
       ],
       "declaredPublic": false,
       "classification": "rol"
@@ -3537,6 +3753,43 @@
     {
       "scope": "private",
       "method": "POST",
+      "path": "/api/v1/business-case/:id/investments/reopen-extraordinary",
+      "handler": "reopenExtraordinaryInvestments",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "acp_comercial",
+          "analista_comercial",
+          "asesor_comercial",
+          "backoffice",
+          "backoffice_comercial",
+          "comercial",
+          "esp_app",
+          "gerencia",
+          "gerencia_general",
+          "ing_servicio",
+          "jefe_comercial",
+          "jefe_de_operaciones",
+          "jefe_financiero",
+          "jefe_logistica",
+          "jefe_operaciones",
+          "jefe_servicio",
+          "jefe_tecnico",
+          "jefe_ti",
+          "operaciones"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "POST",
       "path": "/api/v1/business-case/:id/investments/selections",
       "handler": "saveInvestmentSelection",
       "authenticated": true,
@@ -3652,6 +3905,31 @@
       ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
+    },
+    {
+      "scope": "private",
+      "method": "POST",
+      "path": "/api/v1/business-case/:id/investments/values/:catalogId/quotation-files/reuse",
+      "handler": "reuseInvestmentQuotationFile",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "gerencia",
+          "gerencia_general",
+          "jefe_comercial",
+          "jefe_de_operaciones",
+          "jefe_financiero",
+          "jefe_operaciones",
+          "jefe_ti"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
+      "declaredPublic": false,
+      "classification": "rol"
     },
     {
       "scope": "private",
@@ -4085,7 +4363,8 @@
       "permissions": [],
       "modules": [],
       "otherMiddlewares": [
-        "(anonima)"
+        "(anonima)",
+        "multerMiddleware"
       ],
       "declaredPublic": false,
       "classification": "rol"
@@ -4362,6 +4641,70 @@
       "method": "POST",
       "path": "/api/v1/business-case/:id/pricing-lab/preview",
       "handler": "preview",
+      "authenticated": true,
+      "roleGuards": [],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [
+        "(anonima)",
+        "requirePricingLabTi"
+      ],
+      "declaredPublic": false,
+      "classification": "solo_autenticado"
+    },
+    {
+      "scope": "private",
+      "method": "DELETE",
+      "path": "/api/v1/business-case/:id/pricing-lab/rule-validations",
+      "handler": "(anonima)",
+      "authenticated": true,
+      "roleGuards": [],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [
+        "(anonima)",
+        "requirePricingLabTi"
+      ],
+      "declaredPublic": false,
+      "classification": "solo_autenticado"
+    },
+    {
+      "scope": "private",
+      "method": "PUT",
+      "path": "/api/v1/business-case/:id/pricing-lab/rule-validations",
+      "handler": "(anonima)",
+      "authenticated": true,
+      "roleGuards": [],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [
+        "(anonima)",
+        "requirePricingLabTi"
+      ],
+      "declaredPublic": false,
+      "classification": "solo_autenticado"
+    },
+    {
+      "scope": "private",
+      "method": "GET",
+      "path": "/api/v1/business-case/:id/pricing-lab/simulations",
+      "handler": "(anonima)",
+      "authenticated": true,
+      "roleGuards": [],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [
+        "(anonima)",
+        "requirePricingLabTi"
+      ],
+      "declaredPublic": false,
+      "classification": "solo_autenticado"
+    },
+    {
+      "scope": "private",
+      "method": "POST",
+      "path": "/api/v1/business-case/:id/pricing-lab/simulations",
+      "handler": "(anonima)",
       "authenticated": true,
       "roleGuards": [],
       "permissions": [],
@@ -5085,6 +5428,31 @@
     {
       "scope": "private",
       "method": "GET",
+      "path": "/api/v1/business-case/investments/price-history",
+      "handler": "getInvestmentPriceHistory",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "gerencia",
+          "gerencia_general",
+          "jefe_comercial",
+          "jefe_de_operaciones",
+          "jefe_financiero",
+          "jefe_operaciones",
+          "jefe_ti"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "GET",
       "path": "/api/v1/business-case/matrix-calculations/catalog",
       "handler": "getCatalog",
       "authenticated": true,
@@ -5246,6 +5614,28 @@
       "method": "GET",
       "path": "/api/v1/business-case/sheets/metrics",
       "handler": "getSheetGenerationMetrics",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "admin",
+          "gerencia",
+          "jefe_servicio",
+          "jefe_tecnico"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "POST",
+      "path": "/api/v1/business-case/sheets/sync-general-data",
+      "handler": "syncGeneralDataBackfill",
       "authenticated": true,
       "roleGuards": [
         [
@@ -10236,6 +10626,92 @@
       "classification": "rol"
     },
     {
+      "scope": "public",
+      "method": "GET",
+      "path": "/api/v1/crm-campaigns/click/:token/:index",
+      "handler": "(anonima)",
+      "authenticated": false,
+      "roleGuards": [],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": true,
+      "classification": "publico"
+    },
+    {
+      "scope": "public",
+      "method": "GET",
+      "path": "/api/v1/crm-campaigns/open/:file",
+      "handler": "(anonima)",
+      "authenticated": false,
+      "roleGuards": [],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": true,
+      "classification": "publico"
+    },
+    {
+      "scope": "public",
+      "method": "GET",
+      "path": "/api/v1/crm-campaigns/unsubscribe/:token",
+      "handler": "(anonima)",
+      "authenticated": false,
+      "roleGuards": [],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": true,
+      "classification": "publico"
+    },
+    {
+      "scope": "public",
+      "method": "POST",
+      "path": "/api/v1/crm-campaigns/unsubscribe/:token",
+      "handler": "(anonima)",
+      "authenticated": false,
+      "roleGuards": [],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [
+        "urlencodedParser"
+      ],
+      "declaredPublic": true,
+      "classification": "publico"
+    },
+    {
+      "scope": "private",
+      "method": "GET",
+      "path": "/api/v1/crm-fam/account-plans/active",
+      "handler": "listActivePlansBoard",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "acp_comercial",
+          "admin",
+          "administrador",
+          "analista_comercial",
+          "asesor_comercial",
+          "backoffice",
+          "backoffice_comercial",
+          "comercial",
+          "director",
+          "gerencia",
+          "gerencia_general",
+          "gerente",
+          "gerente_general",
+          "jefe_comercial",
+          "jefe_de_ti",
+          "jefe_ti"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
       "scope": "private",
       "method": "GET",
       "path": "/api/v1/crm-fam/accounts",
@@ -10417,6 +10893,38 @@
     },
     {
       "scope": "private",
+      "method": "GET",
+      "path": "/api/v1/crm-fam/accounts/:id/installed-base",
+      "handler": "getAccountInstalledBase",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "acp_comercial",
+          "admin",
+          "administrador",
+          "analista_comercial",
+          "asesor_comercial",
+          "backoffice",
+          "backoffice_comercial",
+          "comercial",
+          "director",
+          "gerencia",
+          "gerencia_general",
+          "gerente",
+          "gerente_general",
+          "jefe_comercial",
+          "jefe_de_ti",
+          "jefe_ti"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
       "method": "POST",
       "path": "/api/v1/crm-fam/accounts/:id/merge",
       "handler": "mergeAccounts",
@@ -10444,8 +10952,388 @@
     {
       "scope": "private",
       "method": "GET",
+      "path": "/api/v1/crm-fam/accounts/:id/plans",
+      "handler": "listAccountPlans",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "acp_comercial",
+          "admin",
+          "administrador",
+          "analista_comercial",
+          "asesor_comercial",
+          "backoffice",
+          "backoffice_comercial",
+          "comercial",
+          "director",
+          "gerencia",
+          "gerencia_general",
+          "gerente",
+          "gerente_general",
+          "jefe_comercial",
+          "jefe_de_ti",
+          "jefe_ti"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "POST",
+      "path": "/api/v1/crm-fam/accounts/:id/plans",
+      "handler": "createAccountPlan",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "acp_comercial",
+          "analista_comercial",
+          "asesor_comercial",
+          "backoffice",
+          "backoffice_comercial",
+          "comercial",
+          "director",
+          "gerencia",
+          "gerencia_general",
+          "gerente",
+          "gerente_general",
+          "jefe_comercial"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "DELETE",
+      "path": "/api/v1/crm-fam/accounts/:id/plans/:planId",
+      "handler": "softDeleteAccountPlan",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "acp_comercial",
+          "analista_comercial",
+          "asesor_comercial",
+          "backoffice",
+          "backoffice_comercial",
+          "comercial",
+          "director",
+          "gerencia",
+          "gerencia_general",
+          "gerente",
+          "gerente_general",
+          "jefe_comercial"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "PUT",
+      "path": "/api/v1/crm-fam/accounts/:id/plans/:planId",
+      "handler": "updateAccountPlan",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "acp_comercial",
+          "analista_comercial",
+          "asesor_comercial",
+          "backoffice",
+          "backoffice_comercial",
+          "comercial",
+          "director",
+          "gerencia",
+          "gerencia_general",
+          "gerente",
+          "gerente_general",
+          "jefe_comercial"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "GET",
       "path": "/api/v1/crm-fam/accounts/:id/sales-stats",
       "handler": "getAccountSalesStats",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "acp_comercial",
+          "admin",
+          "administrador",
+          "analista_comercial",
+          "asesor_comercial",
+          "backoffice",
+          "backoffice_comercial",
+          "comercial",
+          "director",
+          "gerencia",
+          "gerencia_general",
+          "gerente",
+          "gerente_general",
+          "jefe_comercial",
+          "jefe_de_ti",
+          "jefe_ti"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "GET",
+      "path": "/api/v1/crm-fam/accounts/:id/swot",
+      "handler": "getAccountSwot",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "acp_comercial",
+          "admin",
+          "administrador",
+          "analista_comercial",
+          "asesor_comercial",
+          "backoffice",
+          "backoffice_comercial",
+          "comercial",
+          "director",
+          "gerencia",
+          "gerencia_general",
+          "gerente",
+          "gerente_general",
+          "jefe_comercial",
+          "jefe_de_ti",
+          "jefe_ti"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "POST",
+      "path": "/api/v1/crm-fam/accounts/:id/swot",
+      "handler": "createSwotItem",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "acp_comercial",
+          "analista_comercial",
+          "asesor_comercial",
+          "backoffice",
+          "backoffice_comercial",
+          "comercial",
+          "director",
+          "gerencia",
+          "gerencia_general",
+          "gerente",
+          "gerente_general",
+          "jefe_comercial"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "DELETE",
+      "path": "/api/v1/crm-fam/accounts/:id/swot/:itemId",
+      "handler": "deleteSwotItem",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "acp_comercial",
+          "analista_comercial",
+          "asesor_comercial",
+          "backoffice",
+          "backoffice_comercial",
+          "comercial",
+          "director",
+          "gerencia",
+          "gerencia_general",
+          "gerente",
+          "gerente_general",
+          "jefe_comercial"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "PUT",
+      "path": "/api/v1/crm-fam/accounts/:id/swot/:itemId",
+      "handler": "updateSwotItem",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "acp_comercial",
+          "analista_comercial",
+          "asesor_comercial",
+          "backoffice",
+          "backoffice_comercial",
+          "comercial",
+          "director",
+          "gerencia",
+          "gerencia_general",
+          "gerente",
+          "gerente_general",
+          "jefe_comercial"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "POST",
+      "path": "/api/v1/crm-fam/accounts/:id/swot/accept",
+      "handler": "acceptSwotSuggestion",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "acp_comercial",
+          "analista_comercial",
+          "asesor_comercial",
+          "backoffice",
+          "backoffice_comercial",
+          "comercial",
+          "director",
+          "gerencia",
+          "gerencia_general",
+          "gerente",
+          "gerente_general",
+          "jefe_comercial"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "POST",
+      "path": "/api/v1/crm-fam/accounts/:id/swot/dismiss",
+      "handler": "dismissSwotSuggestion",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "acp_comercial",
+          "analista_comercial",
+          "asesor_comercial",
+          "backoffice",
+          "backoffice_comercial",
+          "comercial",
+          "director",
+          "gerencia",
+          "gerencia_general",
+          "gerente",
+          "gerente_general",
+          "jefe_comercial"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "GET",
+      "path": "/api/v1/crm-fam/accounts/:id/swot/versions",
+      "handler": "listSwotVersions",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "acp_comercial",
+          "admin",
+          "administrador",
+          "analista_comercial",
+          "asesor_comercial",
+          "backoffice",
+          "backoffice_comercial",
+          "comercial",
+          "director",
+          "gerencia",
+          "gerencia_general",
+          "gerente",
+          "gerente_general",
+          "jefe_comercial",
+          "jefe_de_ti",
+          "jefe_ti"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "POST",
+      "path": "/api/v1/crm-fam/accounts/:id/swot/versions",
+      "handler": "createSwotVersion",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "acp_comercial",
+          "analista_comercial",
+          "asesor_comercial",
+          "backoffice",
+          "backoffice_comercial",
+          "comercial",
+          "director",
+          "gerencia",
+          "gerencia_general",
+          "gerente",
+          "gerente_general",
+          "jefe_comercial"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "GET",
+      "path": "/api/v1/crm-fam/accounts/:id/swot/versions/:versionId",
+      "handler": "getSwotVersion",
       "authenticated": true,
       "roleGuards": [
         [
@@ -11996,6 +12884,32 @@
     {
       "scope": "private",
       "method": "GET",
+      "path": "/api/v1/crm-fam/dashboard/executive",
+      "handler": "getExecutiveBoard",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "admin",
+          "administrador",
+          "director",
+          "gerencia",
+          "gerencia_general",
+          "gerente",
+          "gerente_general",
+          "jefe_comercial",
+          "jefe_de_ti",
+          "jefe_ti"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "GET",
       "path": "/api/v1/crm-fam/dashboard/forecast",
       "handler": "getForecast",
       "authenticated": true,
@@ -12003,6 +12917,38 @@
         [
           "admin",
           "administrador",
+          "director",
+          "gerencia",
+          "gerencia_general",
+          "gerente",
+          "gerente_general",
+          "jefe_comercial",
+          "jefe_de_ti",
+          "jefe_ti"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "GET",
+      "path": "/api/v1/crm-fam/dashboard/next-actions",
+      "handler": "listNextActions",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "acp_comercial",
+          "admin",
+          "administrador",
+          "analista_comercial",
+          "asesor_comercial",
+          "backoffice",
+          "backoffice_comercial",
+          "comercial",
           "director",
           "gerencia",
           "gerencia_general",
@@ -12278,6 +13224,162 @@
       "method": "PUT",
       "path": "/api/v1/crm-fam/email-campaigns/:id",
       "handler": "updateEmailCampaign",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "admin",
+          "administrador",
+          "director",
+          "gerencia",
+          "gerencia_general",
+          "gerente",
+          "gerente_general",
+          "jefe_comercial",
+          "jefe_de_ti",
+          "jefe_ti"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "POST",
+      "path": "/api/v1/crm-fam/email-campaigns/:id/duplicate",
+      "handler": "duplicateEmailCampaign",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "admin",
+          "administrador",
+          "director",
+          "gerencia",
+          "gerencia_general",
+          "gerente",
+          "gerente_general",
+          "jefe_comercial",
+          "jefe_de_ti",
+          "jefe_ti"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "POST",
+      "path": "/api/v1/crm-fam/email-campaigns/:id/retry",
+      "handler": "retryCampaignFailed",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "admin",
+          "administrador",
+          "director",
+          "gerencia",
+          "gerencia_general",
+          "gerente",
+          "gerente_general",
+          "jefe_comercial",
+          "jefe_de_ti",
+          "jefe_ti"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "POST",
+      "path": "/api/v1/crm-fam/email-campaigns/:id/send",
+      "handler": "sendCampaignBatch",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "admin",
+          "administrador",
+          "director",
+          "gerencia",
+          "gerencia_general",
+          "gerente",
+          "gerente_general",
+          "jefe_comercial",
+          "jefe_de_ti",
+          "jefe_ti"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "POST",
+      "path": "/api/v1/crm-fam/email-campaigns/:id/test",
+      "handler": "sendCampaignTest",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "admin",
+          "administrador",
+          "director",
+          "gerencia",
+          "gerencia_general",
+          "gerente",
+          "gerente_general",
+          "jefe_comercial",
+          "jefe_de_ti",
+          "jefe_ti"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "GET",
+      "path": "/api/v1/crm-fam/email-campaigns/audience",
+      "handler": "campaignAudiencePreview",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "admin",
+          "administrador",
+          "director",
+          "gerencia",
+          "gerencia_general",
+          "gerente",
+          "gerente_general",
+          "jefe_comercial",
+          "jefe_de_ti",
+          "jefe_ti"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "GET",
+      "path": "/api/v1/crm-fam/email-campaigns/suppressions",
+      "handler": "listCampaignSuppressions",
       "authenticated": true,
       "roleGuards": [
         [
@@ -12579,6 +13681,38 @@
           "gerente",
           "gerente_general",
           "jefe_comercial"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "GET",
+      "path": "/api/v1/crm-fam/leads/duplicates",
+      "handler": "findLeadDuplicates",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "acp_comercial",
+          "admin",
+          "administrador",
+          "analista_comercial",
+          "asesor_comercial",
+          "backoffice",
+          "backoffice_comercial",
+          "comercial",
+          "director",
+          "gerencia",
+          "gerencia_general",
+          "gerente",
+          "gerente_general",
+          "jefe_comercial",
+          "jefe_de_ti",
+          "jefe_ti"
         ]
       ],
       "permissions": [],
@@ -12985,6 +14119,38 @@
     },
     {
       "scope": "private",
+      "method": "GET",
+      "path": "/api/v1/crm-fam/opportunities/:id/journey",
+      "handler": "getOpportunityJourney",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "acp_comercial",
+          "admin",
+          "administrador",
+          "analista_comercial",
+          "asesor_comercial",
+          "backoffice",
+          "backoffice_comercial",
+          "comercial",
+          "director",
+          "gerencia",
+          "gerencia_general",
+          "gerente",
+          "gerente_general",
+          "jefe_comercial",
+          "jefe_de_ti",
+          "jefe_ti"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
       "method": "POST",
       "path": "/api/v1/crm-fam/opportunities/:id/link-purchase",
       "handler": "linkPurchaseToOpportunity",
@@ -13151,6 +14317,38 @@
           "gerente",
           "gerente_general",
           "jefe_comercial"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "GET",
+      "path": "/api/v1/crm-fam/opportunities/journeys",
+      "handler": "listOpportunityJourneys",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "acp_comercial",
+          "admin",
+          "administrador",
+          "analista_comercial",
+          "asesor_comercial",
+          "backoffice",
+          "backoffice_comercial",
+          "comercial",
+          "director",
+          "gerencia",
+          "gerencia_general",
+          "gerente",
+          "gerente_general",
+          "jefe_comercial",
+          "jefe_de_ti",
+          "jefe_ti"
         ]
       ],
       "permissions": [],
@@ -13422,6 +14620,64 @@
       "method": "GET",
       "path": "/api/v1/crm-fam/reports/win-loss-patterns",
       "handler": "getWinLossPatternsReport",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "admin",
+          "administrador",
+          "director",
+          "gerencia",
+          "gerencia_general",
+          "gerente",
+          "gerente_general",
+          "jefe_comercial",
+          "jefe_de_ti",
+          "jefe_ti"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "GET",
+      "path": "/api/v1/crm-fam/sales-goals",
+      "handler": "listSalesGoals",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "acp_comercial",
+          "admin",
+          "administrador",
+          "analista_comercial",
+          "asesor_comercial",
+          "backoffice",
+          "backoffice_comercial",
+          "comercial",
+          "director",
+          "gerencia",
+          "gerencia_general",
+          "gerente",
+          "gerente_general",
+          "jefe_comercial",
+          "jefe_de_ti",
+          "jefe_ti"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "PUT",
+      "path": "/api/v1/crm-fam/sales-goals",
+      "handler": "upsertSalesGoal",
       "authenticated": true,
       "roleGuards": [
         [
@@ -15561,6 +16817,33 @@
           "acp_comercial",
           "analista_comercial",
           "asesor_comercial",
+          "comercial",
+          "gerencia",
+          "gerencia_general",
+          "jefe_comercial"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "POST",
+      "path": "/api/v1/equipment-purchases/:id/client-registration",
+      "handler": "(anonima)",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "acp_comercial",
+          "analista_comercial",
+          "asesor_comercial",
+          "backoffice",
+          "backoffice_comercial",
           "comercial",
           "gerencia",
           "gerencia_general",
@@ -18363,6 +19646,19 @@
       "method": "GET",
       "path": "/api/v1/gmail-context/communications/:id/client-suggestions",
       "handler": "clientSuggestions",
+      "authenticated": true,
+      "roleGuards": [],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "solo_autenticado"
+    },
+    {
+      "scope": "private",
+      "method": "POST",
+      "path": "/api/v1/gmail-context/communications/:id/discard",
+      "handler": "discard",
       "authenticated": true,
       "roleGuards": [],
       "permissions": [],
@@ -22270,6 +23566,31 @@
     },
     {
       "scope": "private",
+      "method": "POST",
+      "path": "/api/v1/private-purchases/:id/client-id-document",
+      "handler": "(anonima)",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "acp_comercial",
+          "backoffice",
+          "backoffice_comercial",
+          "comercial",
+          "gerencia",
+          "gerencia_general",
+          "jefe_comercial"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
       "method": "PUT",
       "path": "/api/v1/private-purchases/:id/client-registration",
       "handler": "(anonima)",
@@ -22548,9 +23869,12 @@
       "authenticated": true,
       "roleGuards": [
         [
+          "esp_app",
+          "ing_servicio",
           "jefe_servicio",
           "jefe_servicio_tecnico",
-          "jefe_tecnico"
+          "jefe_tecnico",
+          "tecnico"
         ]
       ],
       "permissions": [],
@@ -29153,6 +30477,52 @@
     },
     {
       "scope": "private",
+      "method": "GET",
+      "path": "/api/v1/ti-assets/reports/fti01",
+      "handler": "(anonima)",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "admin_ti",
+          "contador",
+          "financiero",
+          "finanzas",
+          "gerencia",
+          "gerencia_general",
+          "jefe_financiero",
+          "jefe_finanzas",
+          "jefe_ti",
+          "ti"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "POST",
+      "path": "/api/v1/ti-assets/reports/fti01/signature-workflow",
+      "handler": "(anonima)",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "admin_ti",
+          "gerencia",
+          "jefe_ti",
+          "ti"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
       "method": "POST",
       "path": "/api/v1/ti-assets/reports/generate",
       "handler": "(anonima)",
@@ -31155,6 +32525,94 @@
     {
       "scope": "private",
       "method": "GET",
+      "path": "/api/v1/viaticos/config/corporate-cards",
+      "handler": "listCorporateCards",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "admin",
+          "administrador",
+          "backoffice_comercial",
+          "comercial",
+          "esp_app",
+          "esp_app_ext",
+          "financiero",
+          "finanzas",
+          "gerencia_general",
+          "ing_servicio",
+          "ing_servicio_ext",
+          "jefe_comercial",
+          "jefe_operaciones",
+          "jefe_servicio",
+          "jefe_servicio_tecnico",
+          "jefe_talento_humano",
+          "jefe_tecnico",
+          "jefe_ti",
+          "servicio_tecnico",
+          "talento_humano",
+          "tecnico",
+          "ti"
+        ],
+        [
+          "financiero",
+          "finanzas",
+          "jefe_financiero",
+          "jefe_finanzas"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "PUT",
+      "path": "/api/v1/viaticos/config/corporate-cards/:userId",
+      "handler": "setCorporateCard",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "admin",
+          "administrador",
+          "backoffice_comercial",
+          "comercial",
+          "esp_app",
+          "esp_app_ext",
+          "financiero",
+          "finanzas",
+          "gerencia_general",
+          "ing_servicio",
+          "ing_servicio_ext",
+          "jefe_comercial",
+          "jefe_operaciones",
+          "jefe_servicio",
+          "jefe_servicio_tecnico",
+          "jefe_talento_humano",
+          "jefe_tecnico",
+          "jefe_ti",
+          "servicio_tecnico",
+          "talento_humano",
+          "tecnico",
+          "ti"
+        ],
+        [
+          "financiero",
+          "finanzas",
+          "jefe_financiero",
+          "jefe_finanzas"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "GET",
       "path": "/api/v1/viaticos/config/fixed-profiles",
       "handler": "listFixedProfiles",
       "authenticated": true,
@@ -31234,6 +32692,86 @@
           "financiero",
           "finanzas",
           "gerencia_general"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "GET",
+      "path": "/api/v1/viaticos/config/km-rates",
+      "handler": "listKmRates",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "admin",
+          "administrador",
+          "backoffice_comercial",
+          "comercial",
+          "esp_app",
+          "esp_app_ext",
+          "financiero",
+          "finanzas",
+          "gerencia_general",
+          "ing_servicio",
+          "ing_servicio_ext",
+          "jefe_comercial",
+          "jefe_operaciones",
+          "jefe_servicio",
+          "jefe_servicio_tecnico",
+          "jefe_talento_humano",
+          "jefe_tecnico",
+          "jefe_ti",
+          "servicio_tecnico",
+          "talento_humano",
+          "tecnico",
+          "ti"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "POST",
+      "path": "/api/v1/viaticos/config/km-rates",
+      "handler": "setKmRate",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "admin",
+          "administrador",
+          "backoffice_comercial",
+          "comercial",
+          "esp_app",
+          "esp_app_ext",
+          "financiero",
+          "finanzas",
+          "gerencia_general",
+          "ing_servicio",
+          "ing_servicio_ext",
+          "jefe_comercial",
+          "jefe_operaciones",
+          "jefe_servicio",
+          "jefe_servicio_tecnico",
+          "jefe_talento_humano",
+          "jefe_tecnico",
+          "jefe_ti",
+          "servicio_tecnico",
+          "talento_humano",
+          "tecnico",
+          "ti"
+        ],
+        [
+          "jefe_financiero",
+          "jefe_finanzas"
         ]
       ],
       "permissions": [],
@@ -31362,6 +32900,158 @@
           "financiero",
           "finanzas",
           "gerencia_general"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "GET",
+      "path": "/api/v1/viaticos/invoice-inbox",
+      "handler": "listInvoiceInbox",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "admin",
+          "administrador",
+          "backoffice_comercial",
+          "comercial",
+          "esp_app",
+          "esp_app_ext",
+          "financiero",
+          "finanzas",
+          "gerencia_general",
+          "ing_servicio",
+          "ing_servicio_ext",
+          "jefe_comercial",
+          "jefe_operaciones",
+          "jefe_servicio",
+          "jefe_servicio_tecnico",
+          "jefe_talento_humano",
+          "jefe_tecnico",
+          "jefe_ti",
+          "servicio_tecnico",
+          "talento_humano",
+          "tecnico",
+          "ti"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "POST",
+      "path": "/api/v1/viaticos/invoice-inbox/:id/assign",
+      "handler": "assignInboxInvoice",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "admin",
+          "administrador",
+          "backoffice_comercial",
+          "comercial",
+          "esp_app",
+          "esp_app_ext",
+          "financiero",
+          "finanzas",
+          "gerencia_general",
+          "ing_servicio",
+          "ing_servicio_ext",
+          "jefe_comercial",
+          "jefe_operaciones",
+          "jefe_servicio",
+          "jefe_servicio_tecnico",
+          "jefe_talento_humano",
+          "jefe_tecnico",
+          "jefe_ti",
+          "servicio_tecnico",
+          "talento_humano",
+          "tecnico",
+          "ti"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "POST",
+      "path": "/api/v1/viaticos/invoice-inbox/:id/discard",
+      "handler": "discardInboxInvoice",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "admin",
+          "administrador",
+          "backoffice_comercial",
+          "comercial",
+          "esp_app",
+          "esp_app_ext",
+          "financiero",
+          "finanzas",
+          "gerencia_general",
+          "ing_servicio",
+          "ing_servicio_ext",
+          "jefe_comercial",
+          "jefe_operaciones",
+          "jefe_servicio",
+          "jefe_servicio_tecnico",
+          "jefe_talento_humano",
+          "jefe_tecnico",
+          "jefe_ti",
+          "servicio_tecnico",
+          "talento_humano",
+          "tecnico",
+          "ti"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "POST",
+      "path": "/api/v1/viaticos/invoice-inbox/sync-mail",
+      "handler": "syncInvoiceMail",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "admin",
+          "administrador",
+          "backoffice_comercial",
+          "comercial",
+          "esp_app",
+          "esp_app_ext",
+          "financiero",
+          "finanzas",
+          "gerencia_general",
+          "ing_servicio",
+          "ing_servicio_ext",
+          "jefe_comercial",
+          "jefe_operaciones",
+          "jefe_servicio",
+          "jefe_servicio_tecnico",
+          "jefe_talento_humano",
+          "jefe_tecnico",
+          "jefe_ti",
+          "servicio_tecnico",
+          "talento_humano",
+          "tecnico",
+          "ti"
         ]
       ],
       "permissions": [],
@@ -31712,6 +33402,172 @@
     },
     {
       "scope": "private",
+      "method": "POST",
+      "path": "/api/v1/viaticos/month/finalize",
+      "handler": "finalizeMonth",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "admin",
+          "administrador",
+          "backoffice_comercial",
+          "comercial",
+          "esp_app",
+          "esp_app_ext",
+          "financiero",
+          "finanzas",
+          "gerencia_general",
+          "ing_servicio",
+          "ing_servicio_ext",
+          "jefe_comercial",
+          "jefe_operaciones",
+          "jefe_servicio",
+          "jefe_servicio_tecnico",
+          "jefe_talento_humano",
+          "jefe_tecnico",
+          "jefe_ti",
+          "servicio_tecnico",
+          "talento_humano",
+          "tecnico",
+          "ti"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "GET",
+      "path": "/api/v1/viaticos/month/review",
+      "handler": "monthReview",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "admin",
+          "administrador",
+          "backoffice_comercial",
+          "comercial",
+          "esp_app",
+          "esp_app_ext",
+          "financiero",
+          "finanzas",
+          "gerencia_general",
+          "ing_servicio",
+          "ing_servicio_ext",
+          "jefe_comercial",
+          "jefe_operaciones",
+          "jefe_servicio",
+          "jefe_servicio_tecnico",
+          "jefe_talento_humano",
+          "jefe_tecnico",
+          "jefe_ti",
+          "servicio_tecnico",
+          "talento_humano",
+          "tecnico",
+          "ti"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "POST",
+      "path": "/api/v1/viaticos/operational-exits/:exceptionId/annul",
+      "handler": "annulOperationalExit",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "admin",
+          "administrador",
+          "backoffice_comercial",
+          "comercial",
+          "esp_app",
+          "esp_app_ext",
+          "financiero",
+          "finanzas",
+          "gerencia_general",
+          "ing_servicio",
+          "ing_servicio_ext",
+          "jefe_comercial",
+          "jefe_operaciones",
+          "jefe_servicio",
+          "jefe_servicio_tecnico",
+          "jefe_talento_humano",
+          "jefe_tecnico",
+          "jefe_ti",
+          "servicio_tecnico",
+          "talento_humano",
+          "tecnico",
+          "ti"
+        ],
+        [
+          "jefe_talento_humano",
+          "talento_humano"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "GET",
+      "path": "/api/v1/viaticos/operational-exits/status",
+      "handler": "operationalExitsStatus",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "admin",
+          "administrador",
+          "backoffice_comercial",
+          "comercial",
+          "esp_app",
+          "esp_app_ext",
+          "financiero",
+          "finanzas",
+          "gerencia_general",
+          "ing_servicio",
+          "ing_servicio_ext",
+          "jefe_comercial",
+          "jefe_operaciones",
+          "jefe_servicio",
+          "jefe_servicio_tecnico",
+          "jefe_talento_humano",
+          "jefe_tecnico",
+          "jefe_ti",
+          "servicio_tecnico",
+          "talento_humano",
+          "tecnico",
+          "ti"
+        ],
+        [
+          "admin",
+          "administrador",
+          "financiero",
+          "finanzas",
+          "jefe_financiero",
+          "jefe_finanzas",
+          "jefe_talento_humano",
+          "talento_humano"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
       "method": "PATCH",
       "path": "/api/v1/viaticos/purchases/:id/approve",
       "handler": "approvePurchaseNoInvoice",
@@ -31945,6 +33801,44 @@
     {
       "scope": "private",
       "method": "POST",
+      "path": "/api/v1/viaticos/sri/txt-month",
+      "handler": "uploadMonthTxt",
+      "authenticated": true,
+      "roleGuards": [
+        [
+          "admin",
+          "administrador",
+          "backoffice_comercial",
+          "comercial",
+          "esp_app",
+          "esp_app_ext",
+          "financiero",
+          "finanzas",
+          "gerencia_general",
+          "ing_servicio",
+          "ing_servicio_ext",
+          "jefe_comercial",
+          "jefe_operaciones",
+          "jefe_servicio",
+          "jefe_servicio_tecnico",
+          "jefe_talento_humano",
+          "jefe_tecnico",
+          "jefe_ti",
+          "servicio_tecnico",
+          "talento_humano",
+          "tecnico",
+          "ti"
+        ]
+      ],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [],
+      "declaredPublic": false,
+      "classification": "rol"
+    },
+    {
+      "scope": "private",
+      "method": "POST",
       "path": "/api/v1/viaticos/submit-month",
       "handler": "submitMonth",
       "authenticated": true,
@@ -32027,7 +33921,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -32040,7 +33936,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -32053,7 +33951,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -32066,7 +33966,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -32079,7 +33981,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -32092,7 +33996,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -32105,7 +34011,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -32118,7 +34026,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -32131,7 +34041,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -32145,6 +34057,7 @@
       "permissions": [],
       "modules": [],
       "otherMiddlewares": [
+        "(anonima)",
         "multerMiddleware"
       ],
       "declaredPublic": false,
@@ -32159,7 +34072,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -32172,7 +34087,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -32185,7 +34102,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -32198,7 +34117,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -32211,7 +34132,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -32224,7 +34147,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -32237,7 +34162,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -32250,7 +34177,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -32263,7 +34192,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -32276,7 +34207,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -32289,7 +34222,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -32302,7 +34237,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -32315,7 +34252,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -32328,7 +34267,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -32341,7 +34282,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -32354,7 +34297,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -32367,7 +34312,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -32380,7 +34327,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -32393,7 +34342,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -32406,7 +34357,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -32419,7 +34372,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -32432,7 +34387,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -32445,7 +34402,9 @@
       "roleGuards": [],
       "permissions": [],
       "modules": [],
-      "otherMiddlewares": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
       "declaredPublic": false,
       "classification": "solo_autenticado"
     },
@@ -33790,6 +35749,21 @@
       "scope": "private",
       "method": "POST",
       "path": "/internal/jobs/attendance/overtime-justification-report",
+      "handler": "(anonima)",
+      "authenticated": false,
+      "roleGuards": [],
+      "permissions": [],
+      "modules": [],
+      "otherMiddlewares": [
+        "(anonima)"
+      ],
+      "declaredPublic": true,
+      "classification": "interno"
+    },
+    {
+      "scope": "private",
+      "method": "POST",
+      "path": "/internal/jobs/business-case/consumable-simulations",
       "handler": "(anonima)",
       "authenticated": false,
       "roleGuards": [],

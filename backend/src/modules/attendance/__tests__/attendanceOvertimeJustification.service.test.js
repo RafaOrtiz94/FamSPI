@@ -65,7 +65,7 @@ describe("attendanceOvertimeJustification.service", () => {
     });
     expect(model.rows.map((row) => row.key)).toEqual(["2026-09-07", "2026-09-24", "2026-09-30"]);
     expect(model.rows[1]).toMatchObject({ type: "Declarada", entry: "20:24", exit: "23:23", basis: "TELETRABAJO",
-      technical: "Tickets cerrados fuera de jornada: TK-000051 Filtro CRM. Trabajo fuera de jornada en: Business Case (21:05-21:38).",
+      technical: "Tickets de soporte cerrados fuera de horario: TK-000051 (Filtro CRM). Actividad en el sistema fuera de horario: Business Case (realizo actividad) 21:05-21:38.",
     });
     expect(model.rows[0].technical).toBe("Sin detalle tecnico registrado en el sistema.");
     expect(model.notes).toHaveLength(1);
@@ -85,5 +85,45 @@ describe("attendanceOvertimeJustification.service", () => {
     });
 
     expect(model.totals).toMatchObject({ systemSeconds: 3600, lateSeconds: 9 * 60, lateDays: 1, netSeconds: 3600 + 46 * 60 - 9 * 60 });
+  });
+});
+
+describe("tipo de salida operacional", () => {
+  const exit = (overrides) => ({
+    day: "2026-10-14",
+    start_time: "2026-10-14T13:00:00-05:00",
+    return_time: "2026-10-14T21:30:00-05:00",
+    operational_category: "operacional",
+    operational_destination_label: "Hospital Latacunga",
+    operational_destination_city: "Latacunga",
+    ...overrides,
+  });
+  const att = [{ day: "2026-10-14", entry_time: "2026-10-14T08:55:00-05:00", exit_time: "2026-10-14T18:00:00-05:00", overtime_hours: 0 }];
+
+  it("distingue teletrabajo, visita a prospecto y otro motivo, y desglosa el total declarado", () => {
+    const prospectVisits = [{ check_in_time: "2026-10-14T14:00:00-05:00", prospect_name: "Hospital Latacunga" }];
+    const prospect = buildReportModel({ attendance: att, exceptions: [exit({})], prospectVisits });
+    expect(prospect.rows[0].kind).toBe("Visita a prospecto");
+
+    const tele = buildReportModel({ attendance: att, exceptions: [exit({ operational_category: "teletrabajo", operational_destination_label: null })] });
+    expect(tele.rows[0].kind).toBe("Teletrabajo");
+
+    const other = buildReportModel({ attendance: att, exceptions: [exit({ operational_category: "banco" })] });
+    expect(other.rows[0].kind).toBe("Otro motivo: banco");
+
+    const none = buildReportModel({ attendance: att, exceptions: [exit({})] });
+    expect(none.rows[0].kind).toBe("Salida operacional sin visita registrada");
+    expect(none.totals.byKind.get("Salida operacional sin visita registrada").seconds).toBe(none.totals.declaredSeconds);
+  });
+
+  it("muestra la salida abierta (cierre sin registrar) sin sumarla", () => {
+    const model = buildReportModel({
+      attendance: [{ day: "2026-10-22", entry_time: "2026-10-22T09:05:00-05:00", exit_time: "2026-10-22T20:21:00-05:00", overtime_hours: 2.26 }],
+      exceptions: [exit({ day: "2026-10-21", start_time: "2026-10-21T12:23:00-05:00", return_time: "2026-10-23T22:46:00-05:00" })],
+      prospectVisits: [{ check_in_time: "2026-10-21T13:00:00-05:00", prospect_name: "Interfaz XN550" }],
+    });
+    const row = model.rows.find((r) => r.key === "2026-10-22");
+    expect(row.kind).toBe("Visita a prospecto (cierre sin registrar, no se suma)");
+    expect(model.totals.declaredSeconds).toBe(0);
   });
 });

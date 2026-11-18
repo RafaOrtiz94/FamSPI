@@ -17,7 +17,7 @@ jest.mock("../../../config/db", () => ({
         }],
       };
     }
-    if (sql.startsWith("SELECT id, author_id, author_name_snapshot FROM process_notes")) {
+    if (sql.startsWith("SELECT id, author_id, author_name_snapshot") && sql.includes("FROM process_notes")) {
       const parent = global.__mockNotes.find((n) => n.id === params[0]);
       return { rows: parent ? [parent] : [] };
     }
@@ -29,6 +29,7 @@ jest.mock("../../../config/db", () => ({
       const [
         entityType, entityId, parentNoteId, authorId, authorName, authorRole,
         body, mentions, noteType, emailMeta, attachments, sourceCommunicationId, payloadHash, prevHash, noteHash, createdAt,
+        visibility, visibleTo,
       ] = params;
       const row = {
         id: global.__mockNotes.length + 1,
@@ -48,6 +49,8 @@ jest.mock("../../../config/db", () => ({
         previous_note_hash_sha256: prevHash,
         note_hash_sha256: noteHash,
         created_at: createdAt,
+        visibility,
+        visible_to_user_ids: visibleTo,
       };
       global.__mockNotes.push(row);
       return { rows: [row] };
@@ -59,6 +62,9 @@ jest.mock("../../../config/db", () => ({
 jest.mock("../../notifications/notificationManager", () => ({
   sendNotification: jest.fn().mockResolvedValue({}),
 }));
+
+// El correo de disponibilidad carga el servicio de compras privadas (usa uuid ESM).
+jest.mock("uuid", () => ({ v4: () => "00000000-0000-4000-8000-000000000000" }));
 
 const mockSendMail = jest.fn();
 jest.mock("../../../utils/mailer", () => ({
@@ -163,6 +169,99 @@ describe("process-notes service", () => {
     expect(emailNote.email_meta.to).toEqual(["cliente@externo.com", "otro@fam-project.com"]);
     expect(emailNote.email_meta.attachments[0].filename).toBe("propuesta.pdf");
     expect(emailNote.previous_note_hash_sha256).toBe(note.note_hash_sha256);
+  });
+
+  describe("privacidad de notas y correos", () => {
+    const author = { id: 1, fullname: "Autor Uno", role: "acp_comercial", email: "autor@fam-project.com" };
+    const db = require("../../../config/db");
+
+    test("una nota privada guarda solo a las personas elegidas validas y a los mencionados", async () => {
+      const note = await service.createNote({
+        entityType: "public_purchase", entityId: "abc-123", author,
+        body: "Solo para ti @[Mencionado Uno](99)", mentionedUserIds: [99],
+        visibility: "restricted", visibleToUserIds: [1, 12345],
+      });
+      expect(note.visibility).toBe("restricted");
+      // 12345 no es participante del proceso y el autor no se repite en la audiencia.
+      expect(note.visible_to_user_ids).toEqual([99]);
+    });
+
+    test("una respuesta a una nota privada hereda su audiencia aunque pidan publico", async () => {
+      const parent = await service.createNote({
+        entityType: "public_purchase", entityId: "abc-123", author,
+        body: "Privada", visibility: "restricted", visibleToUserIds: [99],
+      });
+      const reply = await service.createNote({
+        entityType: "public_purchase", entityId: "abc-123",
+        author: { id: 99, fullname: "Mencionado Uno", role: "acp_comercial" },
+        body: "Respondo", parentNoteId: parent.id, visibility: "all",
+      });
+      expect(reply.visibility).toBe("restricted");
+      expect(reply.visible_to_user_ids).toEqual([1]);
+    });
+
+    test("quien no esta en la audiencia no puede responder la nota privada (no existe para el)", async () => {
+      const parent = await service.createNote({
+        entityType: "public_purchase", entityId: "abc-123", author,
+        body: "Privada", visibility: "restricted", visibleToUserIds: [],
+      });
+      await expect(service.createNote({
+        entityType: "public_purchase", entityId: "abc-123",
+        author: { id: 99, fullname: "Mencionado Uno", role: "acp_comercial" },
+        body: "Intento", parentNoteId: parent.id,
+      })).rejects.toMatchObject({ status: 404 });
+    });
+
+    test("listNotes filtra en la base por quien mira", async () => {
+      await service.listNotes("business_case", "bc-1", { id: 42 });
+      const call = db.query.mock.calls.find(([sql]) => String(sql).includes("visible_to_user_ids)"));
+      expect(call[0]).toMatch(/n\.visibility = 'all' OR n\.author_id = \$4 OR \$4 = ANY\(n\.visible_to_user_ids\)/);
+      expect(call[1][3]).toBe(42);
+    });
+
+    test("un correo privado queda registrado como nota privada", async () => {
+      const note = await service.sendProcessEmail({
+        entityType: "public_purchase", entityId: "abc-123", author,
+        to: "proveedor@externo.com", subject: "Precio", body: "Confidencial",
+        visibility: "restricted", visibleToUserIds: [99],
+      });
+      expect(note.note_type).toBe("email");
+      expect(note.visibility).toBe("restricted");
+      expect(note.visible_to_user_ids).toEqual([99]);
+    });
+  });
+
+  describe("correo de disponibilidad (purpose availability_request)", () => {
+    const privateService = require("../../private-purchases/privatePurchases.service");
+    const acp = { id: 1, fullname: "ACP Uno", role: "acp_comercial", email: "acp@fam-project.com" };
+    const send = (overrides = {}) => service.sendProcessEmail({
+      entityType: "private_purchase", entityId: "pp-1", author: acp,
+      to: "proveedor@externo.com", subject: "Disponibilidad", body: "Solicito disponibilidad",
+      purpose: "availability_request", ...overrides,
+    });
+
+    afterEach(() => jest.restoreAllMocks());
+
+    test("valida el flujo antes de enviar: si no corresponde, el correo no sale", async () => {
+      jest.spyOn(privateService, "validateNotesEmail").mockRejectedValue(Object.assign(new Error("no pedida"), { status: 409 }));
+      await expect(send()).rejects.toMatchObject({ status: 409 });
+      expect(mockSendMail).not.toHaveBeenCalled();
+    });
+
+    test("tras enviar registra el correo en la compra con destinatarios e hilo", async () => {
+      jest.spyOn(privateService, "validateNotesEmail").mockResolvedValue({});
+      const register = jest.spyOn(privateService, "completeNotesEmail").mockResolvedValue({});
+      mockSendMail.mockResolvedValue({ delivered: true, via: "gmail", providerThreadId: "thr-1", rfc822MessageId: "<m1>" });
+      const note = await send();
+      expect(note.email_meta.purpose).toBe("availability_request");
+      expect(note.email_meta.gmail_thread_id).toBe("thr-1");
+      expect(register).toHaveBeenCalledWith("availability_request", "pp-1", acp, expect.objectContaining({ to: ["proveedor@externo.com"], threadId: "thr-1", messageId: "<m1>" }));
+    });
+
+    test("solo aplica a expedientes de compra", async () => {
+      await expect(send({ entityType: "business_case", entityId: "bc-1" })).rejects.toMatchObject({ status: 400 });
+      expect(mockSendMail).not.toHaveBeenCalled();
+    });
   });
 
   test("rejects sending an email with an invalid recipient address", async () => {
@@ -296,7 +395,7 @@ describe("process-notes: hilo de compra unido al del Business Case de origen", (
     expect(notes).toHaveLength(2);
     expect(db.query.mock.calls[0][0]).toMatch(/FROM private_purchase_requests/);
     expect(db.query.mock.calls[1][0]).toMatch(/n\.entity_type = 'business_case' AND n\.entity_id = \$3/);
-    expect(db.query.mock.calls[1][1]).toEqual(["private_purchase", "pp-9", "bc-1"]);
+    expect(db.query.mock.calls[1][1]).toEqual(["private_purchase", "pp-9", "bc-1", 0]);
   });
 
   test("listNotes de un BC no busca hilo de origen", async () => {
@@ -305,7 +404,7 @@ describe("process-notes: hilo de compra unido al del Business Case de origen", (
     await service.listNotes("business_case", "bc-1");
 
     expect(db.query).toHaveBeenCalledTimes(1);
-    expect(db.query.mock.calls[0][1]).toEqual(["business_case", "bc-1", null]);
+    expect(db.query.mock.calls[0][1]).toEqual(["business_case", "bc-1", null, 0]);
   });
 
   test("markNoteRead acepta una nota del hilo del BC de origen", async () => {

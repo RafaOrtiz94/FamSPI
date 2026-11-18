@@ -159,6 +159,22 @@ app.use((err, req, res, next) => {
 
   if (res.headersSent) return next(err);
 
+  // Errores de Google (Drive/Sheets/Gmail) traen su propio 401/403: si se reenvian tal cual,
+  // el frontend los confunde con sesion vencida y el usuario ve el texto crudo en ingles.
+  const isGoogleError = err?.name === "GaxiosError"
+    || /googleapis\.com/.test(String(err?.config?.url || ""))
+    || /developers\.google\.com/.test(String(err?.message || ""));
+  if (isGoogleError) {
+    return res.status(502).json({
+      ok: false,
+      message: "No se pudo completar la operación con Google (Drive/Sheets/Gmail). Intenta de nuevo; si persiste, avisa a TI.",
+      code: "GOOGLE_SERVICE_ERROR",
+      details: null,
+      retryable: true,
+      request_id: res.getHeader("x-correlation-id") || null,
+    });
+  }
+
   const statusCode = err.status || 500;
   res.status(statusCode).json({
     ok: false,

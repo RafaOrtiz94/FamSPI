@@ -3,6 +3,7 @@ import api, { isTransientApiError } from "./index";
 import {
   enqueueOfflineMark,
   flushOfflineQueue,
+  getQueuedMarks,
   getQueueSize,
   hasQueuedMarkForEndpoint,
   onOfflineQueueChanged,
@@ -12,7 +13,6 @@ import { readCachedResource, writeCachedResource } from "../pwa/localCache";
 const ATTENDANCE_TODAY_CACHE_KEY = "attendance_today_snapshot";
 const ATTENDANCE_LIVE_PRESENCE_CACHE_KEY = "attendance_live_presence_snapshot";
 const ATTENDANCE_PUNCTUALITY_CACHE_KEY = "attendance_punctuality_summary_snapshot";
-const ATTENDANCE_TODAY_CACHE_MAX_AGE_MS = 1000 * 60 * 30;
 const ATTENDANCE_LIVE_PRESENCE_CACHE_MAX_AGE_MS = 1000 * 60 * 10;
 const ATTENDANCE_PUNCTUALITY_CACHE_MAX_AGE_MS = 1000 * 60 * 60 * 6;
 
@@ -47,11 +47,19 @@ const normalizeLocation = (location) => {
   return null;
 };
 
+// Hora del toque del boton: getLocationForAction la anota en `requested_at`
+// antes de esperar el GPS (sin internet puede tardar ~1 min). Cada funcion de
+// marca llama a ensureLocationOrThrow y luego a postQueueableMark sin `await`
+// en medio, asi que este valor de un solo uso no se cruza entre marcas.
+let pendingMarkIntentAt = null;
+
 const ensureLocationOrThrow = (location) => {
   const normalized = normalizeLocation(location);
   if (!normalized) {
     throw new Error("Ubicacion obligatoria para marcar asistencia");
   }
+  const requestedAt = location && typeof location === "object" ? new Date(location.requested_at) : null;
+  pendingMarkIntentAt = requestedAt && !Number.isNaN(requestedAt.getTime()) ? requestedAt.toISOString() : null;
   return normalized;
 };
 
@@ -126,7 +134,8 @@ const postQueueableMark = async (endpoint, payload = {}, label) => {
 
   // Capture the event time before the request can be delayed by a bad
   // connection. This also covers legacy callers that do not pass markMeta.
-  const occurredAt = payload?.occurred_at || payload?.occurredAt;
+  const occurredAt = payload?.occurred_at || payload?.occurredAt || pendingMarkIntentAt;
+  pendingMarkIntentAt = null;
   const parsedOccurredAt = occurredAt ? new Date(occurredAt) : null;
   const requestPayload = parsedOccurredAt && !Number.isNaN(parsedOccurredAt.getTime())
     ? { ...payload, occurred_at: parsedOccurredAt.toISOString() }
@@ -588,12 +597,114 @@ export const getActiveException = async () => {
 /**
  * Get Today's Attendance - For current user
  */
-export const getTodayAttendance = async () => {
-  return getWithCacheFallback({
-    endpoint: "/attendance/today",
-    cacheKey: ATTENDANCE_TODAY_CACHE_KEY,
-    maxAgeMs: ATTENDANCE_TODAY_CACHE_MAX_AGE_MS,
+// ── Estado del dia con conexion mala o sin conexion ─────────────────────────
+// Problema reportado: sin señal (o con señal lenta) la UI no mostraba la marcacion que tocaba:
+//  - el GET no tenia timeout (con señal lenta esperaba sin fin),
+//  - la copia local caducaba a los 30 min y no distinguia dia ni usuario,
+//  - las marcas guardadas en la cola offline no se reflejaban: seguia ofreciendo la marca ya hecha.
+// Ahora: timeout corto, copia local por usuario y dia (Ecuador) valida todo el dia, y las marcas en cola
+// se proyectan sobre esa copia recalculando el siguiente paso de la jornada regular.
+const TODAY_GET_TIMEOUT_MS = 8000;
+
+const ecuadorDateKey = (date = new Date()) => new Date(date.getTime() - 5 * 3600 * 1000).toISOString().slice(0, 10);
+
+const currentTokenUserId = () => {
+  try {
+    const token = localStorage.getItem("accessToken");
+    const payload = JSON.parse(atob(String(token).split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+    return payload?.id ?? payload?.sub ?? null;
+  } catch {
+    return null;
+  }
+};
+
+const todaySnapshotKey = (dateKey = ecuadorDateKey()) =>
+  `${ATTENDANCE_TODAY_CACHE_KEY}:${currentTokenUserId() || "anon"}:${dateKey}`;
+
+// Marcas de la jornada regular que se pueden proyectar sin servidor (orden de la jornada).
+const QUEUED_MARK_FIELDS = {
+  "/attendance/clock-in": "entry_time",
+  "/attendance/marcar/entrada": "entry_time",
+  "/attendance/clock-out-lunch": "lunch_start_time",
+  "/attendance/marcar/almuerzo-salida": "lunch_start_time",
+  "/attendance/clock-in-lunch": "lunch_end_time",
+  "/attendance/marcar/almuerzo-entrada": "lunch_end_time",
+  "/attendance/clock-out": "exit_time",
+  "/attendance/marcar/salida": "exit_time",
+};
+
+// Mismo orden que buildCanonicalFlowEnvelope (backend) para la jornada regular sin excepciones activas.
+export const buildRegularCanonicalFlow = (attendance = {}, previousFlags = {}) => {
+  const flow = (currentStep, nextStep, allowed) => ({
+    flow_kind: currentStep === "day_closed" ? "completed" : "regular",
+    current_step: currentStep,
+    next_step: nextStep,
+    allowed_actions: allowed,
+    context_flags: {
+      ...previousFlags,
+      has_attendance_record: true,
+      has_entry: Boolean(attendance.entry_time),
+      has_lunch_start: Boolean(attendance.lunch_start_time),
+      has_lunch_end: Boolean(attendance.lunch_end_time),
+      has_exit: Boolean(attendance.exit_time),
+    },
   });
+  if (!attendance.entry_time) return flow("awaiting_entry", "entrada", ["entrada"]);
+  if (!attendance.lunch_start_time) return flow("working_morning", "almuerzo-salida", ["almuerzo-salida", "salida-oficina", "salida"]);
+  if (!attendance.lunch_end_time) return flow("lunch_break", "almuerzo-entrada", ["almuerzo-entrada"]);
+  if (!attendance.exit_time) return flow("working_afternoon", "salida", ["salida", "salida-oficina"]);
+  return flow("day_closed", null, []);
+};
+
+const hasActiveFlowContext = (flags = {}) => Boolean(
+  flags.has_active_operational || flags.has_active_unexpected || flags.has_active_permission_exception
+  || flags.has_active_time_off || flags.has_active_field_visit || flags.has_active_exception
+);
+
+// Aplica a la copia del dia las marcas que siguen en la cola (aun no confirmadas por el servidor).
+export const projectQueuedMarks = (todayPayload, queuedMarks = getQueuedMarks()) => {
+  const body = todayPayload && typeof todayPayload === "object" ? todayPayload : { ok: true, data: {} };
+  const data = { ...(body.data || {}) };
+  const today = ecuadorDateKey();
+  const pending = (queuedMarks || []).filter((mark) => {
+    const at = mark?.payload?.occurred_at || mark?.queuedAt;
+    return QUEUED_MARK_FIELDS[mark?.endpoint] && at && ecuadorDateKey(new Date(at)) === today;
+  });
+  let changed = false;
+  pending.forEach((mark) => {
+    const field = QUEUED_MARK_FIELDS[mark.endpoint];
+    if (!data[field]) {
+      data[field] = mark.payload?.occurred_at || mark.queuedAt;
+      changed = true;
+    }
+  });
+  const flags = data.canonical_flow?.context_flags || body.context_flags || {};
+  if (changed && !hasActiveFlowContext(flags)) {
+    data.canonical_flow = buildRegularCanonicalFlow(data, flags);
+  }
+  return { ...body, data: { ...data, offline_state: { ...(data.offline_state || {}), pending_marks: pending.length } } };
+};
+
+export const getTodayAttendance = async () => {
+  const dateKey = ecuadorDateKey();
+  const cacheKey = todaySnapshotKey(dateKey);
+  try {
+    const { data } = await api.get("/attendance/today", { timeout: TODAY_GET_TIMEOUT_MS });
+    writeCachedResource(cacheKey, data);
+    return projectQueuedMarks(data);
+  } catch (error) {
+    if (!isTransientApiError(error)) throw error;
+    // 1) copia de hoy (sin limite de antiguedad dentro del mismo dia)
+    const cached = readCachedResource(cacheKey);
+    if (cached?.data) {
+      const projected = projectQueuedMarks(cached.data);
+      return { ...projected, data: { ...projected.data, offline_state: { ...projected.data.offline_state, source: "cache", cached_at: cached.cachedAt } } };
+    }
+    // 2) sin copia de hoy: jornada nueva estimada (entrada pendiente) + marcas en cola.
+    //    Si el servidor ya tenia otra marca, al reconectar responde 409 y la cola la descarta sin duplicar.
+    const estimated = projectQueuedMarks({ ok: true, data: { canonical_flow: buildRegularCanonicalFlow({}) } });
+    return { ...estimated, data: { ...estimated.data, offline_state: { ...estimated.data.offline_state, source: "estimated" } } };
+  }
 };
 
 export const getAttendanceLivePresence = async () => {
@@ -757,6 +868,13 @@ export const getAttendanceWorkspaceBreaches = async (query = {}) => {
   }
   if (query?.includeInactive) params.set("includeInactive", "true");
   const { data } = await api.get(`/attendance/workspace/breaches?${params.toString()}`);
+  return data;
+};
+
+export const getAttendanceWorkspaceOperationalExits = async ({ startDate, endDate, search } = {}) => {
+  const params = new URLSearchParams({ start: startDate, end: endDate });
+  if (search) params.set("search", search);
+  const { data } = await api.get(`/attendance/workspace/operational-exits?${params.toString()}`);
   return data;
 };
 

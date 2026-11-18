@@ -127,7 +127,10 @@ export const closeOpportunityLost = (id, data) => api.post(`/crm-fam/opportuniti
 export const suspendOpportunity = (id, data) => api.post(`/crm-fam/opportunities/${id}/suspend`, data).then(r => r.data?.data);
 
 // Blue Sheets
-export const fetchBlueSheetByOpportunity = (opportunityId) => api.get(`/crm-fam/opportunities/${opportunityId}/blue-sheet`).then(r => r.data?.data);
+export const fetchBlueSheets = (params) => api.get("/crm-fam/blue-sheets", { params }).then(r => r.data?.data);
+export const fetchBlueSheetByAccount = (accountId) => api.get(`/crm-fam/accounts/${accountId}/blue-sheet`).then(r => r.data?.data);
+export const createBlueSheetForAccount = (accountId, data) => api.post(`/crm-fam/accounts/${accountId}/blue-sheet`, data).then(r => r.data?.data);
+export const fetchBlueSheetByOpportunity =(opportunityId) => api.get(`/crm-fam/opportunities/${opportunityId}/blue-sheet`).then(r => r.data?.data);
 export const createBlueSheet = (opportunityId, data) => api.post(`/crm-fam/opportunities/${opportunityId}/blue-sheet`, data).then(r => r.data?.data);
 export const updateBlueSheetGeneral = (id, data) => api.put(`/crm-fam/blue-sheets/${id}/general`, data).then(r => r.data?.data);
 export const updateBlueSheetBuyingProcess = (id, data) => api.put(`/crm-fam/blue-sheets/${id}/buying-process`, data).then(r => r.data?.data);

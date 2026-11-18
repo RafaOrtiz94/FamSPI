@@ -1,6 +1,6 @@
 # Informe del catalogo central (Fase 3)
 
-Generado el 2026-10-08 por `backend/scripts/rbac/seed_rbac_catalog.js` (aplicado en la base local de staging). No editar a mano.
+Generado el 2026-11-05 por `backend/scripts/rbac/seed_rbac_catalog.js` (aplicado en la base local de staging). No editar a mano.
 
 Todo sale de las guardas vigentes y de los datos de usuarios. Los nombres de permiso son provisionales y requieren aprobacion de cada responsable de area.
 
@@ -8,30 +8,30 @@ Todo sale de las guardas vigentes y de los datos de usuarios. Los nombres de per
 
 - Modulos: 63
 - Roles globales: 62 (3 aparecen solo por `extra_roles`)
-- Permisos: 514, de ellos 125 con modulo unico y 389 sin modulo (transversales o con varios modulos)
-- Relaciones rol-permiso: 7107
-- Endpoints mapeados a un permiso: 1075
+- Permisos: 533, de ellos 135 con modulo unico y 398 sin modulo (transversales o con varios modulos)
+- Relaciones rol-permiso: 7468
+- Endpoints mapeados a un permiso: 1132
 - Asignaciones heredadas de usuarios: 71 (56 por rol, 11 por scope, 4 por extra_roles)
 
 Filas en la base tras aplicar:
 
 - `modules`: 63
 - `roles`: 75
-- `permissions`: 514
-- `role_permissions`: 7122
-- `rbac_endpoint_permissions`: 1075
+- `permissions`: 533
+- `role_permissions`: 7483
+- `rbac_endpoint_permissions`: 1132
 - `user_role_assignments`: 110
 
-## Permisos con mas de un conjunto de roles (50)
+## Permisos con mas de un conjunto de roles (52)
 
 Un mismo nombre agrupa endpoints con roles distintos; se separaron con `-v2`, `-v3`. El responsable decide si son realmente permisos distintos o una inconsistencia a corregir.
 
 - `bc-availability.root.create`: 2 variantes
 - `business-case.observability.read`: 2 variantes
-- `business-case.root.create`: 11 variantes
+- `business-case.root.create`: 12 variantes
 - `business-case.root.delete`: 3 variantes
 - `business-case.root.read`: 6 variantes
-- `business-case.root.update`: 3 variantes
+- `business-case.root.update`: 4 variantes
 - `calidad.buenas-practicas.create`: 2 variantes
 - `calidad.buenas-practicas.read`: 2 variantes
 - `calidad.buenas-practicas.update`: 2 variantes
@@ -59,7 +59,7 @@ Un mismo nombre agrupa endpoints con roles distintos; se separaron con `-v2`, `-
 - `mantenimientos.preventive.create`: 2 variantes
 - `mantenimientos.root.create`: 3 variantes
 - `personnel-requests.root.create`: 2 variantes
-- `private-purchases.root.create`: 11 variantes
+- `private-purchases.root.create`: 12 variantes
 - `private-purchases.root.read`: 2 variantes
 - `private-purchases.root.update`: 5 variantes
 - `requests.new-client.read`: 2 variantes
@@ -70,7 +70,9 @@ Un mismo nombre agrupa endpoints con roles distintos; se separaron con `-v2`, `-
 - `ti-assets.root.create`: 2 variantes
 - `ti-assets.root.read`: 3 variantes
 - `users.root.read`: 2 variantes
-- `viaticos.config.read`: 2 variantes
+- `viaticos.config.create`: 2 variantes
+- `viaticos.config.read`: 3 variantes
+- `viaticos.config.update`: 2 variantes
 - `viaticos.invoices.update`: 3 variantes
 - `viaticos.reports.read`: 2 variantes
 - `viaticos.review.read`: 2 variantes

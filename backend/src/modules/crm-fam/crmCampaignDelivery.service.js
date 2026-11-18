@@ -310,8 +310,15 @@ const audiencePreview = async ({ city, classification, owner_user_id, account_ty
   if (classification) { params.push(classification); accountFilter.push(`a.classification = $${params.length}`); }
   if (owner_user_id) { params.push(Number(owner_user_id)); accountFilter.push(`a.owner_user_id = $${params.length}`); }
   if (account_type) { params.push(account_type); accountFilter.push(`a.account_type = $${params.length}`); }
-  if (q) { params.push(`%${q}%`); accountFilter.push(`a.account_name ILIKE $${params.length}`); }
   const where = accountFilter.length ? `AND ${accountFilter.join(" AND ")}` : "";
+  let contactQ = "";
+  let accountQ = "";
+  if (q) {
+    params.push(`%${q}%`);
+    const p = `$${params.length}`;
+    contactQ = `AND (a.account_name ILIKE ${p} OR c.full_name ILIKE ${p} OR c.email ILIKE ${p})`;
+    accountQ = `AND (a.account_name ILIKE ${p} OR a.email ILIKE ${p})`;
+  }
 
   const { rows } = await db.query(
     `SELECT * FROM (
@@ -320,11 +327,11 @@ const audiencePreview = async ({ city, classification, owner_user_id, account_ty
               a.account_name AS laboratory_name, a.city, a.classification
          FROM crm.crm_contacts c
          JOIN crm.crm_accounts a ON a.id = c.account_id AND a.deleted_at IS NULL
-        WHERE c.deleted_at IS NULL AND c.email IS NOT NULL AND trim(c.email) <> '' ${where}
+        WHERE c.deleted_at IS NULL AND c.email IS NOT NULL AND trim(c.email) <> '' ${where} ${contactQ}
        UNION ALL
        SELECT 'account', a.id, a.account_name, lower(trim(a.email)), a.account_name, a.city, a.classification
          FROM crm.crm_accounts a
-        WHERE a.deleted_at IS NULL AND a.email IS NOT NULL AND trim(a.email) <> '' ${where}
+        WHERE a.deleted_at IS NULL AND a.email IS NOT NULL AND trim(a.email) <> '' ${where} ${accountQ}
      ) s
      WHERE s.recipient_email ~ '^[^[:space:]@]+@[^[:space:]@]+\\.[^[:space:]@]+$'
        AND NOT EXISTS (SELECT 1 FROM crm.crm_email_suppressions x WHERE x.email_lower = s.recipient_email)

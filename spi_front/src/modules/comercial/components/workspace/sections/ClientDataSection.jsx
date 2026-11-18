@@ -32,6 +32,9 @@ const SECTION_ORDER = ["general"];
 // Mismos roles que ya autoriza el backend en POST /sections/:section/unlock
 // (businessCase.routes.js) -- unico camino para reabrir "general" una vez
 // que comercial guardo y quedo bloqueada automaticamente.
+// Asesores: el backend (clients.service ensureClientAccess) responde 403 al
+// abrir sedes de un cliente asignado a otro asesor -- se avisa antes de elegirlo.
+const ADVISOR_ROLES = new Set(["comercial", "asesor_comercial", "analista_comercial"]);
 const GENERAL_REOPEN_ROLES = new Set(["acp_comercial", "backoffice", "backoffice_comercial", "jefe_comercial"]);
 const CONTRACT_OBJECT_TYPE_OPTIONS = [
  { value: "TODO COMPRADO", label: "TODO COMPRADO" },
@@ -358,13 +361,18 @@ const watchProvinceCity = watch("provinceCity");
  });
  };
 
+ // Mismos campos con `required` en register() (client, clientType, smartObjective).
+ const requiredFilled = [watchClient, watchClientType, watch("smartObjective")]
+ .every((value) => String(value ?? "").trim() !== "");
+
  const renderStatusBadge = (sectionId) => {
  const hasError = sectionHasErrors(sectionId);
- return (
- <span className={`text-xs font-bold px-3 py-1 rounded-full ${hasError ? "bg-rose-50 text-rose-600" : "bg-emerald-50 text-emerald-600"}`}>
- {hasError ? "Requiere atención" : "Listo"}
- </span>
- );
+ const [cls, label] = hasError
+ ? ["bg-rose-50 text-rose-600", "Requiere atención"]
+ : requiredFilled
+ ? ["bg-emerald-50 text-emerald-600", "Listo"]
+ : ["bg-amber-50 text-amber-700", "Faltan datos obligatorios"];
+ return <span className={`text-xs font-bold px-3 py-1 rounded-full ${cls}`}>{label}</span>;
  };
 
  const toggleNA = (field) => {
@@ -896,13 +904,19 @@ const watchProvinceCity = watch("provinceCity");
  <div className="absolute z-20 mt-1 max-h-56 w-full overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg">
  {filteredClients.map((client) => {
  const assignment = getClientAssignmentSummary(client, currentUser?.email);
+ const blockedForAdvisor = assignment.tone === "amber" && ADVISOR_ROLES.has(permissions?.userRole || "");
  return (
  <button
  key={client.id}
  type="button"
- className="w-full border-b border-slate-100 px-3 py-2 text-left hover:bg-slate-50"
+ className={`w-full border-b border-slate-100 px-3 py-2 text-left ${blockedForAdvisor ? "cursor-not-allowed opacity-60" : "hover:bg-slate-50"}`}
+ title={blockedForAdvisor ? "Cliente de otro asesor: pide la reasignación a Jefatura de operaciones" : undefined}
  onMouseDown={(event) => event.preventDefault()}
  onClick={() => {
+ if (blockedForAdvisor) {
+ showToast(`${getClientLabel(client)} está ${assignment.label.toLowerCase()}. Pide la reasignación a Jefatura de operaciones para usarlo.`, "warning");
+ return;
+ }
  const label = getClientLabel(client);
  setValue("client", label, { shouldDirty: true, shouldValidate: true });
  setSelectedClient(client);
@@ -939,7 +953,16 @@ const watchProvinceCity = watch("provinceCity");
  </div>
  )}
  </div>
- {loadingClients && <p className="text-xs text-blue-500 font-medium ml-1">Cargando clientes...</p>}
+ {loadingClients && (
+ <p className="ml-1 inline-flex items-center gap-1.5 text-xs font-medium text-blue-500">
+ <span className="h-3 w-3 animate-spin rounded-full border-2 border-blue-200 border-t-blue-500" aria-hidden="true" />
+ Cargando clientes...
+ </p>
+ )}
+ {/* Texto libre con coincidencias: se marca "Nuevo" solo, asi que se sugiere elegir de la lista. */}
+ {!loadingClients && isEditing && !selectedClient && String(watchClient || "").trim() !== "" && filteredClients.length > 0 && (
+ <p className="ml-1 text-xs font-medium text-amber-700">Selecciona un cliente de la lista (o regístralo como nuevo).</p>
+ )}
  {errors.client && <p className="text-xs text-rose-500 font-medium ml-1">{errors.client.message}</p>}
  </label>
 

@@ -30,6 +30,7 @@ import {
   FiX,
   FiMessageSquare,
   FiMail,
+  FiMapPin,
 } from "react-icons/fi";
 import clsx from "clsx";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
@@ -201,6 +202,13 @@ const consumablesControlLink = {
   name: "Control de Consumibles",
   icon: FiPackage,
   path: "/dashboard/purchases/workspace/consumibles",
+  category: "compras-equipos",
+};
+
+const productInventoryLink = {
+  name: "Inventario de producto",
+  icon: FiLayers,
+  path: "/dashboard/inventario-producto",
   category: "compras-equipos",
 };
 
@@ -443,6 +451,14 @@ const tiShortcutTokenLink = {
   category: "ti",
 };
 
+// Mapa en vivo del equipo: el backend filtra a quien ve cada jefe.
+const teamLiveMapLink = (path) => ({
+  name: "Mapa en vivo del equipo",
+  icon: FiMapPin,
+  path,
+  category: "personas",
+});
+
 const collabEntregasLink = {
   name: "Entregas Colaboradores",
   icon: FiList,
@@ -527,7 +543,7 @@ export const getPriorityGroups = (scope, role, auditActive, extraRoles = []) => 
       linksInteresLink
     );
     if (scope === "jefe_comercial") {
-      groups.primary.push(bcTemplateLink);
+      groups.primary.push(bcTemplateLink, teamLiveMapLink("/dashboard/comercial/mapa-equipo"));
     }
   }
 
@@ -576,6 +592,7 @@ export const getPriorityGroups = (scope, role, auditActive, extraRoles = []) => 
       pruebasTecnicasLink
     );
     if (["jefe_tecnico", "jefe_servicio"].includes(scope)) groups.primary.push(collabEntregasLink);
+    if (["jefe_tecnico", "jefe_servicio", "jefe_servicio_tecnico"].includes(scope)) groups.primary.push(teamLiveMapLink("/dashboard/servicio-tecnico/mapa-equipo"));
     groups.secondary.push(viaticosLink);
   }
 
@@ -631,7 +648,7 @@ export const getPriorityGroups = (scope, role, auditActive, extraRoles = []) => 
     if (isOperationsChief) {
       groups.critical.push(clientsManagementLink);
     }
-    groups.primary.push(purchasesWorkspaceLink, consumablesControlLink, permisosLink, pruebasTecnicasLink);
+    groups.primary.push(purchasesWorkspaceLink, consumablesControlLink, productInventoryLink, permisosLink, pruebasTecnicasLink);
     groups.primary.push(equipmentWorkspaceLink);
     groups.secondary.push(workManagementLink);
     groups.secondary.push(capacitacionesLink, firmaLink, businessCaseLink);
@@ -640,7 +657,7 @@ export const getPriorityGroups = (scope, role, auditActive, extraRoles = []) => 
 
   // LOGISTICA - Despachos y actas
   else if (["logistica", "jefe_logistica"].includes(scope)) {
-    groups.primary.push(purchasesWorkspaceLink, consumablesControlLink);
+    groups.primary.push(purchasesWorkspaceLink, consumablesControlLink, productInventoryLink);
     groups.primary.push(equipmentWorkspaceLink);
     groups.primary.push(permisosLink);
     groups.secondary.push(workManagementLink);

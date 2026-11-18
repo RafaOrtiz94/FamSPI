@@ -248,7 +248,7 @@ const SupplyControlTab = ({ purchase, type, userRoles, refresh }) => {
       .filter((l) => l.requestedQty > 0);
 
     if (!lines.length) {
-      setError('Ingresá al menos una cantidad mayor a 0.');
+      setError('Ingresa al menos una cantidad mayor a 0.');
       return;
     }
     setRequestLoading(true);
@@ -357,7 +357,7 @@ const SupplyControlTab = ({ purchase, type, userRoles, refresh }) => {
               <FiGrid className="text-action-blue" size={18} />
               <h3 className="text-sm font-semibold text-ink-slate">Activar control de insumos</h3>
             </div>
-            <p className="text-xs text-warm-ash mb-4">Seleccioná el tipo de control antes de activar. No se puede cambiar una vez activado.</p>
+            <p className="text-xs text-warm-ash mb-4">Selecciona el tipo de control antes de activar. No se puede cambiar una vez activado.</p>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               {Object.entries(SUPPLY_CONTROL_TYPES)
                 .filter(([key]) => {

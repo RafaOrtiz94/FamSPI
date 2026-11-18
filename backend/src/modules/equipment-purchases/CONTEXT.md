@@ -106,3 +106,7 @@ Reglas verificadas en `purchaseCompliance.rules.js`:
 - Póliza de fiel cumplimiento: obligatoria solo sobre USD 70.000.
 - Necesidad de contratación: ítem independiente, no altera la secuencia obligatoria.
 - Documentos habilitantes: ocho archivos separados, reutilizables y versionados.
+
+## Registro del cliente (2026-11-04)
+- El contrato público exige `client_registered_at` (`CLIENT_REGISTRATION_REQUIRED`). `getById` vincula solo el cliente si existe aprobado en `client_requests` (por `client_id` o nombre). `POST /:id/client-registration` verifica o deja `client_registration_requested_at` y notifica a backoffice_comercial.
+- Oferta del BC: al enviarla `status_unified → offer_sent` y CRM "Presentación de la oferta"; al aceptarla `offer_signed` y CRM "Contratos".

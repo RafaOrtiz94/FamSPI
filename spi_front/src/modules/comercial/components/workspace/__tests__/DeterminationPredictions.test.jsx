@@ -52,13 +52,20 @@ describe("diferencia con PRODUCTO A ENTREGAR del Sheet", () => {
  const { SheetDifferenceModal } = require("../DeterminationPredictions");
  const differing = { ...prediction, sheetPlanned: 9, sheetDifference: 4, needsJustification: true };
 
- it("la celda avisa la diferencia y ofrece justificarla en vez de validar", () => {
+ it("la diferencia fuera de tolerancia solo se informa: validar sigue disponible y explicar es opcional", () => {
   const onJustify = jest.fn();
-  render(<PredictionCell prediction={differing} canValidate onValidate={jest.fn()} onChange={jest.fn()} onJustify={onJustify} />);
-  expect(screen.getByText(/Sheet 9 \(\+4\): falta justificar/)).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /^Validar$/ })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: /Justificar diferencia/ }));
-  expect(onJustify).toHaveBeenCalledWith(differing);
+  const outOfTolerance = { ...differing, sheetDeviation: "out_of_tolerance", needsJustification: false };
+  render(<PredictionCell prediction={outOfTolerance} canValidate onValidate={jest.fn()} onChange={jest.fn()} onJustify={onJustify} />);
+  expect(screen.getByText(/Sheet 9 \(\+4\)/)).toBeTruthy();
+  expect(screen.queryByText(/falta justificar/)).toBeNull();
+  expect(screen.getByRole("button", { name: /^Validar$/ })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /Explicar diferencia \(opcional\)/ }));
+  expect(onJustify).toHaveBeenCalledWith(outOfTolerance);
+ });
+
+ it("dentro de tolerancia marca que coincide con el Sheet", () => {
+  render(<PredictionCell prediction={{ ...differing, sheetDeviation: "within_tolerance" }} canValidate={false} />);
+  expect(screen.getByText(/Coincide con el Sheet \(9\)/)).toBeTruthy();
  });
 
  it("pide un motivo y un solo dato, y solo guarda si reproduce el Sheet", async () => {

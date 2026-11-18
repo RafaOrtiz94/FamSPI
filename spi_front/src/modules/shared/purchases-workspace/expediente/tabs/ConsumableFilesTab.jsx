@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   FiActivity,
   FiAlertCircle,
@@ -19,6 +19,7 @@ import {
   FiUpload,
 } from "react-icons/fi";
 
+import { Link } from "react-router-dom";
 import { useUI } from "../../../../../core/ui/UIContext";
 import {
   addConsumableFileLine,
@@ -31,6 +32,8 @@ import {
   dispatchConsumableOrder,
   downloadConsumableFileExport,
   setConsumableLinePrice,
+  applyConsumableBusinessCasePrices,
+  setConsumableContractTerm,
   getConsumableFile,
   getConsumableFileByPurchase,
   importConsumableFileBusinessCase,
@@ -45,9 +48,13 @@ import {
 import { buildStandaloneFormStateFromFile } from "../../components/StandaloneConsumableForm";
 import TabBadge from "../../components/TabBadge";
 import Modal from "../../../../../core/ui/components/Modal";
+import ConfirmDialog from "../../../../../core/ui/components/ConfirmDialog";
 import ConsumableDispatchModal from "../components/ConsumableDispatchModal";
+import ProductVersionsModal from "../components/ProductVersionsModal";
 import ConsumableDispatchHistory from "../components/ConsumableDispatchHistory";
 import ConsumableControlPanel from "../components/ConsumableControlPanel";
+import ConsumableSwapsPanel from "../components/ConsumableSwapsPanel";
+import ConsumableTimeline from "../components/ConsumableTimeline";
 
 const ELEVATED_CARD = "rounded-2xl border border-soft-border bg-white shadow-ambient";
 
@@ -101,7 +108,19 @@ const formatNumber = (value) => {
   return number % 1 === 0 ? String(number) : number.toFixed(3);
 };
 
-const formatStatus = (value) => String(value || "").replace(/_/g, " ");
+const STATUS_LABELS = {
+  draft: "borrador",
+  registered: "registrado",
+  cancelled: "cancelado",
+  submitted: "enviado",
+  extra_pending: "excedente por aprobar",
+  approved: "aprobado",
+  partially_dispatched: "despacho parcial",
+  dispatched: "despachado",
+};
+const formatStatus = (value) => STATUS_LABELS[value] || String(value || "").replace(/_/g, " ");
+
+const SOURCE_LABELS = { equipment: "Sugerido por equipo", catalog: "Catalogo", business_case: "Business case", manual: "Manual" };
 
 const slugifySectionCode = (value) => String(value || "")
   .normalize("NFD")
@@ -166,11 +185,18 @@ const SectionPill = ({ active, label, onClick }) => (
   </button>
 );
 
-const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) => {
+const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onChanged = null }) => {
   const { showToast } = useUI();
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [detail, setDetail] = useState(null);
+  // Tras cada cambio (registrar, pedir, aprobar, despachar) avisa al listado para que no quede desactualizado.
+  const firstDetailRef = useRef(true);
+  useEffect(() => {
+    if (!detail) return;
+    if (firstDetailRef.current) { firstDetailRef.current = false; return; }
+    onChanged?.();
+  }, [detail]); // eslint-disable-line react-hooks/exhaustive-deps
   const [error, setError] = useState(null);
   const [activeSectionId, setActiveSectionId] = useState(null);
   const [processNameDraft, setProcessNameDraft] = useState("");
@@ -185,16 +211,25 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
   const [orderNotes, setOrderNotes] = useState("");
   const [orderDrafts, setOrderDrafts] = useState({});
   const [dispatchModalOrder, setDispatchModalOrder] = useState(null);
+  const [versionsItem, setVersionsItem] = useState(null);
   const [sectionLabelDraft, setSectionLabelDraft] = useState("");
   const [extraApprovalDrafts, setExtraApprovalDrafts] = useState({});
   const [standaloneDraft, setStandaloneDraft] = useState(() => buildStandaloneFormStateFromFile(null));
   const [sectionModalOpen, setSectionModalOpen] = useState(false);
   const [orderModalOpen, setOrderModalOpen] = useState(false);
+  // Vistas del expediente registrado: una tarea por pantalla en lugar de un scroll largo.
+  const [detailView, setDetailView] = useState(null);
+  const [expandedOrders, setExpandedOrders] = useState({});
+  const [docsOpen, setDocsOpen] = useState(false);
 
   const equipmentOptions = useMemo(() => extractEquipmentOptions(purchase), [purchase]);
   // Mismo criterio que el backend: excedentes/cancelacion = jefe_operaciones, despacho = jefe_logistica.
   const isOpsReviewer = userRoles.includes("jefe_operaciones");
   const isLogisticsReviewer = userRoles.includes("jefe_logistica");
+  // Existencia en bodega (inventario del ERP): mismos roles que el modulo de inventario.
+  const canSeeStock = userRoles.some((role) => ["jefe_operaciones", "operaciones", "jefe_logistica", "logistica", "admin", "administrador"].includes(role));
+  // Valores y precios: solo operaciones y gerencia.
+  const canSeeMoney = userRoles.some((role) => ["jefe_operaciones", "operaciones", "gerencia", "gerencia_general", "admin", "administrador"].includes(role));
   const canManageLifecycle = isOpsReviewer;
 
   const purchaseLink = useMemo(() => ({
@@ -214,6 +249,12 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
     () => (activeSection?.lines || []).filter((line) => Number(line.max_units) > 0),
     [activeSection?.lines],
   );
+  // En borrador el comercial puede desplegar los sugeridos en 0 para cargarles cajas directamente.
+  const [showZeroLines, setShowZeroLines] = useState(false);
+  const zeroLinesCount = (activeSection?.lines?.length || 0) - linesWithMaxQuantity.length;
+  const visibleLines = showZeroLines ? (activeSection?.lines || []) : linesWithMaxQuantity;
+  const linesWithMaxQuantityTotal = (detail?.sections || [])
+    .reduce((total, section) => total + (section.lines || []).filter((line) => Number(line.max_units) > 0).length, 0);
 
   const loadDetail = useCallback(async () => {
     if (isStandaloneMode) {
@@ -360,7 +401,9 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
     }
   };
 
+  const [registerConfirmOpen, setRegisterConfirmOpen] = useState(false);
   const handleRegister = async () => {
+    setRegisterConfirmOpen(false);
     if (!detail?.file?.id) return;
     setSubmitting(true);
     try {
@@ -383,7 +426,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
         box_qty: Number(boxQtyDraft || 1),
       });
       await loadDetail();
-      showToast("Linea agregada al subexpediente", "success");
+      showToast("Cantidad guardada en el subexpediente", "success");
     } catch (addError) {
       showToast(addError?.response?.data?.message || addError?.message || "No se pudo agregar la linea", "error");
     } finally {
@@ -601,6 +644,21 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
   };
 
   const fileStatus = detail?.file?.status || "draft";
+  const isStandaloneOrigin = detail?.file?.origin_type === "standalone";
+  const actionableOrders = (detail?.orders || []).filter((order) => (isOpsReviewer
+    ? order.status === "extra_pending"
+    : ["approved", "partially_dispatched"].includes(order.status))).length;
+  const detailViews = [
+    { id: "pedidos", label: "Pedidos y despachos", badge: actionableOrders },
+    { id: "consumo", label: "Consumo y saldos", badge: (detail?.control || []).filter((row) => row.forecast?.projection === "quiebre").length },
+    { id: "historial", label: "Historial" },
+    ...(isOpsReviewer || isLogisticsReviewer ? [{ id: "operativo", label: "Tablero operativo" }] : []),
+  ];
+  // Cada rol abre en su tarea: operaciones revisa consumo; comercial y logistica, pedidos.
+  // Si hay excedentes por aprobar, operaciones abre directo en pedidos.
+  const opsHasPendingExtra = isOpsReviewer && (detail?.orders || []).some((order) => order.status === "extra_pending");
+  const activeView = detailViews.some((view) => view.id === detailView) ? detailView : (isOpsReviewer && !opsHasPendingExtra ? "consumo" : "pedidos");
+  const showView = (view) => fileStatus !== "registered" || activeView === view;
   // Debe reflejar FILE_EDIT_ROLES en consumableFiles.service.js: antes solo
   // se chequeaba el status, asi que operaciones/logistica (viewerRoles) veian
   // y podian click los botones de editar/crear/pedido aunque el backend
@@ -611,12 +669,18 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
     "jefe_comercial", "gerencia", "gerencia_general",
   ].includes(role));
   const canEditFile = fileStatus === "draft" && isFileEditor;
-  const allLines = (detail?.sections || []).flatMap((section) => section.lines || []);
+  // Migrados del Sheets: registrados con documentos previos pendientes que el asesor completa despues.
+  const legacyImport = detail?.file?.metadata?.legacy_import || null;
+  const canUploadDocs = canEditFile || (fileStatus === "registered" && Boolean(legacyImport) && isFileEditor);
+  const allLines = (detail?.sections || []).flatMap((section) => (section.lines || []).map((line) => ({ ...line, section_label: section.label })));
   const linesById = new Map(allLines.map((line) => [line.id, line]));
+  // Solo se piden lineas con maximo o con pendiente arrastrado (los sugeridos en 0 no aplican).
+  const orderableLines = allLines.filter((line) => Number(line.max_units || 0) > 0 || Number(line.carryover_units || 0) > 0);
+  const controlByLine = new Map((detail?.control || []).map((row) => [row.file_line_id, row]));
   const operationalInsights = useMemo(() => {
     const sectionById = new Map((detail?.sections || []).map((section) => [section.id, section.label]));
     const maxedLines = allLines
-      .filter((line) => Number(line.available_units || 0) <= 0)
+      .filter((line) => Number(line.max_units || 0) > 0 && Number(line.available_units || 0) <= 0)
       .map((line) => ({
         ...line,
         section_label: sectionById.get(line.section_id) || "Sin area",
@@ -731,9 +795,30 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
     );
   }
 
+  // Lugar unico: el expediente ligado a una compra se gestiona en Control de Consumibles.
+  if (!isStandaloneMode) {
+    return (
+      <div className="p-6">
+        <TabHeader />
+        <EmptyBlock
+          title={`Expediente de consumibles: ${formatStatus(fileStatus)}`}
+          detail="Cantidades, pedidos mensuales, despachos y control de consumo se gestionan en Control de Consumibles."
+          action={(
+            <Link
+              to={`/dashboard/purchases/workspace/consumibles?tab=${fileStatus === "draft" ? "drafts" : "files"}&file=${detail.file.id}`}
+              className="inline-flex min-h-11 items-center gap-2 rounded-2xl bg-action-blue px-4 text-sm font-semibold text-white hover:bg-blue-700 active:scale-[0.97]"
+            >
+              Abrir en Control de Consumibles
+            </Link>
+          )}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="p-6">
-      <TabHeader />
+      {!isStandaloneMode && <TabHeader />}
       <div className="space-y-6">
       <section className={`${ELEVATED_CARD} overflow-hidden`}>
         <div className="border-b border-soft-border bg-paper-white px-5 py-4">
@@ -742,20 +827,31 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
               <div className="flex items-center gap-2">
                 <span className="text-xs font-semibold uppercase tracking-[0.12em] text-warm-ash">Expediente de consumibles</span>
                 <TabBadge variant={FILE_STATUS_BADGE[fileStatus] || 'na'} label={formatStatus(fileStatus)} />
+                {legacyImport && (
+                  <span title="Historial de pedidos y envios traido del Sheets anterior" className="rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-semibold text-violet-700">
+                    Migrado del Sheets
+                  </span>
+                )}
               </div>
               <h3 className="text-[20px] font-semibold tracking-tight text-ink-slate">{detail.file.process_name}</h3>
+              {(detail.file.metadata?.standalone?.advisor_name || (detail.sections || []).some((s) => s.lines?.length)) && (
+                <p className="text-sm text-ink-slate">
+                  {detail.file.metadata?.standalone?.advisor_name && <>Responsable: <strong className="font-semibold">{detail.file.metadata.standalone.advisor_name}</strong> · </>}
+                  <span className="text-warm-ash">{(detail.sections || []).filter((s) => s.lines?.length).map((s) => s.label).join(" · ")}</span>
+                </p>
+              )}
               <p className="text-xs text-warm-ash">
-                {detail.file.purchase_type === "public" ? "Compra publica" : "Compra privada"} · {formatNumber(detail.file.summary?.total_lines || 0)} lineas base · {formatNumber(detail.file.summary?.total_orders || 0)} pedidos
+                {detail.file.origin_type === "standalone" ? "Sin compra vinculada" : detail.file.purchase_type === "public" ? "Compra publica" : "Compra privada"} · {formatNumber(linesWithMaxQuantityTotal)} lineas con cantidad · {formatNumber(detail.file.summary?.total_orders || 0)} pedidos
               </p>
             </div>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <div className="rounded-2xl border border-soft-border bg-white px-4 py-3">
                 <p className="text-[11px] uppercase tracking-[0.08em] text-warm-ash">Lineas</p>
-                <p className="mt-1 text-lg font-semibold text-ink-slate">{formatNumber(detail.file.summary?.total_lines || 0)}</p>
+                <p className="mt-1 text-lg font-semibold text-ink-slate">{formatNumber(linesWithMaxQuantityTotal)}</p>
               </div>
               <div className="rounded-2xl border border-soft-border bg-white px-4 py-3">
-                <p className="text-[11px] uppercase tracking-[0.08em] text-warm-ash">Maximo base</p>
-                <p className="mt-1 text-lg font-semibold text-ink-slate">{formatNumber(detail.file.summary?.total_max_units || 0)}</p>
+                <p className="text-[11px] uppercase tracking-[0.08em] text-warm-ash">Pedidos</p>
+                <p className="mt-1 text-lg font-semibold text-ink-slate">{formatNumber(detail.file.summary?.total_orders || 0)}</p>
               </div>
               <div className="rounded-2xl border border-soft-border bg-white px-4 py-3">
                 <p className="text-[11px] uppercase tracking-[0.08em] text-warm-ash">Pend. extra</p>
@@ -770,7 +866,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
         </div>
 
         <div className="space-y-5 p-5">
-          {isStandaloneMode && (
+          {isStandaloneOrigin && isFileEditor && (
             <div className={`${ELEVATED_CARD} space-y-3 p-4`}>
               <div className="flex items-start justify-between gap-3">
                 <div>
@@ -784,11 +880,18 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
                     <FiAlertCircle size={12} /> Faltan {missingRequiredDocs.length}
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700">
-                    <FiCheckCircle size={12} /> Completo
+                  <span className="flex items-center gap-2">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700">
+                      <FiCheckCircle size={12} /> Completo
+                    </span>
+                    <button type="button" onClick={() => setDocsOpen((v) => !v)} aria-expanded={docsOpen}
+                      className="text-xs font-semibold text-action-blue hover:underline">
+                      {docsOpen ? "Ocultar" : "Ver documentos"}
+                    </button>
                   </span>
                 )}
               </div>
+              {(missingRequiredDocs.length > 0 || docsOpen) && (
               <div className="grid gap-2 sm:grid-cols-2">
                 {STANDALONE_DOC_SLOTS.map((slot) => {
                   const uploaded = standaloneDocuments[slot.docType];
@@ -802,7 +905,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
                           {uploaded?.file_name || "Sin subir"}
                         </p>
                       </div>
-                      {canEditFile && (
+                      {canUploadDocs && (
                         <label className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-full border border-soft-border bg-white px-3 text-[11px] font-medium text-ink-slate hover:bg-paper-white active:scale-[0.97]">
                           <FiUpload size={12} />
                           {uploaded ? "Reemplazar" : "Subir"}
@@ -822,16 +925,16 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
                   );
                 })}
               </div>
+              )}
             </div>
           )}
-          {isStandaloneMode ? (
+          {isStandaloneOrigin ? (
             <div className="grid gap-4 rounded-2xl border border-soft-border bg-paper-white p-4 sm:grid-cols-2 lg:grid-cols-3">
-              <SummaryField label="Nombre del proceso" value={detail.file.process_name} />
-              <SummaryField label="Codigo del proceso" value={detail.file.process_code} />
+              {isFileEditor && <SummaryField label="Codigo del proceso" value={detail.file.process_code} />}
               <SummaryField label="Entidad contratante" value={standaloneDraft.contractingEntity} />
               <SummaryField label="Cliente" value={standaloneDraft.clientLabel || "Sin cliente vinculado"} />
-              <SummaryField label="Objeto de contratacion" value={standaloneDraft.contractObject} className="sm:col-span-2 lg:col-span-3" />
-              <div className="sm:col-span-2 lg:col-span-3">
+              {isFileEditor && <SummaryField label="Objeto de contratacion" value={standaloneDraft.contractObject} className="sm:col-span-2 lg:col-span-3" />}
+              <div className={isFileEditor ? "sm:col-span-2 lg:col-span-3" : ""}>
                 <span className="text-[11px] font-medium uppercase tracking-[0.04em] text-warm-ash">Equipos vinculados</span>
                 <div className="mt-1.5 flex flex-wrap gap-2">
                   {(detail.file.metadata?.standalone?.selected_equipment || []).map((equipment) => (
@@ -845,11 +948,13 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
                   )}
                 </div>
               </div>
-              <p className="sm:col-span-2 lg:col-span-3 text-[11px] text-warm-ash">
-                Estos datos quedan fijos desde la creacion del expediente para preservar la trazabilidad.
-              </p>
+              {canEditFile && (
+                <p className="sm:col-span-2 lg:col-span-3 text-[11px] text-warm-ash">
+                  Estos datos quedan fijos desde la creacion del expediente para preservar la trazabilidad.
+                </p>
+              )}
             </div>
-          ) : (
+          ) : canEditFile ? (
             <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr_auto]">
               <label className="space-y-2">
                 <span className="text-xs font-medium text-ink-slate">Nombre del proceso</span>
@@ -883,7 +988,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
                     </button>
                     <button
                       type="button"
-                      onClick={handleRegister}
+                      onClick={() => setRegisterConfirmOpen(true)}
                       disabled={submitting}
                       className="inline-flex min-h-11 items-center gap-2 rounded-2xl bg-action-blue px-4 text-sm font-semibold text-white hover:bg-blue-700 active:scale-[0.97] disabled:cursor-wait disabled:opacity-60"
                     >
@@ -916,14 +1021,26 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
                 )}
               </div>
             </div>
-          )}
-          {isStandaloneMode && (
+          ) : canManageLifecycle && fileStatus !== "cancelled" ? (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={handleCancelFile}
+                disabled={submitting}
+                className="inline-flex min-h-11 items-center gap-2 rounded-2xl border border-red-200 bg-white px-4 text-sm font-semibold text-red-700 hover:bg-red-50 active:scale-[0.97] disabled:cursor-wait disabled:opacity-60"
+              >
+                <FiAlertCircle size={14} />
+                Cancelar expediente
+              </button>
+            </div>
+          ) : null}
+          {isStandaloneOrigin && (
             <div className="flex flex-wrap justify-end gap-2">
               {canEditFile && (
                 <>
                   <button
                     type="button"
-                    onClick={handleRegister}
+                    onClick={() => setRegisterConfirmOpen(true)}
                     disabled={submitting || missingRequiredDocs.length > 0}
                     title={missingRequiredDocs.length ? "Completa los documentos obligatorios antes de registrar" : undefined}
                     className="inline-flex min-h-11 items-center gap-2 rounded-2xl bg-action-blue px-4 text-sm font-semibold text-white hover:bg-blue-700 active:scale-[0.97] disabled:cursor-wait disabled:opacity-60"
@@ -958,12 +1075,13 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
             </div>
           )}
 
+          {canEditFile && (
           <div className="flex flex-wrap gap-2">
             {(detail.sections || []).map((section) => (
               <SectionPill
                 key={section.id}
                 active={section.id === activeSection?.id}
-                label={`${section.label} (${section.lines?.length || 0})`}
+                label={`${section.label} (${(section.lines || []).filter((line) => Number(line.max_units) > 0).length})`}
                 onClick={() => {
                   setActiveSectionId(section.id);
                   setSectionModalOpen(true);
@@ -971,6 +1089,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
               />
             ))}
           </div>
+          )}
 
           {canEditFile && (
             <div className="grid gap-3 rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-4 lg:grid-cols-[minmax(0,1fr)_auto]">
@@ -1159,14 +1278,25 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
           <div className="flex items-center gap-2">
             <FiPackage className="text-action-blue" size={16} />
             <h4 className="text-base font-semibold text-ink-slate">Lineas base</h4>
+            {canEditFile && zeroLinesCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowZeroLines((value) => !value)}
+                className="ml-auto text-xs font-semibold text-action-blue hover:underline"
+              >
+                {showZeroLines ? "Ocultar sugeridos sin cantidad" : `Mostrar sugeridos sin cantidad (${zeroLinesCount})`}
+              </button>
+            )}
           </div>
         </div>
 
-        {!linesWithMaxQuantity.length ? (
+        {!visibleLines.length ? (
           <div className="px-5 py-10">
             <EmptyBlock
               title="Este subexpediente aun no tiene lineas con cantidad maxima"
-              detail="Los insumos aparecen aqui cuando tienen una cantidad maxima confirmada (desde el business case o cargada manualmente)."
+              detail={canEditFile && zeroLinesCount > 0
+                ? `Hay ${zeroLinesCount} insumos sugeridos por los equipos sin cantidad. Usa "Mostrar sugeridos sin cantidad" para cargar las cajas, sube el business case o agrega desde el catalogo.`
+                : "Los insumos aparecen aqui cuando tienen una cantidad maxima confirmada (desde el business case o cargada manualmente)."}
             />
           </div>
         ) : (
@@ -1182,26 +1312,37 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
                 </tr>
               </thead>
               <tbody className="divide-y divide-soft-border">
-                {linesWithMaxQuantity.map((line) => (
+                {visibleLines.map((line) => (
                   <tr key={line.id} className="hover:bg-paper-white">
                     <td className="px-4 py-3">
                       <div className="font-medium text-ink-slate">{line.item_name}</div>
-                      <div className="text-xs text-warm-ash">{line.source_type}</div>
+                      <div className="text-xs text-warm-ash">{SOURCE_LABELS[line.source_type] || line.source_type}</div>
                     </td>
                     <td className="px-4 py-3 text-right font-mono text-ink-slate">{formatNumber(line.units_per_box)}</td>
-                    <td className="px-4 py-3 text-right font-mono text-ink-slate">{formatNumber(line.box_qty)}</td>
+                    <td className="px-4 py-3 text-right font-mono text-ink-slate">
+                      {canEditFile ? (
+                        <input
+                          key={`${line.id}-${line.box_qty}`}
+                          type="number"
+                          min="0"
+                          step="1"
+                          defaultValue={Number(line.box_qty || 0)}
+                          disabled={submitting}
+                          aria-label={`Cajas maximas de ${line.item_name}`}
+                          onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
+                          onBlur={(event) => {
+                            const next = Number(event.target.value);
+                            if (!Number.isFinite(next) || next < 0) { event.target.value = Number(line.box_qty || 0); return; }
+                            if (next !== Number(line.box_qty || 0)) handleUpdateLine(line, { box_qty: next });
+                          }}
+                          className="min-h-10 w-24 rounded-xl border border-slate-300 px-2 text-right font-mono text-sm focus:border-action-blue focus:outline-none focus:ring-2 focus:ring-sky-signal/20"
+                        />
+                      ) : formatNumber(line.box_qty)}
+                    </td>
                     <td className="px-4 py-3 text-right font-mono text-ink-slate">{formatNumber(line.max_units)}</td>
                     {canEditFile && (
                       <td className="px-4 py-3">
                         <div className="flex justify-end gap-2">
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateLine(line, { box_qty: Number(line.box_qty || 0) + 1 })}
-                            disabled={submitting}
-                            className="inline-flex min-h-10 items-center justify-center rounded-xl border border-soft-border px-3 text-xs font-medium text-ink-slate hover:bg-paper-white active:scale-[0.97]"
-                          >
-                            +1 caja
-                          </button>
                           <button
                             type="button"
                             onClick={() => handleDeleteLine(line.id)}
@@ -1223,12 +1364,60 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
       </div>
       </Modal>
 
+      <ConfirmDialog
+        open={registerConfirmOpen}
+        title="Registrar expediente"
+        message={`Se congelaran ${linesWithMaxQuantityTotal} linea(s) con cantidad maxima${(detail?.file?.summary?.total_lines || 0) > linesWithMaxQuantityTotal ? `; ${(detail?.file?.summary?.total_lines || 0) - linesWithMaxQuantityTotal} sugerido(s) sin cantidad quedaran fuera del control` : ""}. Despues no se podran editar cantidades ni lineas.`}
+        onConfirm={handleRegister}
+        onCancel={() => setRegisterConfirmOpen(false)}
+      />
+
       {fileStatus === "registered" && (
+        <nav aria-label="Vistas del expediente" className="flex flex-wrap gap-2 rounded-2xl border border-soft-border bg-white p-2 shadow-ambient">
+          {detailViews.map((view) => (
+            <button key={view.id} type="button" onClick={() => setDetailView(view.id)} aria-pressed={activeView === view.id}
+              className={`inline-flex min-h-10 items-center gap-2 rounded-xl px-4 text-sm font-semibold ${activeView === view.id ? "bg-action-blue text-white" : "text-ink-slate hover:bg-paper-white"}`}>
+              {view.label}
+              {view.badge > 0 && <span className={`rounded-full px-2 text-[11px] ${activeView === view.id ? "bg-white/25" : "bg-amber-100 text-amber-800"}`}>{view.badge}</span>}
+            </button>
+          ))}
+        </nav>
+      )}
+
+      {fileStatus === "registered" && showView("consumo") && (
         <ConsumableControlPanel
           control={detail.control || []}
           onExport={() => downloadConsumableFileExport(detail.file.id, detail.file.process_name)
             .catch(() => showToast("No se pudo exportar el control", "error"))}
           canEditPrice={isOpsReviewer}
+          showStock={canSeeStock}
+          onVersions={isOpsReviewer ? setVersionsItem : null}
+          showMoney={canSeeMoney}
+          contractStart={detail.file.contract_start}
+          contractEnd={detail.file.contract_end}
+          canEditTerm={isFileEditor || isOpsReviewer}
+          onSaveTerm={async (term) => {
+            try {
+              await setConsumableContractTerm(detail.file.id, { contractStart: term.start, contractEnd: term.end });
+              refreshDetailState(await getConsumableFile(detail.file.id));
+              showToast("Plazo del contrato actualizado", "success");
+            } catch (termError) {
+              showToast(termError?.response?.data?.message || "No se pudo guardar el plazo", "error");
+              throw termError;
+            }
+          }}
+          onApplyBcPrices={detail.file.business_case_id ? async () => {
+            try {
+              const next = await applyConsumableBusinessCasePrices(detail.file.id);
+              refreshDetailState(next);
+              const r = next.bc_prices || {};
+              showToast(r.offer_version
+                ? `${r.applied} precio(s) tomados de la oferta v${r.offer_version}; ${r.pending} sin precio de kit en la oferta`
+                : "El business case no tiene oferta con precios", r.applied ? "success" : "warning");
+            } catch (bcError) {
+              showToast(bcError?.response?.data?.message || "No se pudieron tomar los precios del BC", "error");
+            }
+          } : null}
           onSetPrice={async (lineId, price) => {
             try {
               refreshDetailState(await setConsumableLinePrice(lineId, price));
@@ -1240,7 +1429,20 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
         />
       )}
 
-      {(isOpsReviewer || isLogisticsReviewer) && (
+      {fileStatus === "registered" && showView("consumo") && (
+        <ConsumableSwapsPanel
+          fileId={detail.file.id}
+          lines={allLines}
+          canRequest={isFileEditor}
+          canReview={isOpsReviewer}
+          showMoney={canSeeMoney}
+          onApplied={(nextDetail) => nextDetail && refreshDetailState(nextDetail)}
+        />
+      )}
+
+      {detail?.file?.id && fileStatus !== "draft" && showView("historial") && <ConsumableTimeline key={detail.file.id} fileId={detail.file.id} />}
+
+      {(isOpsReviewer || isLogisticsReviewer) && showView("operativo") && (
         <section className={`${ELEVATED_CARD} p-5`}>
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div>
@@ -1334,7 +1536,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
         </section>
       )}
 
-      {!canEditFile && (
+      {fileStatus === "registered" && isFileEditor && showView("pedidos") && (
         <section className={`${ELEVATED_CARD} flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between`}>
           <div className="flex items-center gap-2">
             <FiSend className="text-action-blue" size={16} />
@@ -1380,25 +1582,42 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
               />
             </label>
           </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-paper-white px-3 py-2 text-xs text-warm-ash">
+            <span>Sugerido = promedio de los ultimos pedidos (o maximo / meses del contrato si aun no hay historial), menos lo pendiente de envio.</span>
+            <button
+              type="button"
+              onClick={() => setOrderDrafts(Object.fromEntries(orderableLines
+                .map((line) => [line.id, controlByLine.get(line.id)?.suggestion?.suggested_units || 0])
+                .filter(([, units]) => units > 0)
+                .map(([id, units]) => [id, String(units)])))}
+              className="font-semibold text-action-blue hover:underline"
+            >
+              Usar sugeridos
+            </button>
+          </div>
           <div className="mt-4 overflow-x-auto rounded-2xl border border-soft-border">
             <table className="min-w-full text-sm">
               <thead className="bg-paper-white text-warm-ash">
                 <tr>
-                  <th className="px-4 py-3 text-left font-semibold">Item</th>
+                  <th className="min-w-[16rem] px-4 py-3 text-left font-semibold">Item</th>
                   <th className="px-4 py-3 text-right font-semibold">Disponible</th>
                   <th className="px-4 py-3 text-right font-semibold">Pendiente</th>
+                  <th className="px-4 py-3 text-right font-semibold">Sugerido</th>
                   <th className="px-4 py-3 text-right font-semibold">Solicitar</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-soft-border">
-                {allLines.map((line) => (
+                {orderableLines.map((line) => (
                   <tr key={line.id}>
                     <td className="px-4 py-3">
                       <div className="font-medium text-ink-slate">{line.item_name}</div>
-                      <div className="text-xs text-warm-ash">{line.item_type}</div>
+                      <div className="text-xs text-warm-ash">{line.item_type}{line.section_label ? ` · ${line.section_label}` : ""}</div>
                     </td>
                     <td className="px-4 py-3 text-right font-mono text-operative-green">{formatNumber(line.available_units)}</td>
                     <td className="px-4 py-3 text-right font-mono text-caution-amber">{formatNumber(line.carryover_units)}</td>
+                    <td className="px-4 py-3 text-right font-mono text-ink-slate" title={controlByLine.get(line.id)?.suggestion?.basis === "historico" ? "Segun historial de pedidos" : "Segun plan del contrato"}>
+                      {controlByLine.get(line.id)?.suggestion ? formatNumber(controlByLine.get(line.id).suggestion.suggested_units) : "—"}
+                    </td>
                     <td className="px-4 py-3 text-right">
                       <input
                         type="number"
@@ -1406,15 +1625,31 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
                         step="0.001"
                         value={orderDrafts[line.id] || ""}
                         onChange={(event) => setOrderDrafts((prev) => ({ ...prev, [line.id]: event.target.value }))}
+                        aria-label={`Solicitar ${line.item_name}`}
                         className="min-h-11 w-28 rounded-xl border border-slate-300 px-3 text-right font-mono text-sm text-ink-slate focus:border-action-blue focus:outline-none focus:ring-2 focus:ring-sky-signal/20"
                       />
+                      {Number(orderDrafts[line.id] || 0) > Number(line.available_units || 0) && (
+                        <div className="mt-1 text-[11px] font-semibold text-alert-red">
+                          {formatNumber(Number(orderDrafts[line.id]) - Number(line.available_units || 0))} excedente: requiere aprobacion de operaciones
+                        </div>
+                      )}
+                      {(() => {
+                        const ref = controlByLine.get(line.id)?.suggestion;
+                        const value = Number(orderDrafts[line.id] || 0);
+                        return ref?.basis === "historico" && ref.monthly_reference > 0 && value > ref.monthly_reference * 2 ? (
+                          <div className="mt-1 text-[11px] text-caution-amber">Inusual: {(value / ref.monthly_reference).toFixed(1)}x el promedio</div>
+                        ) : null;
+                      })()}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          <div className="mt-4 flex justify-end">
+          <div className="mt-4 flex flex-wrap items-center justify-end gap-3">
+            {orderableLines.some((line) => Number(orderDrafts[line.id] || 0) > Number(line.available_units || 0)) && (
+              <p className="text-xs text-alert-red">El pedido supera el saldo en algunos items: quedara en "excedente por aprobar" hasta que operaciones lo revise.</p>
+            )}
             <button
               type="button"
               onClick={handleCreateOrder}
@@ -1428,6 +1663,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
         </div>
       </Modal>
 
+      <ProductVersionsModal item={versionsItem} onClose={() => setVersionsItem(null)} showToast={showToast} />
       <ConsumableDispatchModal
         order={dispatchModalOrder}
         linesById={linesById}
@@ -1436,6 +1672,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
         onSubmit={handleDispatch}
       />
 
+      {fileStatus !== "draft" && showView("pedidos") && (
       <section className={`${ELEVATED_CARD} p-5`}>
         <div className="mb-4 flex items-center gap-2">
           <FiClock className="text-action-blue" size={16} />
@@ -1445,7 +1682,10 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
           <p className="text-sm text-warm-ash">Todavia no existen pedidos mensuales para este expediente.</p>
         ) : (
           <div className="space-y-4">
-            {detail.orders.map((order) => (
+            {detail.orders.map((order, orderIndex) => {
+              const collapsible = orderIndex > 0 && ["dispatched", "cancelled"].includes(order.status);
+              const orderOpen = !collapsible || expandedOrders[order.id];
+              return (
               <div key={order.id} className="rounded-2xl border border-soft-border">
                 <div className="flex flex-col gap-3 border-b border-soft-border bg-paper-white px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
                   <div>
@@ -1456,6 +1696,13 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
                     <p className="mt-1 text-xs text-warm-ash">Periodo {order.period}</p>
                   </div>
                   <div className="flex flex-wrap gap-2">
+                    {collapsible && (
+                      <button type="button" aria-expanded={Boolean(orderOpen)}
+                        onClick={() => setExpandedOrders((prev) => ({ ...prev, [order.id]: !prev[order.id] }))}
+                        className="inline-flex min-h-9 items-center rounded-xl border border-soft-border px-3 text-xs font-semibold text-ink-slate hover:bg-white">
+                        {orderOpen ? "Ocultar detalle" : "Ver detalle"}
+                      </button>
+                    )}
                     {isOpsReviewer && order.status === "extra_pending" && (
                       <>
                         <button
@@ -1502,11 +1749,12 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
                     )}
                   </div>
                 </div>
+                {orderOpen && (<>
                 <div className="overflow-x-auto">
                   <table className="min-w-full text-sm">
                     <thead className="text-warm-ash">
                       <tr>
-                        <th className="px-4 py-3 text-left font-semibold">Linea</th>
+                        <th className="min-w-[16rem] px-4 py-3 text-left font-semibold">Linea</th>
                         <th className="px-4 py-3 text-right font-semibold">Pendiente previo</th>
                         <th className="px-4 py-3 text-right font-semibold">Nuevo</th>
                         <th className="px-4 py-3 text-right font-semibold">Extra</th>
@@ -1523,10 +1771,17 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
                           <tr key={line.id}>
                             <td className="px-4 py-3">
                               <div className="font-medium text-ink-slate">{sourceLine?.item_name || `Linea ${line.consumable_file_line_id}`}</div>
-                              <div className="text-xs text-warm-ash">{sourceLine?.item_type || "sin tipo"}</div>
+                              <div className="text-xs text-warm-ash">{sourceLine?.item_type || "sin tipo"}{sourceLine?.section_label ? ` · ${sourceLine.section_label}` : ""}</div>
                             </td>
                             <td className="px-4 py-3 text-right font-mono text-caution-amber">{formatNumber(line.carryover_units)}</td>
-                            <td className="px-4 py-3 text-right font-mono text-ink-slate">{formatNumber(line.requested_new_units)}</td>
+                            <td className="px-4 py-3 text-right font-mono text-ink-slate">
+                              {formatNumber(line.requested_new_units)}
+                              {line.anomaly && (
+                                <div className="mt-0.5 inline-block rounded-full bg-amber-100 px-2 font-sans text-[11px] font-semibold text-amber-800" title={`Promedio previo: ${formatNumber(line.anomaly.average_units)}`}>
+                                  Inusual x{Number(line.anomaly.ratio).toFixed(1)}
+                                </div>
+                              )}
+                            </td>
                             <td className="px-4 py-3 text-right font-mono text-alert-red">{formatNumber(line.extra_requested_units)}</td>
                             <td className="px-4 py-3 text-right font-mono text-ink-slate">{formatNumber(line.approved_units)}</td>
                             <td className="px-4 py-3 text-right font-mono text-teal-700">{formatNumber(line.dispatched_units)}</td>
@@ -1562,12 +1817,15 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null }) =
                     </tbody>
                   </table>
                 </div>
-                <ConsumableDispatchHistory dispatches={order.dispatches} orderLines={order.lines} linesById={linesById} />
+                <ConsumableDispatchHistory dispatches={order.dispatches} orderLines={order.lines} linesById={linesById} file={detail?.file} order={order} />
+                </>)}
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>
+      )}
       </div>
     </div>
   );

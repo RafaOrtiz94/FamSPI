@@ -126,11 +126,11 @@ function normalizeInput(input = {}) {
   return { itemType, supplierCode, equipmentId };
 }
 
-async function saveValidation(businessCaseId, input = {}, user = {}) {
+async function saveValidation(businessCaseId, input = {}, user = {}, client = db) {
   const { itemType, supplierCode, equipmentId } = normalizeInput(input);
   const validatedQty = numberOrNull(input.validatedQty);
   if (validatedQty === null || validatedQty < 0) throw badRequest("La cantidad validada debe ser un numero mayor o igual a cero.");
-  const { rows } = await db.query(
+  const { rows } = await client.query(
     `INSERT INTO bc_consumable_rule_validations
        (business_case_id, equipment_id, equipment_code, item_type, supplier_code, origin,
         validated_qty, predicted_qty, predicted_source, conventions, notes, validated_by)

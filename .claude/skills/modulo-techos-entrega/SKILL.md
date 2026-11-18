@@ -62,7 +62,7 @@ Efecto: una solicitud `ops_approved` (aprobada, pendiente de despacho) **no desc
 ## Frontend
 
 - `spi_front/src/modules/comercial/pages/DeliveryCeilings.jsx` — página standalone, ruta `/dashboard/comercial/delivery-ceilings`. Lista techos, expande cada uno para crear/aprobar/confirmar/cancelar solicitudes.
-- `spi_front/src/modules/shared/purchases-workspace/expediente/tabs/SupplyControlTab.jsx` — mismo patrón, embebido como tab del expediente de una compra.
+- `spi_front/src/modules/shared/purchases-workspace/expediente/tabs/SupplyControlTab.jsx` — **código muerto** (sin importador, verificado 2026-11-03). El tab real "Control de Insumos" del expediente renderiza `ConsumableFilesTab.jsx` (módulo `consumable-files`: máximos = kits planificados del BC × unidades por caja).
 - Ambos usan `spi_front/src/core/api/deliveryRequestsApi.js`, que pese al nombre expone tanto `listDeliveryCeilings` (GET `/delivery-ceilings`) como todos los endpoints de `/delivery-requests`. No hay un `deliveryCeilingsApi.js` separado — no lo crees pensando que falta, ya está cubierto ahí.
 - **Gotcha de roles no sincronizados**: `AppRoutes.jsx` envuelve la ruta `/dashboard/comercial/delivery-ceilings` en un `ProtectedRoute` con `allowedRoles=["comercial","jefe_comercial","jefe_financiero","gerencia","gerencia_general"]` — más angosto que los roles que el propio componente (`VIEW_ROLES`) y el backend sí permiten (`jefe_operaciones, operaciones, jefe_logistica, admin, administrador`). Si vas a dar acceso directo por URL a Operaciones/Logística, revisa primero el `ProtectedRoute`, no solo el componente.
 

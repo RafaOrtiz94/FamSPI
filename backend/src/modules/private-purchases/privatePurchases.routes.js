@@ -121,6 +121,8 @@ router.post('/:id/offer-workspace/:offerId/regenerate', requireRole(['backoffice
 router.post('/:id/offer', requireRole(comercialAndBackofficeRoles), controller.sendOffer);
 router.post('/:id/offer/signed', requireRole(['comercial', ...managerRoles]), controller.uploadSignedOffer);
 // Backoffice ya no interviene en disponibilidad: solo comercial y managers reenvian a ACP
+// Comodato con BC: reservar una unidad del stock interno (el comercial verifica el stock en tiempo real).
+router.post('/:id/reserve-internal-unit', requireRole(creatorRoles), controller.reserveInternalUnit);
 router.post('/:id/send-to-acp', requireRole(creatorRoles), controller.forwardToAcp);
 router.post('/:id/start-availability', requireRole(managerRoles), controller.startAvailability);
 router.post(
@@ -133,6 +135,8 @@ router.post('/:id/provider-response', requireRole(managerRoles), controller.save
 router.post('/:id/confirm-cu-availability',  requireRole(['comercial', 'asesor_comercial', 'analista_comercial', ...managerRoles]), controller.confirmClientCuApproval);
 router.post('/:id/confirm-import-approval',  requireRole(['comercial', 'asesor_comercial', 'analista_comercial', ...managerRoles]), controller.confirmClientImportApproval);
 router.post('/:id/submit-contract', requireRole(comercialAndBackofficeRoles), controller.uploadContract);
+// Documento de identidad del cliente (exigido por gerencia si el cliente aprobado no lo tiene)
+router.post('/:id/client-id-document', requireRole(['comercial', 'backoffice', 'backoffice_comercial', ...managerRoles]), controller.uploadClientIdDocument);
 router.post('/:id/contract/client-signed', requireRole(['comercial', ...managerRoles]), controller.uploadClientSignedContract);
 // Gerencia aprueba o rechaza el contrato (sin subir archivo)
 router.post('/:id/contract/gerencia-decision', requireRole(['gerencia', 'gerencia_general', 'jefe_comercial']), controller.registerManagerContractDecision);
@@ -197,7 +201,9 @@ router.post('/:id/operations-details', requireRole(deliveryRoles), controller.up
 router.post('/:id/mark-equipment-arrived', requireRole(deliveryRoles), controller.markEquipmentArrived);
 router.post('/:id/delivery-act', requireRole(deliveryRoles), controller.uploadDeliveryAct);
 router.post('/:id/delivery-act/assign', requireRole(['jefe_tecnico', 'jefe_servicio', 'jefe_servicio_tecnico']), controller.assignDeliveryActTechnician);
-router.post('/:id/delivery-act/finalize', requireRole(['jefe_tecnico', 'jefe_servicio', 'jefe_servicio_tecnico']), controller.finalizeDeliveryAct);
+// El acta final la sube el tecnico asignado (el servicio valida que sea esa persona); antes solo
+// entraban jefaturas y el tecnico recibia 403 aunque la UI le ofrecia el paso.
+router.post('/:id/delivery-act/finalize', requireRole(['tecnico', 'ing_servicio', 'esp_app', 'jefe_tecnico', 'jefe_servicio', 'jefe_servicio_tecnico']), controller.finalizeDeliveryAct);
 router.post('/:id/dispatch-details', requireRole(deliveryRoles), controller.updateDispatchDetails);
 
 // Estadísticas

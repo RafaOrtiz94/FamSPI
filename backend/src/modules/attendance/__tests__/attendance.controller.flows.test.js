@@ -552,6 +552,37 @@ describe("attendance flow separation", () => {
     );
   });
 
+  // Caso real 2026-11-12: almuerzo operacional de madrugada dejo la fila solo con almuerzo y la salida final cerro el dia.
+  test("blocks day exit when the record only has lunch marks (no entry)", async () => {
+    const req = {
+      user: { id: 58, email: "lunch-only@fam.com" },
+      body: { location: "-1.286827,-78.636741", location_accuracy: 20 },
+    };
+    const res = createRes();
+
+    db.query
+      .mockResolvedValueOnce({ rows: [] }) // no active timeoff
+      .mockResolvedValueOnce({
+        rows: [{
+          id: 4369,
+          entry_time: null,
+          lunch_start_time: "2026-11-12T19:00:00.000Z",
+          lunch_end_time: "2026-11-12T20:00:00.000Z",
+          exit_time: null,
+          overtime_hours: 0,
+          entry_pending_regularization: false,
+        }],
+      });
+
+    await controller.clockOut(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ ok: false, code: "ATTENDANCE_EXIT_WITHOUT_ENTRY" }),
+    );
+    expect(db.query.mock.calls.some(([sql]) => String(sql).includes("SET exit_time"))).toBe(false);
+  });
+
   test("blocks day exit when it happens a few seconds after entry", async () => {
     const req = {
       user: { id: 220, email: "early-exit@fam.com" },
@@ -1486,6 +1517,36 @@ describe("attendance flow separation", () => {
       expect(res.json).toHaveBeenCalledWith(
         expect.objectContaining({ ok: true, message: expect.stringContaining("Salida a almuerzo operacional registrada") }),
       );
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("rejects operational lunch before the workday starts (09:00 Ecuador)", async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date("2026-11-12T12:52:21.000Z")); // 07:52 Ecuador
+    try {
+      const req = {
+        user: { id: 58, email: "madrugada@fam-project.com" },
+        body: { location: "-1.287785,-78.636435", location_accuracy: 20 },
+      };
+      const res = createRes();
+      db.query.mockImplementation((sql) => {
+        const text = typeof sql === "string" ? sql : "";
+        if (text.includes("FROM attendance_exceptions")) {
+          return Promise.resolve({
+            rows: [{ id: 773, user_id: 58, type: "operacion_campo", operational_category: "operacional", status: "ACTIVE", start_time: "2026-11-11T12:02:54.224Z" }],
+          });
+        }
+        if (text.includes("SELECT real_lunch_start_time FROM user_attendance_records")) return Promise.resolve({ rows: [{}] });
+        return Promise.resolve({ rows: [{}], rowCount: 1 });
+      });
+
+      await controller.clockOutOperationalLunch(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(409);
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ ok: false, code: "OPERATIONAL_LUNCH_TOO_EARLY" }));
+      expect(db.query.mock.calls.some(([sql]) => String(sql).includes("lunch_start_time = COALESCE"))).toBe(false);
     } finally {
       jest.useRealTimers();
     }

@@ -35,6 +35,7 @@ import ECUADOR_LOCATIONS from "../../../data/ecuadorGeography";
 import Card from "../../../core/ui/components/Card";
 import Button from "../../../core/ui/components/Button";
 import CameraCaptureField from "../../../core/ui/components/CameraCaptureField";
+import VehicleFuelFields from "../../../core/ui/components/VehicleFuelFields";
 import { getAttendanceErrorInfo } from "../../../core/ui/attendanceErrorUtils";
 import {
   isOperationalFlow,
@@ -2223,6 +2224,10 @@ const AttendanceAction = () => {
                       value={startOdometerPhoto}
                       onChange={setStartOdometerPhoto}
                       fileNamePrefix="odometro_inicio"
+                    />
+                    <VehicleFuelFields
+                      inputClassName="min-h-[44px] w-full rounded-2xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus-visible:border-[#2563EB] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-200"
+                      labelClassName="mb-2 block text-xs font-semibold uppercase tracking-[0.08em] text-slate-500"
                     />
                   </div>
                 ) : null}

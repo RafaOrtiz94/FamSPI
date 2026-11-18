@@ -331,6 +331,54 @@ describe("businessCaseOffer.service", () => {
     });
   });
 
+  const mockSentOfferDecisionDb = ({ privateStatus = "offer_sent" } = {}) => {
+    db.query.mockImplementation((sql) => {
+      const text = typeof sql === "string" ? sql : "";
+      if (text.includes("FROM v_business_cases_complete vc")) {
+        return Promise.resolve({
+          rows: [{
+            id: "bc-3",
+            client_name: "Cliente Factible",
+            created_by: 99,
+            bc_stage: "factible",
+            modern_bc_metadata: { feasibility: { decision: { decided_at: "2026-08-12T12:00:00.000Z", is_feasible: true } } },
+          }],
+        });
+      }
+      if (text.includes("FROM bc_offer_versions") && text.includes("AND id = $2")) {
+        return Promise.resolve({ rows: [{ id: 7, status: "sent", version_number: 1, offer_key: "default" }] });
+      }
+      if (text.includes("UPDATE bc_offer_versions")) {
+        return Promise.resolve({ rows: [{ id: 7, status: "accepted", version_number: 1, offer_key: "default" }] });
+      }
+      if (text.includes("FROM private_purchase_requests")) {
+        return Promise.resolve({ rows: [{ id: "pp-1", status: privateStatus, offer_signed_document_id: null }] });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+  };
+
+  test("decideOfferVersion exige la oferta firmada por el cliente para aceptar", async () => {
+    mockSentOfferDecisionDb();
+    await expect(
+      service.decideOfferVersion("bc-3", 7, { decision: "accepted" }, { id: 99, role: "comercial", email: "creador@demo.com" }, null),
+    ).rejects.toMatchObject({ code: "BC_OFFER_CLIENT_SIGNED_REQUIRED", status: 400 });
+  });
+
+  test("decideOfferVersion aceptada pasa la firma del cliente al expediente privado", async () => {
+    const uploadSignedOffer = jest.fn().mockResolvedValue({});
+    jest.doMock("../../private-purchases/privatePurchases.service", () => ({ uploadSignedOffer, transitionState: jest.fn() }));
+    mockSentOfferDecisionDb();
+    require("../businessCaseDriveFolder.service").ensureBusinessCaseDriveFolderById.mockResolvedValue({ folderId: "folder-1" });
+    drive.files.create.mockResolvedValue({ data: { id: "client-signed-1", webViewLink: "https://drive/client-signed-1" } });
+    const user = { id: 99, role: "comercial", email: "creador@demo.com" };
+
+    await service.decideOfferVersion("bc-3", 7, { decision: "accepted" }, user, { buffer: Buffer.from("pdf"), mimetype: "application/pdf" });
+
+    expect(uploadSignedOffer).toHaveBeenCalledWith("pp-1", { fileId: "client-signed-1" }, user, { fromBusinessCase: true });
+    jest.dontMock("../../private-purchases/privatePurchases.service");
+  });
+
   test("createOfferDraft notifica nueva versión tras rechazo previo", async () => {
     db.query.mockImplementation((sql, params) => {
       const text = typeof sql === "string" ? sql : "";
@@ -1159,14 +1207,19 @@ describe("businessCaseOffer.service", () => {
     expect(ws["!cols"]?.[7]?.hidden).toBe(true);
   });
 
-  test("buildOfferTemplatePayload en DETERMINACION deja solo reactivos; texto libre no aplica", async () => {
+  test("buildOfferTemplatePayload en DETERMINACION deja solo reactivos con cantidad; texto libre no aplica", async () => {
     const items = [
-      { item_key: "r1", item_id: "R1", name: "Reactivo", item_type: "reactivo", equipment_id: 15 },
-      { item_key: "c1", item_id: "C1", name: "Calibrador", item_type: "calibrador", equipment_id: 15 },
-      { item_key: "m1", item_id: "M1", name: "Material", item_type: "material", equipment_id: 15 },
+      { item_key: "r1", item_id: "R1", name: "CELLPACK", item_type: "reactivo", annual_qty: 12, equipment_id: 15 },
+      { item_key: "r2", item_id: "R2", name: "Reactivo sin cantidad", item_type: "reactivo", annual_qty: 0, equipment_id: 15 },
+      { item_key: "r3", item_id: "R3", name: "Reactivo sin valor", item_type: "reactivo", annual_qty: null, equipment_id: 15 },
+      { item_key: "c1", item_id: "C1", name: "Calibrador", item_type: "calibrador", annual_qty: 4, equipment_id: 15 },
+      { item_key: "m1", item_id: "M1", name: "Material", item_type: "material", annual_qty: 6, equipment_id: 15 },
     ];
     const only = await service.__testables.buildOfferTemplatePayload({ contract_object: "Determinación efectiva" }, items, {});
     expect(only.determination_only).toBe(true);
+    expect(only.sections.reactivo).toEqual([
+      expect.objectContaining({ product: "CELLPACK", annualQty: 12 }),
+    ]);
     Object.entries(only.sections).forEach(([key, rows]) => {
       if (key !== "reactivo") expect(rows).toEqual([]);
     });
@@ -1175,6 +1228,12 @@ describe("businessCaseOffer.service", () => {
       { contract_object: "ADQUISICION DE DETERMINACIONES PARA GASES Y ELECTROLITOS" }, items, {},
     );
     expect(freeText.determination_only).toBe(false);
+    expect(freeText.sections.reactivo).toHaveLength(3);
+  });
+
+  test("ready_to_send es un estado regenerable para reconstruir el documento antes de firmarlo", () => {
+    expect(service.__testables.isOfferRegeneratableStatus("ready_to_send")).toBe(true);
+    expect(service.__testables.isOfferRegeneratableStatus("accepted")).toBe(false);
   });
 
   test("el tipo de montaje separado tiene prioridad sobre el objeto libre y conserva el fallback legado", () => {

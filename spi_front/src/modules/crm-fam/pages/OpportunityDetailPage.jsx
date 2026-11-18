@@ -23,6 +23,7 @@ import {
 } from "../ui/kit";
 import { date, daysFromToday, errorMessage, money, relativeDay } from "../ui/format";
 import { activityStatus, activityType, blueSheetStatus, health as healthOf, opportunityStatus } from "../ui/status";
+import { blueSheetPathFor } from "../ui/paths";
 import { listOf, useLoad } from "../ui/useLoad";
 
 const BASE = "/dashboard/crm-fam";
@@ -327,7 +328,7 @@ export default function OpportunityDetailPage() {
                 { label: "Crear proyecto en Work Management", onSelect: () => setDialog("work-project") },
               ]}
             />
-            <Btn icon={FiFileText} to={`${BASE}/opportunities/${id}/blue-sheet`}>{opp.blue_sheet_id ? "Blue Sheet" : "Iniciar Blue Sheet"}</Btn>
+            {opp.account_id && <Btn icon={FiFileText} to={blueSheetPathFor(opp)}>{opp.blue_sheet_id ? "Blue Sheet" : "Iniciar Blue Sheet"}</Btn>}
             {isOpen && <Btn variant="primary" icon={FiCheck} onClick={() => setDialog("won")}>Cerrar como ganada</Btn>}
           </>
         )}
@@ -417,17 +418,17 @@ export default function OpportunityDetailPage() {
         </div>
 
         <div className="space-y-6">
-          <Panel title="Blue Sheet" actions={<Btn variant="link" to={`${BASE}/opportunities/${id}/blue-sheet`}>{opp.blue_sheet_id ? "Abrir" : "Iniciar"}</Btn>}>
+          <Panel title="Blue Sheet del cliente" hint={opp.account_name ? `Compartido por todas las oportunidades de ${opp.account_name}` : undefined} actions={opp.account_id ? <Btn variant="link" to={blueSheetPathFor(opp)}>{opp.blue_sheet_id ? "Abrir" : "Iniciar"}</Btn> : <Btn variant="link" onClick={() => setDialog("account-link")}>Vincular cuenta</Btn>}>
             {!opp.blue_sheet_id ? (
               <p className="text-sm text-fam-muted">
-                {opp.requires_blue_sheet || opp.stage_requires_bs ? "Esta oportunidad requiere Blue Sheet y aún no se ha iniciado." : "Sin Blue Sheet. Documenta la estrategia para medir la salud del negocio."}
+                {!opp.account_id ? "El Blue Sheet es uno por cliente: vincula esta oportunidad a una cuenta para iniciarlo." : opp.requires_blue_sheet || opp.stage_requires_bs ? "Esta etapa requiere Blue Sheet y el cliente aún no lo tiene." : "El cliente aún no tiene Blue Sheet. Documenta la estrategia para medir la salud del negocio."}
               </p>
             ) : (
               <DefList
                 columns={2}
                 items={[
                   { label: "Estado", value: <StatusBadge of={blueSheetStatus} value={opp.blue_sheet_status} /> },
-                  { label: "Salud", value: opp.health_score != null ? `${Math.round(Number(opp.health_score))} / 100` : "—", numeric: true },
+                  { label: "Salud", value: Number(opp.health_score) > 0 ? `${Math.round(Number(opp.health_score))} / 100` : "Sin calcular", numeric: true },
                   { label: "Completitud", value: opp.completeness_score != null ? `${Math.round(Number(opp.completeness_score))}%` : "—", numeric: true },
                   { label: "Scorecard", value: opp.scorecard_score != null ? `${Math.round(Number(opp.scorecard_score))}%` : "—", numeric: true },
                 ]}

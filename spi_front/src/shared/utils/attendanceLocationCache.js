@@ -164,9 +164,12 @@ export const stopLocationPrewarm = () => {
  * been open for a few seconds.
  */
 export const getLocationForAction = async ({ forceRefresh = false } = {}) => {
+  // Momento del toque: la marca se registra con esta hora, no con la de
+  // cuando respondio el GPS ni con la de cuando volvio internet.
+  const requested_at = new Date().toISOString();
   if (!forceRefresh) {
     const cached = readCachedLocation();
-    if (cached) return cached;
+    if (cached) return { ...cached, requested_at };
   }
 
   const strategies = [
@@ -212,7 +215,7 @@ export const getLocationForAction = async ({ forceRefresh = false } = {}) => {
         source: candidate?.source || "gps_fallback",
       };
       writeCachedLocation(payload);
-      return payload;
+      return { ...payload, requested_at };
     } catch (err) {
       lastError = err;
     }

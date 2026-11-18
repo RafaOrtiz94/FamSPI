@@ -27,6 +27,7 @@ const { runOnce: runSignatureWorkflowReminder } = require('../jobs/signatureWork
 const { runOnce: runSignatureWorkflowExpiry } = require('../jobs/signatureWorkflowExpiryScheduler');
 const { runOnce: runTrainingSignatureReminder } = require('../jobs/trainingSignatureReminderScheduler');
 const { runOnce: runScheduleVisitCompletionReminder } = require('../jobs/scheduleVisitCompletionReminderScheduler');
+const { runOnce: runConsumableReminders } = require('../jobs/consumableRemindersScheduler');
 const { runOnce: runKickoffAutoStartOverdue } = require('../modules/kickoff/kickoff.scheduler');
 const { runOnce: runCrmActionItemReminder } = require('../jobs/crmActionItemReminderScheduler');
 const { runOnce: runOvertimeJustificationReport } = require('../jobs/overtimeJustificationReport');
@@ -659,6 +660,15 @@ router.post('/schedules/visit-completion-reminder', async (_req, res) => {
     } catch (error) {
         console.error('Error en job de recordatorios de cronogramas:', error);
         res.status(500).json({ error: 'Fallo el job de recordatorios de cronogramas', details: error.message });
+    }
+});
+
+// Job: recordatorios del control de consumibles (inventario, despachos, recepciones, pedidos del mes)
+router.post('/consumables/reminders', async (_req, res) => {
+    try {
+        res.json({ success: true, data: await runConsumableReminders() });
+    } catch (error) {
+        res.status(500).json({ error: 'Fallo el job de recordatorios de consumibles', details: error.message });
     }
 });
 
