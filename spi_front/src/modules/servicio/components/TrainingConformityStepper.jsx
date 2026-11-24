@@ -1,138 +1,72 @@
 import React, { useState } from "react";
-import { FiCheckCircle } from "react-icons/fi";
-import Card from "../../../core/ui/components/Card";
+import { FiCheckCircle, FiThumbsDown, FiThumbsUp, FiUserCheck } from "react-icons/fi";
 import Button from "../../../core/ui/components/Button";
 import { generateTrainingConformityPDF } from "../../../core/api/servicioApi";
 import { useUI } from "../../../core/ui/UIContext";
+import { Field, FormSection, ResultBanner, Segmented, driveLink } from "../workspace/forms/FormKit";
 
-const parseActionLines = (textValue) =>
-  String(textValue || "")
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean);
+const lines = (text) => String(text || "").split("\n").map((l) => l.trim()).filter(Boolean);
 
+/** F.ST-12: el cliente declara conforme o no conforme, con acciones pendientes antes del certificado. */
 const TrainingConformityStepper = ({ workflowContext = null, onCompleted = null }) => {
   const { showToast } = useUI();
-  const [clientName, setClientName] = useState("");
-  const [equipmentName, setEquipmentName] = useState("");
-  const [clientSignerName, setClientSignerName] = useState("");
-  const [signerRole, setSignerRole] = useState("");
-  const [isConformant, setIsConformant] = useState(true);
-  const [notes, setNotes] = useState("");
-  const [actionsText, setActionsText] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [lastResult, setLastResult] = useState(null);
+  const [form, setForm] = useState({ client_name: "", equipment_name: "", client_signer_name: "", signer_role: "", notes: "", actions: "" });
+  const [conformant, setConformant] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [result, setResult] = useState(null);
+  const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
 
-  const handleSubmit = async () => {
-    if (!workflowContext?.source_type || !workflowContext?.source_id) {
-      showToast("Define source_type y source_id en el workflow antes de registrar conformidad", "error");
-      return;
-    }
-    if (!clientSignerName.trim()) {
-      showToast("El nombre del firmante del cliente es obligatorio", "error");
-      return;
-    }
-
-    setIsSubmitting(true);
+  const submit = async () => {
+    if (!workflowContext?.source_type || !workflowContext?.source_id) return showToast("Vincula el entrenamiento a su origen antes de registrar.", "error");
+    if (!form.client_signer_name.trim()) return showToast("Indica quién firma por el cliente.", "error");
+    setSubmitting(true);
     try {
-      const payload = {
-        client_name: clientName || null,
-        equipment_name: equipmentName || null,
-        client_signer_name: clientSignerName.trim(),
-        signer_role: signerRole.trim() || null,
-        is_conformant: isConformant,
-        notes: notes.trim() || null,
-        pending_actions: parseActionLines(actionsText),
-      };
-      const response = await generateTrainingConformityPDF(payload, workflowContext);
-      setLastResult(response || null);
-      if (response?.ok) {
-        showToast("Conformidad final registrada (F.ST-12)", "success");
-        if (typeof onCompleted === "function") onCompleted(response);
-      } else {
-        showToast(response?.message || "No se pudo registrar F.ST-12", "error");
-      }
+      const response = await generateTrainingConformityPDF({
+        client_name: form.client_name.trim() || null,
+        equipment_name: form.equipment_name.trim() || null,
+        client_signer_name: form.client_signer_name.trim(),
+        signer_role: form.signer_role.trim() || null,
+        is_conformant: conformant,
+        notes: form.notes.trim() || null,
+        pending_actions: lines(form.actions),
+      }, workflowContext);
+      if (!response?.ok) return showToast(response?.message || "No se pudo registrar F.ST-12.", "error");
+      setResult(response);
+      showToast("Conformidad final registrada (F.ST-12)", "success");
+      onCompleted?.(response);
     } catch (error) {
-      showToast(error?.response?.data?.message || "Error registrando conformidad", "error");
+      showToast(error?.response?.data?.message || "Error registrando la conformidad.", "error");
     } finally {
-      setIsSubmitting(false);
+      setSubmitting(false);
     }
   };
 
   return (
-    <div className="space-y-4">
-      <Card className="p-4">
-        <h3 className="text-base font-semibold text-slate-900">F.ST-12 · Conformidad final</h3>
-        <p className="mt-1 text-xs text-slate-600">
-          Define resultado conforme/no conforme y acciones pendientes antes del certificado.
-        </p>
-
-        <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
-          <input
-            value={clientName}
-            onChange={(event) => setClientName(event.target.value)}
-            placeholder="Cliente"
-            className="w-full rounded-lg border px-3 py-2 text-sm"
+    <div className="st-scope st-form space-y-4">
+      <FormSection icon={FiUserCheck} title="F.ST-12 · Conformidad final" description="Resultado del cliente y acciones que quedan antes de emitir el certificado.">
+        <div className="space-y-4">
+          <Segmented
+            value={conformant}
+            onChange={setConformant}
+            options={[
+              { value: true, label: "Conforme", Icon: FiThumbsUp, tone: "success" },
+              { value: false, label: "No conforme", Icon: FiThumbsDown, tone: "danger" },
+            ]}
           />
-          <input
-            value={equipmentName}
-            onChange={(event) => setEquipmentName(event.target.value)}
-            placeholder="Equipo"
-            className="w-full rounded-lg border px-3 py-2 text-sm"
-          />
-          <input
-            value={clientSignerName}
-            onChange={(event) => setClientSignerName(event.target.value)}
-            placeholder="Nombre firmante cliente *"
-            className="w-full rounded-lg border px-3 py-2 text-sm"
-          />
-          <input
-            value={signerRole}
-            onChange={(event) => setSignerRole(event.target.value)}
-            placeholder="Cargo firmante"
-            className="w-full rounded-lg border px-3 py-2 text-sm"
-          />
-          <select
-            value={isConformant ? "yes" : "no"}
-            onChange={(event) => setIsConformant(event.target.value === "yes")}
-            className="w-full rounded-lg border px-3 py-2 text-sm md:col-span-2"
-          >
-            <option value="yes">Conforme</option>
-            <option value="no">No conforme</option>
-          </select>
-          <textarea
-            value={notes}
-            onChange={(event) => setNotes(event.target.value)}
-            placeholder="Observaciones de conformidad"
-            className="w-full rounded-lg border px-3 py-2 text-sm md:col-span-2"
-            rows={3}
-          />
-          <textarea
-            value={actionsText}
-            onChange={(event) => setActionsText(event.target.value)}
-            placeholder="Acciones pendientes (una por línea)"
-            className="w-full rounded-lg border px-3 py-2 text-sm md:col-span-2"
-            rows={3}
-          />
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <Field label="Cliente"><input value={form.client_name} onChange={set("client_name")} /></Field>
+            <Field label="Equipo"><input value={form.equipment_name} onChange={set("equipment_name")} /></Field>
+            <Field label="Firma por el cliente" required><input value={form.client_signer_name} onChange={set("client_signer_name")} /></Field>
+            <Field label="Cargo de quien firma"><input value={form.signer_role} onChange={set("signer_role")} /></Field>
+            <Field label="Observaciones" span><textarea rows={3} value={form.notes} onChange={set("notes")} /></Field>
+            <Field label="Acciones pendientes" hint="Una por línea." span><textarea rows={3} value={form.actions} onChange={set("actions")} /></Field>
+          </div>
+          <div className="flex justify-end">
+            <Button leftIcon={FiCheckCircle} onClick={submit} loading={submitting}>Registrar F.ST-12</Button>
+          </div>
         </div>
-
-        <div className="mt-4 flex justify-end">
-          <Button icon={FiCheckCircle} onClick={handleSubmit} loading={isSubmitting}>
-            Registrar F.ST-12
-          </Button>
-        </div>
-      </Card>
-
-      {lastResult?.ok ? (
-        <Card className="border border-emerald-200 bg-emerald-50 p-3">
-          <p className="text-sm font-medium text-emerald-800">
-            Conformidad registrada en expediente.
-          </p>
-          <p className="mt-1 text-xs text-emerald-700">
-            PDF: {lastResult?.pdfId || "N/D"} · Carpeta: {lastResult?.driveFolderId || "N/D"}
-          </p>
-        </Card>
-      ) : null}
+      </FormSection>
+      {result?.ok ? <ResultBanner title="Conformidad registrada en el expediente" detail={conformant ? "El entrenamiento puede pasar a certificado." : "Quedan acciones pendientes antes del certificado."} link={driveLink(result.pdfId)} /> : null}
     </div>
   );
 };

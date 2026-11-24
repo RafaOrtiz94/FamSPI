@@ -192,9 +192,10 @@ Roles base del módulo (router-level):
 - E2E: `spi_front/e2e/viaticos-weekly-sri.spec.js` (el corte lo ejecuta `backend/scripts/staging/run_viaticos_weekly_expiry.js`, solo base local).
 
 ## 18. Topes de gasto: combustible por consumo y alimentacion $20/dia (nov-2026, migracion 359)
-- Asistencia: la salida con vehiculo personal acepta (opcional) `fuel_consumption_l_100km` (2-40) y `fuel_type`
-  (extra|ecopais|super|diesel). Frontend: `VehicleFuelFields` (widget y AttendanceAction), se recuerda en el dispositivo
-  y `buildOperationalStartPayload` lo envia. Backend: `saveOperationalFuelProfile` al iniciar y al cerrar (solo completa lo que falte).
+- Asistencia: al CERRAR la salida con vehiculo personal (junto al kilometraje final) se pide, opcional,
+  `fuel_consumption_l_100km` (2-40) y `fuel_type` (extra|ecopais|super|diesel). Frontend: `VehicleFuelFields` (widget y
+  AttendanceAction), se recuerda en el dispositivo y lo envian `buildOperationalClosurePayload` / `buildOperationalTripClosePayload`.
+  Backend: `saveOperationalFuelProfile` antes de cerrar (lo enviado prevalece), asi el viatico se crea ya con el consumo.
 - Precio del galon: `travel_allowance_fuel_prices` (tipo, precio, vigente desde), `GET/POST /viaticos/config/fuel-prices`
   (registra jefe_financiero; panel `FuelPricePanel` en la cola de Finanzas). Al registrar se recalculan las salidas abiertas.
 - `applyAutomaticKm`: con consumo, la salida NO se paga por km (`km_rate_applied` NULL, todas las categorias admitidas) y

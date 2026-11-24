@@ -75,6 +75,7 @@ const NewConsumableFileModal = ({ open, onClose, onCreated }) => {
 
   const handleCreate = async () => {
     const missing = !draft.processName.trim() ? "Debes ingresar un nombre de proceso"
+      : !draft.clientId ? "Debes seleccionar el cliente del expediente"
       : !draft.contractingEntity.trim() && !(draft.sameEntityAsClient && draft.clientId) ? "Debes completar la entidad contratante o vincularla con el cliente"
         : !draft.contractObject.trim() ? "Debes ingresar el objeto de contratacion"
           : !draft.equipmentIds.length ? "Debes seleccionar al menos un equipo" : null;

@@ -42,8 +42,10 @@ const {
   normalizeFst07Checklist,
   assertFollowUpDateConsistency,
   createSiteInspectionError,
+  normalizeDateOnlyInput,
 } = require("../servicio/siteInspectionRules.service");
-const { generateFst07PdfBuffer, buildFst07FileName } = require("../servicio/fst07Pdf.service");
+const { resolveFst07Report } = require("../servicio/fst07Pdf.service");
+const { toRows: toFst07Rows } = require("../servicio/fst07Template.service");
 const { trackFst07WorkflowDocument } = require("../servicio/fst07.service");
 
 const FRONTEND_URL = (process.env.FRONTEND_URL || "http://localhost:3001").replace(
@@ -2138,6 +2140,15 @@ async function listRequests({ page = 1, pageSize = 50, status, q, type, requeste
       ORDER BY ra.acted_at DESC
       LIMIT 1
     ) last_reject ON TRUE
+    -- F.ST-20: tecnico asignado y fecha coordinada viven en el cronograma; la bandeja de servicio los muestra.
+    LEFT JOIN LATERAL (
+      SELECT a.user_id, a.activity_date, COALESCE(au.fullname, au.name, au.email) AS user_name
+        FROM servicio.cronograma_actividades_tecnicas a
+        LEFT JOIN users au ON au.id = a.user_id
+       WHERE rt.code = 'F.ST-20' AND a.source_type = 'solicitud_inspeccion' AND a.source_id = r.id::text
+       ORDER BY a.id DESC
+       LIMIT 1
+    ) insp ON TRUE
   `;
   let whereClauses = "WHERE 1=1";
   const params = [];
@@ -2173,6 +2184,10 @@ async function listRequests({ page = 1, pageSize = 50, status, q, type, requeste
   const dataQuery = `
     SELECT r.*, u.email AS requester_email, rt.title AS type_title, rt.code AS type_code,
       last_reject.rejection_reason, last_reject.rejected_at,
+      -- F.ST-20: tecnico asignado (vive en el cronograma), para que la bandeja sepa quien registra el resultado.
+      insp.user_id AS inspection_assigned_user_id,
+      insp.user_name AS inspection_assigned_user_name,
+      to_char(insp.activity_date, 'YYYY-MM-DD') AS inspection_scheduled_date,
       COUNT(*) OVER() AS total_count
     ${fromAndJoins}
     ${whereClauses}
@@ -2372,7 +2387,7 @@ async function markRequestCompleted(requestId, { actorUser, resultMeta = {} } = 
 // (tecnico + fecha) ya quedo guardada como actividad en
 // servicio.cronograma_actividades_tecnicas (source_type='solicitud_inspeccion')
 // al aprobar -- se reusa esa fila en vez de duplicar el dato en el payload.
-async function registerIndependentInspectionResult(requestId, body = {}, user = null) {
+async function registerIndependentInspectionResult(requestId, body = {}, user = null, signedFile = null) {
   const { rows: reqRows } = await db.query(
     `SELECT r.id, r.status, r.payload, r.requester_id, rt.code AS type_code
        FROM requests r
@@ -2404,6 +2419,17 @@ async function registerIndependentInspectionResult(requestId, body = {}, user = 
       code: "SITE_INSPECTION_NOT_COORDINATED",
     });
   }
+  // Registra la jefatura de servicio o el tecnico asignado en el cronograma.
+  const userRoles = [user?.role, ...(Array.isArray(user?.roles) ? user.roles : [])]
+    .flatMap((value) => String(value || "").toLowerCase().split(/[,\s]+/))
+    .filter(Boolean);
+  const isServiceChief = ["jefe_tecnico", "jefe_servicio", "jefe_servicio_tecnico", "admin", "administrador"].some((r) => userRoles.includes(r));
+  if (!isServiceChief && Number(activity.user_id) !== Number(user?.id)) {
+    throw createSiteInspectionError("Solo el jefe de servicio o el tecnico asignado pueden registrar el resultado", {
+      status: 403,
+      code: "SITE_INSPECTION_FORBIDDEN",
+    });
+  }
 
   const normalizedResult = normalizeInspectionResult(body?.result);
   if (!normalizedResult) {
@@ -2412,9 +2438,10 @@ async function registerIndependentInspectionResult(requestId, body = {}, user = 
       code: "SITE_INSPECTION_RESULT_REQUIRED",
     });
   }
-  const normalizedChecklist = normalizeFst07Checklist(body?.checklist || {});
+  const isSignedUpload = Boolean(signedFile?.buffer?.length);
+  const normalizedChecklist = normalizeFst07Checklist(body?.checklist || {}, { strict: !isSignedUpload });
   const clientSignerName = String(body?.client_signer_name || "").trim();
-  if (!clientSignerName) {
+  if (!clientSignerName && !isSignedUpload) {
     throw createSiteInspectionError("Debes registrar el nombre de quien firma por parte del cliente", {
       status: 400,
       code: "CLIENT_SIGNATURE_REQUIRED",
@@ -2432,7 +2459,8 @@ async function registerIndependentInspectionResult(requestId, body = {}, user = 
     ? payload.equipos.map((item) => item?.nombre_equipo).filter(Boolean).join(", ")
     : "";
 
-  const { buffer: fst07Buffer, generatedAt } = await generateFst07PdfBuffer({
+  const report = await resolveFst07Report({
+    signedFile,
     clientName,
     equipmentName: equipmentName || "Equipo no especificado",
     scheduledDate: activity.activity_date,
@@ -2442,14 +2470,14 @@ async function registerIndependentInspectionResult(requestId, body = {}, user = 
     observations: body?.observations,
     recommendations: body?.recommendations,
     followUpDate: normalizedFollowUpDate,
-    isReinspection: Boolean(body?.is_reinspection),
+    isReinspection: Boolean(body?.is_reinspection) || payload?.inspection_result === "non_compliant",
+    additionalRequirements: body?.additional_requirements,
     clientSignerName,
   });
 
   const { folders } = await resolveRequestFolder(requestId);
   const parentFolder = folders.requestFolderId || folders.typeFolderId || folders.departmentFolderId || folders.rootId;
-  const fileName = buildFst07FileName({ clientName, generatedAt });
-  const stored = await uploadBase64File(fileName, fst07Buffer.toString("base64"), "application/pdf", parentFolder);
+  const stored = await uploadBase64File(report.fileName, report.buffer.toString("base64"), report.mimeType, parentFolder);
   if (!stored?.id) {
     throw createSiteInspectionError("No se pudo almacenar el documento F.ST-07 en Drive", {
       status: 500,
@@ -2460,7 +2488,7 @@ async function registerIndependentInspectionResult(requestId, body = {}, user = 
   await db.query(
     `INSERT INTO request_attachments(request_id, drive_file_id, drive_link, mime_type, uploaded_by, title)
      VALUES ($1, $2, $3, $4, $5, $6)`,
-    [requestId, stored.id, stored.webViewLink || null, "application/pdf", user?.id || null, "F.ST-07 Inspección de Ambiente"],
+    [requestId, stored.id, stored.webViewLink || null, report.mimeType, user?.id || null, report.signed ? "F.ST-07 Inspección de Ambiente (firmado)" : "F.ST-07 Inspección de Ambiente"],
   );
 
   const nowIso = new Date().toISOString();
@@ -2471,11 +2499,27 @@ async function registerIndependentInspectionResult(requestId, body = {}, user = 
     inspection_checklist: normalizedChecklist,
     inspection_observations: String(body?.observations || "").trim() || null,
     inspection_recommendations: String(body?.recommendations || "").trim() || null,
-    inspection_client_signer_name: clientSignerName,
+    inspection_additional_requirements: toFst07Rows(body?.additional_requirements),
+    inspection_client_signer_name: clientSignerName || null,
+    inspection_report_signed_upload: report.signed,
     inspection_report_file_id: stored.id,
     inspection_report_link: stored.webViewLink || null,
     inspection_result_registered_by: user?.email || null,
     inspection_result_registered_at: nowIso,
+    inspection_visits: [
+      ...(Array.isArray(payload?.inspection_visits) ? payload.inspection_visits : []),
+      {
+        inspection_date: activity.activity_date instanceof Date
+          ? activity.activity_date.toISOString().slice(0, 10)
+          : normalizeDateOnlyInput(activity.activity_date) || null,
+        result: normalizedResult,
+        follow_up_date: normalizedResult === "non_compliant" ? normalizedFollowUpDate : null,
+        report_file_id: stored.id,
+        report_link: stored.webViewLink || null,
+        registered_by: user?.email || null,
+        registered_at: nowIso,
+      },
+    ],
   };
   await db.query(`UPDATE requests SET payload = $1::jsonb, updated_at = now() WHERE id = $2`, [
     JSON.stringify(nextPayload),

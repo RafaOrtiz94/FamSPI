@@ -1142,6 +1142,7 @@ export const registerPrivatePurchaseSiteInspection = async (
  follow_up_date,
  is_reinspection,
  client_signer_name,
+ additional_requirements,
  expected_updated_at,
  } = {},
 ) => {
@@ -1156,6 +1157,7 @@ export const registerPrivatePurchaseSiteInspection = async (
  follow_up_date,
  is_reinspection,
  client_signer_name,
+ additional_requirements,
  expected_updated_at,
  },
  );

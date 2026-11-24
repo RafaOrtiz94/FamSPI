@@ -261,13 +261,6 @@ const servicioAplicacionesLink = {
   category: "servicio-tecnico",
 };
 
-const servicioDisponibilidadLink = {
-  name: "Disponibilidad",
-  icon: FiUsers,
-  path: "/dashboard/servicio-tecnico/disponibilidad",
-  category: "servicio-tecnico",
-};
-
 const servicioAsistenciaLink = {
   name: "Asistencia y Salidas",
   icon: FiCheckCircle,
@@ -568,8 +561,9 @@ export const getPriorityGroups = (scope, role, auditActive, extraRoles = []) => 
 
   // SERVICIO TECNICO - Operaciones tecnicas (internos)
   else if (["servicio_tecnico", "jefe_tecnico", "jefe_servicio", "jefe_servicio_tecnico", "tecnico", "ing_servicio", "esp_app"].includes(scope)) {
-    const isJefeServicio = ["jefe_servicio", "jefe_servicio_tecnico"].includes(scope);
-    groups.critical.push(servicioCronogramaLink);
+    const isJefeServicio = ["jefe_servicio", "jefe_servicio_tecnico", "jefe_tecnico"].includes(scope);
+    // Cada rol ve su propio cronograma: la jefatura al equipo, el ingeniero su agenda.
+    groups.critical.push({ ...servicioCronogramaLink, name: isJefeServicio ? "Cronograma del equipo" : "Mi agenda" });
     groups.critical.push(isJefeServicio ? servicioSolicitudesLink : servicioInspeccionesLink);
     // Correctivos, Retiros, Desinfeccion y Verificacion ya no tienen link
     // propio: son pestañas/formularios reachable desde Mantenimientos,
@@ -583,9 +577,9 @@ export const getPriorityGroups = (scope, role, auditActive, extraRoles = []) => 
       workManagementLink,
       servicioMantenimientosLink,
       servicioAplicacionesLink,
-      servicioDisponibilidadLink,
       servicioAsistenciaLink,
-      servicioCasosExternosLink,
+      // Casos externos (integraciones con proveedores) es configuración del área: solo jefatura.
+      ...(isJefeServicio ? [servicioCasosExternosLink] : []),
       permisosLink,
       capacitacionesLink,
       firmaLink,

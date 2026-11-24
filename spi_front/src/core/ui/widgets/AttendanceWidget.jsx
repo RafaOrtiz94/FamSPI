@@ -3329,7 +3329,14 @@ const AttendanceWidget = () => {
 
   const renderWidgetContent = () => {
     const isOnLunch = attendance?.lunch_start_time && !attendance?.lunch_end_time;
-    const lunchCountdown = isOnLunch ? getLunchCountdown(attendance.lunch_start_time, currentTime) : null;
+    // La hora de almuerzo corre desde la marca REAL del colaborador, no desde
+    // la ventana del acta (lunch_start_time queda fijo en 14:00 con salida operacional).
+    const isOnRealLunch = attendance?.real_lunch_start_time
+      ? !attendance?.real_lunch_end_time
+      : isOnLunch;
+    const lunchCountdown = isOnRealLunch
+      ? getLunchCountdown(attendance.real_lunch_start_time || attendance.lunch_start_time, currentTime)
+      : null;
     const lunchReminderWindow = Boolean(lunchCountdown && lunchCountdown.remainingSeconds <= (LUNCH_REMINDER_REMAINING_MINUTES * 60));
     const isDayComplete = !!attendance?.exit_time;
     const hasEntry = !!attendance?.entry_time;
@@ -4075,10 +4082,6 @@ const AttendanceWidget = () => {
                     onChange={setOperationalStartPhoto}
                     fileNamePrefix="odometro_inicio"
                   />
-                  <VehicleFuelFields
-                    inputClassName={CONTROL_INPUT_CLASS}
-                    labelClassName="mb-2 block text-xs font-semibold uppercase tracking-[0.08em] text-slate-500"
-                  />
                 </div>
               ) : null}
                 </>
@@ -4121,6 +4124,10 @@ const AttendanceWidget = () => {
                     value={operationalEndPhoto}
                     onChange={setOperationalEndPhoto}
                     fileNamePrefix="odometro_fin"
+                  />
+                  <VehicleFuelFields
+                    inputClassName={CONTROL_INPUT_CLASS}
+                    labelClassName="mb-2 block text-xs font-semibold uppercase tracking-[0.08em] text-slate-500"
                   />
                 </>
               ) : null}

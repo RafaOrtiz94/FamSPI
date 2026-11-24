@@ -1,12 +1,12 @@
 import React, { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useSearchParams } from "react-router-dom";
-import { FiChevronLeft, FiChevronRight, FiCheckCircle, FiUpload, FiAlertTriangle } from "react-icons/fi";
-import Button from "../../../core/ui/components/Button";
+import { FiUpload, FiAlertTriangle } from "react-icons/fi";
 import { generateEquipmentVerificationPDF } from "../../../core/api/servicioApi";
 import { useUI } from "../../../core/ui/UIContext";
 import FirmaDigital from "./FirmaDigital";
 import ServicioCard from "../design/ServicioCard";
+import { StepperFrame, StepperDone } from "../workspace/forms/StepperFrame";
 import ServicioBadge from "../design/ServicioBadge";
 import "../design/tokens.css";
 
@@ -22,12 +22,13 @@ const inputStyle = { borderColor: "var(--st-border)", color: "var(--st-text)", b
 const labelClass = "mb-1 block text-sm font-medium";
 const labelStyle = { color: "var(--st-text-muted)" };
 
-const VerificacionStepper = () => {
+// workflowContext/prefill llegan por props cuando se abre desde una actividad (modal); si no, de la URL.
+const VerificacionStepper = ({ workflowContext: workflowContextProp = null, prefill = null, onCompleted = null, hideHeader = false }) => {
   const [searchParams] = useSearchParams();
-  const prefilledClient = searchParams.get("client_name") || "";
-  const prefilledEquipment = searchParams.get("equipment_name") || "";
-  const prefilledSerial = searchParams.get("equipment_serial") || "";
-  const workflowContext = {
+  const prefilledClient = prefill?.client_name || searchParams.get("client_name") || "";
+  const prefilledEquipment = prefill?.equipment_name || searchParams.get("equipment_name") || "";
+  const prefilledSerial = prefill?.equipment_serial || searchParams.get("equipment_serial") || "";
+  const workflowContext = workflowContextProp || {
     source_type: searchParams.get("source_type") || undefined,
     source_id: searchParams.get("source_id") || undefined,
     request_id: searchParams.get("request_id") || undefined,
@@ -176,6 +177,7 @@ const VerificacionStepper = () => {
       if (result.ok) {
         setIsCompleted(true);
         setCompletionData(result);
+        onCompleted?.(result);
         showToast(`Verificación de equipo registrada: ${result.equipo} - ${result.cliente}`, "success");
       } else {
         showToast(result.message || "Error al procesar la verificación de equipo", "error");
@@ -188,40 +190,8 @@ const VerificacionStepper = () => {
     }
   };
 
-  const renderStepIndicator = () => (
-    <div className="mb-8 flex items-center justify-center">
-      {STEPS.map((step, index) => (
-        <React.Fragment key={step.id}>
-          <button
-            onClick={() => goToStep(index)}
-            disabled={index > Math.max(...completedSteps) + 1}
-            className="flex h-10 w-10 items-center justify-center rounded-full border-2 transition-colors"
-            style={
-              index === currentStep
-                ? { background: "var(--st-accent)", borderColor: "var(--st-accent)", color: "#fff" }
-                : completedSteps.has(index)
-                  ? { background: "var(--st-success)", borderColor: "var(--st-success)", color: "#fff" }
-                  : index <= Math.max(...completedSteps, 0) + 1
-                    ? { borderColor: "var(--st-border)", color: "var(--st-text-muted)" }
-                    : { borderColor: "var(--st-border)", color: "var(--st-text-faint)", cursor: "not-allowed" }
-            }
-          >
-            {completedSteps.has(index) ? <FiCheckCircle className="h-5 w-5" /> : <span className="text-sm font-medium">{index + 1}</span>}
-          </button>
-          {index < STEPS.length - 1 && (
-            <div className="mx-4 h-0.5 flex-1" style={{ background: completedSteps.has(index) ? "var(--st-success)" : "var(--st-border)" }} />
-          )}
-        </React.Fragment>
-      ))}
-    </div>
-  );
-
-  const StepHeader = ({ title, description }) => (
-    <div className="text-center">
-      <h3 className="text-lg font-semibold" style={{ color: "var(--st-text)", fontFamily: "var(--st-font-display)" }}>{title}</h3>
-      <p className="mt-1 text-sm" style={{ color: "var(--st-text-muted)" }}>{description}</p>
-    </div>
-  );
+  // El marco (StepperFrame) ya muestra el título y la descripción del paso.
+  const StepHeader = () => null;
 
   const renderStepContent = () => {
     switch (currentStep) {
@@ -420,16 +390,20 @@ const VerificacionStepper = () => {
 
   if (isCompleted && completionData) {
     return (
-      <div className="st-scope mx-auto max-w-4xl p-6">
-        <div className="mb-8 text-center">
-          <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full" style={{ background: "var(--st-success-soft)" }}>
-            <FiCheckCircle className="h-8 w-8" style={{ color: "var(--st-success)" }} />
-          </div>
-          <h1 className="text-2xl font-bold" style={{ color: "var(--st-text)", fontFamily: "var(--st-font-display)" }}>¡Verificación Completada!</h1>
-          <p className="mt-2 text-sm" style={{ color: "var(--st-text-muted)" }}>La verificación de equipo ha sido registrada correctamente</p>
-        </div>
-
-        <ServicioCard className="mb-6 p-6">
+      <StepperDone
+        title="¡Verificación completada!"
+        message="La verificación del equipo quedó registrada y el PDF se guardó en Drive."
+        actionLabel="Nueva Verificación de Equipo"
+        actionIcon={FiUpload}
+        onAction={() => {
+              setIsCompleted(false);
+              setCompletionData(null);
+              reset();
+              setCurrentStep(0);
+              setCompletedSteps(new Set());
+              setAnnexes([]);
+            }}
+      >
           <h3 className="mb-4 text-lg font-semibold" style={{ color: "var(--st-text)" }}>Resumen de la Verificación</h3>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div className="space-y-3">
@@ -472,50 +446,28 @@ const VerificacionStepper = () => {
               </div>
             </div>
           </div>
-        </ServicioCard>
-
-        <div className="flex justify-center">
-          <Button
-            onClick={() => {
-              setIsCompleted(false);
-              setCompletionData(null);
-              reset();
-              setCurrentStep(0);
-              setCompletedSteps(new Set());
-              setAnnexes([]);
-            }}
-            icon={FiUpload}
-          >
-            Nueva Verificación de Equipo
-          </Button>
-        </div>
-      </div>
+        </StepperDone>
     );
   }
 
   return (
-    <div className="st-scope mx-auto max-w-4xl p-6">
-      <div className="mb-8">
-        <h1 className="text-center text-2xl font-bold" style={{ color: "var(--st-text)", fontFamily: "var(--st-font-display)" }}>Verificación de Equipos Nuevos</h1>
-        <p className="mt-2 text-center text-sm" style={{ color: "var(--st-text-muted)" }}>Formulario F.ST-09 - V03 - Verificación técnica de equipos nuevos</p>
-      </div>
-
-      {renderStepIndicator()}
-
-      <form onSubmit={handleSubmit(onSubmit)}>
-        <ServicioCard className="mb-6 p-6">{renderStepContent()}</ServicioCard>
-
-        <div className="flex items-center justify-between">
-          <Button type="button" variant="secondary" onClick={prevStep} disabled={currentStep === 0} icon={FiChevronLeft}>Anterior</Button>
-          <div className="text-sm" style={{ color: "var(--st-text-muted)" }}>Paso {currentStep + 1} de {STEPS.length}</div>
-          {currentStep === STEPS.length - 1 ? (
-            <Button type="submit" disabled={isGeneratingPDF} icon={FiCheckCircle}>{isGeneratingPDF ? "Procesando..." : "Completar Verificación"}</Button>
-          ) : (
-            <Button type="button" onClick={nextStep} icon={FiChevronRight}>Siguiente</Button>
-          )}
-        </div>
-      </form>
-    </div>
+    <StepperFrame
+      title="Verificación de equipos nuevos"
+      subtitle="Formulario F.ST-09 · V03 · verificación técnica de equipos nuevos"
+      showTitle={!hideHeader}
+      maxWidth="max-w-4xl"
+      steps={STEPS}
+      currentStep={currentStep}
+      completedSteps={completedSteps}
+      onStepClick={goToStep}
+      onPrev={prevStep}
+      onNext={nextStep}
+      onSubmit={handleSubmit(onSubmit)}
+      submitting={isGeneratingPDF}
+      submitLabel="Completar verificación"
+    >
+      {renderStepContent()}
+    </StepperFrame>
   );
 };
 

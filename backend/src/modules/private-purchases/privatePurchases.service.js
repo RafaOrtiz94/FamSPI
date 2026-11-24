@@ -841,6 +841,8 @@ class PrivatePurchasesService {
     if (role === "comercial" && userRoles.includes("jefe_comercial")) return true;
     if (role === "backoffice_comercial" && userRoles.includes("jefe_comercial")) return true;
     if (role === "gerencia_general" && userRoles.includes("gerente_general")) return true;
+    // ing_servicio reemplaza a tecnico: la bandeja de servicio pide la vista "tecnico".
+    if (role === "tecnico" && userRoles.includes("ing_servicio")) return true;
     return false;
   }
 
@@ -1242,6 +1244,18 @@ class PrivatePurchasesService {
         logger.warn({ crmSyncError, purchaseId }, 'No se pudo sincronizar creacion de compra privada con CRM');
       }
 
+      // F.ST-19: venta/alquiler al crear; comodato espera a que el comercial suba el documento estadistico
+      // del BC (si ya estaba subido, se genera ahora).
+      if (!isComodato) {
+        await this.generateFst19(purchaseId, { reason: 'created' });
+      } else if (businessCaseId) {
+        try {
+          await require('../servicio/fst19Document.service').generateForBusinessCaseDeterminations(businessCaseId, { requireStatistics: true });
+        } catch (fst19Error) {
+          logger.warn({ error: fst19Error.message, purchaseId, businessCaseId }, '[F.ST-19] No se pudo generar para comodato con documento estadistico ya subido');
+        }
+      }
+
       return {
         id: purchaseId,
         status: result.rows[0].status,
@@ -1260,6 +1274,21 @@ class PrivatePurchasesService {
   /**
    * Obtener solicitud por ID con permisos
    */
+
+  // Nunca tumba el flujo que lo llama: si Drive falla queda un warning.
+  async generateFst19(purchaseId, { reason = 'created', businessCase = null } = {}) {
+    try {
+      const { generateForPrivatePurchase } = require('../servicio/fst19Document.service');
+      return await generateForPrivatePurchase(purchaseId, {
+        ensureFolder: (id, snapshot, folderId) => this._ensureDriveFolder(id, snapshot, folderId),
+        businessCase,
+        reason,
+      });
+    } catch (error) {
+      logger.warn({ error: error.message, purchaseId, reason }, '[F.ST-19] No se pudo generar el requerimiento de proceso de compra');
+      return null;
+    }
+  }
 
   async _getPurchaseRow(purchaseId) {
     const { rows } = await db.query(
@@ -1365,7 +1394,7 @@ class PrivatePurchasesService {
               site_inspection_report_document_id,
               site_inspection_report_link,
               availability_email_file_id, reservation_email_file_id, reservation_calendar_event_link,
-              client_snapshot, client_request_id, installation_workflow,
+              client_snapshot, client_request_id, installation_workflow, extra,
               provider_contract_document_id, provider_contract_received_at, provider_contract_uploaded_at
          FROM private_purchase_requests
         WHERE id = $1`,
@@ -1460,6 +1489,7 @@ class PrivatePurchasesService {
         addDocLink('F.ST-10_CLIENT_COPY', installationWorkflow?.delivery_act?.legal_client_copy_link);
       }
       addDoc('COMODATO', row.comodato_document_id);
+      addDoc('F.ST-19', row.extra?.fst19?.file_id);
       addDoc('AVAILABILITY_EMAIL', row.availability_email_file_id);
       addDoc('RESERVATION_EMAIL', row.reservation_email_file_id);
       addDocLink('RESERVATION_EVENT', row.reservation_calendar_event_link);
@@ -5961,6 +5991,7 @@ class PrivatePurchasesService {
       follow_up_date = null,
       is_reinspection = false,
       client_signer_name = "",
+      additional_requirements = [],
       expected_updated_at = null,
     } = {},
     user,
@@ -6045,10 +6076,15 @@ class PrivatePurchasesService {
     }
 
     const normalizedChecklist = normalizeFst07Checklist(checklist || {});
+    // Re-inspeccion (la visita previa salio no conforme): la visita de hoy es la fecha reagendada.
+    const visitDate =
+      purchase?.site_inspection_result === SITE_INSPECTION_RESULT.NON_COMPLIANT && purchase?.site_inspection_follow_up_date
+        ? purchase.site_inspection_follow_up_date
+        : purchase.inspection_scheduled_date;
     const normalizedFollowUpDate = assertFollowUpDateConsistency({
       result: normalizedResult,
       followUpDate: follow_up_date,
-      scheduledDate: purchase.inspection_scheduled_date,
+      scheduledDate: visitDate,
     });
     if (normalizedResult === SITE_INSPECTION_RESULT.NON_COMPLIANT && normalizedFollowUpDate) {
       const conflicts = await this._listTechnicalScheduleByDate({
@@ -6100,14 +6136,15 @@ class PrivatePurchasesService {
     const { buffer: fst07Buffer, generatedAt } = await generateFst07PdfBuffer({
       clientName,
       equipmentName,
-      scheduledDate: purchase.inspection_scheduled_date,
+      scheduledDate: visitDate,
       responsibleName,
       result: normalizedResult,
       checklist: normalizedChecklist,
       observations: String(observations || "").trim() || "",
       recommendations: String(recommendations || "").trim() || "",
       followUpDate: normalizedFollowUpDate || null,
-      isReinspection: Boolean(is_reinspection),
+      isReinspection: Boolean(is_reinspection) || purchase?.site_inspection_result === SITE_INSPECTION_RESULT.NON_COMPLIANT,
+      additionalRequirements: additional_requirements,
       clientSignerName,
     });
 

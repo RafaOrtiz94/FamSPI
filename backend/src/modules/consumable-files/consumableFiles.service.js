@@ -4,6 +4,7 @@ const db = require("../../config/db");
 const logger = require("../../config/logger");
 const { resolveDispatchVersion } = require("./consumableVersions.service");
 const notificationManager = require("../notifications/notificationManager");
+const erpCredit = require("../../services/erpCredit.service");
 const { uploadBase64File, ensureFolder } = require("../../utils/drive");
 const XLSX = require("xlsx");
 
@@ -442,10 +443,9 @@ async function buildStandaloneMetadata({
     });
   }
   return {
-    // ponytail: consumable_files.client_id tiene FK real a public.clients (vacia/legacy) —
-    // clientSnapshot.id es en realidad un id de client_requests, escribirlo ahi violaria la FK.
-    // La referencia real queda solo en metadata.standalone.client_id (JSON, sin FK).
-    client_id: null,
+    // Desde la migracion 361, consumable_files.client_id referencia a public.client_requests (el cliente real);
+    // antes apuntaba a public.clients (legacy, vacia) y la columna quedaba siempre NULL.
+    client_id: clientSnapshot?.id || null,
     metadata: {
       ...(file?.metadata && typeof file.metadata === "object" ? file.metadata : {}),
       standalone: {
@@ -474,6 +474,11 @@ function validateStandaloneRegistration(file) {
   const standalone = file?.metadata?.standalone && typeof file.metadata.standalone === "object"
     ? file.metadata.standalone
     : {};
+  if (!Number.isInteger(Number(file?.client_id || standalone.client_id)) || !Number(file?.client_id || standalone.client_id)) {
+    throw buildError("Debes vincular el expediente con su cliente antes de registrarlo", {
+      code: "STANDALONE_CLIENT_REQUIRED",
+    });
+  }
   if (!normalizeText(standalone.contracting_entity)) {
     throw buildError("Debes registrar la entidad contratante antes de registrar el expediente", {
       code: "STANDALONE_ENTITY_REQUIRED",
@@ -1052,6 +1057,12 @@ async function createStandaloneFile({
   if (!normalizeText(contractObject)) {
     throw buildError("Debes ingresar el objeto de contratacion", {
       code: "STANDALONE_CONTRACT_OBJECT_REQUIRED",
+    });
+  }
+  // El cliente es obligatorio: sin el, el expediente no se puede vincular a su cartera ni a LabControl.
+  if (!Number.isInteger(Number(clientId)) || Number(clientId) <= 0) {
+    throw buildError("Debes seleccionar el cliente del expediente", {
+      code: "STANDALONE_CLIENT_REQUIRED",
     });
   }
   const client = await db.getClient();
@@ -3037,6 +3048,12 @@ async function createOrder({ fileId, period, notes = null, lines = [], user }) {
         code: "CONSUMABLE_FILE_NOT_REGISTERED",
       });
     }
+    // Crédito del cliente en FAM ERP: aplica a los pedidos del SPI y a los de LabControl (el puente llega aquí). Apagado por omisión.
+    if (erpCredit.isEnabled()) {
+      const clientId = file.client_id || file.metadata?.standalone?.client_id || null;
+      const ruc = clientId ? (await client.query("SELECT ruc_cedula FROM public.client_requests WHERE id = $1", [clientId])).rows[0]?.ruc_cedula : null;
+      await erpCredit.assertClientCredit({ ruc, context: `SPI · pedido ${normalizeText(period) || ""} · expediente ${fileId}` });
+    }
     if (!hasAnyRole(user, FILE_EDIT_ROLES)) {
       throw buildError("Tu rol no puede crear pedidos en este expediente", {
         status: 403,
@@ -3557,6 +3574,7 @@ module.exports = {
   cancelFile,
   cancelOrder,
   createStandaloneFile,
+  validateStandaloneRegistration,
   createFileFromPurchase,
   getFileDetail,
   listFilesOverview,
@@ -3572,6 +3590,7 @@ module.exports = {
   registerFile,
   searchCatalog,
   createOrder,
+  getBaseConsumptionMap,
   reviewExtra,
   dispatchOrder,
   exportFileXlsx,

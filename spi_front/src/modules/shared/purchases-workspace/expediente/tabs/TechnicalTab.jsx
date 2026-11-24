@@ -46,6 +46,7 @@ import {
   updatePrivatePurchaseInstallationWorkflow,
 } from '../../../../../core/api/privatePurchasesApi';
 import { PURCHASE_ROLE_GROUPS, isChiefTechnical } from '../../purchaseRoleGroups';
+import Fst07RowsInput, { emptyFst07Rows, fst07RowsToList } from '../../../../servicio/components/solicitudes/Fst07RowsInput';
 
 const driveLink = (id) => (id ? `https://drive.google.com/file/d/${id}/view` : null);
 
@@ -541,7 +542,9 @@ const TechnicalTab = ({ purchase, type, userRoles, refresh }) => {
   const [fst07FollowUp,     setFst07FollowUp]     = useState('');
   const [fst07Signer,       setFst07Signer]       = useState('');
   const [fst07Checklist,    setFst07Checklist]    = useState(defaultFst07);
-  const [fst07Notes,        setFst07Notes]        = useState('');
+  const [fst07Observations, setFst07Observations] = useState(emptyFst07Rows);
+  const [fst07Recommendations, setFst07Recommendations] = useState(emptyFst07Rows);
+  const [fst07Requirements, setFst07Requirements] = useState(emptyFst07Rows);
 
   /* Paso 4 — F.ST-14 */
   const [fst14Result,    setFst14Result]    = useState('pass');
@@ -659,8 +662,9 @@ const TechnicalTab = ({ purchase, type, userRoles, refresh }) => {
     const payload = {
       result:            fst07Result,
       checklist:         fst07Checklist,
-      observations:      fst07Notes,
-      recommendations:   '',
+      observations:      fst07RowsToList(fst07Observations).join('\n'),
+      recommendations:   fst07RowsToList(fst07Recommendations).join('\n'),
+      additional_requirements: fst07RowsToList(fst07Requirements),
       follow_up_date:    fst07Result === 'non_compliant' ? fst07FollowUp : undefined,
       client_signer_name: fst07Signer,
       expected_updated_at: purchase.updated_at,
@@ -947,17 +951,12 @@ const TechnicalTab = ({ purchase, type, userRoles, refresh }) => {
                     </div>
                   </div>
 
-                  {/* Observaciones */}
-                  <label className="flex flex-col gap-1.5">
-                    <span className="text-xs font-medium text-ink-slate">Observaciones y recomendaciones</span>
-                    <textarea
-                      value={fst07Notes}
-                      onChange={(e) => setFst07Notes(e.target.value)}
-                      placeholder="Condiciones especiales del sitio, recomendaciones al cliente…"
-                      rows={3}
-                      className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-action-blue/20 focus:border-action-blue transition-colors"
-                    />
-                  </label>
+                  {/* 5. Requerimientos adicionales · 6. Observaciones y recomendaciones (4 renglones, como la plantilla) */}
+                  <Fst07RowsInput label="5. Requerimientos adicionales" values={fst07Requirements} onChange={setFst07Requirements} placeholder="Requerimiento" numbered />
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Fst07RowsInput label="6. Observaciones" values={fst07Observations} onChange={setFst07Observations} placeholder="Observación" />
+                    <Fst07RowsInput label="6. Recomendaciones" values={fst07Recommendations} onChange={setFst07Recommendations} placeholder="Recomendación" />
+                  </div>
 
                   <button
                     type="button"

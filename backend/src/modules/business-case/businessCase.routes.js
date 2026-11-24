@@ -318,7 +318,9 @@ router.post(
 router.post(
   "/:id/inspection-request/result",
   verifyToken,
-  requireRole(businessCaseRoles),
+  // + tecnicos: el controller solo deja registrar al tecnico asignado (o a jefatura de servicio).
+  requireRole([...businessCaseRoles, "tecnico", "ing_servicio"]),
+  upload.single("file"),
   ctrl.registerEnvironmentInspectionResult,
 );
 router.post(

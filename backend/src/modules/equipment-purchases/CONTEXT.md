@@ -110,3 +110,7 @@ Reglas verificadas en `purchaseCompliance.rules.js`:
 ## Registro del cliente (2026-11-04)
 - El contrato público exige `client_registered_at` (`CLIENT_REGISTRATION_REQUIRED`). `getById` vincula solo el cliente si existe aprobado en `client_requests` (por `client_id` o nombre). `POST /:id/client-registration` verifica o deja `client_registration_requested_at` y notifica a backoffice_comercial.
 - Oferta del BC: al enviarla `status_unified → offer_sent` y CRM "Presentación de la oferta"; al aceptarla `offer_signed` y CRM "Contratos".
+
+## Hallazgos del recorrido E2E en staging
+
+- **Defectos abiertos (2026-11-24):** `getById` no deja pasar a `jefe_logistica` ni a `logistica`, por lo que no pueden hacer la `logistics_validation` que exige el cierre de instalación. `submit-signed-proforma-with-inspection` responde «inspección creada», pero no la crea (hay que llamar a `request-inspection`). Detalle en `docs/development/COMPRAS_E2E_STAGING_HALLAZGOS_2026-11-24.md` (hallazgos 2 y 3).

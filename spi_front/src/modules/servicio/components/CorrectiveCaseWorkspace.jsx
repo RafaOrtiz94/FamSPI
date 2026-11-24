@@ -1,16 +1,23 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   FiActivity,
   FiAlertTriangle,
+  FiCalendar,
   FiCheckCircle,
   FiClipboard,
+  FiClock,
+  FiDroplet,
+  FiFlag,
+  FiLink,
   FiMessageSquare,
+  FiPackage,
+  FiPaperclip,
   FiPlus,
   FiRefreshCw,
   FiSend,
-  FiTool,
 } from "react-icons/fi";
-import { Link } from "react-router-dom";
+import { ServiceFormModal } from "../workspace/ServiceForms";
 import Button from "../../../core/ui/components/Button";
 import { useUI } from "../../../core/ui/useUI";
 import { useAuth } from "../../../core/auth/AuthContext";
@@ -27,11 +34,11 @@ import {
 import CorrectiveCaseTimeline from "./CorrectiveCaseTimeline";
 import PartQuotationPanel from "./PartQuotationPanel";
 import CorrectiveActionForm from "./CorrectiveActionForm";
-import CorrectiveCaseBoard from "./CorrectiveCaseBoard";
-import ServicioCard from "../design/ServicioCard";
-import ServicioBadge from "../design/ServicioBadge";
-import ServicioMetric from "../design/ServicioMetric";
-import ServicioEmptyState from "../design/ServicioEmptyState";
+import CorrectiveCaseBoard, { caseStatusOf } from "./CorrectiveCaseBoard";
+import Modal from "../../../core/ui/components/Modal";
+import { EmptyState, FilterPill, LoadingState, SearchField } from "../workspace/WorkspaceUi";
+import { ClearDayIllustration } from "../workspace/ServiceIllustrations";
+import { TONE_STYLE } from "../workspace/activityModel";
 
 const roleTokens = (user) =>
   Array.from(
@@ -67,16 +74,6 @@ const mySpecialtyClassifications = (tokens) => {
   return null;
 };
 
-const labelStatus = (status) => String(status || "").replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
-
-const statusTone = (status) => {
-  const normalized = String(status || "").toLowerCase();
-  if (["closed"].includes(normalized)) return "success";
-  if (["cancelled", "parts_rejected"].includes(normalized)) return "danger";
-  if (["parts_pending_quote", "parts_pending_client_approval", "pending_disinfection"].includes(normalized)) return "warning";
-  return "neutral";
-};
-
 const formatDate = (value) => {
   if (!value) return "N/D";
   const date = new Date(value);
@@ -96,7 +93,7 @@ const initialCreateForm = {
   ceac_exception_reason: "",
 };
 
-const inputClass = "rounded-[var(--st-radius-md)] border px-3 py-2 text-xs outline-none";
+const inputClass = "rounded-xl border px-3 py-2 text-sm outline-none focus:ring-2";
 const inputStyle = { borderColor: "var(--st-border)", color: "var(--st-text)", background: "var(--st-surface)" };
 
 const CorrectiveCaseWorkspace = () => {
@@ -118,6 +115,10 @@ const CorrectiveCaseWorkspace = () => {
   const [assignedToMeOnly, setAssignedToMeOnly] = useState(false);
   const [specialtyFilter, setSpecialtyFilter] = useState("mine");
   const [activeAction, setActiveAction] = useState(null);
+  const [fst02Open, setFst02Open] = useState(false);
+  // El caso se carga al seleccionarlo, pero el modal solo se abre cuando el usuario lo pide.
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [detailTab, setDetailTab] = useState("parts");
   const currentUserId = Number(user?.id) || null;
 
   const tokens = useMemo(() => roleTokens(user), [user]);
@@ -361,254 +362,245 @@ const CorrectiveCaseWorkspace = () => {
     setActiveAction(null);
   };
 
+  const openCase = (id) => {
+    setSelectedId(id);
+    setDetailOpen(true);
+  };
+  const selectedStatus = selectedCase ? caseStatusOf(selectedCase.status) : null;
+  const selectedTone = selectedStatus ? TONE_STYLE[selectedStatus.tone] : null;
+  const slaOverdue = (kpi.response_overdue || 0) + (kpi.resolution_overdue || 0);
+  const setCreate = (key) => (event) => setCreateForm((prev) => ({ ...prev, [key]: event.target.type === "checkbox" ? event.target.checked : event.target.value }));
+  const actionGroups = [
+    canCeac && { label: "CEAC", items: [["ceac_diagnosis", "Diagnóstico", FiClipboard], ["resolve_remote", "Cierre remoto", FiCheckCircle], ["escalate_dispatch", "Escalar a dispatcher", FiSend]] },
+    canDispatcher && {
+      label: "Dispatcher",
+      items: [
+        ["classify_ingenieria", "Clasificar: ingeniería", FiActivity],
+        ["classify_aplicaciones", "Clasificar: aplicaciones", FiActivity],
+        ["classify_software_lis", "Clasificar: software/LIS", FiActivity],
+        ["milestone_qualify", "Hito: calificar", FiFlag],
+        ["milestone_dispatch", "Hito: despachar visita", FiFlag],
+        ["milestone_attend", "Hito: atender", FiFlag],
+        ["schedule_revisit", "Programar revisita", FiCalendar],
+      ],
+    },
+    canTech && { label: "Técnico", items: [["fst02", "Abrir F.ST-02", FiDroplet], ["link_disinfection_fst02", "Vincular F.ST-02", FiLink], ["close_case", "Cerrar caso", FiCheckCircle]] },
+    { label: "Todos", items: [["add_evidence", "Agregar evidencia", FiPaperclip]] },
+  ].filter(Boolean);
+
   return (
     <div className="st-scope space-y-4">
-      <ServicioCard className="p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="flex items-center gap-2 text-base font-semibold" style={{ color: "var(--st-text)", fontFamily: "var(--st-font-display)" }}>
-              <FiTool /> Correctivos ST-01-03 (CEAC + Dispatcher)
-            </h3>
-            <p className="text-xs" style={{ color: "var(--st-text-muted)" }}>
-              Gestión formal del caso: triage CEAC, escalamiento, clasificación técnica, repuestos y cierre trazable.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="secondary" icon={FiRefreshCw} loading={loading} onClick={loadWorkspace}>Recargar</Button>
-            <Button size="sm" icon={FiPlus} onClick={() => setShowCreate((prev) => !prev)}>{showCreate ? "Ocultar formulario" : "Nuevo caso correctivo"}</Button>
-          </div>
+      {/* Indicadores y alta */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="grid flex-1 grid-cols-2 gap-2 sm:grid-cols-5">
+          {[
+            ["Casos", kpi.total || 0, "neutral"],
+            ["Cola CEAC", kpi.ceac_queue || 0, "info"],
+            ["Dispatcher", kpi.dispatch_queue || 0, "accent"],
+            ["Repuestos pendientes", kpi.spare_parts_pending || 0, (kpi.spare_parts_pending || 0) ? "warning" : "neutral"],
+            ["SLA vencidos", slaOverdue, slaOverdue ? "danger" : "neutral"],
+          ].map(([label, value, toneKey], i) => (
+            <motion.div key={label} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }} className="rounded-[var(--st-radius-md)] border px-3 py-2.5" style={{ borderColor: toneKey === "neutral" ? "var(--st-border)" : TONE_STYLE[toneKey].color, background: toneKey === "neutral" ? "var(--st-surface)" : TONE_STYLE[toneKey].soft }}>
+              <p className="text-xl font-semibold leading-none" style={{ color: toneKey === "neutral" ? "var(--st-text)" : TONE_STYLE[toneKey].color }}>{value}</p>
+              <p className="mt-1 text-[11px]" style={{ color: toneKey === "neutral" ? "var(--st-text-muted)" : TONE_STYLE[toneKey].color }}>{label}</p>
+            </motion.div>
+          ))}
         </div>
-        <div className="mt-3 grid grid-cols-2 gap-2 lg:grid-cols-5">
-          <ServicioMetric label="Total" value={kpi.total || 0} />
-          <ServicioMetric label="Cola CEAC" value={kpi.ceac_queue || 0} />
-          <ServicioMetric label="Dispatcher" value={kpi.dispatch_queue || 0} />
-          <div className="rounded-[var(--st-radius-md)] border px-4 py-3" style={{ borderColor: "var(--st-warning)", background: "var(--st-warning-soft)" }}>
-            <p className="text-[11px]" style={{ color: "var(--st-warning)" }}>Repuestos pendientes</p>
-            <p className="text-lg font-bold" style={{ color: "var(--st-warning)" }}>{kpi.spare_parts_pending || 0}</p>
-          </div>
-          <div className="rounded-[var(--st-radius-md)] border px-4 py-3" style={{ borderColor: "var(--st-danger)", background: "var(--st-danger-soft)" }}>
-            <p className="text-[11px]" style={{ color: "var(--st-danger)" }}>SLA vencidos</p>
-            <p className="text-lg font-bold" style={{ color: "var(--st-danger)" }}>{(kpi.response_overdue || 0) + (kpi.resolution_overdue || 0)}</p>
-          </div>
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={loadWorkspace} aria-label="Actualizar" className="rounded-full p-2 hover:bg-[var(--st-surface-sunken)]">
+            <FiRefreshCw size={15} className={loading ? "animate-spin" : ""} style={{ color: "var(--st-text-muted)" }} />
+          </button>
+          <Button leftIcon={FiPlus} onClick={() => setShowCreate(true)}>Nuevo caso</Button>
         </div>
-      </ServicioCard>
+      </div>
 
-      {showCreate ? (
-        <ServicioCard className="p-4">
-          <h4 className="text-sm font-semibold" style={{ color: "var(--st-text)" }}>Nuevo caso correctivo</h4>
-          <div className="mt-2 grid grid-cols-1 gap-2 md:grid-cols-2">
-            <input value={createForm.problem_summary} onChange={(event) => setCreateForm((prev) => ({ ...prev, problem_summary: event.target.value }))} className={inputClass} style={inputStyle} placeholder="Resumen del problema" />
-            <input value={createForm.client_name} onChange={(event) => setCreateForm((prev) => ({ ...prev, client_name: event.target.value }))} className={inputClass} style={inputStyle} placeholder="Cliente" />
-            <input value={createForm.equipment_name} onChange={(event) => setCreateForm((prev) => ({ ...prev, equipment_name: event.target.value }))} className={inputClass} style={inputStyle} placeholder="Equipo" />
-            <input value={createForm.equipment_serial} onChange={(event) => setCreateForm((prev) => ({ ...prev, equipment_serial: event.target.value }))} className={inputClass} style={inputStyle} placeholder="Serie" />
-            <select value={createForm.client_segment} onChange={(event) => setCreateForm((prev) => ({ ...prev, client_segment: event.target.value }))} className={inputClass} style={inputStyle}>
-              <option value="A">Segmento A</option>
-              <option value="B">Segmento B</option>
-              <option value="C">Segmento C</option>
-            </select>
-            <select value={createForm.priority} onChange={(event) => setCreateForm((prev) => ({ ...prev, priority: event.target.value }))} className={inputClass} style={inputStyle}>
-              <option value="critica">Prioridad crítica</option>
-              <option value="alta">Prioridad alta</option>
-              <option value="media">Prioridad media</option>
-              <option value="baja">Prioridad baja</option>
-            </select>
-            <textarea rows={3} value={createForm.problem_detail} onChange={(event) => setCreateForm((prev) => ({ ...prev, problem_detail: event.target.value }))} className={`md:col-span-2 ${inputClass}`} style={inputStyle} placeholder="Detalle técnico del problema" />
-            <label className="md:col-span-2 inline-flex items-center gap-2 text-xs" style={{ color: "var(--st-text-muted)" }}>
-              <input type="checkbox" checked={createForm.ceac_exception_authorized} onChange={(event) => setCreateForm((prev) => ({ ...prev, ceac_exception_authorized: event.target.checked }))} />
-              Excepción formal (cuando no ingresa por CEAC)
-            </label>
-            {createForm.ceac_exception_authorized ? (
-              <textarea rows={2} value={createForm.ceac_exception_reason} onChange={(event) => setCreateForm((prev) => ({ ...prev, ceac_exception_reason: event.target.value }))} className={`md:col-span-2 ${inputClass}`} style={inputStyle} placeholder="Justificación de excepción CEAC" />
-            ) : null}
-          </div>
-          <div className="mt-3 flex justify-end">
-            <Button size="sm" loading={busy} onClick={handleCreateCase}>Crear caso</Button>
-          </div>
-        </ServicioCard>
-      ) : null}
-
-      <ServicioCard className="p-4">
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          <select value={filters.status} onChange={(event) => setFilters((prev) => ({ ...prev, status: event.target.value }))} className={inputClass} style={inputStyle}>
-            <option value="">Todos los estados</option>
-            <option value="ceac_received">CEAC recibido</option>
-            <option value="ceac_diagnosis">Diagnóstico CEAC</option>
-            <option value="escalated_dispatch">Escalado dispatcher</option>
-            <option value="visit_scheduled">Visita programada</option>
-            <option value="parts_pending_quote">Repuesto cotización</option>
-            <option value="pending_disinfection">Pendiente F.ST-02</option>
-            <option value="closed">Cerrado</option>
-          </select>
-          <input value={filters.q} onChange={(event) => setFilters((prev) => ({ ...prev, q: event.target.value }))} placeholder="Buscar caso, cliente, equipo..." className={`flex-1 ${inputClass}`} style={{ ...inputStyle, minWidth: 180 }} />
-          {mySpecialty ? (
-            <div className="flex overflow-hidden rounded-[var(--st-radius-md)] border text-xs font-semibold" style={{ borderColor: "var(--st-border)" }}>
-              <button
-                type="button"
-                onClick={() => setSpecialtyFilter("mine")}
-                className="px-2.5 py-2 transition-colors"
-                style={specialtyFilter === "mine" ? { background: "var(--st-accent)", color: "#fff" } : { background: "var(--st-surface)", color: "var(--st-text-muted)" }}
-              >
-                Mi especialidad
-              </button>
-              <button
-                type="button"
-                onClick={() => setSpecialtyFilter("all")}
-                className="px-2.5 py-2 transition-colors"
-                style={specialtyFilter === "all" ? { background: "var(--st-accent)", color: "#fff" } : { background: "var(--st-surface)", color: "var(--st-text-muted)" }}
-              >
-                Todos
-              </button>
-            </div>
-          ) : null}
-          <label className="flex items-center gap-2 text-xs font-medium" style={{ color: "var(--st-text-muted)" }}>
-            <input type="checkbox" checked={assignedToMeOnly} onChange={(event) => setAssignedToMeOnly(event.target.checked)} />
-            Solo míos
-          </label>
-        </div>
-
-        {loading ? (
-          <p className="text-xs" style={{ color: "var(--st-text-muted)" }}>Cargando casos...</p>
-        ) : visibleRows.length === 0 ? (
-          <ServicioEmptyState title="No hay casos con filtros actuales." />
-        ) : (
-          <CorrectiveCaseBoard columns={boardColumns} selectedId={selectedId} onSelect={setSelectedId} currentUserId={currentUserId} />
-        )}
-      </ServicioCard>
-
-      <div className="space-y-4">
-        {!selectedCase ? null : (
+      {/* Filtros */}
+      <div className="flex flex-wrap items-center gap-2">
+        <FilterPill active={!filters.status} onClick={() => setFilters((prev) => ({ ...prev, status: "" }))}>Todos los estados</FilterPill>
+        {["ceac_received", "ceac_diagnosis", "escalated_dispatch", "visit_scheduled", "parts_pending_quote", "pending_disinfection", "closed"].map((key) => (
+          <FilterPill key={key} tone={caseStatusOf(key).tone === "neutral" ? "accent" : caseStatusOf(key).tone} active={filters.status === key} onClick={() => setFilters((prev) => ({ ...prev, status: key }))}>
+            {caseStatusOf(key).label}
+          </FilterPill>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <SearchField value={filters.q} onChange={(value) => setFilters((prev) => ({ ...prev, q: value }))} placeholder="Caso, cliente o equipo" />
+        {mySpecialty ? (
           <>
-            <ServicioCard className="p-4">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <h4 className="text-sm font-semibold" style={{ color: "var(--st-text)" }}>{selectedCase.code} · {selectedCase.problem_summary}</h4>
-                    <p className="mt-1 text-xs" style={{ color: "var(--st-text-muted)" }}>
-                      Cliente: {selectedCase.client_name || "N/D"} · Equipo: {selectedCase.equipment_name || "N/D"} · Serie: {selectedCase.equipment_serial || "N/D"}
-                    </p>
-                    <p className="mt-1 text-xs" style={{ color: "var(--st-text-muted)" }}>
-                      Solicitante: {selectedCase.requester_name || selectedCase.requester_email || "N/D"} · Creado: {formatDate(selectedCase.created_at)}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <ServicioBadge tone={statusTone(selectedCase.status)}>{labelStatus(selectedCase.status)}</ServicioBadge>
-                    <ServicioBadge tone="neutral">Prioridad {selectedCase.priority}</ServicioBadge>
-                    {selectedCase.sla_response_breached || selectedCase.sla_resolution_breached ? (
-                      <ServicioBadge tone="danger" icon={FiAlertTriangle}>SLA vencido</ServicioBadge>
-                    ) : null}
-                  </div>
-                </div>
-                <p className="mt-3 rounded-[var(--st-radius-md)] border px-3 py-2 text-xs" style={{ borderColor: "var(--st-border)", background: "var(--st-surface-sunken)", color: "var(--st-text-muted)" }}>
-                  {selectedCase.problem_detail}
-                </p>
+            <FilterPill active={specialtyFilter === "mine"} onClick={() => setSpecialtyFilter("mine")}>Mi especialidad</FilterPill>
+            <FilterPill active={specialtyFilter === "all"} onClick={() => setSpecialtyFilter("all")}>Todas las especialidades</FilterPill>
+          </>
+        ) : null}
+        <FilterPill tone="success" active={assignedToMeOnly} onClick={() => setAssignedToMeOnly((prev) => !prev)}>Solo míos</FilterPill>
+      </div>
 
-                <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-2">
-                  <div className="rounded-[var(--st-radius-md)] border p-2 text-xs" style={{ borderColor: "var(--st-border)", color: "var(--st-text-muted)" }}>
-                    <p className="font-semibold" style={{ color: "var(--st-text)" }}>Asignación técnica</p>
-                    <p>Clasificación: {selectedCase.classification || "Pendiente"}</p>
-                    <p>Especialista: {selectedCase.assigned_specialist_name || "Sin asignar"}</p>
-                    <p>Dispatcher: {selectedCase.dispatcher_name || "Sin asignar"}</p>
-                  </div>
-                  <div className="rounded-[var(--st-radius-md)] border p-2 text-xs" style={{ borderColor: "var(--st-border)", color: "var(--st-text-muted)" }}>
-                    <p className="font-semibold" style={{ color: "var(--st-text)" }}>Cierre y trazabilidad</p>
-                    <p>WO: {selectedCase.work_order_number || "N/D"}</p>
-                    <p>Requiere F.ST-02: {selectedCase.requires_disinfection ? "Sí" : "No"}</p>
-                    <p>F.ST-02: {selectedCase.disinfection_document_file_id || "No vinculado"}</p>
-                  </div>
-                </div>
+      {loading && !rows.length ? (
+        <LoadingState label="Cargando casos correctivos…" />
+      ) : visibleRows.length ? (
+        <CorrectiveCaseBoard columns={boardColumns} selectedId={detailOpen ? selectedId : null} onSelect={openCase} currentUserId={currentUserId} />
+      ) : (
+        <EmptyState illustration={<ClearDayIllustration className="h-20 w-20" />} title="No hay casos con estos filtros" text="Cambia el estado o la búsqueda, o registra un caso nuevo." />
+      )}
 
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {canCeac ? (
-                    <>
-                      <Button size="sm" variant="secondary" icon={FiClipboard} onClick={() => setActiveAction(ACTION_DEFS.ceac_diagnosis)}>Diagnóstico CEAC</Button>
-                      <Button size="sm" variant="secondary" icon={FiCheckCircle} onClick={() => setActiveAction(ACTION_DEFS.resolve_remote)}>Cierre remoto CEAC</Button>
-                      <Button size="sm" variant="secondary" icon={FiSend} onClick={() => setActiveAction(ACTION_DEFS.escalate_dispatch)}>Escalar a dispatcher</Button>
-                    </>
+      {/* Detalle del caso */}
+      <Modal open={detailOpen && Boolean(selectedCase)} onClose={() => !busy && setDetailOpen(false)} title={selectedCase ? `Caso ${selectedCase.code}` : "Caso correctivo"} maxWidth="max-w-5xl">
+        {selectedCase ? (
+          <div className="st-scope space-y-4">
+            <div className="flex items-start gap-4">
+              <motion.span initial={{ scale: 0.6, rotate: -10 }} animate={{ scale: 1, rotate: 0 }} transition={{ type: "spring", stiffness: 300, damping: 16 }} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl" style={{ background: selectedTone.soft, color: selectedTone.color }}>
+                <FiAlertTriangle size={22} />
+              </motion.span>
+              <div className="min-w-0">
+                <h3 className="text-lg font-semibold leading-snug" style={{ color: "var(--st-text)" }}>{selectedCase.problem_summary}</h3>
+                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+                  <span className="rounded-full px-2 py-0.5 font-semibold" style={{ background: selectedTone.soft, color: selectedTone.color }}>{selectedStatus.label}</span>
+                  <span className="rounded-full px-2 py-0.5 font-semibold" style={{ background: "var(--st-surface-sunken)", color: "var(--st-text-muted)" }}>Prioridad {selectedCase.priority}</span>
+                  {selectedCase.sla_response_breached || selectedCase.sla_resolution_breached ? (
+                    <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold" style={{ background: "var(--st-danger-soft)", color: "var(--st-danger)" }}><FiAlertTriangle size={11} /> SLA vencido</span>
                   ) : null}
-                  {canDispatcher ? (
-                    <>
-                      <Button size="sm" variant="secondary" icon={FiActivity} onClick={() => setActiveAction(ACTION_DEFS.classify_aplicaciones)}>Clasificar aplicaciones</Button>
-                      <Button size="sm" variant="secondary" icon={FiActivity} onClick={() => setActiveAction(ACTION_DEFS.classify_ingenieria)}>Clasificar ingeniería</Button>
-                      <Button size="sm" variant="secondary" icon={FiActivity} onClick={() => setActiveAction(ACTION_DEFS.classify_software_lis)}>Clasificar software/LIS</Button>
-                      <Button size="sm" variant="secondary" onClick={() => setActiveAction(ACTION_DEFS.milestone_qualify)}>Milestone qualify</Button>
-                      <Button size="sm" variant="secondary" onClick={() => setActiveAction(ACTION_DEFS.milestone_dispatch)}>Milestone dispatch</Button>
-                      <Button size="sm" variant="secondary" onClick={() => setActiveAction(ACTION_DEFS.milestone_attend)}>Milestone attend</Button>
-                      <Button size="sm" variant="secondary" onClick={() => setActiveAction(ACTION_DEFS.schedule_revisit)}>Programar revisita</Button>
-                    </>
-                  ) : null}
-                  {canTech ? (
-                    <>
-                      <Link
-                        to={`/dashboard/servicio-tecnico/desinfeccion?source_type=corrective_case&source_id=${encodeURIComponent(String(selectedCase.id))}`}
-                        className="inline-flex items-center rounded-[var(--st-radius-md)] border px-3 py-1.5 text-xs font-semibold transition"
-                        style={{ borderColor: "var(--st-border)", color: "var(--st-text)" }}
-                      >
-                        Abrir F.ST-02
-                      </Link>
-                      <Button size="sm" variant="secondary" onClick={() => setActiveAction(ACTION_DEFS.link_disinfection_fst02)}>Vincular F.ST-02</Button>
-                      <Button size="sm" variant="secondary" onClick={() => setActiveAction(ACTION_DEFS.close_case)}>Cerrar caso</Button>
-                    </>
-                  ) : null}
-                  <Button size="sm" variant="secondary" onClick={() => setActiveAction(ACTION_DEFS.add_evidence)}>Agregar evidencia</Button>
                 </div>
+              </div>
+            </div>
+            <p className="rounded-[var(--st-radius-md)] px-3 py-2.5 text-sm" style={{ background: "var(--st-surface-sunken)", color: "var(--st-text)" }}>{selectedCase.problem_detail}</p>
+            <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-3" style={{ color: "var(--st-text-muted)" }}>
+              <div className="rounded-[var(--st-radius-md)] border p-3" style={{ borderColor: "var(--st-border)" }}>
+                <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.12em]" style={{ color: "var(--st-text-faint)" }}>Cliente y equipo</p>
+                <p>{selectedCase.client_name || "Sin cliente"}</p>
+                <p>{selectedCase.equipment_name || "Sin equipo"} · Serie {selectedCase.equipment_serial || "N/D"}</p>
+                <p>Solicitó: {selectedCase.requester_name || selectedCase.requester_email || "N/D"} · {formatDate(selectedCase.created_at)}</p>
+              </div>
+              <div className="rounded-[var(--st-radius-md)] border p-3" style={{ borderColor: "var(--st-border)" }}>
+                <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.12em]" style={{ color: "var(--st-text-faint)" }}>Asignación técnica</p>
+                <p>Clasificación: {selectedCase.classification || "Pendiente"}</p>
+                <p>Especialista: {selectedCase.assigned_specialist_name || "Sin asignar"}</p>
+                <p>Dispatcher: {selectedCase.dispatcher_name || "Sin asignar"}</p>
+              </div>
+              <div className="rounded-[var(--st-radius-md)] border p-3" style={{ borderColor: "var(--st-border)" }}>
+                <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.12em]" style={{ color: "var(--st-text-faint)" }}>Cierre y trazabilidad</p>
+                <p>WO: {selectedCase.work_order_number || "N/D"}</p>
+                <p>Requiere F.ST-02: {selectedCase.requires_disinfection ? "Sí" : "No"}</p>
+                <p>F.ST-02: {selectedCase.disinfection_document_file_id ? "Vinculado" : "No vinculado"}</p>
+              </div>
+            </div>
 
-                {activeAction ? (
-                  <div className="mt-3">
-                    <CorrectiveActionForm
-                      title={activeAction.title}
-                      fields={activeAction.fields}
-                      staticValues={activeAction.staticValues}
-                      busy={busy}
-                      onCancel={() => setActiveAction(null)}
-                      onSubmit={submitActiveAction}
-                    />
-                  </div>
-                ) : null}
-              </ServicioCard>
+            <div className="space-y-2">
+              {actionGroups.map((group) => (
+                <div key={group.label} className="flex flex-wrap items-center gap-2">
+                  <span className="w-20 shrink-0 text-[11px] font-semibold uppercase tracking-[0.12em]" style={{ color: "var(--st-text-faint)" }}>{group.label}</span>
+                  {group.items.map(([key, label, Icon]) => (
+                    <Button
+                      key={key}
+                      size="sm"
+                      variant={activeAction === ACTION_DEFS[key] ? "primary" : "secondary"}
+                      leftIcon={Icon}
+                      disabled={busy}
+                      onClick={() => (key === "fst02" ? setFst02Open(true) : setActiveAction(ACTION_DEFS[key]))}
+                    >
+                      {label}
+                    </Button>
+                  ))}
+                </div>
+              ))}
+            </div>
+            <AnimatePresence>
+              {activeAction ? (
+                <motion.div key={activeAction.action + activeAction.title} initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}>
+                  <CorrectiveActionForm title={activeAction.title} fields={activeAction.fields} staticValues={activeAction.staticValues} busy={busy} onCancel={() => setActiveAction(null)} onSubmit={submitActiveAction} />
+                </motion.div>
+              ) : null}
+            </AnimatePresence>
 
-              <PartQuotationPanel
-                caseItem={selectedCase}
-                busy={busy}
-                onAction={executeAction}
-                canRegisterParts={canTech || canDispatcher}
-                canRequestQuote={canTech || canDispatcher}
-                canIssueQuote={canCommercial}
-                canDecideQuote={canCommercial || canCeac}
-                canMarkInstalled={canTech}
-              />
-
+            <div className="flex gap-1 overflow-x-auto border-b" style={{ borderColor: "var(--st-border)" }}>
+              {[["parts", "Repuestos", FiPackage], ["timeline", "Historial", FiClock], ["comments", `Comentarios (${comments.length})`, FiMessageSquare]].map(([key, label, Icon]) => (
+                <button key={key} type="button" onClick={() => setDetailTab(key)} className="relative inline-flex shrink-0 items-center gap-1.5 px-3 py-2 text-sm font-semibold" style={{ color: detailTab === key ? "var(--st-accent)" : "var(--st-text-muted)" }}>
+                  <Icon size={14} /> {label}
+                  {detailTab === key ? <motion.span layoutId="case-tab" className="absolute inset-x-0 -bottom-px h-0.5" style={{ background: "var(--st-accent)" }} /> : null}
+                </button>
+              ))}
+            </div>
+            {detailTab === "parts" ? (
+              <PartQuotationPanel caseItem={selectedCase} busy={busy} onAction={executeAction} canRegisterParts={canTech || canDispatcher} canRequestQuote={canTech || canDispatcher} canIssueQuote={canCommercial} canDecideQuote={canCommercial || canCeac} canMarkInstalled={canTech} />
+            ) : detailTab === "timeline" ? (
               <CorrectiveCaseTimeline rows={timeline} loading={busy} onRefresh={() => loadCaseDetail(selectedId)} />
-
-              <ServicioCard className="p-4">
-                <div className="flex items-center gap-2">
-                  <FiMessageSquare size={14} style={{ color: "var(--st-text-muted)" }} />
-                  <h4 className="text-sm font-semibold" style={{ color: "var(--st-text)" }}>Comentarios internos y públicos</h4>
-                </div>
-                <div className="mt-2 space-y-2">
-                  {comments.length === 0 ? (
-                    <p className="text-xs" style={{ color: "var(--st-text-faint)" }}>Sin comentarios registrados.</p>
-                  ) : (
-                    comments.map((comment) => (
-                      <div key={comment.id} className="rounded-[var(--st-radius-md)] border px-3 py-2" style={{ borderColor: "var(--st-border)" }}>
-                        <p className="text-xs" style={{ color: "var(--st-text-muted)" }}>{comment.message}</p>
-                        <p className="mt-1 text-[11px]" style={{ color: "var(--st-text-faint)" }}>
-                          {comment.visibility} · {comment.author_name || comment.author_email || "N/D"} · {formatDate(comment.created_at)}
-                        </p>
-                      </div>
-                    ))
-                  )}
-                </div>
-                <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-[1fr_auto_auto]">
-                  <textarea rows={2} value={newComment} onChange={(event) => setNewComment(event.target.value)} className={inputClass} style={inputStyle} placeholder="Escribe comentario para trazabilidad del caso" />
+            ) : (
+              <div className="space-y-3">
+                {comments.length ? (
+                  comments.map((comment) => (
+                    <div key={comment.id} className="rounded-[var(--st-radius-md)] border px-3 py-2" style={{ borderColor: "var(--st-border)" }}>
+                      <p className="text-sm" style={{ color: "var(--st-text)" }}>{comment.message}</p>
+                      <p className="mt-1 text-[11px]" style={{ color: "var(--st-text-faint)" }}>
+                        {comment.visibility === "public" ? "Público" : "Interno"} · {comment.author_name || comment.author_email || "N/D"} · {formatDate(comment.created_at)}
+                      </p>
+                    </div>
+                  ))
+                ) : (
+                  <p className="text-sm" style={{ color: "var(--st-text-faint)" }}>Sin comentarios todavía.</p>
+                )}
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto_auto]">
+                  <textarea rows={2} value={newComment} onChange={(event) => setNewComment(event.target.value)} className={inputClass} style={inputStyle} placeholder="Comentario para la trazabilidad del caso" />
                   <select value={commentVisibility} onChange={(event) => setCommentVisibility(event.target.value)} className={inputClass} style={inputStyle}>
                     <option value="internal">Interno</option>
                     <option value="public">Público</option>
                   </select>
-                  <Button size="sm" loading={busy} onClick={submitComment}>Enviar</Button>
+                  <Button size="sm" leftIcon={FiSend} loading={busy} onClick={submitComment}>Enviar</Button>
                 </div>
-              </ServicioCard>
-          </>
-        )}
-      </div>
+              </div>
+            )}
+          </div>
+        ) : null}
+      </Modal>
+
+      {/* F.ST-02 enlazado al caso */}
+      <ServiceFormModal formKey="desinfeccion" open={fst02Open && Boolean(selectedCase)} onClose={() => setFst02Open(false)} workflowContext={selectedCase ? { source_type: "corrective_case", source_id: String(selectedCase.id) } : null} prefill={selectedCase ? { equipment_name: selectedCase.equipment_name || "", equipment_serial: selectedCase.equipment_serial || "" } : null} />
+
+      {/* Alta de caso */}
+      <Modal open={showCreate} onClose={() => !busy && setShowCreate(false)} title="Nuevo caso correctivo" maxWidth="max-w-2xl">
+        <div className="st-scope space-y-3">
+          <label className="block text-xs font-medium" style={{ color: "var(--st-text-muted)" }}>
+            Resumen del problema
+            <input value={createForm.problem_summary} onChange={setCreate("problem_summary")} className={`mt-1 w-full ${inputClass}`} style={inputStyle} placeholder="Ej. El analizador no enciende" />
+          </label>
+          <label className="block text-xs font-medium" style={{ color: "var(--st-text-muted)" }}>
+            Detalle técnico
+            <textarea rows={3} value={createForm.problem_detail} onChange={setCreate("problem_detail")} className={`mt-1 w-full ${inputClass}`} style={inputStyle} />
+          </label>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            {[["client_name", "Cliente"], ["equipment_name", "Equipo"], ["equipment_serial", "Serie"]].map(([key, label]) => (
+              <label key={key} className="block text-xs font-medium" style={{ color: "var(--st-text-muted)" }}>
+                {label}
+                <input value={createForm[key]} onChange={setCreate(key)} className={`mt-1 w-full ${inputClass}`} style={inputStyle} />
+              </label>
+            ))}
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block text-xs font-medium" style={{ color: "var(--st-text-muted)" }}>
+              Segmento del cliente
+              <select value={createForm.client_segment} onChange={setCreate("client_segment")} className={`mt-1 w-full ${inputClass}`} style={inputStyle}>
+                <option value="A">Segmento A</option>
+                <option value="B">Segmento B</option>
+                <option value="C">Segmento C</option>
+              </select>
+            </label>
+            <label className="block text-xs font-medium" style={{ color: "var(--st-text-muted)" }}>
+              Prioridad
+              <select value={createForm.priority} onChange={setCreate("priority")} className={`mt-1 w-full ${inputClass}`} style={inputStyle}>
+                <option value="critica">Crítica</option>
+                <option value="alta">Alta</option>
+                <option value="media">Media</option>
+                <option value="baja">Baja</option>
+              </select>
+            </label>
+          </div>
+          <label className="flex items-center gap-2 text-xs" style={{ color: "var(--st-text-muted)" }}>
+            <input type="checkbox" checked={createForm.ceac_exception_authorized} onChange={setCreate("ceac_exception_authorized")} />
+            Excepción formal: el caso no ingresa por CEAC
+          </label>
+          {createForm.ceac_exception_authorized ? (
+            <textarea rows={2} value={createForm.ceac_exception_reason} onChange={setCreate("ceac_exception_reason")} className={`w-full ${inputClass}`} style={inputStyle} placeholder="Justificación de la excepción CEAC" />
+          ) : null}
+          <Button leftIcon={FiPlus} loading={busy} className="w-full justify-center" onClick={handleCreateCase}>Crear caso</Button>
+        </div>
+      </Modal>
     </div>
   );
 };

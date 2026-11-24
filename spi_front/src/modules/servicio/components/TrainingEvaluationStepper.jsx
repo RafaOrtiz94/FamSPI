@@ -1,263 +1,140 @@
 import React, { useMemo, useState } from "react";
-import { FiCheckCircle, FiPlus, FiTrash2 } from "react-icons/fi";
-import Card from "../../../core/ui/components/Card";
+import { AnimatePresence, motion } from "framer-motion";
+import { FiCheckCircle, FiClipboard, FiPlus, FiStar, FiTrash2, FiUser, FiUsers } from "react-icons/fi";
 import Button from "../../../core/ui/components/Button";
-import {
-  generateTrainingEvaluationPDF,
-  generateTrainingSpecialistEvaluationPDF,
-} from "../../../core/api/servicioApi";
+import { generateTrainingEvaluationPDF, generateTrainingSpecialistEvaluationPDF } from "../../../core/api/servicioApi";
 import { useUI } from "../../../core/ui/UIContext";
+import { Field, FormSection, ResultBanner, StatChip, driveLink } from "../workspace/forms/FormKit";
 
-const buildEmptyParticipant = (id) => ({
-  id,
-  full_name: "",
-  role_title: "",
-  email: "",
-  score: "",
-  comments: "",
-  corrective_action: "",
-});
-
+const PASS_SCORE = 80;
+let nextId = 1;
+const emptyParticipant = () => ({ id: nextId++, full_name: "", role_title: "", email: "", score: "", comments: "", corrective_action: "" });
 const toScore = (value) => {
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed)) return null;
-  if (parsed < 0) return 0;
-  if (parsed > 100) return 100;
-  return parsed;
+  if (value === "" || value === null) return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : null;
 };
 
-const TrainingEvaluationStepper = ({
-  workflowContext = null,
-  mode = "participant",
-  onCompleted = null,
-}) => {
-  const isSpecialistMode = mode === "specialist";
-  const { showToast } = useUI();
-  const [clientName, setClientName] = useState("");
-  const [equipmentName, setEquipmentName] = useState("");
-  const [specialistName, setSpecialistName] = useState("");
-  const [evaluatorName, setEvaluatorName] = useState("");
-  const [participants, setParticipants] = useState([buildEmptyParticipant(1)]);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [lastResult, setLastResult] = useState(null);
-
-  const validParticipants = useMemo(
-    () => participants.filter((participant) => String(participant.full_name || "").trim()),
-    [participants],
+/** Anillo de puntaje: se llena según la nota y cambia a verde al llegar al mínimo de aprobación. */
+const ScoreRing = ({ score }) => {
+  const value = toScore(score);
+  const pass = value !== null && value >= PASS_SCORE;
+  const color = value === null ? "var(--st-text-faint)" : pass ? "var(--st-success)" : "var(--st-warning)";
+  const c = 2 * Math.PI * 16;
+  return (
+    <svg viewBox="0 0 40 40" className="h-11 w-11 shrink-0" role="img" aria-label={value === null ? "Sin puntaje" : `Puntaje ${value}`}>
+      <circle cx="20" cy="20" r="16" style={{ fill: "none", stroke: "var(--st-surface-sunken)", strokeWidth: 4 }} />
+      <motion.circle
+        cx="20" cy="20" r="16"
+        style={{ fill: "none", stroke: color, strokeWidth: 4, strokeLinecap: "round", transform: "rotate(-90deg)", transformOrigin: "center", transformBox: "fill-box" }}
+        strokeDasharray={c}
+        initial={false}
+        animate={{ strokeDashoffset: c * (1 - (value ?? 0) / 100) }}
+        transition={{ type: "spring", stiffness: 90, damping: 18 }}
+      />
+      <text x="20" y="24" textAnchor="middle" style={{ fontSize: 11, fontWeight: 700, fill: color }}>{value ?? "–"}</text>
+    </svg>
   );
+};
 
-  const updateParticipant = (id, patch = {}) => {
-    setParticipants((prev) =>
-      prev.map((participant) => (
-        participant.id === id ? { ...participant, ...patch } : participant
-      )),
-    );
-  };
+/** F.ST-06 (participantes) y F.ST-08 (especialista): puntajes con regla de aprobación del 80 %. */
+const TrainingEvaluationStepper = ({ workflowContext = null, mode = "participant", onCompleted = null }) => {
+  const specialist = mode === "specialist";
+  const { showToast } = useUI();
+  const [header, setHeader] = useState({ client_name: "", equipment_name: "", specialist_name: "", evaluator_name: "" });
+  const [participants, setParticipants] = useState(() => [emptyParticipant()]);
+  const [submitting, setSubmitting] = useState(false);
+  const [result, setResult] = useState(null);
 
-  const addParticipant = () => {
-    setParticipants((prev) => [...prev, buildEmptyParticipant(prev.length + 1)]);
-  };
+  const valid = useMemo(() => participants.filter((p) => p.full_name.trim()), [participants]);
+  const passed = valid.filter((p) => (toScore(p.score) ?? -1) >= PASS_SCORE).length;
+  const update = (id, patch) => setParticipants((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+  const setH = (key) => (e) => setHeader((h) => ({ ...h, [key]: e.target.value }));
 
-  const removeParticipant = (id) => {
-    setParticipants((prev) => {
-      if (prev.length <= 1) return prev;
-      return prev.filter((participant) => participant.id !== id);
+  const submit = async () => {
+    if (!workflowContext?.source_type || !workflowContext?.source_id) return showToast("Vincula el entrenamiento a su origen antes de registrar.", "error");
+    if (!valid.length) return showToast("Registra al menos un participante evaluado.", "error");
+    if (valid.some((p) => toScore(p.score) === null)) return showToast("Cada participante necesita un puntaje entre 0 y 100.", "error");
+    const list = valid.map((p) => {
+      const base = { full_name: p.full_name.trim(), role_title: p.role_title.trim(), email: p.email.trim() };
+      return specialist
+        ? { ...base, specialist_score: toScore(p.score), comments: p.comments.trim(), corrective_action: p.corrective_action.trim() }
+        : { ...base, evaluation_score: toScore(p.score), remarks: p.comments.trim() };
     });
-  };
-
-  const handleSubmit = async () => {
-    if (!workflowContext?.source_type || !workflowContext?.source_id) {
-      showToast("Define source_type y source_id en el workflow antes de registrar evaluación", "error");
-      return;
-    }
-
-    if (!validParticipants.length) {
-      showToast("Debe registrar al menos un participante evaluado", "error");
-      return;
-    }
-
-    const normalizedParticipants = validParticipants.map((participant) => {
-      const normalized = {
-        full_name: String(participant.full_name || "").trim(),
-        role_title: String(participant.role_title || "").trim(),
-        email: String(participant.email || "").trim(),
-      };
-      if (isSpecialistMode) {
-        normalized.specialist_score = toScore(participant.score);
-        normalized.comments = String(participant.comments || "").trim();
-        normalized.corrective_action = String(participant.corrective_action || "").trim();
-      } else {
-        normalized.evaluation_score = toScore(participant.score);
-        normalized.remarks = String(participant.comments || "").trim();
-      }
-      return normalized;
-    });
-
-    if (normalizedParticipants.some((participant) => !Number.isFinite(participant.evaluation_score ?? participant.specialist_score))) {
-      showToast("Todos los participantes deben tener puntaje numérico entre 0 y 100", "error");
-      return;
-    }
-
-    setIsSubmitting(true);
+    const payload = Object.fromEntries(Object.entries(header).map(([k, v]) => [k, v.trim() || null]));
+    setSubmitting(true);
     try {
-      const payload = {
-        client_name: clientName || null,
-        equipment_name: equipmentName || null,
-        specialist_name: specialistName || null,
-        evaluator_name: evaluatorName || null,
-        participants: normalizedParticipants,
-      };
-      const response = isSpecialistMode
-        ? await generateTrainingSpecialistEvaluationPDF(payload, workflowContext)
-        : await generateTrainingEvaluationPDF(payload, workflowContext);
-      setLastResult(response || null);
-      if (response?.ok) {
-        showToast(
-          isSpecialistMode
-            ? "Evaluación del especialista registrada"
-            : "Evaluación de participantes registrada",
-          "success",
-        );
-        if (typeof onCompleted === "function") onCompleted(response);
-      } else {
-        showToast(response?.message || "No se pudo registrar la evaluación", "error");
-      }
+      const response = specialist
+        ? await generateTrainingSpecialistEvaluationPDF({ ...payload, participants: list }, workflowContext)
+        : await generateTrainingEvaluationPDF({ ...payload, participants: list }, workflowContext);
+      if (!response?.ok) return showToast(response?.message || "No se pudo registrar la evaluación.", "error");
+      setResult(response);
+      showToast(specialist ? "Evaluación del especialista registrada" : "Evaluación de participantes registrada", "success");
+      onCompleted?.(response);
     } catch (error) {
-      showToast(error?.response?.data?.message || "Error registrando evaluación", "error");
+      showToast(error?.response?.data?.message || "Error registrando la evaluación.", "error");
     } finally {
-      setIsSubmitting(false);
+      setSubmitting(false);
     }
   };
 
   return (
-    <div className="space-y-4">
-      <Card className="p-4">
-        <h3 className="text-base font-semibold text-slate-900">
-          {isSpecialistMode ? "F.ST-08 · Evaluación del especialista" : "F.ST-06 · Evaluación de participantes"}
-        </h3>
-        <p className="mt-1 text-xs text-slate-600">
-          Registra puntajes para regla de aprobación (asistencia 100% + evaluación mínima 80%).
-        </p>
-
-        <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
-          <input
-            value={clientName}
-            onChange={(event) => setClientName(event.target.value)}
-            placeholder="Cliente"
-            className="w-full rounded-lg border px-3 py-2 text-sm"
-          />
-          <input
-            value={equipmentName}
-            onChange={(event) => setEquipmentName(event.target.value)}
-            placeholder="Equipo"
-            className="w-full rounded-lg border px-3 py-2 text-sm"
-          />
-          <input
-            value={specialistName}
-            onChange={(event) => setSpecialistName(event.target.value)}
-            placeholder="Especialista"
-            className="w-full rounded-lg border px-3 py-2 text-sm"
-          />
-          <input
-            value={evaluatorName}
-            onChange={(event) => setEvaluatorName(event.target.value)}
-            placeholder={isSpecialistMode ? "Evaluador del especialista" : "Evaluador"}
-            className="w-full rounded-lg border px-3 py-2 text-sm"
-          />
+    <div className="st-scope st-form space-y-4">
+      <FormSection
+        icon={specialist ? FiStar : FiClipboard}
+        title={specialist ? "F.ST-08 · Evaluación del especialista" : "F.ST-06 · Evaluación de participantes"}
+        description={`Aprueba quien tiene asistencia completa y al menos ${PASS_SCORE} puntos.`}
+      >
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <Field label="Cliente"><input value={header.client_name} onChange={setH("client_name")} /></Field>
+          <Field label="Equipo"><input value={header.equipment_name} onChange={setH("equipment_name")} /></Field>
+          <Field label="Especialista"><input value={header.specialist_name} onChange={setH("specialist_name")} /></Field>
+          <Field label={specialist ? "Evaluador del especialista" : "Evaluador"}><input value={header.evaluator_name} onChange={setH("evaluator_name")} /></Field>
         </div>
-      </Card>
+      </FormSection>
 
-      <Card className="p-4">
-        <div className="flex items-center justify-between gap-2">
-          <h4 className="text-sm font-semibold text-slate-900">Participantes evaluados</h4>
-          <Button size="sm" variant="secondary" icon={FiPlus} onClick={addParticipant}>
-            Agregar
-          </Button>
+      <FormSection
+        icon={FiUsers}
+        tone="info"
+        title="Participantes evaluados"
+        description="Escribe el puntaje y el anillo muestra si aprueba."
+        action={<Button size="sm" variant="secondary" leftIcon={FiPlus} onClick={() => setParticipants((p) => [...p, emptyParticipant()])}>Agregar</Button>}
+      >
+        <div className="space-y-3">
+          <AnimatePresence>
+            {participants.map((p, index) => (
+              <motion.div key={p.id} layout initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, x: -20 }} className="rounded-2xl border p-3" style={{ borderColor: "var(--st-border)", background: "var(--st-surface-sunken)" }}>
+                <div className="mb-3 flex items-center gap-3">
+                  <ScoreRing score={p.score} />
+                  <p className="flex min-w-0 flex-1 items-center gap-1.5 text-sm font-semibold" style={{ color: "var(--st-text)" }}>
+                    <FiUser size={14} /> <span className="truncate">{p.full_name.trim() || `Participante ${index + 1}`}</span>
+                  </p>
+                  <button type="button" onClick={() => setParticipants((prev) => prev.filter((x) => x.id !== p.id))} disabled={participants.length <= 1} aria-label="Quitar participante" className="rounded-lg p-2 disabled:opacity-30" style={{ color: "var(--st-danger)" }}>
+                    <FiTrash2 size={15} />
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <Field label="Nombre" required><input value={p.full_name} onChange={(e) => update(p.id, { full_name: e.target.value })} /></Field>
+                  <Field label="Cargo"><input value={p.role_title} onChange={(e) => update(p.id, { role_title: e.target.value })} /></Field>
+                  <Field label="Correo"><input type="email" value={p.email} onChange={(e) => update(p.id, { email: e.target.value })} /></Field>
+                  <Field label="Puntaje (0 a 100)" required><input type="number" min="0" max="100" value={p.score} onChange={(e) => update(p.id, { score: e.target.value })} /></Field>
+                  <Field label={specialist ? "Comentarios del especialista" : "Observaciones"} span><textarea rows={2} value={p.comments} onChange={(e) => update(p.id, { comments: e.target.value })} /></Field>
+                  {specialist ? <Field label="Acción correctiva" span><textarea rows={2} value={p.corrective_action} onChange={(e) => update(p.id, { corrective_action: e.target.value })} /></Field> : null}
+                </div>
+              </motion.div>
+            ))}
+          </AnimatePresence>
         </div>
-
-        <div className="mt-3 space-y-3">
-          {participants.map((participant) => (
-            <div key={participant.id} className="rounded-lg border border-slate-200 p-3">
-              <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
-                <input
-                  value={participant.full_name}
-                  onChange={(event) => updateParticipant(participant.id, { full_name: event.target.value })}
-                  placeholder="Nombre participante"
-                  className="w-full rounded-lg border px-3 py-2 text-sm"
-                />
-                <input
-                  value={participant.role_title}
-                  onChange={(event) => updateParticipant(participant.id, { role_title: event.target.value })}
-                  placeholder="Cargo"
-                  className="w-full rounded-lg border px-3 py-2 text-sm"
-                />
-                <input
-                  value={participant.email}
-                  onChange={(event) => updateParticipant(participant.id, { email: event.target.value })}
-                  placeholder="Correo electrónico"
-                  className="w-full rounded-lg border px-3 py-2 text-sm"
-                />
-                <input
-                  type="number"
-                  min="0"
-                  max="100"
-                  value={participant.score}
-                  onChange={(event) => updateParticipant(participant.id, { score: event.target.value })}
-                  placeholder="Puntaje (0-100)"
-                  className="w-full rounded-lg border px-3 py-2 text-sm"
-                />
-                <textarea
-                  value={participant.comments}
-                  onChange={(event) => updateParticipant(participant.id, { comments: event.target.value })}
-                  placeholder={isSpecialistMode ? "Comentarios de evaluación especialista" : "Observaciones"}
-                  className="w-full rounded-lg border px-3 py-2 text-sm md:col-span-2"
-                  rows={2}
-                />
-                {isSpecialistMode ? (
-                  <textarea
-                    value={participant.corrective_action}
-                    onChange={(event) => updateParticipant(participant.id, { corrective_action: event.target.value })}
-                    placeholder="Acción correctiva"
-                    className="w-full rounded-lg border px-3 py-2 text-sm md:col-span-2"
-                    rows={2}
-                  />
-                ) : null}
-              </div>
-              <div className="mt-2 flex justify-end">
-                <Button
-                  size="sm"
-                  variant="danger"
-                  icon={FiTrash2}
-                  onClick={() => removeParticipant(participant.id)}
-                  disabled={participants.length <= 1}
-                >
-                  Eliminar
-                </Button>
-              </div>
-            </div>
-          ))}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap gap-1.5">
+            <StatChip icon={FiUsers} label="Evaluados" value={valid.length} tone="info" />
+            <StatChip icon={FiCheckCircle} label="Aprueban" value={`${passed}/${valid.length}`} tone={valid.length && passed === valid.length ? "success" : "warning"} />
+          </div>
+          <Button leftIcon={FiCheckCircle} onClick={submit} loading={submitting}>{specialist ? "Registrar F.ST-08" : "Registrar F.ST-06"}</Button>
         </div>
+      </FormSection>
 
-        <div className="mt-4 flex items-center justify-between gap-3">
-          <p className="text-xs text-slate-600">
-            Registros válidos: {validParticipants.length}
-          </p>
-          <Button icon={FiCheckCircle} onClick={handleSubmit} loading={isSubmitting}>
-            {isSpecialistMode ? "Registrar F.ST-08" : "Registrar F.ST-06"}
-          </Button>
-        </div>
-      </Card>
-
-      {lastResult?.ok ? (
-        <Card className="border border-emerald-200 bg-emerald-50 p-3">
-          <p className="text-sm font-medium text-emerald-800">
-            Documento generado y registrado en expediente.
-          </p>
-          <p className="mt-1 text-xs text-emerald-700">
-            PDF: {lastResult?.pdfId || "N/D"} · Carpeta: {lastResult?.driveFolderId || "N/D"}
-          </p>
-        </Card>
-      ) : null}
+      {result?.ok ? <ResultBanner title="Evaluación registrada en el expediente" detail="El PDF quedó guardado en la carpeta del entrenamiento." link={driveLink(result.pdfId)} /> : null}
     </div>
   );
 };

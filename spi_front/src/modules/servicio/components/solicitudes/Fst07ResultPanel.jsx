@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
-import { FiAlertCircle } from "react-icons/fi";
+import { FiAlertCircle, FiEdit3, FiUploadCloud } from "react-icons/fi";
 import Button from "../../../../core/ui/components/Button";
+import Fst07RowsInput, { emptyFst07Rows, fst07RowsToList } from "./Fst07RowsInput";
 
 // Debe coincidir con FST07_CHECKLIST_ITEMS en
 // backend/src/modules/servicio/siteInspectionRules.service.js
@@ -30,11 +31,22 @@ const answerClass = (active) =>
     active ? "bg-slate-900 text-white" : "bg-white text-slate-500 border border-slate-300"
   }`;
 
-const Fst07ResultPanel = ({ minDate, onSubmit, saving }) => {
+const modeClass = (active) =>
+  `flex flex-1 items-center justify-center gap-2 rounded-2xl border px-3 py-2 text-sm font-semibold ${
+    active ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200 text-slate-500"
+  }`;
+
+// mode "system": checklist llenado en el SPI y el backend genera el PDF.
+// mode "upload": se sube el F.ST-07 firmado (PDF/JPG/PNG) y se registra solo el resultado.
+const Fst07ResultPanel = ({ minDate, onSubmit, saving, allowUpload = true }) => {
+  const [mode, setMode] = useState("system");
+  const [signedFile, setSignedFile] = useState(null);
   const [checklist, setChecklist] = useState(defaultChecklist);
   const [result, setResult] = useState("compliant");
   const [observations, setObservations] = useState("");
-  const [recommendations, setRecommendations] = useState("");
+  const [recommendationRows, setRecommendationRows] = useState(emptyFst07Rows);
+  const [observationRows, setObservationRows] = useState(emptyFst07Rows);
+  const [requirementRows, setRequirementRows] = useState(emptyFst07Rows);
   const [clientSignerName, setClientSignerName] = useState("");
   const [followUpDate, setFollowUpDate] = useState("");
 
@@ -49,12 +61,27 @@ const Fst07ResultPanel = ({ minDate, onSubmit, saving }) => {
 
   const setAnswer = (key, value) => setChecklist((prev) => ({ ...prev, [key]: value }));
 
-  const canSubmit =
-    clientSignerName.trim() && (result === "compliant" || (result === "non_compliant" && followUpDate));
+  const isUpload = mode === "upload";
+  const followUpOk = result === "compliant" || (result === "non_compliant" && followUpDate);
+  const canSubmit = followUpOk && (isUpload ? Boolean(signedFile) : Boolean(clientSignerName.trim()));
+  const missing = [
+    isUpload && !signedFile ? "documento firmado" : null,
+    !isUpload && !clientSignerName.trim() ? "nombre de firma del cliente" : null,
+    !followUpOk ? "fecha de reinspección" : null,
+  ].filter(Boolean);
 
   return (
-    <div className="space-y-4 rounded-3xl border border-slate-200 bg-white p-4">
-      <p className="text-sm font-semibold text-slate-900">Registrar resultado (F.ST-07)</p>
+    <div className="space-y-4">
+      {allowUpload ? (
+        <div className="flex gap-2">
+          <button type="button" className={modeClass(!isUpload)} onClick={() => setMode("system")}>
+            <FiEdit3 size={14} /> Llenar en el sistema
+          </button>
+          <button type="button" className={modeClass(isUpload)} onClick={() => setMode("upload")}>
+            <FiUploadCloud size={14} /> Subir documento firmado
+          </button>
+        </div>
+      ) : null}
 
       <div className="flex gap-2">
         <button
@@ -77,7 +104,19 @@ const Fst07ResultPanel = ({ minDate, onSubmit, saving }) => {
         </button>
       </div>
 
-      <div className="space-y-3 max-h-64 overflow-y-auto pr-1">
+      {isUpload ? (
+        <label className="block rounded-2xl border border-dashed border-slate-300 p-4 text-xs font-medium text-slate-600">
+          F.ST-07 firmado (PDF, JPG o PNG)
+          <input
+            type="file"
+            accept="application/pdf,image/jpeg,image/png"
+            onChange={(event) => setSignedFile(event.target.files?.[0] || null)}
+            className="mt-2 block w-full text-sm text-slate-700"
+          />
+          {signedFile ? <span className="mt-1 block text-slate-500">{signedFile.name}</span> : null}
+        </label>
+      ) : (
+      <div className="space-y-3 max-h-[40vh] overflow-y-auto pr-1">
         {sections.map(([section, items]) => (
           <div key={section}>
             <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">{section}</p>
@@ -104,10 +143,11 @@ const Fst07ResultPanel = ({ minDate, onSubmit, saving }) => {
           </div>
         ))}
       </div>
+      )}
 
       {result === "non_compliant" ? (
         <label className="block text-xs font-medium text-slate-600">
-          Fecha de reinspección
+          Reagendar inspección para (re-inspección)
           <input
             type="date"
             min={minDate || undefined}
@@ -121,47 +161,70 @@ const Fst07ResultPanel = ({ minDate, onSubmit, saving }) => {
       <input
         value={clientSignerName}
         onChange={(event) => setClientSignerName(event.target.value)}
-        placeholder="Nombre de quien firma por el cliente"
+        placeholder={isUpload ? "Nombre de quien firma por el cliente (opcional)" : "Nombre de quien firma por el cliente"}
         className="w-full rounded-2xl border border-slate-300 px-3 py-2 text-sm text-slate-700 outline-none focus:border-slate-400"
       />
-      <textarea
-        rows={2}
-        value={observations}
-        onChange={(event) => setObservations(event.target.value)}
-        placeholder="Observaciones"
-        className="w-full rounded-2xl border border-slate-300 px-3 py-2 text-sm text-slate-700 outline-none focus:border-slate-400"
-      />
-      <textarea
-        rows={2}
-        value={recommendations}
-        onChange={(event) => setRecommendations(event.target.value)}
-        placeholder="Recomendaciones"
-        className="w-full rounded-2xl border border-slate-300 px-3 py-2 text-sm text-slate-700 outline-none focus:border-slate-400"
-      />
+      {isUpload ? (
+        <textarea
+          rows={2}
+          value={observations}
+          onChange={(event) => setObservations(event.target.value)}
+          placeholder="Observaciones"
+          className="w-full rounded-2xl border border-slate-300 px-3 py-2 text-sm text-slate-700 outline-none focus:border-slate-400"
+        />
+      ) : (
+        <div className="space-y-3">
+          <Fst07RowsInput
+            label="5. Requerimientos adicionales"
+            values={requirementRows}
+            onChange={setRequirementRows}
+            placeholder="Requerimiento"
+            numbered
+          />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Fst07RowsInput label="6. Observaciones" values={observationRows} onChange={setObservationRows} placeholder="Observación" />
+            <Fst07RowsInput label="6. Recomendaciones" values={recommendationRows} onChange={setRecommendationRows} placeholder="Recomendación" />
+          </div>
+          <p className="text-[11px] text-slate-400">
+            El documento toma como responsable al técnico asignado y como fecha la de la visita coordinada.
+          </p>
+        </div>
+      )}
 
       {!canSubmit ? (
         <p className="flex items-center gap-1.5 text-xs text-amber-700">
           <FiAlertCircle size={12} />
-          Falta nombre de firma del cliente{result === "non_compliant" ? " y/o fecha de reinspección" : ""}.
+          Falta: {missing.join(", ")}.
         </p>
       ) : null}
 
       <Button
         onClick={() =>
-          onSubmit({
-            result,
-            checklist,
-            observations,
-            recommendations,
-            client_signer_name: clientSignerName,
-            follow_up_date: result === "non_compliant" ? followUpDate : undefined,
-          })
+          onSubmit(
+            isUpload
+              ? {
+                  result,
+                  file: signedFile,
+                  observations,
+                  client_signer_name: clientSignerName,
+                  follow_up_date: result === "non_compliant" ? followUpDate : undefined,
+                }
+              : {
+                  result,
+                  checklist,
+                  observations: fst07RowsToList(observationRows).join("\n"),
+                  recommendations: fst07RowsToList(recommendationRows).join("\n"),
+                  additional_requirements: fst07RowsToList(requirementRows),
+                  client_signer_name: clientSignerName,
+                  follow_up_date: result === "non_compliant" ? followUpDate : undefined,
+                },
+          )
         }
         disabled={!canSubmit}
         loading={saving}
         className="w-full justify-center"
       >
-        Registrar resultado
+        {isUpload ? "Subir y registrar resultado" : "Registrar resultado"}
       </Button>
     </div>
   );

@@ -1119,12 +1119,9 @@ async function buildOfferTemplatePayload(context, items, user) {
     Object.keys(grouped).forEach((key) => {
       if (key !== "reactivo") grouped[key] = [];
     });
-    // En una oferta por determinacion, la lista comercial debe representar
-    // lo que el usuario realmente cuantifico en el BC. La sincronizacion
-    // previa carga todas las filas de la plantilla para conservar identidad y
-    // orden, incluso cuando no tienen Cantidad Anual; esas filas de catalogo
-    // no deben convertirse en productos ofrecidos en el Sheet ni en el PDF.
-    grouped.reactivo = grouped.reactivo.filter((row) => Number(row.annualQty) > 0);
+    // En una oferta por determinacion se ocultan calibradores, controles y
+    // materiales, pero los reactivos se muestran TODOS (con o sin Cantidad
+    // Anual), igual que en la hoja del BC.
   }
 
   const equipmentPresentation = await loadEquipmentCategoryPresentation(items);
@@ -1466,19 +1463,31 @@ function getOfferPdfFooterHeight() {
 }
 
 async function getJefeComercialName(isPublicBc = false) {
-  // En BC publico acp_comercial ejerce las funciones de jefe_comercial (no
-  // hay jefe_comercial dedicado a compras publicas) -- debe poder aparecer
-  // como firmante en el PDF de oferta igual que jefe_comercial.
+  // El rol de acceso no identifica de forma univoca al firmante: hay usuarios
+  // de otras areas que conservan `jefe_comercial` por compatibilidad/RBAC.
+  // La fuente organizacional real para el rotulo "Sales Manager" es el cargo
+  // laboral del perfil. Los roles quedan solo como fallback para instalaciones
+  // donde ese perfil todavia no este completo.
   const roles = isPublicBc
     ? ["jefe_comercial", "jefe_de_comercial", "acp_comercial"]
     : ["jefe_comercial", "jefe_de_comercial"];
   const { rows } = await db.query(
-    `SELECT fullname
-       FROM users
-      WHERE active = true
-        AND lower(role) = ANY($1::text[])
-        AND ($2 = '' OR lower(email) <> $2)
-      ORDER BY CASE WHEN $3::boolean AND lower(role) = 'acp_comercial' THEN 0 ELSE 1 END, id ASC
+    `SELECT u.fullname
+       FROM users u
+       LEFT JOIN collaborator_profiles cp ON cp.user_id = u.id
+      WHERE u.active = true
+        AND (
+          upper(trim(COALESCE(cp.profile->'laboral'->>'cargo', ''))) = 'SALES MANAGER'
+          OR lower(u.role) = ANY($1::text[])
+        )
+        AND ($2 = '' OR lower(u.email) <> $2)
+      ORDER BY
+        CASE
+          WHEN upper(trim(COALESCE(cp.profile->'laboral'->>'cargo', ''))) = 'SALES MANAGER' THEN 0
+          WHEN $3::boolean AND lower(u.role) = 'acp_comercial' THEN 1
+          ELSE 2
+        END,
+        u.id ASC
       LIMIT 1`,
     [roles, SYSTEM_NOTIFICATION_EMAIL, isPublicBc],
   );
@@ -4014,6 +4023,7 @@ module.exports = {
     resolveOfferContractObjectType,
     resolveOfferClientLocation,
     isOfferRegeneratableStatus,
+    getJefeComercialName,
     normalizePdfText,
     mergeOfferPdfBuffers,
     getValuePropositionPdfBuffer,

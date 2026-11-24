@@ -1,5 +1,6 @@
 import api from "./index";
 import logger from "../utils/logger";
+import { toInspectionResultBody } from "./requestsApi";
 
 // ===== NORMALIZATION HELPERS =====
 
@@ -740,7 +741,7 @@ export const reviewBcInspectionRequest = async (businessCaseId, payload = {}) =>
 };
 
 export const registerBcInspectionResult = async (businessCaseId, payload = {}) => {
- const { data } = await api.post(`/business-case/${businessCaseId}/inspection-request/result`, payload);
+ const { data } = await api.post(`/business-case/${businessCaseId}/inspection-request/result`, ...toInspectionResultBody(payload));
  return data;
 };
 

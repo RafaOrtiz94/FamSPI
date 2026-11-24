@@ -1,12 +1,13 @@
 import React, { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useSearchParams } from "react-router-dom";
-import { FiChevronLeft, FiChevronRight, FiCheckCircle, FiUpload, FiPlus, FiTrash2, FiAlertTriangle } from "react-icons/fi";
+import { FiCheckCircle, FiUpload, FiPlus, FiTrash2, FiAlertTriangle } from "react-icons/fi";
 import Button from "../../../core/ui/components/Button";
 import { generateAttendanceListPDF } from "../../../core/api/servicioApi";
 import { useUI } from "../../../core/ui/UIContext";
 import DocumentSigner from "../../signature/components/DocumentSigner";
 import ServicioCard from "../design/ServicioCard";
+import { StepperFrame, StepperDone } from "../workspace/forms/StepperFrame";
 import ServicioBadge from "../design/ServicioBadge";
 import "../design/tokens.css";
 
@@ -179,40 +180,8 @@ const AsistenciaStepper = ({ workflowContext: workflowContextProp = null, onComp
     showToast("Documento firmado digitalmente", "success");
   };
 
-  const renderStepIndicator = () => (
-    <div className="mb-8 flex items-center justify-center">
-      {STEPS.map((step, index) => (
-        <React.Fragment key={step.id}>
-          <button
-            onClick={() => goToStep(index)}
-            disabled={index > Math.max(...completedSteps) + 1}
-            className="flex h-10 w-10 items-center justify-center rounded-full border-2 transition-colors"
-            style={
-              index === currentStep
-                ? { background: "var(--st-accent)", borderColor: "var(--st-accent)", color: "#fff" }
-                : completedSteps.has(index)
-                  ? { background: "var(--st-success)", borderColor: "var(--st-success)", color: "#fff" }
-                  : index <= Math.max(...completedSteps, 0) + 1
-                    ? { borderColor: "var(--st-border)", color: "var(--st-text-muted)" }
-                    : { borderColor: "var(--st-border)", color: "var(--st-text-faint)", cursor: "not-allowed" }
-            }
-          >
-            {completedSteps.has(index) ? <FiCheckCircle className="h-5 w-5" /> : <span className="text-sm font-medium">{index + 1}</span>}
-          </button>
-          {index < STEPS.length - 1 && (
-            <div className="mx-4 h-0.5 flex-1" style={{ background: completedSteps.has(index) ? "var(--st-success)" : "var(--st-border)" }} />
-          )}
-        </React.Fragment>
-      ))}
-    </div>
-  );
-
-  const StepHeader = ({ title, description }) => (
-    <div className="text-center">
-      <h3 className="text-lg font-semibold" style={{ color: "var(--st-text)", fontFamily: "var(--st-font-display)" }}>{title}</h3>
-      <p className="mt-1 text-sm" style={{ color: "var(--st-text-muted)" }}>{description}</p>
-    </div>
-  );
+  // El marco (StepperFrame) ya muestra el título y la descripción del paso.
+  const StepHeader = () => null;
 
   const renderStepContent = () => {
     switch (currentStep) {
@@ -413,17 +382,20 @@ const AsistenciaStepper = ({ workflowContext: workflowContextProp = null, onComp
 
   if (isCompleted && completionData) {
     return (
-      <div className="st-scope mx-auto max-w-4xl p-6">
-        {!hideHeader && (
-          <div className="mb-8 text-center">
-            <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full" style={{ background: "var(--st-success-soft)" }}>
-              <FiCheckCircle className="h-8 w-8" style={{ color: "var(--st-success)" }} />
-            </div>
-            <h1 className="text-2xl font-bold" style={{ color: "var(--st-text)", fontFamily: "var(--st-font-display)" }}>Lista de Asistencia Completada!</h1>
-            <p className="mt-2 text-sm" style={{ color: "var(--st-text-muted)" }}>La lista de asistencia ha sido registrada correctamente</p>
-          </div>
-        )}
-        <ServicioCard className="mb-6 p-6">
+      <StepperDone
+        title="¡Lista de asistencia completada!"
+        message="La asistencia quedó registrada y el PDF se guardó en Drive."
+        actionLabel="Nueva Lista de Asistencia"
+        actionIcon={FiUpload}
+        onAction={() => {
+              setIsCompleted(false);
+              setCompletionData(null);
+              reset();
+              setCurrentStep(0);
+              setCompletedSteps(new Set());
+              setAttendees([{ id: 1, nombre: "", cargo: "", email: "", asistencia: { dia1: false, dia2: false, dia3: false } }]);
+            }}
+      >
           <h3 className="mb-4 text-lg font-semibold" style={{ color: "var(--st-text)" }}>Resumen de la Lista de Asistencia</h3>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div className="space-y-3">
@@ -462,60 +434,42 @@ const AsistenciaStepper = ({ workflowContext: workflowContextProp = null, onComp
               </div>
             </div>
           </div>
-        </ServicioCard>
         {signingDoc && (
-          <ServicioCard className="mb-6 p-4">
+          <ServicioCard className="mb-6 mt-4 p-4">
             <h3 className="mb-3 text-lg font-semibold" style={{ color: "var(--st-text)" }}>Firma electronica avanzada</h3>
             <DocumentSigner documentId={signingDoc.id} initialDocument={{ name: signingDoc.name, base64: signingDoc.base64 }} onSignatureComplete={handleAdvancedSignatureComplete} onCancel={() => setSigningDoc(null)} />
           </ServicioCard>
         )}
-        <div className="flex justify-center">
-          <Button
-            onClick={() => {
-              setIsCompleted(false);
-              setCompletionData(null);
-              reset();
-              setCurrentStep(0);
-              setCompletedSteps(new Set());
-              setAttendees([{ id: 1, nombre: "", cargo: "", email: "", asistencia: { dia1: false, dia2: false, dia3: false } }]);
-            }}
-            icon={FiUpload}
-          >
-            Nueva Lista de Asistencia
-          </Button>
-        </div>
-      </div>
+      </StepperDone>
     );
   }
 
   return (
-    <div className="st-scope mx-auto max-w-6xl p-6">
-      {!hideHeader && (
-        <div className="mb-8">
-          <h1 className="text-center text-2xl font-bold" style={{ color: "var(--st-text)", fontFamily: "var(--st-font-display)" }}>Lista de Asistencia de Entrenamiento</h1>
-          <p className="mt-2 text-center text-sm" style={{ color: "var(--st-text-muted)" }}>Formulario F.ST-05 - V03 - Control de asistencia a entrenamientos</p>
-        </div>
-      )}
-      {renderStepIndicator()}
-      <form onSubmit={handleSubmit(onSubmit)}>
-        <ServicioCard className="mb-6 p-6">{renderStepContent()}</ServicioCard>
-        {signingDoc && (
-          <ServicioCard className="mb-6 p-4">
-            <h3 className="mb-3 text-lg font-semibold" style={{ color: "var(--st-text)" }}>Firma electronica avanzada</h3>
+    <StepperFrame
+      title="Lista de asistencia de entrenamiento"
+      subtitle="Formulario F.ST-05 · V03 · control de asistencia"
+      showTitle={!hideHeader}
+      maxWidth="max-w-6xl"
+      steps={STEPS}
+      currentStep={currentStep}
+      completedSteps={completedSteps}
+      onStepClick={goToStep}
+      onPrev={prevStep}
+      onNext={nextStep}
+      onSubmit={handleSubmit(onSubmit)}
+      submitting={isGeneratingPDF}
+      submitLabel="Completar lista"
+      extra={
+        signingDoc ? (
+          <ServicioCard className="p-4">
+            <h3 className="mb-3 text-lg font-semibold" style={{ color: "var(--st-text)" }}>Firma electrónica avanzada</h3>
             <DocumentSigner documentId={signingDoc.id} initialDocument={{ name: signingDoc.name, base64: signingDoc.base64 }} onSignatureComplete={handleAdvancedSignatureComplete} onCancel={() => setSigningDoc(null)} />
           </ServicioCard>
-        )}
-        <div className="flex items-center justify-between">
-          <Button type="button" variant="secondary" onClick={prevStep} disabled={currentStep === 0} icon={FiChevronLeft}>Anterior</Button>
-          <div className="text-sm" style={{ color: "var(--st-text-muted)" }}>Paso {currentStep + 1} de {STEPS.length}</div>
-          {currentStep === STEPS.length - 1 ? (
-            <Button type="submit" disabled={isGeneratingPDF} icon={FiCheckCircle}>{isGeneratingPDF ? "Procesando..." : "Completar Lista"}</Button>
-          ) : (
-            <Button type="button" onClick={nextStep} icon={FiChevronRight}>Siguiente</Button>
-          )}
-        </div>
-      </form>
-    </div>
+        ) : null
+      }
+    >
+      {renderStepContent()}
+    </StepperFrame>
   );
 };
 

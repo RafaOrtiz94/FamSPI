@@ -1,44 +1,50 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
-import { FiRefreshCw, FiArrowRight } from "react-icons/fi";
+import { motion } from "framer-motion";
+import { FiBookOpen, FiMonitor, FiRefreshCw, FiShield, FiUsers, FiLayers } from "react-icons/fi";
 import Button from "../../../core/ui/components/Button";
 import api from "../../../core/api";
-import ServicioCard from "../design/ServicioCard";
-import ServicioEmptyState from "../design/ServicioEmptyState";
+import { useAuth } from "../../../core/auth/AuthContext";
+import { DashboardLayout } from "../../../core/ui/layouts/DashboardLayout";
+import { ServiceFormModal } from "../workspace/ServiceForms";
+import { TrainingIllustration, ClearDayIllustration } from "../workspace/ServiceIllustrations";
+import { EmptyState, FilterPill, LoadingState, PageHero, Panel, SearchField } from "../workspace/WorkspaceUi";
+import { TONE_STYLE } from "../workspace/activityModel";
 import "../design/tokens.css";
 
-const inputClass = "rounded-[var(--st-radius-md)] border px-3 py-2 text-sm outline-none";
-const inputStyle = { borderColor: "var(--st-border)", color: "var(--st-text)", background: "var(--st-surface)" };
-
-const MODALIDAD_TAG = { presencial: "PRE", virtual: "VIR", hibrida: "HIB" };
-
 const normalizeText = (value) => String(value || "").trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+const MODALIDAD = {
+  presencial: { label: "Presencial", Icon: FiUsers, tone: "accent" },
+  virtual: { label: "Virtual", Icon: FiMonitor, tone: "info" },
+  hibrida: { label: "Híbrida", Icon: FiLayers, tone: "success" },
+};
+const modalidadOf = (row) => normalizeText(row.modalidad || row.mode);
+const monthKey = (value) => String(value || "").slice(0, 7);
+const MONTH_FMT = new Intl.DateTimeFormat("es-EC", { month: "long", year: "numeric" });
+const monthLabel = (key) => {
+  const [y, m] = key.split("-").map(Number);
+  return y && m ? MONTH_FMT.format(new Date(y, m - 1, 1)) : "Sin fecha definida";
+};
+const dayLabel = (value) => {
+  const date = value ? new Date(`${String(value).slice(0, 10)}T00:00:00`) : null;
+  return date && !Number.isNaN(date.getTime()) ? { day: date.getDate(), wd: date.toLocaleDateString("es-EC", { weekday: "short" }).replace(".", "") } : null;
+};
 
-// Decision §6 del plan de rework, tomada tras revisar el codigo real: esta
-// pagina y el card "Entrenamiento ST-01-01" de Aplicaciones.jsx (Fase 5) NO
-// son la misma funcionalidad con 2 entradas -- consumen endpoints distintos
-// con proposito distinto. Esta es CATALOGO/AGENDA de solo lectura
-// (`/servicio/capacitaciones`); la otra es EJECUCION del flujo F.ST-
-// 04/05/06/08/12 (`TrainingWorkflowWorkspace`, con timeline y expediente
-// documental). Se mantienen separadas pero se cruzan: cada fila de aqui
-// enlaza a la ejecucion real, no duplica su formulario.
+// Catálogo/agenda de formación (/servicio/capacitaciones). La ejecución de un entrenamiento
+// (coordinación, asistencia, evaluación, conformidad, certificado) se abre aquí mismo en un modal.
 const CapacitacionesPage = () => {
+  const { user } = useAuth();
   const [rows, setRows] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
-  const [modalidadFilter, setModalidadFilter] = useState("all");
+  const [modalidad, setModalidad] = useState("all");
+  const [workflowOpen, setWorkflowOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const { data } = await api.get("/servicio/capacitaciones");
-      if (Array.isArray(data?.rows)) return setRows(data.rows);
-      if (Array.isArray(data?.result?.rows)) return setRows(data.result.rows);
-      if (Array.isArray(data?.data)) return setRows(data.data);
-      if (Array.isArray(data)) return setRows(data);
-      setRows([]);
-    } catch (err) {
-      console.warn("No se pudieron cargar capacitaciones", err);
+      setRows(Array.isArray(data?.rows) ? data.rows : Array.isArray(data?.result?.rows) ? data.result.rows : Array.isArray(data?.data) ? data.data : Array.isArray(data) ? data : []);
+    } catch {
       setRows([]);
     } finally {
       setLoading(false);
@@ -49,100 +55,103 @@ const CapacitacionesPage = () => {
     load();
   }, [load]);
 
-  const modalidadOptions = useMemo(() => {
-    const set = new Set(rows.map((row) => normalizeText(row.modalidad || row.mode)).filter(Boolean));
-    return Array.from(set);
-  }, [rows]);
-
-  const filteredRows = useMemo(() => {
+  const counts = useMemo(() => rows.reduce((acc, row) => ({ ...acc, [modalidadOf(row)]: (acc[modalidadOf(row)] || 0) + 1 }), {}), [rows]);
+  const months = useMemo(() => {
     const term = normalizeText(query);
-    return rows
-      .filter((row) => (modalidadFilter === "all" ? true : normalizeText(row.modalidad || row.mode) === modalidadFilter))
-      .filter((row) => {
-        if (!term) return true;
-        const text = normalizeText([row.area, row.tema, row.title, row.responsable, row.owner].filter(Boolean).join(" "));
-        return text.includes(term);
-      })
-      .sort((a, b) => String(a.fecha || a.date || "").localeCompare(String(b.fecha || b.date || "")));
-  }, [rows, query, modalidadFilter]);
+    const filtered = rows
+      .filter((row) => modalidad === "all" || modalidadOf(row) === modalidad)
+      .filter((row) => !term || normalizeText([row.area, row.tema, row.title, row.responsable, row.owner].join(" ")).includes(term))
+      .sort((a, b) => String(a.fecha || a.date || "9999").localeCompare(String(b.fecha || b.date || "9999")));
+    const map = new Map();
+    filtered.forEach((row) => {
+      const key = monthKey(row.fecha || row.date) || "sin-fecha";
+      map.set(key, [...(map.get(key) || []), row]);
+    });
+    return Array.from(map.entries());
+  }, [rows, query, modalidad]);
 
   return (
-    <div className="st-scope space-y-6 p-6" style={{ background: "var(--st-bg)" }}>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <p className="text-sm" style={{ color: "var(--st-text-muted)" }}>Plan de formación</p>
-          <h1 className="text-2xl font-semibold" style={{ color: "var(--st-text)", fontFamily: "var(--st-font-display)" }}>Capacitaciones</h1>
-        </div>
-        <Button variant="secondary" icon={FiRefreshCw} onClick={load} disabled={loading}>Actualizar</Button>
-      </div>
-
-      <ServicioCard className="flex flex-wrap items-center justify-between gap-3 p-4">
-        <p className="text-sm" style={{ color: "var(--st-text-muted)" }}>
-          Este es el catálogo/agenda de formación. Para ejecutar el flujo (coordinación, asistencia, evaluación, certificado) de un entrenamiento puntual, usa el workflow integrado.
-        </p>
-        <Link
-          to="/dashboard/servicio-tecnico/aplicaciones?open=trainingWorkflow"
-          className="inline-flex shrink-0 items-center gap-1.5 text-sm font-semibold"
-          style={{ color: "var(--st-accent)" }}
+    <DashboardLayout includeWidgets={false}>
+      <div className="st-scope space-y-5">
+        <PageHero
+          eyebrow="Servicio técnico · Plan de formación"
+          title="Capacitaciones"
+          description="El plan de formación del área. Para ejecutar un entrenamiento con cliente (coordinación, asistencia, evaluación, conformidad y certificado), usa el entrenamiento guiado."
+          illustration={<TrainingIllustration className="h-32 w-44" />}
+          actions={
+            <>
+              <Button leftIcon={FiShield} onClick={() => setWorkflowOpen(true)}>Entrenamiento guiado ST-01-01</Button>
+              <button type="button" onClick={load} className="inline-flex items-center gap-2 rounded-full px-3 py-2 text-sm" style={{ color: "var(--st-text-muted)" }}>
+                <FiRefreshCw size={14} className={loading ? "animate-spin" : ""} /> Actualizar
+              </button>
+            </>
+          }
         >
-          Ejecutar workflow F.ST-04/05/06/08/12 <FiArrowRight size={14} />
-        </Link>
-      </ServicioCard>
-
-      <ServicioCard className="p-4">
-        <div className="mb-3 flex flex-wrap gap-2">
-          <input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Buscar por tema, área o responsable"
-            className={`flex-1 ${inputClass}`}
-            style={{ ...inputStyle, minWidth: 200 }}
-          />
-          {modalidadOptions.length > 1 ? (
-            <select value={modalidadFilter} onChange={(event) => setModalidadFilter(event.target.value)} className={inputClass} style={inputStyle}>
-              <option value="all">Toda modalidad</option>
-              {modalidadOptions.map((option) => (
-                <option key={option} value={option}>{option}</option>
-              ))}
-            </select>
-          ) : null}
-        </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <FilterPill active={modalidad === "all"} onClick={() => setModalidad("all")} count={rows.length}>Todas</FilterPill>
+            {Object.entries(MODALIDAD).filter(([key]) => counts[key]).map(([key, meta]) => (
+              <FilterPill key={key} tone={meta.tone} active={modalidad === key} onClick={() => setModalidad(key)} count={counts[key]}>
+                <meta.Icon size={12} /> {meta.label}
+              </FilterPill>
+            ))}
+            <SearchField value={query} onChange={setQuery} placeholder="Tema, área o responsable" />
+          </div>
+        </PageHero>
 
         {loading ? (
-          <p className="text-sm" style={{ color: "var(--st-text-muted)" }}>Cargando capacitaciones...</p>
-        ) : filteredRows.length ? (
-          <div className="divide-y" style={{ borderColor: "var(--st-border)" }}>
-            {filteredRows.map((cap) => {
-              const modalidad = normalizeText(cap.modalidad || cap.mode);
-              return (
-                <div key={cap.id || cap._id} className="flex flex-wrap items-start gap-3 py-3">
-                  <span
-                    className="font-mono-data mt-0.5 shrink-0 rounded-[3px] px-1.5 py-0.5 text-[10px] font-bold tracking-wide"
-                    style={{ background: "var(--st-surface-sunken)", color: "var(--st-accent-strong)" }}
-                  >
-                    {MODALIDAD_TAG[modalidad] || "CAP"}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold" style={{ color: "var(--st-text)" }}>{cap.tema || cap.title}</p>
-                    <p className="mt-0.5 text-xs" style={{ color: "var(--st-text-muted)" }}>
-                      {cap.area || "Equipo"} · Responsable: {cap.responsable || cap.owner || "—"}
-                    </p>
-                  </div>
-                  <span className="font-mono-data shrink-0 text-xs tabular-nums" style={{ color: "var(--st-text-faint)" }}>
-                    {cap.fecha || cap.date || "Por definir"}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
+          <LoadingState label="Cargando el plan de formación…" />
+        ) : months.length ? (
+          months.map(([key, list]) => (
+            <Panel key={key}>
+              <p className="mb-3 text-sm font-semibold first-letter:uppercase" style={{ color: "var(--st-text)" }}>
+                {key === "sin-fecha" ? "Sin fecha definida" : monthLabel(key)} <span style={{ color: "var(--st-text-faint)" }}>· {list.length}</span>
+              </p>
+              <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
+                {list.map((cap, i) => {
+                  const meta = MODALIDAD[modalidadOf(cap)] || { label: "Capacitación", Icon: FiBookOpen, tone: "neutral" };
+                  const tone = TONE_STYLE[meta.tone];
+                  const day = dayLabel(cap.fecha || cap.date);
+                  return (
+                    <motion.div
+                      key={cap.id || cap._id || `${cap.tema}-${i}`}
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ delay: Math.min(i, 9) * 0.04 }}
+                      className="flex items-center gap-3 rounded-[var(--st-radius-md)] border p-3"
+                      style={{ borderColor: "var(--st-border)", background: "var(--st-surface)" }}
+                    >
+                      <div className="flex w-12 shrink-0 flex-col items-center rounded-xl py-1.5" style={{ background: "var(--st-surface-sunken)" }}>
+                        <span className="text-[10px] font-semibold uppercase" style={{ color: "var(--st-text-faint)" }}>{day ? day.wd : "—"}</span>
+                        <span className="text-lg font-semibold leading-none" style={{ color: "var(--st-text)" }}>{day ? day.day : "?"}</span>
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="line-clamp-2 text-sm font-semibold leading-snug" style={{ color: "var(--st-text)" }}>{cap.tema || cap.title || "Capacitación"}</p>
+                        <p className="mt-0.5 truncate text-xs" style={{ color: "var(--st-text-muted)" }}>
+                          {cap.area || "Equipo"} · {cap.responsable || cap.owner || "Sin responsable"}
+                        </p>
+                      </div>
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: tone.soft, color: tone.color }}>
+                        <meta.Icon size={11} /> {meta.label}
+                      </span>
+                    </motion.div>
+                  );
+                })}
+              </div>
+            </Panel>
+          ))
         ) : (
-          <ServicioEmptyState
-            title="Sin capacitaciones para este filtro."
-            description="Ajusta la búsqueda o la modalidad, o revisa el workflow de ejecución si buscas registrar una nueva."
-          />
+          <Panel>
+            <EmptyState
+              illustration={<ClearDayIllustration className="h-24 w-24" />}
+              title={rows.length ? "Ninguna capacitación coincide" : "Aún no hay capacitaciones en el plan"}
+              text={rows.length ? "Prueba otra modalidad o búsqueda." : "Cuando se programen capacitaciones aparecerán aquí, agrupadas por mes."}
+            />
+          </Panel>
         )}
-      </ServicioCard>
-    </div>
+
+        <ServiceFormModal formKey={workflowOpen ? "trainingWorkflow" : null} open={workflowOpen} onClose={() => setWorkflowOpen(false)} prefill={{ responsable: user?.fullname || user?.name || "" }} />
+      </div>
+    </DashboardLayout>
   );
 };
 

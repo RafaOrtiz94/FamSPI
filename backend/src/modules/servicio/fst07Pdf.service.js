@@ -4,6 +4,7 @@ const {
   SITE_INSPECTION_RESULT,
   normalizeDateOnlyInput,
   normalizeChecklistAnswer,
+  createSiteInspectionError,
 } = require("./siteInspectionRules.service");
 
 const formatDateEsLabel = (value) => {
@@ -29,7 +30,8 @@ const buildChecklistRows = (checklist = {}) =>
     answer: normalizeChecklistAnswer(checklist?.[item.key]) || "N/D",
   }));
 
-const generateFst07PdfBuffer = async ({
+// Respaldo: PDF armado con pdfkit si la plantilla de Google Docs no esta disponible.
+const generateFst07PdfkitBuffer = async ({
   clientName,
   equipmentName,
   scheduledDate,
@@ -120,7 +122,41 @@ const buildFst07FileName = ({ clientName, generatedAt = new Date().toISOString()
   return `F.ST-07 - ${safeClient} - ${datePart}.pdf`;
 };
 
+// F.ST-07 oficial (plantilla V04 de Google Docs); si Drive/Docs falla, cae al PDF de respaldo.
+const generateFst07PdfBuffer = async (args = {}) => {
+  const generatedAt = new Date().toISOString();
+  try {
+    const { renderFst07FromTemplate } = require("./fst07Template.service");
+    const buffer = await renderFst07FromTemplate(args);
+    return { buffer, generatedAt, source: "template" };
+  } catch (error) {
+    require("../../config/logger").warn({ error: error.message }, "[F.ST-07] Plantilla no disponible, se usa el PDF de respaldo");
+    return { ...(await generateFst07PdfkitBuffer(args)), source: "fallback" };
+  }
+};
+
+const SIGNED_FST07_EXT = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png" };
+
+// Documento F.ST-07 a guardar: el firmado que sube el usuario (signedFile de multer) o el generado por el sistema.
+const resolveFst07Report = async ({ signedFile, ...pdfArgs } = {}) => {
+  if (signedFile?.buffer?.length) {
+    const ext = SIGNED_FST07_EXT[signedFile.mimetype];
+    if (!ext) {
+      throw createSiteInspectionError("El documento firmado debe ser PDF, JPG o PNG", {
+        status: 400,
+        code: "SITE_INSPECTION_SIGNED_FILE_INVALID",
+      });
+    }
+    const generatedAt = new Date().toISOString();
+    const fileName = buildFst07FileName({ clientName: pdfArgs.clientName, generatedAt }).replace(/\.pdf$/, ` (firmado).${ext}`);
+    return { buffer: signedFile.buffer, mimeType: signedFile.mimetype, fileName, generatedAt, signed: true };
+  }
+  const { buffer, generatedAt } = await generateFst07PdfBuffer(pdfArgs);
+  return { buffer, mimeType: "application/pdf", fileName: buildFst07FileName({ clientName: pdfArgs.clientName, generatedAt }), generatedAt, signed: false };
+};
+
 module.exports = {
+  resolveFst07Report,
   generateFst07PdfBuffer,
   buildFst07FileName,
   formatDateEsLabel,

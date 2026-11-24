@@ -262,7 +262,9 @@ router.post(
 router.post(
   "/:id/inspection-result",
   verifyToken,
-  requireRole(["jefe_tecnico", "jefe_servicio", "jefe_servicio_tecnico"]),
+  // + tecnicos: el servicio solo deja registrar al tecnico asignado (o a jefatura de servicio).
+  requireRole(["jefe_tecnico", "jefe_servicio", "jefe_servicio_tecnico", "tecnico", "ing_servicio"]),
+  upload.single("file"),
   ctrl.registerInspectionResult
 );
 

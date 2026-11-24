@@ -366,6 +366,7 @@ export const registerPublicPurchaseSiteInspection = async (
  client_signer_name,
  follow_up_date,
  is_reinspection,
+ additional_requirements,
  expected_updated_at,
 } = {},
 ) => {
@@ -377,6 +378,7 @@ export const registerPublicPurchaseSiteInspection = async (
  client_signer_name,
  follow_up_date,
  is_reinspection,
+ additional_requirements,
  expected_updated_at,
  });
  return data.data;

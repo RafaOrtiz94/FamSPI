@@ -105,7 +105,15 @@ const relationExists = async (qualifiedName) => {
   return Boolean(rows?.[0]?.exists);
 };
 
-const normalizeDateKey = (value) => String(value || "").slice(0, 10);
+// pg entrega las columnas `date` como Date (medianoche local): String(date) daria "Tue Nov 24",
+// asi que se arma la clave con los componentes locales.
+const normalizeDateKey = (value) => {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
+  }
+  return String(value || "").slice(0, 10);
+};
 
 const normalizeEvent = (row, overrides = {}) => {
   const sourceType = String(overrides.source_type || row.source_type || "manual").toLowerCase();

@@ -1207,7 +1207,7 @@ describe("businessCaseOffer.service", () => {
     expect(ws["!cols"]?.[7]?.hidden).toBe(true);
   });
 
-  test("buildOfferTemplatePayload en DETERMINACION deja solo reactivos con cantidad; texto libre no aplica", async () => {
+  test("buildOfferTemplatePayload en DETERMINACION deja todos los reactivos (con o sin cantidad) y oculta el resto; texto libre no aplica", async () => {
     const items = [
       { item_key: "r1", item_id: "R1", name: "CELLPACK", item_type: "reactivo", annual_qty: 12, equipment_id: 15 },
       { item_key: "r2", item_id: "R2", name: "Reactivo sin cantidad", item_type: "reactivo", annual_qty: 0, equipment_id: 15 },
@@ -1217,9 +1217,8 @@ describe("businessCaseOffer.service", () => {
     ];
     const only = await service.__testables.buildOfferTemplatePayload({ contract_object: "Determinación efectiva" }, items, {});
     expect(only.determination_only).toBe(true);
-    expect(only.sections.reactivo).toEqual([
-      expect.objectContaining({ product: "CELLPACK", annualQty: 12 }),
-    ]);
+    expect(only.sections.reactivo).toHaveLength(3);
+    expect(only.sections.reactivo[0]).toEqual(expect.objectContaining({ product: "CELLPACK", annualQty: 12 }));
     Object.entries(only.sections).forEach(([key, rows]) => {
       if (key !== "reactivo") expect(rows).toEqual([]);
     });
@@ -1234,6 +1233,18 @@ describe("businessCaseOffer.service", () => {
   test("ready_to_send es un estado regenerable para reconstruir el documento antes de firmarlo", () => {
     expect(service.__testables.isOfferRegeneratableStatus("ready_to_send")).toBe(true);
     expect(service.__testables.isOfferRegeneratableStatus("accepted")).toBe(false);
+  });
+
+  test("el firmante Sales Manager se resuelve por cargo laboral antes que por rol RBAC", async () => {
+    db.query.mockResolvedValue({ rows: [{ fullname: "FARIÑO CARBAJAL ALEX MAURICIO" }] });
+
+    await expect(service.__testables.getJefeComercialName(false))
+      .resolves.toBe("FARIÑO CARBAJAL ALEX MAURICIO");
+
+    const [sql, params] = db.query.mock.calls[0];
+    expect(sql).toContain("collaborator_profiles");
+    expect(sql).toContain("'SALES MANAGER'");
+    expect(params[0]).toEqual(["jefe_comercial", "jefe_de_comercial"]);
   });
 
   test("el tipo de montaje separado tiene prioridad sobre el objeto libre y conserva el fallback legado", () => {

@@ -361,3 +361,18 @@ describe("attendanceFlowUtils - operational payload builders (shared shape, D1 m
     });
   });
 });
+
+describe("consumo de combustible al cierre de la salida", () => {
+  afterEach(() => localStorage.clear());
+
+  test("el cierre envia consumo y tipo guardados; el inicio no", () => {
+    localStorage.setItem("attendance_vehicle_fuel_profile", JSON.stringify({ consumption: "8,5", fuelType: "extra" }));
+    expect(buildOperationalClosurePayload({ endKm: "250", endPhoto: "f.jpg" })).toMatchObject({ fuel_consumption_l_100km: 8.5, fuel_type: "extra" });
+    expect(buildOperationalTripClosePayload({ endKm: "300", endPhoto: "f.jpg" })).toMatchObject({ fuel_consumption_l_100km: 8.5, fuel_type: "extra" });
+    expect(buildOperationalStartPayload({ category: "operacional", usesPersonalVehicle: true, startKm: "100" })).not.toHaveProperty("fuel_consumption_l_100km");
+  });
+
+  test("sin consumo guardado el cierre no agrega campos", () => {
+    expect(buildOperationalClosurePayload({ endKm: "250", endPhoto: "f.jpg" })).toEqual({ odometer_end_km: "250", end_odometer_photo: "f.jpg" });
+  });
+});

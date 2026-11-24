@@ -70,6 +70,7 @@ const DOC_LABELS = {
  DELIVERY_ACT_LOGISTICS_SIGNED: "Acta entrega (logistica)",
  DELIVERY_ACT: "Acta entrega final",
  COMODATO: "Comodato",
+ "F.ST-19": "F.ST-19 Requerimiento de proceso de compra",
  AVAILABILITY_EMAIL: "Disponibilidad (correo)",
  RESERVATION_EMAIL: "Reserva (correo)",
  RESERVATION_EVENT: "Evento de reserva",

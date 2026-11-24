@@ -118,3 +118,7 @@ Módulo de compras privadas (equipos para clientes finales). Cubre el flujo comp
   - Errores de Google (Gaxios/googleapis) en el manejador global de `app.js` → 502 `GOOGLE_SERVICE_ERROR` con mensaje en español (antes llegaba el 401 de Google en inglés).
   - `businessCasePreflow.service.js` usaba `logger` sin importarlo (ReferenceError latente).
   - En staging no corren: envío de correo desde el chat (502 por correo apagado, correcto) ni subida de proformas a Drive.
+
+## Hallazgos del recorrido E2E en staging
+
+- **Defecto abierto (2026-11-24):** `sendOffer` guarda `offer_document_id` antes de validar la transición a `offer_sent`. Si la transición falla, la oferta queda guardada y los reintentos responden `DOC_ALREADY_EXISTS`. Detalle en `docs/development/COMPRAS_E2E_STAGING_HALLAZGOS_2026-11-24.md` (hallazgo 1).

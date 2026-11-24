@@ -1,5 +1,5 @@
 import React from 'react';
-import { FiActivity, FiCheckCircle, FiLock, FiClock, FiZap } from 'react-icons/fi';
+import { FiActivity, FiCheckCircle, FiLock, FiClock, FiZap, FiFileText, FiExternalLink } from 'react-icons/fi';
 import TabBadge from '../../components/TabBadge';
 import CommercialTab from './CommercialTab';
 
@@ -68,6 +68,40 @@ const fmtDateTime = (date) => {
    participa en ninguna etapa. Muestra estado, responsable, última actividad
    real (fecha) y el siguiente paso cuando aplica, para orientarse sin tener
    que abrir cada tab. */
+/* F.ST-19 Requerimiento de Proceso de Compra: lo genera el backend (extra.fst19) al crear la compra,
+   o en comodato privado cuando el comercial sube el documento estadistico del Business Case. */
+const Fst19Card = ({ purchase, type }) => {
+  const extra = purchase?.extra && typeof purchase.extra === 'object' ? purchase.extra : {};
+  const fst19 = extra.fst19;
+  const link = fst19?.link || (fst19?.file_id ? `https://drive.google.com/file/d/${fst19.file_id}/view` : null);
+  const pendingText = type !== 'public' && purchase?.offer_kind === 'comodato'
+    ? 'Se genera cuando el comercial suba el documento estadístico del Business Case.'
+    : 'Aún no se ha generado.';
+  return (
+    <div className="px-6 pt-6">
+      <div className="bg-white rounded-xl border border-soft-border p-4 shadow-ambient flex items-center gap-3">
+        <FiFileText size={16} className="text-warm-ash shrink-0" />
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-medium text-ink-slate">F.ST-19 · Requerimiento de Proceso de Compra</p>
+          <p className="text-[11px] text-warm-ash mt-0.5">
+            {link ? `Generado: ${fmtDateTime(fst19.generated_at ? new Date(fst19.generated_at) : null) || '—'}` : pendingText}
+          </p>
+        </div>
+        {link && (
+          <a
+            href={link}
+            target="_blank"
+            rel="noreferrer"
+            className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-soft-border text-xs font-medium text-ink-slate hover:bg-paper-white"
+          >
+            Ver documento <FiExternalLink size={11} />
+          </a>
+        )}
+      </div>
+    </div>
+  );
+};
+
 const ExpedienteSummaryTab = ({
   purchase, type, userRoles, hasRole, refresh,
   tabs = [], lockedTabs, doneTabs, pendingTabs, tabRoleLabels = {}, onJumpToTab, nextAction,
@@ -80,6 +114,8 @@ const ExpedienteSummaryTab = ({
       {/* Cliente, equipo, tipo de oferta — informacion transversal, visible
           para todos los roles independiente de si participan en la etapa. */}
       <CommercialTab purchase={purchase} type={type} userRoles={userRoles} hasRole={hasRole} refresh={refresh} />
+
+      <Fst19Card purchase={purchase} type={type} />
 
       <div className="flex items-center justify-between px-6 py-4 bg-white border-b border-t border-slate-200">
         <div>

@@ -16,6 +16,7 @@ const Unauthorized = () => {
  'finanzas', 'jefe_finanzas', 'jefe_financiero',
  'comercial', 'jefe_comercial', 'backoffice_comercial', 'acp_comercial', 'asesor_comercial',
  'servicio_tecnico', 'jefe_tecnico', 'jefe_servicio_tecnico',
+ 'jefe_servicio', 'ing_servicio', 'esp_app', 'tecnico',
  'talento_humano', 'recursos_humanos',
  'ti', 'admin', 'administrador',
  'operaciones', 'jefe_operaciones',

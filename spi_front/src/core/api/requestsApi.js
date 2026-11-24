@@ -146,8 +146,18 @@ export const processCreditRequestDecision = async (id, action, payload = {}) => 
  return response.data?.data || response.data;
 };
 
+// Resultado F.ST-07: si trae documento firmado (payload.file) viaja como multipart.
+export const toInspectionResultBody = (payload = {}) => {
+ if (!payload.file) return [payload];
+ const data = new FormData();
+ Object.entries(payload).forEach(([key, value]) => {
+  if (value !== undefined && value !== null && value !== "") data.append(key, value);
+ });
+ return [data, { headers: { "Content-Type": "multipart/form-data" } }];
+};
+
 export const registerInspectionResult = async (id, payload = {}) => {
- const response = await api.post(`/requests/${id}/inspection-result`, payload);
+ const response = await api.post(`/requests/${id}/inspection-result`, ...toInspectionResultBody(payload));
  return response.data;
 };
 

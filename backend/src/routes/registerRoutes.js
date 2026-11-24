@@ -92,8 +92,15 @@ const workManagementRoutes = require("../modules/work-management/workManagement.
 const suggestionBoxPublicRoutes = require("../modules/suggestion-box/suggestionBox.public.routes");
 const consumableReceiptsPublicRoutes = require("../modules/consumable-files/consumableReceipts.public.routes");
 const suggestionBoxRoutes = require("../modules/suggestion-box/suggestionBox.routes");
+const labcontrolBridgeRoutes = require("../modules/labcontrol-bridge/labcontrolBridge.routes");
+const erpBridgeRoutes = require("../modules/erp-bridge/erpBridge.routes");
 
 function mountPublicRoutes(app) {
+  // API interna para FAM LabControl: sin JWT de usuario; OIDC de cuenta de servicio + HMAC.
+  // Apagada salvo LABCONTROL_BRIDGE_ENABLED=true (responde 404).
+  app.use("/internal/labcontrol/v1", labcontrolBridgeRoutes);
+  // API interna de solo lectura para FAM ERP (ofertas y saldo de contratos). Apagada salvo ERP_BRIDGE_ENABLED=true (404). HMAC.
+  app.use("/internal/erp/v1", erpBridgeRoutes);
   app.use("/api/v1/auth", authRoutes);
   // El Add-on no usa JWT de navegador: verifica su propio ID token Google en
   // gmailContextAddonAuth antes de aceptar cualquier dato del correo abierto.

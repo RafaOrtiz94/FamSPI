@@ -48,7 +48,8 @@ const {
   assertFollowUpDateConsistency,
   createSiteInspectionError,
 } = require("../servicio/siteInspectionRules.service");
-const { generateFst07PdfBuffer, buildFst07FileName } = require("../servicio/fst07Pdf.service");
+const { resolveFst07Report } = require("../servicio/fst07Pdf.service");
+const { toRows: toFst07Rows } = require("../servicio/fst07Template.service");
 const { trackFst07WorkflowDocument } = require("../servicio/fst07.service");
 const XLSX = require("xlsx");
 
@@ -1296,6 +1297,12 @@ async function notifyDeterminationsTechWindowStarted({ businessCaseId, actor }) 
 }
 
 async function notifyDeterminationsDocumentUploaded({ businessCaseId, actor }) {
+  // F.ST-19 del comodato privado: el comercial termina su parte al subir el documento estadistico.
+  try {
+    await require("../servicio/fst19Document.service").generateForBusinessCaseDeterminations(businessCaseId);
+  } catch (fst19Error) {
+    logger.warn({ error: fst19Error.message, businessCaseId }, "[F.ST-19] No se pudo generar al subir el documento estadistico");
+  }
   return workflowSlaService.notifyParticipants({
     businessCaseId,
     eventKey: "stat_document_uploaded_pending_reactivos",
@@ -1611,6 +1618,7 @@ async function applyDeterminationsCompletionTransition({ businessCase, role, use
       actorEmail: user?.email || null,
       excludeActor: true,
     });
+
   }
 }
 
@@ -5307,13 +5315,6 @@ async function registerEnvironmentInspectionResult(req, res) {
       return res.status(404).json({ ok: false, message: "Business Case no encontrado." });
     }
     const role = resolveRequestRole(req);
-    if (!INSPECTION_REVIEW_ROLES.has(role)) {
-      return res.status(403).json({
-        ok: false,
-        message: "No tienes permisos para registrar el resultado de inspeccion de ambiente.",
-        code: "BC_INSPECTION_RESULT_FORBIDDEN",
-      });
-    }
 
     const bc = await businessCaseService.getBusinessCaseById(id);
     if (!bc) {
@@ -5338,6 +5339,15 @@ async function registerEnvironmentInspectionResult(req, res) {
         code: "BC_INSPECTION_NOT_COORDINATED",
       });
     }
+    // Registra el jefe de servicio o el tecnico asignado a la inspeccion.
+    const isAssignedTechnician = Number(inspectionReq.assigned_user_id) === Number(req.user?.id);
+    if (!INSPECTION_REVIEW_ROLES.has(role) && !isAssignedTechnician) {
+      return res.status(403).json({
+        ok: false,
+        message: "Solo el jefe de servicio o el tecnico asignado pueden registrar el resultado de la inspeccion de ambiente.",
+        code: "BC_INSPECTION_RESULT_FORBIDDEN",
+      });
+    }
 
     const normalizedResult = normalizeInspectionResult(req.body?.result);
     if (!normalizedResult) {
@@ -5346,9 +5356,10 @@ async function registerEnvironmentInspectionResult(req, res) {
         code: "SITE_INSPECTION_RESULT_REQUIRED",
       });
     }
-    const normalizedChecklist = normalizeFst07Checklist(req.body?.checklist || {});
+    const isSignedUpload = Boolean(req.file?.buffer?.length);
+    const normalizedChecklist = normalizeFst07Checklist(req.body?.checklist || {}, { strict: !isSignedUpload });
     const clientSignerName = String(req.body?.client_signer_name || "").trim();
-    if (!clientSignerName) {
+    if (!clientSignerName && !isSignedUpload) {
       throw createSiteInspectionError("Debes registrar el nombre de quien firma por parte del cliente", {
         status: 400,
         code: "CLIENT_SIGNATURE_REQUIRED",
@@ -5365,7 +5376,8 @@ async function registerEnvironmentInspectionResult(req, res) {
       ? inspectionReq.payload.equipos.map((item) => item?.nombre_equipo).filter(Boolean).join(", ")
       : "";
 
-    const { buffer: fst07Buffer, generatedAt } = await generateFst07PdfBuffer({
+    const report = await resolveFst07Report({
+      signedFile: req.file,
       clientName,
       equipmentName: equipmentNames || "Equipo no especificado",
       scheduledDate: inspectionReq.inspection_date,
@@ -5375,13 +5387,13 @@ async function registerEnvironmentInspectionResult(req, res) {
       observations: req.body?.observations,
       recommendations: req.body?.recommendations,
       followUpDate: normalizedFollowUpDate,
-      isReinspection: Boolean(req.body?.is_reinspection),
+      isReinspection: Boolean(req.body?.is_reinspection) || inspectionReq.status === "non_compliant_reinspection_pending",
+      additionalRequirements: req.body?.additional_requirements,
       clientSignerName,
     });
 
     const { folderId } = await ensureBusinessCaseDriveFolderById(id);
-    const fileName = buildFst07FileName({ clientName, generatedAt });
-    const stored = await uploadBase64File(fileName, fst07Buffer.toString("base64"), "application/pdf", folderId);
+    const stored = await uploadBase64File(report.fileName, report.buffer.toString("base64"), report.mimeType, folderId);
     if (!stored?.id) {
       throw createSiteInspectionError("No se pudo almacenar el documento F.ST-07 en Drive", {
         status: 500,
@@ -5392,22 +5404,39 @@ async function registerEnvironmentInspectionResult(req, res) {
     await addDriveAttachment({
       request_id: inspectionReq.request_id,
       drive_file_id: stored.id,
-      title: "F.ST-07 Inspeccion de Ambiente",
+      title: report.signed ? "F.ST-07 Inspeccion de Ambiente (firmado)" : "F.ST-07 Inspeccion de Ambiente",
     }).catch((err) => logger.warn({ err }, "No se pudo adjuntar F.ST-07 a la solicitud BC"));
 
     const nowIso = new Date().toISOString();
+    const previousVisits = Array.isArray(inspectionReq.visits) ? inspectionReq.visits : [];
     metadata.environment_inspection_request = {
       ...inspectionReq,
       status: normalizedResult === "compliant" ? "completed" : "non_compliant_reinspection_pending",
       result: normalizedResult,
       follow_up_date: normalizedResult === "non_compliant" ? normalizedFollowUpDate : null,
+      // No conforme: la inspeccion se reagenda a la fecha de re-inspeccion (el proximo F.ST-07 sale con esa fecha).
+      inspection_date: normalizedResult === "non_compliant" && normalizedFollowUpDate ? normalizedFollowUpDate : inspectionReq.inspection_date,
+      visits: [
+        ...previousVisits,
+        {
+          inspection_date: inspectionReq.inspection_date,
+          result: normalizedResult,
+          follow_up_date: normalizedResult === "non_compliant" ? normalizedFollowUpDate : null,
+          report_file_id: stored.id,
+          report_link: stored.webViewLink || null,
+          registered_by: req.user?.email || null,
+          registered_at: nowIso,
+        },
+      ],
       report_file_id: stored.id,
       report_link: stored.webViewLink || null,
-      report_generated_at: generatedAt,
+      report_generated_at: report.generatedAt,
+      report_signed_upload: report.signed,
       checklist: normalizedChecklist,
       observations: String(req.body?.observations || "").trim() || null,
       recommendations: String(req.body?.recommendations || "").trim() || null,
-      client_signer_name: clientSignerName,
+      additional_requirements: toFst07Rows(req.body?.additional_requirements),
+      client_signer_name: clientSignerName || null,
       result_registered_by: req.user?.email || null,
       result_registered_at: nowIso,
     };

@@ -66,3 +66,108 @@
   font-family: var(--st-font-display);
   letter-spacing: -0.01em;
 }
+
+/* ------------------------------------------------------------------ */
+/* Formularios de campo (.st-form): campos, casillas y archivos con el */
+/* mismo lenguaje en todos los steppers, sin reescribir cada campo.    */
+/* ------------------------------------------------------------------ */
+.st-form input[type="text"],
+.st-form input[type="date"],
+.st-form input[type="datetime-local"],
+.st-form input[type="time"],
+.st-form input[type="number"],
+.st-form input[type="email"],
+.st-form input[type="tel"],
+.st-form input:not([type]),
+.st-form select,
+.st-form textarea {
+  border-radius: 12px;
+  border-width: 1px;
+  border-style: solid;
+  padding: 0.55rem 0.8rem;
+  font-size: 0.875rem;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.st-form input:focus,
+.st-form select:focus,
+.st-form textarea:focus {
+  outline: none;
+  border-color: var(--st-accent) !important;
+  box-shadow: 0 0 0 3px var(--st-accent-soft);
+}
+.st-form input[type="checkbox"],
+.st-form input[type="radio"] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin-top: 0.1rem;
+  flex-shrink: 0;
+  display: inline-grid;
+  place-content: center;
+  border: 2px solid var(--st-fog);
+  background: var(--st-surface);
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+.st-form input[type="checkbox"] { border-radius: 6px; }
+.st-form input[type="radio"] { border-radius: 9999px; }
+.st-form input[type="checkbox"]::before {
+  content: "";
+  width: 0.7rem;
+  height: 0.7rem;
+  background: #fff;
+  clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
+  transform: scale(0);
+  transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.st-form input[type="radio"]::before {
+  content: "";
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 9999px;
+  background: #fff;
+  transform: scale(0);
+  transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.st-form input[type="checkbox"]:checked,
+.st-form input[type="radio"]:checked {
+  background: var(--st-success);
+  border-color: var(--st-success);
+}
+.st-form input[type="checkbox"]:checked::before,
+.st-form input[type="radio"]:checked::before { transform: scale(1); }
+.st-form input[type="checkbox"]:active,
+.st-form input[type="radio"]:active { transform: scale(0.9); }
+.st-form input[type="checkbox"]:focus-visible,
+.st-form input[type="radio"]:focus-visible { box-shadow: 0 0 0 3px var(--st-accent-soft); }
+/* La fila de una casilla marcada se resalta: se ve de un vistazo qué ya se cumplió. */
+.st-form div:has(> input[type="checkbox"]:checked),
+.st-form label:has(> input[type="checkbox"]:checked) {
+  background: var(--st-success-soft);
+  border-radius: 12px;
+  box-shadow: 0 0 0 6px var(--st-success-soft);
+  transition: background 0.2s ease, box-shadow 0.2s ease;
+}
+.st-form input[type="file"] { font-size: 0.875rem; color: var(--st-text-muted); }
+.st-form input[type="file"]::file-selector-button {
+  border: 0;
+  border-radius: 9999px;
+  padding: 0.45rem 0.95rem;
+  margin-right: 0.75rem;
+  background: var(--st-accent-soft);
+  color: var(--st-accent-strong);
+  font-weight: 600;
+  cursor: pointer;
+}
+@media (prefers-reduced-motion: reduce) {
+  .st-form *,
+  .st-form *::before { transition: none !important; }
+}
+
+/* Dentro de un Field el control ocupa toda la columna. */
+.st-field > input:not([type="checkbox"]):not([type="radio"]),
+.st-field > select,
+.st-field > textarea {
+  width: 100%;
+}

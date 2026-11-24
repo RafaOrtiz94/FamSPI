@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { FiActivity, FiClock, FiPlus, FiRefreshCw, FiRepeat, FiShuffle } from "react-icons/fi";
+import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
+import { FiActivity, FiCheckCircle, FiClock, FiInbox, FiLink, FiPlus, FiRefreshCw, FiRepeat, FiSend, FiServer, FiShuffle, FiUser } from "react-icons/fi";
 import Button from "../../../core/ui/components/Button";
 import Modal from "../../../core/ui/components/Modal";
 import { useUI } from "../../../core/ui/UIContext";
@@ -19,9 +20,10 @@ import {
   upsertExternalProviderIdentity,
 } from "../../../core/api/externalCasesApi";
 import { formatDateTimeEs, toStatusLabel } from "../../../core/utils/workflowUi";
-import ServicioCard from "../design/ServicioCard";
-import ServicioBadge from "../design/ServicioBadge";
-import ServicioEmptyState from "../design/ServicioEmptyState";
+import { DashboardLayout } from "../../../core/ui/layouts/DashboardLayout";
+import { NetworkIllustration, ClearDayIllustration } from "../workspace/ServiceIllustrations";
+import { EmptyState, FilterPill, LoadingState, PageHero, Panel, SearchField, SectionHeader } from "../workspace/WorkspaceUi";
+import { TONE_STYLE } from "../workspace/activityModel";
 import "../design/tokens.css";
 
 const PROVIDER_OPTIONS = [
@@ -53,7 +55,7 @@ const toneByStatus = (status) => {
   return "neutral";
 };
 
-const inputClass = "mt-1 w-full rounded-[var(--st-radius-md)] border px-3 py-2 text-sm outline-none";
+const inputClass = "mt-1 w-full rounded-xl border px-3 py-2 text-sm outline-none focus:ring-2";
 const inputStyle = { borderColor: "var(--st-border)", color: "var(--st-text)", background: "var(--st-surface)" };
 
 // Mismo criterio de urgencia que actionQueue.service.js (ACTIONABLE_EXTERNAL_
@@ -90,6 +92,9 @@ const ExternalCasesWorkspace = () => {
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [savingIdentity, setSavingIdentity] = useState(false);
+  const [section, setSection] = useState("casos");
+  const [selectedCaseId, setSelectedCaseId] = useState(null);
+  const [identityOpen, setIdentityOpen] = useState(false);
   const [createDraft, setCreateDraft] = useState({
     provider: "goapp",
     client_name: "",
@@ -310,289 +315,271 @@ const ExternalCasesWorkspace = () => {
     }
   };
 
+  const selectedCase = sortedRows.find((row) => row.id === selectedCaseId) || rows.find((row) => row.id === selectedCaseId) || null;
+  const openCase = (row) => {
+    setSelectedCaseId(row.id);
+    if (!eventsByCase[row.id]) toggleEvents(row.id);
+  };
+  const setDraft = (setter) => (key) => (event) => setter((prev) => ({ ...prev, [key]: event.target.value }));
+  const setCreate = setDraft(setCreateDraft);
+  const setIdentity = setDraft(setIdentityDraft);
+  const metrics = [
+    ["Casos", kpi.total || 0, "neutral"],
+    ["Validación pendiente", kpi.pending_validation || 0, (kpi.pending_validation || 0) ? "warning" : "neutral"],
+    ["En progreso", kpi.in_progress || 0, "info"],
+    ["Errores de sync", kpi.sync_errors || 0, (kpi.sync_errors || 0) ? "danger" : "neutral"],
+    ["Desalineados", kpi.drift_cases || 0, (kpi.drift_cases || 0) ? "warning" : "neutral"],
+    ["Completados", kpi.completed || 0, "success"],
+  ];
+  const field = (label, value, onChange, props = {}) => (
+    <label className="block text-xs font-medium" style={{ color: "var(--st-text-muted)" }}>
+      {label}
+      {props.rows ? <textarea value={value} onChange={onChange} className={inputClass} style={inputStyle} {...props} /> : <input value={value} onChange={onChange} className={inputClass} style={inputStyle} {...props} />}
+    </label>
+  );
+
   return (
-    <div className="st-scope space-y-4 p-2 sm:p-4" style={{ background: "var(--st-bg)" }}>
-      <ServicioCard className="p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-semibold" style={{ color: "var(--st-text)", fontFamily: "var(--st-font-display)" }}>
-              Workspace ST-01-04: Casos Externos
-            </h1>
-            <p className="text-sm" style={{ color: "var(--st-text-muted)" }}>Integración controlada con Navify, Online Support, REXIS y GoApp.</p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" icon={FiPlus} onClick={() => setCreateModalOpen(true)}>Nuevo caso</Button>
-            <Button variant="secondary" icon={FiShuffle} loading={queueProcessing} onClick={handleProcessQueue}>Procesar cola</Button>
-            <Button variant="secondary" icon={FiRefreshCw} loading={loading} onClick={loadWorkspace}>Recargar</Button>
-          </div>
-        </div>
-
-        <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
-          <label className="text-sm" style={{ color: "var(--st-text-muted)" }}>
-            Proveedor
-            <select value={filters.provider} onChange={(event) => setFilters((prev) => ({ ...prev, provider: event.target.value }))} className={inputClass} style={inputStyle}>
-              {PROVIDER_OPTIONS.map((option) => (
-                <option key={option.value || "all"} value={option.value}>{option.label}</option>
-              ))}
-            </select>
-          </label>
-
-          <label className="text-sm" style={{ color: "var(--st-text-muted)" }}>
-            Estado interno
-            <select value={filters.status} onChange={(event) => setFilters((prev) => ({ ...prev, status: event.target.value }))} className={inputClass} style={inputStyle}>
-              {STATUS_OPTIONS.map((option) => (
-                <option key={option.value || "all"} value={option.value}>{option.label}</option>
-              ))}
-            </select>
-          </label>
-
-          <label className="text-sm" style={{ color: "var(--st-text-muted)" }}>
-            Buscar
-            <input
-              value={filters.q}
-              onChange={(event) => setFilters((prev) => ({ ...prev, q: event.target.value }))}
-              placeholder="Código, cliente, serial o referencia externa"
-              className={inputClass}
-              style={inputStyle}
-            />
-          </label>
-        </div>
-      </ServicioCard>
-
-      <ExternalIntegrationHealthPanel providers={providerHealth} loading={loading} onRefresh={loadWorkspace} />
-
-      <ServicioCard className="p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-base font-semibold" style={{ color: "var(--st-text)", fontFamily: "var(--st-font-display)" }}>Asociaciones Cliente-Proveedor</h2>
-            <p className="text-xs" style={{ color: "var(--st-text-faint)" }}>Vincula usuarios autorizados por proveedor con área, laboratorio y equipo.</p>
-          </div>
-          <Button size="sm" variant="secondary" loading={savingIdentity} onClick={handleSaveIdentity}>Guardar asociación</Button>
-        </div>
-
-        <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-4">
-          <select value={identityDraft.provider} onChange={(event) => setIdentityDraft((prev) => ({ ...prev, provider: event.target.value }))} className="rounded-[var(--st-radius-md)] border px-3 py-2 text-sm" style={inputStyle}>
-            {PROVIDER_OPTIONS.filter((item) => item.value).map((option) => (
-              <option key={option.value} value={option.value}>{option.label}</option>
+    <DashboardLayout includeWidgets={false}>
+      <div className="st-scope space-y-5">
+        <PageHero
+          eyebrow="Servicio técnico · ST-01-04"
+          title="Casos externos"
+          description="Casos que llegan por Navify, Online Support, REXIS y GoApp: valida, sincroniza y decide desde CEAC si se resuelve en primer nivel o se escala a visita."
+          illustration={<NetworkIllustration className="h-32 w-44" />}
+          actions={
+            <>
+              <Button leftIcon={FiPlus} onClick={() => setCreateModalOpen(true)}>Nuevo caso</Button>
+              <Button variant="secondary" leftIcon={FiShuffle} loading={queueProcessing} onClick={handleProcessQueue}>Procesar cola</Button>
+              <button type="button" onClick={loadWorkspace} className="inline-flex items-center gap-2 rounded-full px-3 py-2 text-sm" style={{ color: "var(--st-text-muted)" }}>
+                <FiRefreshCw size={14} className={loading ? "animate-spin" : ""} /> Actualizar
+              </button>
+            </>
+          }
+        >
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+            {metrics.map(([label, value, toneKey], i) => (
+              <motion.div key={label} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }} className="rounded-[var(--st-radius-md)] border px-3 py-2.5" style={{ borderColor: toneKey === "neutral" ? "var(--st-border)" : TONE_STYLE[toneKey].color, background: toneKey === "neutral" ? "var(--st-surface)" : TONE_STYLE[toneKey].soft }}>
+                <p className="text-xl font-semibold leading-none" style={{ color: toneKey === "neutral" ? "var(--st-text)" : TONE_STYLE[toneKey].color }}>{value}</p>
+                <p className="mt-1 text-[11px]" style={{ color: toneKey === "neutral" ? "var(--st-text-muted)" : TONE_STYLE[toneKey].color }}>{label}</p>
+              </motion.div>
             ))}
-          </select>
-          <input value={identityDraft.client_user_identifier} onChange={(event) => setIdentityDraft((prev) => ({ ...prev, client_user_identifier: event.target.value }))} className="rounded-[var(--st-radius-md)] border px-3 py-2 text-sm" style={inputStyle} placeholder="Usuario cliente *" />
-          <input value={identityDraft.provider_user_identifier} onChange={(event) => setIdentityDraft((prev) => ({ ...prev, provider_user_identifier: event.target.value }))} className="rounded-[var(--st-radius-md)] border px-3 py-2 text-sm" style={inputStyle} placeholder="Usuario en proveedor" />
-          <input value={identityDraft.credential_alias} onChange={(event) => setIdentityDraft((prev) => ({ ...prev, credential_alias: event.target.value }))} className="rounded-[var(--st-radius-md)] border px-3 py-2 text-sm" style={inputStyle} placeholder="Alias credencial" />
-          <input value={identityDraft.area_name} onChange={(event) => setIdentityDraft((prev) => ({ ...prev, area_name: event.target.value }))} className="rounded-[var(--st-radius-md)] border px-3 py-2 text-sm" style={inputStyle} placeholder="Área" />
-          <input value={identityDraft.laboratory_name} onChange={(event) => setIdentityDraft((prev) => ({ ...prev, laboratory_name: event.target.value }))} className="rounded-[var(--st-radius-md)] border px-3 py-2 text-sm" style={inputStyle} placeholder="Laboratorio" />
-          <input value={identityDraft.equipment_serial} onChange={(event) => setIdentityDraft((prev) => ({ ...prev, equipment_serial: event.target.value }))} className="rounded-[var(--st-radius-md)] border px-3 py-2 text-sm" style={inputStyle} placeholder="Serie equipo" />
-        </div>
-
-        <div className="mt-3 space-y-2">
-          {providerIdentities.length === 0 ? (
-            <ServicioEmptyState title="No hay asociaciones registradas para los filtros actuales." />
-          ) : (
-            providerIdentities.slice(0, 10).map((identity) => (
-              <div key={identity.id} className="rounded-[var(--st-radius-md)] border px-3 py-2 text-xs" style={{ borderColor: "var(--st-border)", background: "var(--st-surface-sunken)", color: "var(--st-text-muted)" }}>
-                <span className="font-semibold" style={{ color: "var(--st-text)" }}>{toStatusLabel(identity.provider)}</span>
-                {" · "}
-                {identity.client_user_identifier}
-                {identity.provider_user_identifier ? ` → ${identity.provider_user_identifier}` : ""}
-                {identity.area_name ? ` · Área: ${identity.area_name}` : ""}
-                {identity.laboratory_name ? ` · Lab: ${identity.laboratory_name}` : ""}
-                {identity.equipment_serial ? ` · Serie: ${identity.equipment_serial}` : ""}
-              </div>
-            ))
-          )}
-        </div>
-      </ServicioCard>
-
-      {/* HUD sin cajas -- mismo lenguaje que DispatchStrip del Dashboard, en
-          vez de 6 ServicioMetric identicas repitiendo el patron "numero
-          grande + label" que DESIGN.md §13 evita para tiras largas de KPIs. */}
-      <div className="flex flex-wrap items-stretch gap-x-8 gap-y-3 border-y py-3" style={{ borderColor: "var(--st-border)" }}>
-        {[
-          { label: "Total", value: kpi.total || 0 },
-          { label: "Validación pendiente", value: kpi.pending_validation || 0 },
-          { label: "En progreso", value: kpi.in_progress || 0 },
-          { label: "Errores sync", value: kpi.sync_errors || 0, emphasis: (kpi.sync_errors || 0) > 0 },
-          { label: "Desalineados", value: kpi.drift_cases || 0, emphasis: (kpi.drift_cases || 0) > 0 },
-          { label: "Completados", value: kpi.completed || 0 },
-        ].map((item, index) => (
-          <div key={item.label} className="flex items-baseline gap-2 pl-8 first:pl-0" style={index > 0 ? { borderLeft: "1px solid var(--st-border)" } : undefined}>
-            <span className="font-mono-data text-2xl font-semibold tabular-nums leading-none" style={{ color: item.emphasis ? "var(--st-danger)" : "var(--st-text)" }}>{item.value}</span>
-            <span className="text-[11px] font-medium uppercase tracking-[0.08em]" style={{ color: "var(--st-text-faint)" }}>{item.label}</span>
           </div>
-        ))}
-      </div>
+        </PageHero>
 
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="text-sm font-semibold" style={{ color: "var(--st-text)", fontFamily: "var(--st-font-display)" }}>
-          Cola de decisión
-        </h2>
-        <label className="flex items-center gap-2 text-xs font-medium" style={{ color: "var(--st-text-muted)" }}>
-          <input type="checkbox" checked={actionableOnly} onChange={(event) => setActionableOnly(event.target.checked)} />
-          Solo accionables (validación pendiente, error de sync, bloqueados)
-        </label>
-      </div>
+        <LayoutGroup id="external-tabs">
+          <div className="inline-flex max-w-full overflow-x-auto rounded-full border p-1" style={{ borderColor: "var(--st-border)", background: "var(--st-surface)" }}>
+            {[["casos", "Cola de casos", FiInbox], ["integraciones", "Integraciones", FiActivity], ["asociaciones", "Asociaciones", FiLink]].map(([key, label, Icon]) => (
+              <button key={key} type="button" onClick={() => setSection(key)} className="relative inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-semibold sm:px-4" style={{ color: section === key ? "#fff" : "var(--st-text-muted)" }}>
+                {section === key ? <motion.span layoutId="external-tab" className="absolute inset-0 rounded-full" style={{ background: "var(--st-text)" }} /> : null}
+                <Icon size={14} className="relative" />
+                <span className="relative">{label}</span>
+              </button>
+            ))}
+          </div>
+        </LayoutGroup>
 
-      <div className="space-y-3">
-        {loading ? (
-          <ServicioCard className="p-4 text-sm" style={{ color: "var(--st-text-muted)" }}>Cargando casos externos...</ServicioCard>
-        ) : sortedRows.length === 0 ? (
-          <ServicioEmptyState
-            title="No hay casos externos con los filtros seleccionados."
-            description={actionableOnly ? "Desmarca \"Solo accionables\" para ver también los casos resueltos." : undefined}
-          />
-        ) : (
-          sortedRows.map((row) => (
-            <ServicioCard key={row.id} className="p-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="flex items-start gap-2">
-                  <span
-                    className="mt-1.5 h-2 w-2 shrink-0 rounded-full"
-                    style={{
-                      background:
-                        row.urgency === "urgent"
-                          ? "var(--st-danger)"
-                          : row.urgency === "normal"
-                          ? "var(--st-warning)"
-                          : "var(--st-text-faint)",
-                    }}
-                    aria-hidden="true"
-                  />
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--st-text-faint)" }}>
-                      <span className="font-mono-data">{row.code || `EXT-${row.id}`}</span> · {toStatusLabel(row.provider)}
-                    </p>
-                    <h3 className="text-base font-semibold" style={{ color: "var(--st-text)" }}>{row.client_name || "Cliente no informado"}</h3>
-                    <p className="text-xs" style={{ color: "var(--st-text-muted)" }}>Área: {row.area_name || "N/D"} · Equipo/serie: {row.equipment_serial || "N/D"}</p>
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <ServicioBadge tone={toneByStatus(row.internal_status)}>Interno: {toStatusLabel(row.internal_status)}</ServicioBadge>
-                  <ServicioBadge tone="neutral">Externo: {toStatusLabel(row.external_status || "sin_estado")}</ServicioBadge>
-                </div>
-              </div>
-
-              <p className="mt-2 text-sm" style={{ color: "var(--st-text-muted)" }}>{row.issue_description || "Sin descripción"}</p>
-
-              <div className="mt-2 grid grid-cols-1 gap-2 text-xs sm:grid-cols-4" style={{ color: "var(--st-text-faint)" }}>
-                <p><span className="font-semibold" style={{ color: "var(--st-text-muted)" }}>Último sync:</span> {formatDateTimeEs(row.last_sync_at)}</p>
-                <p><span className="font-semibold" style={{ color: "var(--st-text-muted)" }}>Ref. externa:</span> {row.provider_case_reference || "N/D"}</p>
-                <p><span className="font-semibold" style={{ color: "var(--st-text-muted)" }}>Intentos:</span> {row.sync_attempts || 0}</p>
-                <p><span className="font-semibold" style={{ color: "var(--st-text-muted)" }}>Próximo reintento:</span> {formatDateTimeEs(row.next_sync_retry_at)}</p>
-              </div>
-
-              {row.sync_last_error ? (
-                <p className="mt-2 rounded-[var(--st-radius-md)] border px-3 py-2 text-xs" style={{ borderColor: "var(--st-danger)", background: "var(--st-danger-soft)", color: "var(--st-danger)" }}>
-                  Error sync: {row.sync_last_error}
-                </p>
-              ) : null}
-
-              {row.state_drift ? (
-                <p className="mt-2 rounded-[var(--st-radius-md)] border px-3 py-2 text-xs" style={{ borderColor: "var(--st-warning)", background: "var(--st-warning-soft)", color: "var(--st-warning)" }}>
-                  Caso desalineado: {row?.state_drift_detail?.reason || "revisar reconciliación"}
-                </p>
-              ) : null}
-
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <Button size="sm" variant="secondary" icon={FiRepeat} loading={busyCaseId === row.id} onClick={() => handleRetry(row.id)}>Reintentar sync</Button>
-                <Button size="sm" variant="outline" icon={FiActivity} loading={busyCaseId === row.id} onClick={() => handleReconcile(row.id)}>Reconciliar</Button>
-                <Button size="sm" variant="outline" icon={FiClock} loading={busyCaseId === row.id} onClick={() => toggleEvents(row.id)}>
-                  {eventsByCase[row.id] ? "Ocultar eventos" : "Ver eventos"}
-                </Button>
-                <Button size="sm" variant="success" loading={busyCaseId === row.id} onClick={() => setCeacDecisionTarget({ caseId: row.id, decision: "resolve_first_level" })}>CEAC resuelve 1er nivel</Button>
-                <Button size="sm" variant="warning" loading={busyCaseId === row.id} onClick={() => setCeacDecisionTarget({ caseId: row.id, decision: "escalate_field_visit" })}>Escalar a visita</Button>
-              </div>
-
-              {ceacDecisionTarget?.caseId === row.id ? (
-                <div className="mt-3">
-                  <CorrectiveActionForm
-                    title={ceacDecisionTarget.decision === "resolve_first_level" ? "Detalle de resolución CEAC" : "Motivo de escalamiento a visita"}
-                    fields={[{ key: "notes", label: "Detalle (mínimo 6 caracteres)", type: "textarea", required: true, wide: true }]}
-                    busy={busyCaseId === row.id}
-                    onCancel={() => setCeacDecisionTarget(null)}
-                    onSubmit={submitCeacDecision}
-                  />
-                </div>
-              ) : null}
-
-              {eventsByCase[row.id] ? (
-                <div className="mt-3 rounded-[var(--st-radius-md)] border p-3" style={{ borderColor: "var(--st-border)", background: "var(--st-surface-sunken)" }}>
-                  {(eventsByCase[row.id] || []).length === 0 ? (
-                    <p className="text-xs" style={{ color: "var(--st-text-faint)" }}>Sin eventos registrados.</p>
-                  ) : (
-                    <div className="space-y-2">
-                      {eventsByCase[row.id].map((event) => (
-                        <div key={event.id} className="rounded-[var(--st-radius-md)] border px-3 py-2" style={{ borderColor: "var(--st-border)", background: "var(--st-surface)" }}>
-                          <p className="text-xs font-semibold" style={{ color: "var(--st-text)" }}>{toStatusLabel(event.event_type)} · {formatDateTimeEs(event.created_at)}</p>
-                          <p className="text-xs" style={{ color: "var(--st-text-faint)" }}>
-                            {event.actor_name || event.actor_email || "Sistema"}
-                            {event.old_internal_status || event.new_internal_status
-                              ? ` · ${toStatusLabel(event.old_internal_status)} -> ${toStatusLabel(event.new_internal_status)}`
-                              : ""}
-                          </p>
-                          {event.comment ? <p className="mt-1 text-xs" style={{ color: "var(--st-text-muted)" }}>{event.comment}</p> : null}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ) : null}
-            </ServicioCard>
-          ))
-        )}
-      </div>
-
-      <Modal open={createModalOpen} onClose={() => !creating && setCreateModalOpen(false)} title="Nuevo Caso Externo" maxWidth="max-w-3xl">
-        <div className="space-y-3">
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            <label className="text-sm" style={{ color: "var(--st-text-muted)" }}>
-              Proveedor *
-              <select value={createDraft.provider} onChange={(event) => setCreateDraft((prev) => ({ ...prev, provider: event.target.value }))} className={inputClass} style={inputStyle}>
-                {PROVIDER_OPTIONS.filter((item) => item.value).map((option) => (
-                  <option key={option.value} value={option.value}>{option.label}</option>
-                ))}
+        {section === "casos" ? (
+          <Panel>
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              {PROVIDER_OPTIONS.map((option) => (
+                <FilterPill key={option.value || "all"} active={filters.provider === option.value} onClick={() => setFilters((prev) => ({ ...prev, provider: option.value }))}>
+                  {option.value ? option.label : "Todos los proveedores"}
+                </FilterPill>
+              ))}
+              <FilterPill tone="warning" active={actionableOnly} onClick={() => setActionableOnly((prev) => !prev)}>Solo accionables</FilterPill>
+            </div>
+            <div className="mb-4 flex flex-wrap items-center gap-2">
+              <select value={filters.status} onChange={(event) => setFilters((prev) => ({ ...prev, status: event.target.value }))} className="rounded-full border px-3 py-1.5 text-sm outline-none" style={inputStyle}>
+                {STATUS_OPTIONS.map((option) => <option key={option.value || "all"} value={option.value}>{option.label}</option>)}
               </select>
-            </label>
-            <label className="text-sm" style={{ color: "var(--st-text-muted)" }}>
-              Cliente
-              <input value={createDraft.client_name} onChange={(event) => setCreateDraft((prev) => ({ ...prev, client_name: event.target.value }))} className={inputClass} style={inputStyle} />
-            </label>
-            <label className="text-sm" style={{ color: "var(--st-text-muted)" }}>
-              Área *
-              <input value={createDraft.area_name} onChange={(event) => setCreateDraft((prev) => ({ ...prev, area_name: event.target.value }))} className={inputClass} style={inputStyle} />
-            </label>
-            <label className="text-sm" style={{ color: "var(--st-text-muted)" }}>
-              Laboratorio
-              <input value={createDraft.laboratory_name} onChange={(event) => setCreateDraft((prev) => ({ ...prev, laboratory_name: event.target.value }))} className={inputClass} style={inputStyle} />
-            </label>
-            <label className="text-sm" style={{ color: "var(--st-text-muted)" }}>
-              Serie de equipo *
-              <input value={createDraft.equipment_serial} onChange={(event) => setCreateDraft((prev) => ({ ...prev, equipment_serial: event.target.value }))} className={inputClass} style={inputStyle} />
-            </label>
-            <label className="text-sm" style={{ color: "var(--st-text-muted)" }}>
-              Código de alarma *
-              <input value={createDraft.alarm_code} onChange={(event) => setCreateDraft((prev) => ({ ...prev, alarm_code: event.target.value }))} className={inputClass} style={inputStyle} />
-            </label>
-            <label className="text-sm md:col-span-2" style={{ color: "var(--st-text-muted)" }}>
-              Tipo de incidencia *
-              <input value={createDraft.incident_type} onChange={(event) => setCreateDraft((prev) => ({ ...prev, incident_type: event.target.value }))} className={inputClass} style={inputStyle} />
-            </label>
-            <label className="text-sm md:col-span-2" style={{ color: "var(--st-text-muted)" }}>
-              Descripción del problema *
-              <textarea rows={3} value={createDraft.issue_description} onChange={(event) => setCreateDraft((prev) => ({ ...prev, issue_description: event.target.value }))} className={inputClass} style={inputStyle} />
-            </label>
-            <label className="text-sm md:col-span-2" style={{ color: "var(--st-text-muted)" }}>
-              URLs de fotos (separadas por coma o salto de línea)
-              <textarea rows={3} value={createDraft.photo_urls} onChange={(event) => setCreateDraft((prev) => ({ ...prev, photo_urls: event.target.value }))} className={inputClass} style={inputStyle} />
-            </label>
-          </div>
+              <SearchField value={filters.q} onChange={(value) => setFilters((prev) => ({ ...prev, q: value }))} placeholder="Código, cliente, serie o referencia externa" />
+            </div>
+            {loading && !rows.length ? (
+              <LoadingState label="Cargando casos externos…" />
+            ) : sortedRows.length ? (
+              <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
+                {sortedRows.map((row, i) => {
+                  const tone = TONE_STYLE[row.urgency === "urgent" ? "danger" : row.urgency === "normal" ? "warning" : "success"];
+                  return (
+                    <motion.button
+                      key={row.id}
+                      type="button"
+                      onClick={() => openCase(row)}
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ delay: Math.min(i, 10) * 0.03 }}
+                      whileHover={{ y: -2 }}
+                      whileTap={{ scale: 0.985 }}
+                      className="group flex items-start gap-3 rounded-[var(--st-radius-md)] border p-3 text-left"
+                      style={{ borderColor: row.urgency === "urgent" ? "var(--st-danger)" : "var(--st-border)", background: "var(--st-surface)" }}
+                    >
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl" style={{ background: tone.soft, color: tone.color }}><FiServer size={16} /></span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[11px] font-bold uppercase tracking-wide" style={{ color: "var(--st-text-faint)" }}>{row.code || `EXT-${row.id}`} · {toStatusLabel(row.provider)}</span>
+                        <span className="line-clamp-1 block text-sm font-semibold" style={{ color: "var(--st-text)" }}>{row.client_name || "Cliente no informado"}</span>
+                        <span className="line-clamp-2 block text-xs" style={{ color: "var(--st-text-muted)" }}>{row.issue_description || "Sin descripción"}</span>
+                      </span>
+                      <span className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase" style={{ background: TONE_STYLE[toneByStatus(row.internal_status)].soft, color: TONE_STYLE[toneByStatus(row.internal_status)].color }}>
+                        {toStatusLabel(row.internal_status)}
+                      </span>
+                    </motion.button>
+                  );
+                })}
+              </div>
+            ) : (
+              <EmptyState
+                illustration={<ClearDayIllustration className="h-20 w-20" />}
+                title={actionableOnly ? "Nada que requiera acción" : "No hay casos con estos filtros"}
+                text={actionableOnly ? "Quita \"Solo accionables\" para ver también los casos resueltos." : "Cambia el proveedor, el estado o la búsqueda."}
+              />
+            )}
+          </Panel>
+        ) : section === "integraciones" ? (
+          <Panel>
+            <SectionHeader eyebrow="Proveedores" title="Salud de las integraciones" count={providerHealth.length} />
+            <ExternalIntegrationHealthPanel providers={providerHealth} />
+          </Panel>
+        ) : (
+          <Panel>
+            <SectionHeader eyebrow="Usuarios autorizados" title="Asociaciones cliente–proveedor" count={providerIdentities.length} action={<Button size="sm" leftIcon={FiPlus} onClick={() => setIdentityOpen(true)}>Nueva asociación</Button>} />
+            {providerIdentities.length ? (
+              <div className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">
+                {providerIdentities.map((identity, i) => (
+                  <motion.div key={identity.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i, 9) * 0.03 }} className="rounded-[var(--st-radius-md)] border p-3 text-xs" style={{ borderColor: "var(--st-border)", color: "var(--st-text-muted)" }}>
+                    <p className="flex items-center gap-1.5 text-sm font-semibold" style={{ color: "var(--st-text)" }}><FiUser size={13} /> {identity.client_user_identifier}{identity.provider_user_identifier ? ` → ${identity.provider_user_identifier}` : ""}</p>
+                    <p className="mt-1">{toStatusLabel(identity.provider)}{identity.credential_alias ? ` · ${identity.credential_alias}` : ""}</p>
+                    <p>{[identity.area_name && `Área ${identity.area_name}`, identity.laboratory_name && `Lab ${identity.laboratory_name}`, identity.equipment_serial && `Serie ${identity.equipment_serial}`].filter(Boolean).join(" · ") || "Sin área ni equipo"}</p>
+                  </motion.div>
+                ))}
+              </div>
+            ) : (
+              <EmptyState illustration={<ClearDayIllustration className="h-20 w-20" />} title="Sin asociaciones registradas" text="Vincula usuarios autorizados de cada proveedor con su área, laboratorio y equipo." />
+            )}
+          </Panel>
+        )}
 
-          <div className="flex flex-wrap justify-end gap-2">
-            <Button variant="secondary" onClick={() => setCreateModalOpen(false)} disabled={creating}>Cancelar</Button>
-            <Button variant="primary" icon={FiPlus} loading={creating} onClick={handleCreateCase}>Crear caso</Button>
+        {/* Detalle del caso */}
+        <Modal open={Boolean(selectedCase)} onClose={() => !busyCaseId && setSelectedCaseId(null)} title={selectedCase ? `Caso ${selectedCase.code || `EXT-${selectedCase.id}`}` : "Caso externo"} maxWidth="max-w-3xl">
+          {selectedCase ? (
+            <div className="st-scope space-y-4">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wide" style={{ color: "var(--st-text-faint)" }}>{toStatusLabel(selectedCase.provider)}</p>
+                <h3 className="text-lg font-semibold" style={{ color: "var(--st-text)" }}>{selectedCase.client_name || "Cliente no informado"}</h3>
+                <div className="mt-1 flex flex-wrap gap-1.5 text-xs">
+                  <span className="rounded-full px-2 py-0.5 font-semibold" style={{ background: TONE_STYLE[toneByStatus(selectedCase.internal_status)].soft, color: TONE_STYLE[toneByStatus(selectedCase.internal_status)].color }}>Interno: {toStatusLabel(selectedCase.internal_status)}</span>
+                  <span className="rounded-full px-2 py-0.5 font-semibold" style={{ background: "var(--st-surface-sunken)", color: "var(--st-text-muted)" }}>Externo: {toStatusLabel(selectedCase.external_status || "sin_estado")}</span>
+                </div>
+              </div>
+              <p className="rounded-[var(--st-radius-md)] px-3 py-2.5 text-sm" style={{ background: "var(--st-surface-sunken)", color: "var(--st-text)" }}>{selectedCase.issue_description || "Sin descripción"}</p>
+              <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3" style={{ color: "var(--st-text-muted)" }}>
+                {[["Área", selectedCase.area_name], ["Serie", selectedCase.equipment_serial], ["Ref. externa", selectedCase.provider_case_reference], ["Último sync", formatDateTimeEs(selectedCase.last_sync_at)], ["Intentos", selectedCase.sync_attempts || 0], ["Próximo reintento", formatDateTimeEs(selectedCase.next_sync_retry_at)]].map(([label, value]) => (
+                  <div key={label} className="rounded-[var(--st-radius-md)] border px-3 py-2" style={{ borderColor: "var(--st-border)" }}>
+                    <p className="text-[10px] font-semibold uppercase tracking-[0.12em]" style={{ color: "var(--st-text-faint)" }}>{label}</p>
+                    <p className="mt-0.5" style={{ color: "var(--st-text)" }}>{value || "N/D"}</p>
+                  </div>
+                ))}
+              </div>
+              {selectedCase.sync_last_error ? <p className="rounded-[var(--st-radius-md)] px-3 py-2 text-xs" style={{ background: "var(--st-danger-soft)", color: "var(--st-danger)" }}>Error de sincronización: {selectedCase.sync_last_error}</p> : null}
+              {selectedCase.state_drift ? <p className="rounded-[var(--st-radius-md)] px-3 py-2 text-xs" style={{ background: "var(--st-warning-soft)", color: "var(--st-warning)" }}>Desalineado con el proveedor: {selectedCase.state_drift_detail?.reason || "revisa la reconciliación"}</p> : null}
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" leftIcon={FiCheckCircle} disabled={busyCaseId === selectedCase.id} onClick={() => setCeacDecisionTarget({ caseId: selectedCase.id, decision: "resolve_first_level" })}>CEAC resuelve 1er nivel</Button>
+                <Button size="sm" variant="secondary" leftIcon={FiSend} disabled={busyCaseId === selectedCase.id} onClick={() => setCeacDecisionTarget({ caseId: selectedCase.id, decision: "escalate_field_visit" })}>Escalar a visita</Button>
+                <Button size="sm" variant="secondary" leftIcon={FiRepeat} loading={busyCaseId === selectedCase.id} onClick={() => handleRetry(selectedCase.id)}>Reintentar sync</Button>
+                <Button size="sm" variant="secondary" leftIcon={FiActivity} loading={busyCaseId === selectedCase.id} onClick={() => handleReconcile(selectedCase.id)}>Reconciliar</Button>
+              </div>
+              <AnimatePresence>
+                {ceacDecisionTarget?.caseId === selectedCase.id ? (
+                  <motion.div key={ceacDecisionTarget.decision} initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}>
+                    <CorrectiveActionForm
+                      title={ceacDecisionTarget.decision === "resolve_first_level" ? "Detalle de la resolución CEAC" : "Motivo del escalamiento a visita"}
+                      fields={[{ key: "notes", label: "Detalle (mínimo 6 caracteres)", type: "textarea", required: true, wide: true }]}
+                      busy={busyCaseId === selectedCase.id}
+                      onCancel={() => setCeacDecisionTarget(null)}
+                      onSubmit={submitCeacDecision}
+                    />
+                  </motion.div>
+                ) : null}
+              </AnimatePresence>
+              <div>
+                <p className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em]" style={{ color: "var(--st-text-faint)" }}><FiClock size={12} /> Eventos</p>
+                {(eventsByCase[selectedCase.id] || []).length ? (
+                  <ol className="relative space-y-3 border-l pl-4" style={{ borderColor: "var(--st-border)" }}>
+                    {eventsByCase[selectedCase.id].map((event, i) => (
+                      <motion.li key={event.id} initial={{ opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: Math.min(i, 8) * 0.04 }} className="relative">
+                        <span className="absolute -left-[21px] top-1 h-2.5 w-2.5 rounded-full" style={{ background: "var(--st-accent)" }} />
+                        <p className="text-xs font-semibold" style={{ color: "var(--st-text)" }}>{toStatusLabel(event.event_type)} · {formatDateTimeEs(event.created_at)}</p>
+                        <p className="text-xs" style={{ color: "var(--st-text-faint)" }}>
+                          {event.actor_name || event.actor_email || "Sistema"}
+                          {event.old_internal_status || event.new_internal_status ? ` · ${toStatusLabel(event.old_internal_status)} → ${toStatusLabel(event.new_internal_status)}` : ""}
+                        </p>
+                        {event.comment ? <p className="mt-0.5 text-xs" style={{ color: "var(--st-text-muted)" }}>{event.comment}</p> : null}
+                      </motion.li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p className="text-xs" style={{ color: "var(--st-text-faint)" }}>{busyCaseId === selectedCase.id ? "Cargando eventos…" : "Sin eventos registrados."}</p>
+                )}
+              </div>
+            </div>
+          ) : null}
+        </Modal>
+
+        {/* Nuevo caso */}
+        <Modal open={createModalOpen} onClose={() => !creating && setCreateModalOpen(false)} title="Nuevo caso externo" maxWidth="max-w-3xl">
+          <div className="st-scope space-y-3">
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <label className="block text-xs font-medium" style={{ color: "var(--st-text-muted)" }}>
+                Proveedor *
+                <select value={createDraft.provider} onChange={setCreate("provider")} className={inputClass} style={inputStyle}>
+                  {PROVIDER_OPTIONS.filter((item) => item.value).map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                </select>
+              </label>
+              {field("Cliente", createDraft.client_name, setCreate("client_name"))}
+              {field("Área *", createDraft.area_name, setCreate("area_name"))}
+              {field("Laboratorio", createDraft.laboratory_name, setCreate("laboratory_name"))}
+              {field("Serie del equipo *", createDraft.equipment_serial, setCreate("equipment_serial"))}
+              {field("Código de alarma *", createDraft.alarm_code, setCreate("alarm_code"))}
+            </div>
+            {field("Tipo de incidencia *", createDraft.incident_type, setCreate("incident_type"))}
+            {field("Descripción del problema *", createDraft.issue_description, setCreate("issue_description"), { rows: 3 })}
+            {field("Enlaces de fotos (separados por coma o salto de línea)", createDraft.photo_urls, setCreate("photo_urls"), { rows: 2 })}
+            <Button leftIcon={FiPlus} loading={creating} className="w-full justify-center" onClick={handleCreateCase}>Crear caso</Button>
           </div>
-        </div>
-      </Modal>
-    </div>
+        </Modal>
+
+        {/* Nueva asociación */}
+        <Modal open={identityOpen} onClose={() => !savingIdentity && setIdentityOpen(false)} title="Nueva asociación cliente–proveedor" maxWidth="max-w-2xl">
+          <div className="st-scope space-y-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="block text-xs font-medium" style={{ color: "var(--st-text-muted)" }}>
+                Proveedor *
+                <select value={identityDraft.provider} onChange={setIdentity("provider")} className={inputClass} style={inputStyle}>
+                  {PROVIDER_OPTIONS.filter((item) => item.value).map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                </select>
+              </label>
+              {field("Usuario del cliente *", identityDraft.client_user_identifier, setIdentity("client_user_identifier"))}
+              {field("Usuario en el proveedor", identityDraft.provider_user_identifier, setIdentity("provider_user_identifier"))}
+              {field("Alias de la credencial", identityDraft.credential_alias, setIdentity("credential_alias"))}
+              {field("Área", identityDraft.area_name, setIdentity("area_name"))}
+              {field("Laboratorio", identityDraft.laboratory_name, setIdentity("laboratory_name"))}
+              {field("Serie del equipo", identityDraft.equipment_serial, setIdentity("equipment_serial"))}
+            </div>
+            <Button
+              leftIcon={FiLink}
+              loading={savingIdentity}
+              className="w-full justify-center"
+              onClick={async () => {
+                const valid = identityDraft.provider && identityDraft.client_user_identifier.trim();
+                await handleSaveIdentity();
+                if (valid) setIdentityOpen(false);
+              }}
+            >
+              Guardar asociación
+            </Button>
+          </div>
+        </Modal>
+      </div>
+    </DashboardLayout>
   );
 };
 

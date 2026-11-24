@@ -1,8 +1,8 @@
 import React, { useState } from "react";
 import { FUEL_TYPE_OPTIONS, readVehicleFuelProfile, writeVehicleFuelProfile } from "../attendanceFlowUtils";
 
-// Consumo promedio y tipo de combustible de la salida con vehiculo personal (opcional). Se recuerda en el
-// dispositivo; buildOperationalStartPayload lo agrega a la salida.
+// Consumo promedio y tipo de combustible al cerrar la salida con vehiculo personal (opcional). Se recuerda en el
+// dispositivo; los payloads de cierre (buildOperationalClosurePayload / buildOperationalTripClosePayload) lo envian.
 export default function VehicleFuelFields({ inputClassName = "", labelClassName = "" }) {
   const [profile, setProfile] = useState(readVehicleFuelProfile);
   const update = (patch) => {

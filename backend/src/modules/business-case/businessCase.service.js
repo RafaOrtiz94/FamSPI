@@ -508,6 +508,10 @@ async function saveFeasibilityDecision(
               fallback_offer_kind: normalizedFallback,
             },
           );
+          // Sigue como venta/alquiler: se genera su F.ST-19 como proceso nuevo.
+          await require("../private-purchases/privatePurchases.service").generateFst19(privatePurchaseId, {
+            reason: "business_case_not_feasible_fallback",
+          });
         }
       }
     }

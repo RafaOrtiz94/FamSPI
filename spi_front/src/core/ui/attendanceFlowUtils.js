@@ -522,8 +522,10 @@ export const resolveAttendancePendingActions = (attendanceData = {}, now = new D
   // Fase 6 (Plan Maestro Asistencia): recordatorios suaves basados en tiempo
   // transcurrido, calculados en el cliente con datos que ya llegan en el payload
   // (sin job de backend ni notificacion push).
-  const lunchStart = attendanceData?.lunch_start_time;
-  const lunchEnd = attendanceData?.lunch_end_time;
+  // Marca real primero: con salida operacional lunch_start_time es la ventana fija del acta (14:00).
+  const hasRealLunch = Boolean(attendanceData?.real_lunch_start_time);
+  const lunchStart = hasRealLunch ? attendanceData.real_lunch_start_time : attendanceData?.lunch_start_time;
+  const lunchEnd = hasRealLunch ? attendanceData?.real_lunch_end_time : attendanceData?.lunch_end_time;
   if (lunchStart && !lunchEnd) {
     const elapsed = minutesSince(lunchStart, now);
     if (Number.isFinite(elapsed) && elapsed > LUNCH_REMINDER_MINUTES) {
@@ -645,8 +647,8 @@ export const validateOperationalVehicleClosure = ({ requiresClosure, endKm, endP
 // recuperacion ante 409 distinta y unificarla es una decision de producto,
 // no un refactor mecanico).
 
-// Consumo promedio (L/100 km) y tipo de combustible del vehiculo personal. Opcional por ahora; se guarda en el
-// dispositivo para no reescribirlo en cada salida. Viaticos lo usa para topar la factura de combustible.
+// Consumo promedio (L/100 km) y tipo de combustible del vehiculo personal. Se pide al CERRAR la salida (junto al
+// kilometraje final). Opcional por ahora; se recuerda en el dispositivo. Viaticos lo usa para topar el combustible.
 const VEHICLE_FUEL_PROFILE_KEY = "attendance_vehicle_fuel_profile";
 export const FUEL_TYPE_OPTIONS = [
   { value: "extra", label: "Extra" },
@@ -665,8 +667,8 @@ export const readVehicleFuelProfile = () => {
 export const writeVehicleFuelProfile = (profile) => {
   try { localStorage.setItem(VEHICLE_FUEL_PROFILE_KEY, JSON.stringify(profile)); } catch { /* sin almacenamiento */ }
 };
-const fuelProfilePayload = (usesPersonalVehicle) => {
-  if (!usesPersonalVehicle) return {};
+// El backend solo lo toma si la salida es con vehiculo personal.
+const fuelProfilePayload = () => {
   const { consumption, fuelType } = readVehicleFuelProfile();
   const value = Number(String(consumption).replace(",", "."));
   return {
@@ -695,7 +697,6 @@ export const buildOperationalStartPayload = ({
     uses_personal_vehicle: Boolean(usesPersonalVehicle),
     odometer_start_km: startKm,
     start_odometer_photo: startPhoto,
-    ...fuelProfilePayload(usesPersonalVehicle),
     operational_destination_label: String(destinationLabel || "").trim(),
     operational_destination_city: String(destinationCity || "").trim(),
     ...(teleworkRequestId ? { telework_request_id: Number(teleworkRequestId) } : {}),
@@ -706,10 +707,12 @@ export const buildOperationalStartPayload = ({
 export const buildOperationalClosurePayload = ({ endKm, endPhoto }) => ({
   odometer_end_km: endKm,
   end_odometer_photo: endPhoto,
+  ...fuelProfilePayload(),
 });
 
 export const buildOperationalTripClosePayload = ({ closureReason, endKm, endPhoto }) => ({
   closure_reason: String(closureReason || "").trim() || "Cierre de viaje operacional",
   odometer_end_km: endKm,
   end_odometer_photo: endPhoto,
+  ...fuelProfilePayload(),
 });

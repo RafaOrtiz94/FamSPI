@@ -64,7 +64,7 @@ const AprobacionCronogramas = lazy(() => import("../modules/comercial/pages/Apro
 const DashboardServicio = lazy(() => import("../modules/servicio/pages/Dashboard"));
 const ServicioMantenimientos = lazy(() => import("../modules/servicio/pages/Mantenimientos"));
 const ServicioSolicitudes = lazy(() => import("../modules/servicio/pages/Solicitudes"));
-const ServicioDisponibilidad = lazy(() => import("../modules/servicio/pages/Disponibilidad"));
+const ServicioAgenda = lazy(() => import("../modules/servicio/pages/Agenda"));
 const ServicioCapacitaciones = lazy(() => import("../modules/servicio/pages/Capacitaciones"));
 const ServicioEquipos = lazy(() => import("../modules/servicio/pages/Equipos"));
 // TODO: modules/servicio/pages/Aprobaciones.jsx aun no existe en el repo -- ruta
@@ -452,12 +452,13 @@ const AppRoutes = () => {
           </Route>
 
           <Route path="/dashboard/servicio-tecnico" element={<DashboardServicio />} />
-          <Route path="/dashboard/servicio-tecnico/cronograma" element={<ServicioDisponibilidad mode="cronograma" />} />
+          <Route path="/dashboard/servicio-tecnico/cronograma" element={<ServicioAgenda />} />
           <Route path="/dashboard/servicio-tecnico/inspecciones" element={<Navigate to="/dashboard/servicio-tecnico/solicitudes" replace />} />
           <Route path="/dashboard/servicio-tecnico/correctivos" element={<ServicioMantenimientos initialTab="corrective" />} />
           <Route path="/dashboard/servicio-tecnico/mantenimientos" element={<ServicioMantenimientos />} />
           <Route path="/dashboard/servicio-tecnico/solicitudes" element={<ServicioSolicitudes />} />
-          <Route path="/dashboard/servicio-tecnico/disponibilidad" element={<ServicioDisponibilidad />} />
+          {/* Disponibilidad vive en el cronograma (agenda) y en el inicio de cada rol. */}
+          <Route path="/dashboard/servicio-tecnico/disponibilidad" element={<Navigate to="/dashboard/servicio-tecnico/cronograma" replace />} />
           <Route path="/dashboard/servicio-tecnico/capacitaciones" element={<ServicioCapacitaciones />} />
           <Route path="/dashboard/servicio-tecnico/equipos" element={<ServicioEquipos />} />
           <Route
@@ -506,12 +507,10 @@ const AppRoutes = () => {
           </Route>
           <Route
             element={
+              // Casos externos ST-01-04 = control de integraciones con proveedores: jefatura de servicio, TI y gerencia.
               <ProtectedRoute
                 allowedRoles={[
                   "servicio_tecnico",
-                  "tecnico",
-                  "ing_servicio",
-                  "esp_app",
                   "jefe_tecnico",
                   "jefe_servicio",
                   "jefe_servicio_tecnico",

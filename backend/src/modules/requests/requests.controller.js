@@ -349,7 +349,7 @@ exports.processCreditDecision = asyncHandler(async (req, res) => {
 exports.registerInspectionResult = asyncHandler(async (req, res) => {
   const id = parseInt(req.params.id, 10);
   try {
-    const result = await service.registerIndependentInspectionResult(id, req.body || {}, req.user);
+    const result = await service.registerIndependentInspectionResult(id, req.body || {}, req.user, req.file);
     res.json({ ok: true, ...result });
   } catch (error) {
     logger.error({ error: error.message }, "❌ Error registrando resultado F.ST-07");

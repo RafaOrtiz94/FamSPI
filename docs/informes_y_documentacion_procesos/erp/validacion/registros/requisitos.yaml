@@ -1,0 +1,1612 @@
+# Fuente única de requisitos (URS) y trazabilidad de FAM ERP (prototipo previo a la aprobación).
+# De aquí se generan VAL-ERP-02_URS.md y RTM.md (scripts/generar_paquete.py). No editar esos .md a mano.
+#
+# criticidad: Crítica | Mayor | Menor   (VAL-ERP-03 justifica la criticidad por riesgo)
+# di: true si el requisito protege integridad de datos (ALCOA+, WHO TRS 1033 Anexo 4)
+# verificaciones[].estado: pendiente | preliminar_pasa | pasa | falla | na
+#   preliminar_pasa = ejecutado sobre código sin commit ni etiqueta (prototipo); no cuenta para liberación
+# dq.estado: pendiente | revisado_ti | aprobado
+
+documento: VAL-ERP-02
+version: 0.11
+fecha: 2026-11-22
+
+requisitos:
+  # --- Seguridad y acceso ------------------------------------------------------------
+  - id: URS-ERP-SEC-001
+    cat: Seguridad y acceso
+    req: "Cada persona entra con su propio usuario y contraseña; tras 5 intentos fallidos la cuenta se bloquea 15 minutos y el evento queda registrado."
+    just: "La contabilidad exige atribuir cada acción a una persona (ALCOA: atribuible)."
+    criticidad: Crítica
+    di: true
+    criterio: "5 intentos fallidos bloquean la cuenta (423); sin token ningún recurso responde (401); intentos registrados en auditoría."
+    fuente: "Plan §4.2; Propuesta v1.5 §seguridad"
+    fase: 1
+    diseno: [ADR-001, ERP-001]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-02] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-SEC-001 (bloqueo y acceso sin token), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-API_vitest_20261122T131707.json }
+      - { etapa: OQ, prueba: OQ-ERP-SEC-001-UI (pantalla de ingreso), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-SEC-001_01_ingreso.png }
+  - id: URS-ERP-SEC-002
+    cat: Seguridad y acceso
+    req: "El jefe contable y el administrador de TI deben usar doble factor (TOTP) en cada ingreso."
+    just: "Son los roles que contabilizan, cierran períodos y administran accesos."
+    criticidad: Crítica
+    di: true
+    criterio: "Sin código válido no se emite token de acceso; el token intermedio no sirve como acceso; el segundo ingreso pide el código."
+    fuente: "Plan §4.2"
+    fase: 1
+    diseno: [ADR-001]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-02] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-SEC-002 (API), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-API_vitest_20261122T131707.json }
+      - { etapa: OQ, prueba: OQ-ERP-SEC-002-UI (configuración y código en cada ingreso), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-SEC-002_02_jefe_pide_codigo_en_cada_ingreso.png }
+  - id: URS-ERP-SEC-003
+    cat: Seguridad y acceso
+    req: "Segregación de funciones (C16): quien registra un asiento no puede contabilizarlo; el contador no contabiliza; el auditor solo lee; el administrador de TI no registra ni consulta asientos."
+    just: "Control interno básico contra errores y fraude."
+    criticidad: Crítica
+    di: true
+    criterio: "La base de datos rechaza que posted_by = created_by (ERP_C16_SEGREGATION); la matriz rol × acción responde 403 donde corresponde; 0 asientos con posted_by = created_by."
+    fuente: "Plan §4.1 C16"
+    fase: 1
+    diseno: [ADR-001, ERP-002]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-02] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-SEC-003 (API y base), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-API_vitest_20261122T131707.json }
+      - { etapa: OQ, prueba: OQ-ERP-SEC-003-UI (jefe con borrador propio), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-SEC-003_01_jefe_no_contabiliza_lo_propio.png }
+      - { etapa: OQ, prueba: OQ-ERP-SEC-003-UI (TI sin menú contable), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-SEC-003_02_ti_sin_acceso_contable.png }
+      - { etapa: OQ, prueba: OQ-ERP-DB-001 (0 violaciones en la base), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-DB-001_verificacion_base_20261122T131757.log }
+  - id: URS-ERP-SEC-004
+    cat: Seguridad y acceso
+    req: "Cambiar el rol, desactivar a un usuario o cerrar sesión revoca de inmediato sus sesiones abiertas. Solo TI administra usuarios; la contraseña temporal no se guarda en claro."
+    just: "Un cambio de funciones o una salida de la empresa no puede dejar accesos vivos."
+    criticidad: Mayor
+    di: true
+    criterio: "Tras el cambio, el token anterior responde 401; la contraseña se guarda como hash scrypt."
+    fuente: "Plan §4.2"
+    fase: 1
+    diseno: [ADR-001]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-02] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-SEC-004 (API), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-API_vitest_20261122T131707.json }
+      - { etapa: OQ, prueba: OQ-ERP-SEC-004-UI (usuarios y roles), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-SEC-004_01_usuarios_y_roles.png }
+  - id: URS-ERP-SEC-005
+    cat: Seguridad y acceso
+    req: "Las credenciales de producción (base de datos, firma de tokens, cifrado del doble factor) viven en Google Secret Manager; nunca en el repositorio ni en un .env de producción."
+    just: "Regla de la empresa para Neon y Cloud Run."
+    criticidad: Crítica
+    di: false
+    criterio: "Inspección del despliegue: variables tomadas de Secret Manager; búsqueda de secretos en el repositorio sin hallazgos."
+    fuente: "Plan §1 regla 5"
+    fase: 1
+    diseno: [ADR-002]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-03] }
+    verificaciones:
+      - { etapa: IQ, prueba: IQ-ERP-SEC-005, estado: pendiente }
+
+  # --- Núcleo contable (controles en la base de datos) ---------------------------------
+  - id: URS-ERP-GL-001
+    cat: Núcleo contable
+    req: "Partida doble garantizada por la base de datos (C1): no puede existir un asiento contabilizado cuyo debe no sea igual a su haber, ni con menos de dos líneas; cada línea tiene valor en una sola columna."
+    just: "Es la regla fundamental de la contabilidad; si dependiera solo del código, un error del programa la rompería."
+    criticidad: Crítica
+    di: true
+    criterio: "Contabilizar un asiento descuadrado es rechazado por la base (ERP_C1_UNBALANCED); cuadre global de lo contabilizado = verdadero."
+    fuente: "Plan §1 regla 2; §4.1 C1"
+    fase: 1
+    diseno: [ADR-001, ERP-002]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-01] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-GL-001 (API y base), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-API_vitest_20261122T131707.json }
+      - { etapa: OQ, prueba: OQ-ERP-GL-001-UI (formulario muestra la diferencia), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-GL-001_02_nuevo_asiento_descuadrado.png }
+      - { etapa: OQ, prueba: OQ-ERP-DB-001 (cuadre global), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-DB-001_verificacion_base_20261122T131757.log }
+  - id: URS-ERP-GL-002
+    cat: Núcleo contable
+    req: "Inmutabilidad (C2): un asiento contabilizado y sus líneas no se editan ni se borran, ni por la aplicación ni con SQL directo; las tablas contables no se vacían."
+    just: "Los libros contables deben ser permanentes; la corrección se hace con reversa."
+    criticidad: Crítica
+    di: true
+    criterio: "UPDATE, DELETE, INSERT de líneas y TRUNCATE sobre asientos contabilizados son rechazados para el rol de la aplicación y para el dueño de la base."
+    fuente: "Plan §1 regla 3; §4.1 C2"
+    fase: 1
+    diseno: [ADR-001, ERP-002]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-01] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-GL-002 (API, rol de la aplicación y dueño), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-API_vitest_20261122T131707.json }
+      - { etapa: OQ, prueba: OQ-ERP-GL-002-UI (contabilizado e inmutable), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-GL-002_02_contabilizado_con_numero_y_auditoria.png }
+  - id: URS-ERP-GL-003
+    cat: Núcleo contable
+    req: "Reversa (C3): un asiento se corrige con una reversa que invierte exactamente sus líneas, queda enlazada al original, exige motivo, es única y la contabiliza otra persona; una reversa no se revierte."
+    just: "Deja rastro completo de la corrección sin alterar el original."
+    criticidad: Crítica
+    di: true
+    criterio: "La base rechaza una reversa cuyas líneas no reflejan el original (ERP_C3_REVERSAL); segunda reversa y reversa de una reversa rechazadas; motivo en la auditoría."
+    fuente: "Plan §4.1 C3"
+    fase: 1
+    diseno: [ERP-002]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-01] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-GL-003 (API y base), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-API_vitest_20261122T131707.json }
+      - { etapa: OQ, prueba: OQ-ERP-GL-003-UI (original revertido), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-GL-003_01_original_revertido.png }
+      - { etapa: OQ, prueba: OQ-ERP-GL-003-UI (reversa con motivo), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-GL-003_02_reversa_con_motivo_en_auditoria.png }
+  - id: URS-ERP-GL-004
+    cat: Núcleo contable
+    req: "Períodos (C4): no se contabiliza en un período cerrado; cerrar exige que no queden borradores; reabrir exige un motivo que queda en la auditoría con el usuario y la hora."
+    just: "Protege los estados financieros ya presentados."
+    criticidad: Crítica
+    di: true
+    criterio: "Contabilizar en período cerrado → ERP_C4_PERIOD_CLOSED; cerrar con borradores → ERP_PERIOD_DRAFTS; reabrir sin motivo → rechazo; motivo visible en la auditoría."
+    fuente: "Plan §4.1 C4; E1.2"
+    fase: 1
+    diseno: [ERP-002]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-01] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-PER-001 (API y base), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-API_vitest_20261122T131707.json }
+      - { etapa: OQ, prueba: OQ-ERP-PER-001-UI (rechazo en período cerrado), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-PER-001_02_rechazo_periodo_cerrado.png }
+      - { etapa: OQ, prueba: OQ-ERP-PER-001-UI (reabrir exige motivo), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-PER-001_03_reabrir_exige_motivo.png }
+  - id: URS-ERP-GL-005
+    cat: Núcleo contable
+    req: "Numeración (C5): el número se asigna al contabilizar, es consecutivo y sin huecos por diario y año, también con contabilizaciones simultáneas; un borrador no tiene número y nadie puede imponerlo."
+    just: "Requisito de los libros oficiales y de la auditoría externa."
+    criticidad: Crítica
+    di: true
+    criterio: "12 contabilizaciones simultáneas producen números 1..n sin huecos ni duplicados; un número impuesto en un borrador queda nulo."
+    fuente: "Plan §4.1 C5"
+    fase: 1
+    diseno: [ERP-002]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-01] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-GL-005 (concurrencia), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-API_vitest_20261122T131707.json }
+      - { etapa: OQ, prueba: OQ-ERP-DB-001 (sin huecos por diario), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-DB-001_verificacion_base_20261122T131757.log }
+  - id: URS-ERP-GL-006
+    cat: Núcleo contable
+    req: "Solo las cuentas de movimiento activas reciben asientos (C8), y las cuentas que lo exigen llevan centro de costo activo (C12)."
+    just: "Evita saldos en cuentas de agrupación y permite el control de costos por área."
+    criticidad: Mayor
+    di: true
+    criterio: "Línea en cuenta de agrupación → ERP_C8_SUMMARY_ACCOUNT; cuenta inactiva → ERP_C8_INACTIVE; sin centro de costo cuando se exige → ERP_C12_COST_CENTER."
+    fuente: "Plan §4.1 C8, C12"
+    fase: 1
+    diseno: [ERP-002]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-01] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-GL-006, estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-API_vitest_20261122T131707.json }
+  - id: URS-ERP-GL-007
+    cat: Núcleo contable
+    req: "Los importes se manejan con exactamente dos decimales y sin coma flotante; un importe con más decimales se rechaza en lugar de redondearse en silencio."
+    just: "Diferencias de centavos rompen el cuadre con Oracle y con el SRI."
+    criticidad: Mayor
+    di: true
+    criterio: "0,10 + 0,20 = 0,30 exacto; '10.005' rechazado (400); los reportes devuelven siempre dos decimales."
+    fuente: "Plan §4.2 (decimales)"
+    fase: 1
+    diseno: [ADR-001]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-01] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-GL-007, estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-API_vitest_20261122T131707.json }
+  - id: URS-ERP-GL-008
+    cat: Núcleo contable
+    req: "Registrar un asiento es idempotente: un reintento o un doble clic con la misma clave no crea un segundo asiento."
+    just: "Evita duplicados por fallas de red, base de las interfaces automáticas (Oracle, viáticos)."
+    criticidad: Mayor
+    di: true
+    criterio: "Dos envíos con la misma Idempotency-Key devuelven el mismo asiento."
+    fuente: "Plan §4.2"
+    fase: 1
+    diseno: [ADR-001]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-01] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-GL-008, estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-API_vitest_20261122T131707.json }
+  - id: URS-ERP-GL-009
+    cat: Núcleo contable
+    req: "Flujo borrador → revisión → contabilizado visible en pantalla: lista con estado, formulario que muestra el cuadre en tiempo real y detalle con quién registró y quién contabilizó."
+    just: "Usabilidad para el equipo contable."
+    criticidad: Menor
+    di: false
+    criterio: "Recorrido en navegador: crear, guardar, revisar y contabilizar sin ayuda; estados y responsables visibles."
+    fuente: "Plan E1.3"
+    fase: 1
+    diseno: [VAL-ERP-05 §DQ-04]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-04] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-GL-009-UI (lista), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-GL-001_01_lista_de_asientos.png }
+      - { etapa: OQ, prueba: OQ-ERP-GL-009-UI (formulario cuadrado), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-GL-001_03_nuevo_asiento_cuadrado.png }
+      - { etapa: OQ, prueba: OQ-ERP-GL-009-UI (borrador listo para contabilizar), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-GL-002_01_borrador_listo_para_contabilizar.png }
+
+  # --- Integridad de datos ------------------------------------------------------------------
+  - id: URS-ERP-DI-001
+    cat: Integridad de datos
+    req: "La base registra automáticamente cada cambio (usuario, fecha y hora, valor anterior y nuevo, motivo) y ese registro no puede editarse ni borrarse, ni siquiera por el dueño de la base."
+    just: "ALCOA+: atribuible, contemporáneo, original, duradero."
+    criticidad: Crítica
+    di: true
+    criterio: "Cada escritura genera registro; el rol de la aplicación no tiene UPDATE/DELETE sobre audit.logs; el dueño recibe ERP_AUDIT al intentar borrar."
+    fuente: "Plan §4.4; WHO TRS 1033"
+    fase: 1
+    diseno: [ADR-001, ERP-001]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-01] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-AUD-001 (API y base), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-API_vitest_20261122T131707.json }
+      - { etapa: OQ, prueba: OQ-ERP-AUD-001-UI (bitácora), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-AUD-001_01_bitacora_de_auditoria.png }
+      - { etapa: OQ, prueba: OQ-ERP-DB-001 (privilegios y disparadores), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-DB-001_verificacion_base_20261122T131757.log }
+  - id: URS-ERP-DI-002
+    cat: Integridad de datos
+    req: "Cada asiento guarda tres fechas (C10): contable (dentro del período), del documento y de registro (la pone el servidor), y su origen (C11: manual, reversa, apertura, Oracle, viático) con referencia al documento fuente."
+    just: "Trazabilidad entre el libro y el documento que lo respalda."
+    criticidad: Mayor
+    di: true
+    criterio: "Fecha contable fuera del período → rechazo; sin ejercicio abierto → NO_PERIOD; created_at no se puede fijar desde fuera."
+    fuente: "Plan §4.1 C10, C11"
+    fase: 1
+    diseno: [ERP-002]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-01] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-DI-002, estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-API_vitest_20261122T131707.json }
+
+  # --- Plan de cuentas y períodos ------------------------------------------------------------
+  - id: URS-ERP-COA-001
+    cat: Plan de cuentas y períodos
+    req: "Plan de cuentas jerárquico con naturaleza, tipo (agrupación o movimiento), cuenta de control y centro de costo; el código de una subcuenta empieza con el de su padre; una cuenta con movimientos no cambia su código, naturaleza ni tipo y no se borra (se desactiva)."
+    just: "Estructura que exige la Superintendencia de Compañías y la NIIF para PYMES."
+    criticidad: Mayor
+    di: true
+    criterio: "Código fuera de jerarquía → ERP_ACCOUNT_CODE; subcuenta bajo cuenta de movimiento → ERP_ACCOUNT_PARENT; cambiar o borrar una cuenta usada → ERP_ACCOUNT_IN_USE; solo el jefe contable edita."
+    fuente: "Plan E1.1"
+    fase: 1
+    diseno: [ERP-002]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-01] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-COA-001 (API y base), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-API_vitest_20261122T131707.json }
+      - { etapa: OQ, prueba: OQ-ERP-COA-001-UI (plan borrador), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-COA-001_01_plan_de_cuentas_borrador.png }
+      - { etapa: OQ, prueba: OQ-ERP-COA-001-UI (centros de costo), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-COA-001_02_centros_de_costo.png }
+  - id: URS-ERP-COA-002
+    cat: Plan de cuentas y períodos
+    req: "El plan de cuentas oficial, sus equivalencias con el catálogo de la Superintendencia de Compañías y los casilleros del SRI, las políticas contables y las reglas de asiento por documento están firmados por el Finance Business Operations Head antes de cargar datos reales."
+    just: "El plan del prototipo es un borrador; el contenido contable lo decide el dueño del proceso."
+    criticidad: Crítica
+    di: true
+    criterio: "Documento firmado por el FBOH y cargado; diferencias con el borrador registradas en control de cambios."
+    fuente: "Plan Fase 0, entregables 1 a 3"
+    fase: 0
+    diseno: [Fase 0]
+    dq: { estado: pendiente }
+    verificaciones:
+      - { etapa: DQ, prueba: DQ-ERP-COA-002 (firma del FBOH), estado: pendiente }
+  - id: URS-ERP-PER-001
+    cat: Plan de cuentas y períodos
+    req: "Abrir un ejercicio crea los 12 meses y el período 13 de cierre anual; solo el jefe contable abre, cierra y reabre."
+    just: "Ciclo contable anual con período de ajustes de cierre."
+    criticidad: Mayor
+    di: true
+    criterio: "POST /periods/years crea 13 períodos; el contador recibe 403 al cerrar."
+    fuente: "Plan E1.2"
+    fase: 1
+    diseno: [ERP-002]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-01] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-PER-002 (API), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-API_vitest_20261122T131707.json }
+      - { etapa: OQ, prueba: OQ-ERP-PER-002-UI (períodos 2026), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-PER-001_01_periodos_2026.png }
+
+  # --- Libros y reportes ---------------------------------------------------------------------
+  - id: URS-ERP-RPT-001
+    cat: Libros y reportes
+    req: "Libro diario por rango de fechas y diario, solo con asientos contabilizados, en orden y con totales iguales de debe y haber."
+    just: "Libro obligatorio."
+    criticidad: Mayor
+    di: true
+    criterio: "Caso controlado de febrero de 2032: 3 asientos, debe = haber = 920,35; un borrador no aparece."
+    fuente: "Plan E1.4"
+    fase: 1
+    diseno: [VAL-ERP-05 §DQ-01]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-01] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-RPT-001 (caso controlado), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-API_vitest_20261122T131707.json }
+      - { etapa: OQ, prueba: OQ-ERP-RPT-001-UI, estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-RPT-001_01_libro_diario.png }
+  - id: URS-ERP-RPT-002
+    cat: Libros y reportes
+    req: "Libro mayor por cuenta con saldo inicial, movimientos y saldo corrido según la naturaleza; una cuenta de agrupación incluye sus subcuentas."
+    just: "Libro obligatorio y base de la conciliación."
+    criticidad: Mayor
+    di: true
+    criterio: "Caso controlado: Bancos saldo inicial 1.000,00 → 1.300,00 → 1.254,90."
+    fuente: "Plan E1.4"
+    fase: 1
+    diseno: [VAL-ERP-05 §DQ-01]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-01] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-RPT-002 (caso controlado), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-API_vitest_20261122T131707.json }
+      - { etapa: OQ, prueba: OQ-ERP-RPT-002-UI, estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-RPT-002_01_libro_mayor_bancos.png }
+  - id: URS-ERP-RPT-003
+    cat: Libros y reportes
+    req: "Balance de comprobación por rango: saldo inicial, debe, haber y saldo final por cuenta, con subtotales por agrupación, filtro por nivel y control de cuadre visible."
+    just: "Control mensual del cierre."
+    criticidad: Crítica
+    di: true
+    criterio: "Caso controlado: 81.1 = 1.530,15 (suma de subcuentas); totales 920,35 = 920,35; cuadra = verdadero."
+    fuente: "Plan E1.4"
+    fase: 1
+    diseno: [VAL-ERP-05 §DQ-01]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-01] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-RPT-003 (caso controlado), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-API_vitest_20261122T131707.json }
+      - { etapa: OQ, prueba: OQ-ERP-RPT-003-UI, estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-RPT-003_01_balance_de_comprobacion.png }
+  - id: URS-ERP-RPT-004
+    cat: Libros y reportes
+    req: "Los libros se exportan a CSV y se imprimen con el mismo contenido que se ve en pantalla."
+    just: "Entrega al auditor externo y archivo."
+    criticidad: Menor
+    di: true
+    criterio: "El CSV exportado coincide línea a línea con el reporte en pantalla (comparación de totales)."
+    fuente: "Plan E1.4"
+    fase: 1
+    diseno: [VAL-ERP-05 §DQ-04]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-04] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-RPT-004, estado: pendiente }
+
+  # --- Interfaces y migración (pendientes de la Fase 1) -----------------------------------------
+  - id: URS-ERP-INT-001
+    cat: Interfaces y migración
+    req: "Interfaz contable con Oracle a través de AuditERP (solo lectura, usuario técnico sin SYSTEM), idempotente por documento, con conciliación automática por cuenta y período que bloquea el cierre si hay diferencias."
+    just: "Oracle sigue siendo el libro oficial durante la convivencia."
+    criticidad: Crítica
+    di: true
+    criterio: "Reenviar un lote no duplica asientos; diferencias registradas y cierre bloqueado."
+    fuente: "Plan §5.3; E1.6"
+    fase: 1
+    diseno: [ADR-003]
+    dq: { estado: pendiente }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-INT-001, estado: pendiente }
+  - id: URS-ERP-INT-002
+    cat: Interfaces y migración
+    req: "Saldos iniciales migrados desde Oracle a un cierre de mes acordado, con balance de comprobación igual al de Oracle."
+    just: "Punto de partida del paralelo."
+    criticidad: Crítica
+    di: true
+    criterio: "Balance de comprobación del ERP = Oracle al corte, cuenta por cuenta."
+    fuente: "Plan E1.5"
+    fase: 1
+    diseno: [ADR-003]
+    dq: { estado: pendiente }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-INT-002, estado: pendiente }
+  - id: URS-ERP-INT-003
+    cat: Interfaces y migración
+    req: "Asientos automáticos de los viáticos aprobados en el SPI, a través de una API entre los dos sistemas (sin acceso directo a la base del otro)."
+    just: "Primer origen interno de asientos."
+    criticidad: Mayor
+    di: true
+    criterio: "Un viático aprobado genera un borrador idempotente con origen 'viatico' y referencia al documento del SPI."
+    fuente: "Plan E1.7"
+    fase: 1
+    diseno: [ADR-002]
+    dq: { estado: pendiente }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-INT-003, estado: pendiente }
+
+  # --- Infraestructura y desempeño -------------------------------------------------------------
+  - id: URS-ERP-OPS-001
+    cat: Infraestructura y operación
+    req: "Respaldo diario de la base, prueba de restauración mensual y migraciones verificadas con su checksum antes de cada despliegue."
+    just: "Continuidad y control de cambios."
+    criticidad: Mayor
+    di: true
+    criterio: "Restauración probada en una rama de Neon; erp_meta.migrations coincide con el repositorio."
+    fuente: "Plan §9"
+    fase: 1
+    diseno: [ADR-002]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-03] }
+    verificaciones:
+      - { etapa: IQ, prueba: IQ-ERP-OPS-001, estado: pendiente }
+  - id: URS-ERP-PQ-001
+    cat: Infraestructura y operación
+    req: "Cierre de prueba en paralelo con Oracle: el balance de comprobación del ERP coincide con el de Oracle en un mes real."
+    just: "Criterio de salida de la Fase 1 (F1) y base del acta de estabilización."
+    criticidad: Crítica
+    di: true
+    criterio: "0 diferencias sin explicar al cierre de prueba, firmado por el FBOH."
+    fuente: "Plan Fase 1, criterios de salida"
+    fase: 1
+    diseno: [ADR-003]
+    dq: { estado: pendiente }
+    verificaciones:
+      - { etapa: PQ, prueba: PQ-ERP-001 (cierre de prueba), estado: pendiente }
+  - id: URS-ERP-QA-001
+    cat: Infraestructura y operación
+    req: "El código compila sin errores de tipos (TypeScript estricto) y la compilación de producción de la web es correcta."
+    just: "Criterio de desarrollador senior del plan."
+    criticidad: Menor
+    di: false
+    criterio: "tsc sin errores en API y web; vite build correcto."
+    fuente: "Plan §4.2"
+    fase: 1
+    diseno: [ADR-002]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-03] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-QA-001, estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-QA-001_tipos_y_compilacion_20261122T131707.log }
+  - id: URS-ERP-UI-002
+    cat: Interfaz
+    req: "Al ingresar, el usuario ve todos los módulos del ERP como iconos grandes agrupados por área, con su estado (disponible, sin acceso para su rol o fase en que llega) y un buscador; un módulo aún no construido abre una ficha con lo que hará, su fase, sus dependencias y cómo se valida, sin datos simulados."
+    just: "El ERP abarca contabilidad, auxiliares, tesorería, activos, SRI, inventario, compras, ventas y despacho; el acceso debe ser claro para cada rol."
+    criticidad: Menor
+    di: false
+    criterio: "Recorrido: 16 módulos en 4 áreas; el jefe contable abre Contabilidad; TI ve Contabilidad sin acceso; la ficha de un módulo por construir no muestra datos; el buscador filtra por función; vista en tablet."
+    fuente: "Solicitud de TI del 22/11/2026 (CC-ERP-003); módulos según la propuesta v1.5"
+    fase: 1
+    diseno: [VAL-ERP-05 §DQ-04]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-04] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-UI-002 (módulos con iconos grandes), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-UI-002_01_modulos_con_iconos_grandes.png }
+      - { etapa: OQ, prueba: OQ-ERP-UI-002 (acceso por rol), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-UI-002_03_modulos_vista_ti_contabilidad_sin_acceso.png }
+      - { etapa: OQ, prueba: OQ-ERP-UI-002 (ficha sin datos simulados), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-UI-002_04_ficha_modulo_por_construir_inventario.png }
+      - { etapa: OQ, prueba: OQ-ERP-UI-002 (buscador), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-UI-002_05_buscar_funcion.png }
+      - { etapa: OQ, prueba: OQ-ERP-UI-002 (tablet), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-ERP-UI-002_06_tablet_modulos.png }
+
+  # --- Fase 2: auxiliares, tesorería, activos fijos y cierre -------------------------------
+  - id: URS-ERP-PAR-001
+    cat: Auxiliares (Fase 2)
+    req: "Clientes, proveedores y empleados son terceros únicos por identificación; la cédula y el RUC se validan con su dígito verificador (módulo 10 y 11) en la aplicación y en la base; los del exterior usan un identificador propio."
+    just: "Base de los auxiliares, del SRI (Fase 3) y de la depuración de terceros."
+    criticidad: Mayor
+    di: true
+    criterio: "Cédula con dígito verificador incorrecto rechazada (400) y rechazada por la base; identificación duplicada rechazada; solo contador y jefe registran."
+    fuente: "Plan E2.1; Fase 0 entregable 7"
+    fase: 2
+    diseno: [ERP-003]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-05] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-PAR-001 (API y base), estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-F2_vitest_api_20261122T150118.json }
+      - { etapa: OQ, prueba: OQ-ERP-PAR-001-UI (cédula inválida), estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-PAR-001_01_cedula_invalida_rechazada.png }
+  - id: URS-ERP-AR-001
+    cat: Auxiliares (Fase 2)
+    req: "Toda línea en una cuenta de control (clientes, proveedores, anticipos, empleados) lleva un tercero activo del tipo correcto (C6)."
+    just: "Sin tercero no hay auxiliar ni antigüedad."
+    criticidad: Crítica
+    di: true
+    criterio: "Línea sin tercero → ERP_C6_PARTNER; tercero de otro tipo → ERP_C6_PARTNER_TYPE; 0 líneas de control sin tercero en la base."
+    fuente: "Plan §4.1 C6"
+    fase: 2
+    diseno: [ERP-003]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-05] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-AR-001 (C6), estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-F2_vitest_api_20261122T150118.json }
+      - { etapa: OQ, prueba: OQ-ERP-DB-002 (0 líneas sin tercero), estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-DB-002_verificacion_base_20261122T150118.log }
+      - { etapa: OQ, prueba: OQ-ERP-AR-001-UI (factura con cliente y vencimiento), estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-AR-004_01_factura_con_cliente_y_vencimiento.png }
+  - id: URS-ERP-AR-002
+    cat: Auxiliares (Fase 2)
+    req: "Cuentas por cobrar, por pagar y de empleados muestran las partidas abiertas por tercero con su antigüedad por fecha de vencimiento (por vencer, 1–30, 31–60, 61–90, más de 90) y el control auxiliar = mayor por cuenta de control."
+    just: "Criterio de salida de la Fase 2: auxiliares = cuentas de control."
+    criticidad: Crítica
+    di: true
+    criterio: "Caso controlado: saldo 1.050,00 con 300,00 por vencer y 750,00 en 1–30 días; auxiliar = mayor en las 4 cuentas de control de la demostración."
+    fuente: "Plan E2.1, E2.2; criterios de salida de la Fase 2"
+    fase: 2
+    diseno: [ERP-003, ERP-004]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-05] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-AR-002 (antigüedad y control), estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-F2_vitest_api_20261122T150118.json }
+      - { etapa: OQ, prueba: OQ-ERP-AR-002-UI (cartera), estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-AR-001_01_cartera_por_antiguedad.png }
+      - { etapa: OQ, prueba: OQ-ERP-AP-001-UI (proveedores), estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-AP-001_01_proveedores_por_antiguedad.png }
+      - { etapa: OQ, prueba: OQ-ERP-DB-002 (auxiliar = mayor), estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-DB-002_verificacion_base_20261122T150118.log }
+  - id: URS-ERP-AR-003
+    cat: Auxiliares (Fase 2)
+    req: "Cruces totales o parciales entre facturas y cobros, pagos o anticipos del mismo tercero y cuenta (C7): no se aplica más que el saldo pendiente, el debe y el haber del cruce son iguales, el cruce no se edita ni se borra y solo el jefe contable lo deshace con un motivo. Hay cruce automático por antigüedad."
+    just: "Partidas abiertas confiables y trazables."
+    criticidad: Crítica
+    di: true
+    criterio: "Sobre-aplicación → ERP_C7_OVER_APPLIED; descuadre → ERP_C7_UNBALANCED; otro tercero → ERP_C7_MISMATCH; edición o borrado rechazados también al dueño; deshacer sin motivo o por el contador rechazado."
+    fuente: "Plan §4.1 C7; E2.1"
+    fase: 2
+    diseno: [ERP-003]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-05] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-AR-003 (API y base), estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-F2_vitest_api_20261122T150118.json }
+      - { etapa: OQ, prueba: OQ-ERP-AR-003-UI (cruce parcial automático), estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-AR-003_03_cruce_parcial_automatico.png }
+      - { etapa: OQ, prueba: OQ-ERP-AR-003-UI (deshacer exige motivo), estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-AR-003_04_deshacer_cruce_exige_motivo.png }
+  - id: URS-ERP-AR-004
+    cat: Auxiliares (Fase 2)
+    req: "Cobros, pagos y devoluciones se registran desde el auxiliar como borradores del diario BANCOS, con el tercero y la cuenta bancaria; los contabiliza otra persona (C16)."
+    just: "Flujo de tesorería con segregación."
+    criticidad: Mayor
+    di: true
+    criterio: "El cobro nace como borrador con origen 'cobro'; el contador no lo contabiliza (403); el jefe sí."
+    fuente: "Plan E2.1"
+    fase: 2
+    diseno: [ERP-003]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-05] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-AR-004 (API), estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-F2_vitest_api_20261122T150118.json }
+      - { etapa: OQ, prueba: OQ-ERP-AR-004-UI (registrar cobro), estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-AR-002_01_registrar_cobro.png }
+      - { etapa: OQ, prueba: OQ-ERP-AR-004-UI (borrador espera al jefe), estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-AR-002_02_cobro_borrador_espera_al_jefe.png }
+  - id: URS-ERP-EMP-001
+    cat: Auxiliares (Fase 2)
+    req: "Auxiliar de empleados (préstamos y anticipos) con el mismo control de partidas abiertas."
+    just: "E2.2 del plan."
+    criticidad: Mayor
+    di: true
+    criterio: "Préstamo de prueba de 150,00 aparece como saldo del empleado."
+    fuente: "Plan E2.2"
+    fase: 2
+    diseno: [ERP-003]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-05] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-EMP-001 (API), estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-F2_vitest_api_20261122T150118.json }
+      - { etapa: OQ, prueba: OQ-ERP-EMP-001-UI, estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-EMP-001_01_auxiliar_de_empleados.png }
+  - id: URS-ERP-TRE-001
+    cat: Tesorería (Fase 2)
+    req: "Los extractos bancarios se importan desde CSV solo si saldo inicial + movimientos = saldo final, quedan con su SHA-256, no se importan dos veces y su contenido no se puede alterar."
+    just: "Integridad de la fuente externa de la conciliación."
+    criticidad: Crítica
+    di: true
+    criterio: "Saldos que no cuadran → BANK_TOTALS; el mismo archivo → DUPLICATE; UPDATE del importe → ERP_BANK_IMMUTABLE."
+    fuente: "Plan E2.3"
+    fase: 2
+    diseno: [ERP-003]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-05] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-TRE-001 (API y base), estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-F2_vitest_api_20261122T150118.json }
+      - { etapa: OQ, prueba: OQ-ERP-TRE-001-UI, estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-TRE-001_01_bancos_y_extractos.png }
+  - id: URS-ERP-TRE-002
+    cat: Tesorería (Fase 2)
+    req: "Conciliación bancaria: cada movimiento del banco se enlaza con una línea contabilizada de la misma cuenta y el mismo importe (automático con candidato único a ±3 días o manual); deshacerla exige jefe y motivo; la pantalla explica la diferencia entre el banco y el libro."
+    just: "Criterio de salida F3 de la Fase 2."
+    criticidad: Crítica
+    di: true
+    criterio: "4 de 5 movimientos conciliados automáticamente; la comisión no registrada queda señalada; importe distinto → ERP_BANK_MATCH; diferencia explicada = saldo en libros."
+    fuente: "Plan E2.3; criterio F3"
+    fase: 2
+    diseno: [ERP-003]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-05] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-TRE-002 (API y base), estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-F2_vitest_api_20261122T150118.json }
+      - { etapa: OQ, prueba: OQ-ERP-TRE-002-UI (antes), estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-TRE-002_01_extracto_antes_de_conciliar.png }
+      - { etapa: OQ, prueba: OQ-ERP-TRE-002-UI (después), estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-TRE-002_02_conciliado_falta_registrar_comision.png }
+      - { etapa: OQ, prueba: OQ-ERP-DB-002 (saldos del extracto), estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-DB-002_verificacion_base_20261122T150118.log }
+  - id: URS-ERP-TRE-003
+    cat: Tesorería (Fase 2)
+    req: "Flujo de caja proyectado por semana a partir del saldo de bancos y los vencimientos de cobros y pagos."
+    just: "Planificación de liquidez."
+    criticidad: Menor
+    di: false
+    criterio: "La proyección suma cobros y pagos por semana y muestra el saldo proyectado."
+    fuente: "Plan E2.3"
+    fase: 2
+    diseno: [ERP-003]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-05] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-TRE-003 (API), estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-F2_vitest_api_20261122T150118.json }
+      - { etapa: OQ, prueba: OQ-ERP-TRE-003-UI, estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-TRE-003_01_flujo_de_caja_proyectado.png }
+  - id: URS-ERP-FA-001
+    cat: Activos fijos (Fase 2)
+    req: "Registro de activos fijos (incluidos los equipos en comodato) con costo, valor residual, vida útil, cuentas y centro de costo; para los migrados, la depreciación acumulada al corte; tabla de depreciación en línea recta exacta al centavo."
+    just: "NIIF para PYMES, sección 17; valor en libros correcto desde el primer día."
+    criticidad: Mayor
+    di: true
+    criterio: "1.000,00 en 3 meses = 333,33 + 333,33 + 333,34; activo migrado sin cuotas anteriores al corte; valor en libros incluye lo migrado; el mayor = el registro (99.666,62)."
+    fuente: "Plan E2.4"
+    fase: 2
+    diseno: [ERP-003]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-05] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-FA-001 (API), estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-F2_vitest_api_20261122T150118.json }
+      - { etapa: OQ, prueba: OQ-ERP-FA-001-UI (registro), estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-FA-001_01_activos_con_saldo_migrado.png }
+      - { etapa: OQ, prueba: OQ-ERP-FA-001-UI (tabla), estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-FA-001_02_tabla_de_depreciacion.png }
+      - { etapa: OQ, prueba: OQ-ERP-DB-002 (mayor = registro), estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-DB-002_verificacion_base_20261122T150118.log }
+  - id: URS-ERP-FA-002
+    cat: Activos fijos (Fase 2)
+    req: "La depreciación del mes se genera como un borrador con una cuota por activo, no se duplica, puede regenerarse si se elimina el borrador y, una vez depreciado, el activo no cambia sus datos de cálculo."
+    just: "Depreciación mensual automática y controlada."
+    criticidad: Mayor
+    di: true
+    criterio: "Segunda generación del mismo mes → NOTHING_TO_DEPRECIATE; cambiar el costo de un activo depreciado → ERP_ASSET_DEPRECIATED."
+    fuente: "Plan E2.4"
+    fase: 2
+    diseno: [ERP-003]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-05] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-FA-002 (API y base), estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-F2_vitest_api_20261122T150118.json }
+      - { etapa: OQ, prueba: OQ-ERP-FA-002-UI (borrador), estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-FA-002_01_borrador_de_depreciacion.png }
+      - { etapa: OQ, prueba: OQ-ERP-FA-002-UI (contabilizada), estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-FA-002_02_depreciacion_contabilizada.png }
+  - id: URS-ERP-FA-003
+    cat: Activos fijos (Fase 2)
+    req: "Bajas y ventas de activos con su asiento (costo, depreciación acumulada y resultado)."
+    just: "NIIF para PYMES, sección 17."
+    criticidad: Mayor
+    di: true
+    criterio: "Baja de prueba genera el asiento correcto y detiene la depreciación."
+    fuente: "Plan E2.4"
+    fase: 2
+    diseno: [ERP-003]
+    dq: { estado: pendiente }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-FA-003, estado: pendiente }
+  - id: URS-ERP-CL-001
+    cat: Cierre (Fase 2)
+    req: "Cierre mensual guiado (C13): período anterior cerrado, sin borradores, depreciación contabilizada, conciliación bancaria completa, auxiliares = control y libro cuadrado; el cierre solo se habilita con todo cumplido."
+    just: "Cierre ordenado y verificable."
+    criticidad: Mayor
+    di: true
+    criterio: "Caso controlado: febrero de 2033 con enero abierto, banco pendiente y una cuota sin contabilizar → no se puede cerrar."
+    fuente: "Plan E2.5, C13"
+    fase: 2
+    diseno: [ERP-003]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-05] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-CL-001 (API), estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-F2_vitest_api_20261122T150118.json }
+      - { etapa: OQ, prueba: OQ-ERP-CL-001-UI, estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-CL-001_01_cierre_guiado_noviembre.png }
+  - id: URS-ERP-FS-001
+    cat: Cierre (Fase 2)
+    req: "Estado de situación financiera y estado de resultados por sección de cada cuenta raíz, con la verificación activo = pasivo + patrimonio + resultado."
+    just: "C14; base para la Superintendencia de Compañías."
+    criticidad: Crítica
+    di: true
+    criterio: "Caso controlado: ingresos 1.450,00, gastos 533,33, resultado 916,67, ecuación verdadera; en la demostración la ecuación también cuadra."
+    fuente: "Plan E2.5, C14"
+    fase: 2
+    diseno: [ERP-003]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-05] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-FS-001 (API), estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-F2_vitest_api_20261122T150118.json }
+      - { etapa: OQ, prueba: OQ-ERP-FS-001-UI, estado: preliminar_pasa, evidencia: evidencias/fase2/OQ-ERP-FS-001_01_estados_financieros.png }
+  - id: URS-ERP-INT-004
+    cat: Interfaces y migración
+    req: "Saldos abiertos de clientes y proveedores migrados desde Oracle, partida por partida, con antigüedad igual a Oracle."
+    just: "Criterio F2 de la Fase 2."
+    criticidad: Crítica
+    di: true
+    criterio: "Antigüedad del ERP = Oracle por tercero al corte."
+    fuente: "Plan E2.6"
+    fase: 2
+    diseno: [ADR-003]
+    dq: { estado: pendiente }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-INT-004, estado: pendiente }
+
+  # --- Fase 3 (prototipo parcial): facturación electrónica SRI ---------------------------------
+  - id: URS-ERP-SRI-001
+    cat: Facturación electrónica (Fase 3)
+    req: "El emisor (RUC validado), sus establecimientos y puntos de emisión están configurados; el ambiente es 1 (pruebas) y el prototipo no permite producción."
+    just: "Datos de la infoTributaria y control del ambiente."
+    criticidad: Mayor
+    di: true
+    criterio: "Emisor con RUC válido y ambiente 1 verificado en la base; la base rechaza otro ambiente (CHECK)."
+    fuente: "Plan Fase 3"
+    fase: 3
+    diseno: [ERP-005]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-06] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-SRI-001-UI (configuración), estado: preliminar_pasa, evidencia: evidencias/fase3/OQ-ERP-SRI-006_01_configuracion_emisor.png }
+      - { etapa: OQ, prueba: OQ-ERP-DB-003 (ambiente), estado: preliminar_pasa, evidencia: evidencias/fase3/OQ-ERP-DB-003_verificacion_base_20261122T152029.log }
+  - id: URS-ERP-SRI-002
+    cat: Facturación electrónica (Fase 3)
+    req: "Cálculo exacto de cada línea (subtotal = redondeo de cantidad × precio a 2 decimales − descuento; IVA de la línea redondeado) y totales por tarifa de IVA, sin coma flotante."
+    just: "Diferencias de centavos provocan rechazos o descuadres."
+    criticidad: Crítica
+    di: true
+    criterio: "3 × 1,333333 = 4,00 e IVA 0,60; 2,5 × 19,99 − 1,00 = 48,98 e IVA 7,35; factura de demostración 1.332,00 + 199,80 = 1.531,80."
+    fuente: "Ficha técnica (montos con 2 decimales)"
+    fase: 3
+    diseno: [ERP-005]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-06] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-SRI-002 (API), estado: preliminar_pasa, evidencia: evidencias/fase3/OQ-ERP-F3_vitest_api_20261122T152029.json }
+      - { etapa: OQ, prueba: OQ-ERP-SRI-002-UI (nueva factura), estado: preliminar_pasa, evidencia: evidencias/fase3/OQ-ERP-SRI-001_01_nueva_factura.png }
+  - id: URS-ERP-SRI-003
+    cat: Facturación electrónica (Fase 3)
+    req: "El secuencial se asigna al emitir, por punto de emisión y tipo de comprobante, sin huecos ni duplicados, también con emisiones simultáneas."
+    just: "Requisito del SRI."
+    criticidad: Crítica
+    di: true
+    criterio: "8 emisiones simultáneas → secuenciales 2 a 9 sin huecos; facturas y notas de crédito con secuencias propias."
+    fuente: "Ficha técnica (secuencial de 9 dígitos)"
+    fase: 3
+    diseno: [ERP-005]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-06] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-SRI-003 (concurrencia), estado: preliminar_pasa, evidencia: evidencias/fase3/OQ-ERP-F3_vitest_api_20261122T152029.json }
+      - { etapa: OQ, prueba: OQ-ERP-DB-003 (contadores), estado: preliminar_pasa, evidencia: evidencias/fase3/OQ-ERP-DB-003_verificacion_base_20261122T152029.log }
+  - id: URS-ERP-SRI-004
+    cat: Facturación electrónica (Fase 3)
+    req: "Clave de acceso de 49 dígitos: fecha, tipo, RUC, ambiente, serie, secuencial, código numérico, tipo de emisión y dígito verificador módulo 11."
+    just: "Identificador único del comprobante ante el SRI."
+    criticidad: Crítica
+    di: true
+    criterio: "Campos en su posición y verificador correcto; una clave alterada es detectada; en la base, tipo y RUC coinciden con la clave."
+    fuente: "Ficha técnica (clave de acceso)"
+    fase: 3
+    diseno: [ERP-005]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-06] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-SRI-004 (API), estado: preliminar_pasa, evidencia: evidencias/fase3/OQ-ERP-F3_vitest_api_20261122T152029.json }
+      - { etapa: OQ, prueba: OQ-ERP-SRI-004-UI (factura emitida), estado: preliminar_pasa, evidencia: evidencias/fase3/OQ-ERP-SRI-002_01_factura_emitida_clave_y_xml.png }
+      - { etapa: OQ, prueba: OQ-ERP-DB-003 (clave), estado: preliminar_pasa, evidencia: evidencias/fase3/OQ-ERP-DB-003_verificacion_base_20261122T152029.log }
+  - id: URS-ERP-SRI-005
+    cat: Facturación electrónica (Fase 3)
+    req: "XML de factura y nota de crédito (versión 1.1.0) según la estructura de la ficha técnica, con caracteres especiales escapados, guardado con su SHA-256 y validado con reglas internas antes de emitir."
+    just: "Comprobante electrónico legible por el SRI."
+    criticidad: Crítica
+    di: true
+    criterio: "Validación interna sin errores; '&' y '<' escapados; SHA-256 guardado = SHA-256 del XML."
+    fuente: "Ficha técnica, esquema offline"
+    fase: 3
+    diseno: [ERP-005]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-06] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-SRI-005 (API), estado: preliminar_pasa, evidencia: evidencias/fase3/OQ-ERP-F3_vitest_api_20261122T152029.json }
+      - { etapa: OQ, prueba: OQ-ERP-DB-003 (SHA-256), estado: preliminar_pasa, evidencia: evidencias/fase3/OQ-ERP-DB-003_verificacion_base_20261122T152029.log }
+  - id: URS-ERP-SRI-006
+    cat: Facturación electrónica (Fase 3)
+    req: "El XML se valida contra los XSD oficiales vigentes del SRI, archivados con su versión en el repositorio de normativa."
+    just: "La validación interna no sustituye al esquema oficial."
+    criticidad: Crítica
+    di: true
+    criterio: "0 errores de validación XSD para cada tipo de comprobante."
+    fuente: "Plan §4.5 y §11"
+    fase: 3
+    diseno: [ERP-005]
+    dq: { estado: pendiente }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-SRI-006 (XSD oficial), estado: pendiente }
+  - id: URS-ERP-SRI-007
+    cat: Facturación electrónica (Fase 3)
+    req: "El XML se firma con XAdES-BES usando el certificado de firma electrónica de la empresa, custodiado en un almacén seguro."
+    just: "Sin firma, el SRI no recibe el comprobante."
+    criticidad: Crítica
+    di: true
+    criterio: "Firma verificable con el certificado; la clave privada nunca sale del almacén."
+    fuente: "Ficha técnica (firma)"
+    fase: 3
+    diseno: [ERP-005]
+    dq: { estado: pendiente }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-SRI-007 (firma), estado: pendiente }
+  - id: URS-ERP-SRI-008
+    cat: Facturación electrónica (Fase 3)
+    req: "Envío a los servicios de recepción y autorización del SRI (ambiente de pruebas primero), con reintentos idempotentes y registro de la respuesta."
+    just: "Autorización del comprobante."
+    criticidad: Crítica
+    di: true
+    criterio: "Comprobantes de cada tipo AUTORIZADOS en el ambiente de pruebas del SRI."
+    fuente: "Plan Fase 3, criterios de salida"
+    fase: 3
+    diseno: [ERP-005]
+    dq: { estado: pendiente }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-SRI-008 (envío y autorización), estado: pendiente }
+  - id: URS-ERP-SRI-009
+    cat: Facturación electrónica (Fase 3)
+    req: "Un comprobante emitido no se modifica ni se borra, ni por la aplicación ni con SQL del dueño; se anula con nota de crédito."
+    just: "Integridad del documento tributario."
+    criticidad: Crítica
+    di: true
+    criterio: "Reemitir → SRI_ALREADY_ISSUED; editar o borrar → 409; UPDATE o DELETE del dueño → ERP_SRI_IMMUTABLE."
+    fuente: "Normativa SRI"
+    fase: 3
+    diseno: [ERP-005]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-06] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-SRI-009 (API y base), estado: preliminar_pasa, evidencia: evidencias/fase3/OQ-ERP-F3_vitest_api_20261122T152029.json }
+  - id: URS-ERP-SRI-010
+    cat: Facturación electrónica (Fase 3)
+    req: "La nota de crédito se refiere a una factura emitida del mismo cliente, exige motivo y la suma de notas no supera el total de la factura."
+    just: "Evita créditos indebidos."
+    criticidad: Crítica
+    di: true
+    criterio: "Sin motivo → 400; otro cliente → SRI_CREDIT_NOTE; 50,00 + 45,00 > 94,60 → SRI_CREDIT_NOTE."
+    fuente: "Normativa SRI"
+    fase: 3
+    diseno: [ERP-005]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-06] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-SRI-010 (API), estado: preliminar_pasa, evidencia: evidencias/fase3/OQ-ERP-F3_vitest_api_20261122T152029.json }
+      - { etapa: OQ, prueba: OQ-ERP-SRI-010-UI (nota de crédito), estado: preliminar_pasa, evidencia: evidencias/fase3/OQ-ERP-SRI-004_02_nota_de_credito_emitida.png }
+  - id: URS-ERP-SRI-011
+    cat: Facturación electrónica (Fase 3)
+    req: "Cada comprobante emitido genera su asiento en BORRADOR (cliente con vencimiento, ingresos, IVA; inverso para la nota de crédito) que contabiliza otra persona, y aparece en cuentas por cobrar."
+    just: "Plan Fase 3: asientos automáticos de cada comprobante."
+    criticidad: Crítica
+    di: true
+    criterio: "Asiento 1.531,80 = 1.531,80 con cliente y vencimiento; nota de crédito 194,93 al haber del cliente; ambos cuadran en la base."
+    fuente: "Plan Fase 3"
+    fase: 3
+    diseno: [ERP-005]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-06] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-SRI-011 (API), estado: preliminar_pasa, evidencia: evidencias/fase3/OQ-ERP-F3_vitest_api_20261122T152029.json }
+      - { etapa: OQ, prueba: OQ-ERP-SRI-011-UI (asiento), estado: preliminar_pasa, evidencia: evidencias/fase3/OQ-ERP-SRI-007_01_asiento_automatico_de_la_factura_contabilizado.png }
+      - { etapa: OQ, prueba: OQ-ERP-SRI-011-UI (cartera), estado: preliminar_pasa, evidencia: evidencias/fase3/OQ-ERP-SRI-007_02_factura_y_nota_de_credito_en_cartera.png }
+      - { etapa: OQ, prueba: OQ-ERP-DB-003 (asientos), estado: preliminar_pasa, evidencia: evidencias/fase3/OQ-ERP-DB-003_verificacion_base_20261122T152029.log }
+  - id: URS-ERP-SRI-012
+    cat: Facturación electrónica (Fase 3)
+    req: "Representación impresa (RIDE) con los datos del emisor, comprador, detalle, totales, clave de acceso con código de barras y número de autorización."
+    just: "Entrega al cliente."
+    criticidad: Mayor
+    di: true
+    criterio: "RIDE con todos los campos; mientras no exista autorización, marca visible de que no tiene validez tributaria."
+    fuente: "Ficha técnica (RIDE)"
+    fase: 3
+    diseno: [ERP-005]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-06] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-SRI-012-UI (RIDE sin código de barras), estado: preliminar_pasa, evidencia: evidencias/fase3/OQ-ERP-SRI-003_01_ride_prototipo.png }
+      - { etapa: OQ, prueba: OQ-ERP-SRI-012 (código de barras de la clave), estado: pendiente }
+  - id: URS-ERP-SRI-013
+    cat: Facturación electrónica (Fase 3)
+    req: "Comprobantes de retención, liquidaciones de compra, guías de remisión, notas de débito y anexo transaccional simplificado (ATS)."
+    just: "Alcance completo de la Fase 3."
+    criticidad: Crítica
+    di: true
+    criterio: "Cada tipo generado, validado y autorizado en pruebas; ATS validado con el programa del SRI."
+    fuente: "Plan Fase 3"
+    fase: 3
+    diseno: [ERP-005]
+    dq: { estado: pendiente }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-SRI-013, estado: pendiente }
+
+  # --- Automatizaciones (CC-ERP-006) ------------------------------------------------------------
+  - id: URS-ERP-AUT-001
+    cat: Automatizaciones
+    req: "Las automatizaciones corren con horario de Ecuador, una sola vez por franja, como un usuario técnico que no puede iniciar sesión; cada ejecución queda registrada sin posibilidad de borrarla ni reescribirla; se pueden desactivar y ejecutar a mano (solo jefe contable y TI) y disparar desde Cloud Scheduler con un secreto."
+    just: "Trazabilidad de lo que hace el sistema sin intervención humana."
+    criticidad: Crítica
+    di: true
+    criterio: "Franja repetida omitida; registro terminado inmutable (ERP_JOB_IMMUTABLE); contador 403; Cloud Scheduler sin secreto 401; proceso desactivado omitido por la programación."
+    fuente: "Solicitud de TI del 22/11/2026 (CC-ERP-006)"
+    fase: 2
+    diseno: [ERP-006]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-07] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-AUT-001 (API y base), estado: preliminar_pasa, evidencia: evidencias/automatizaciones/OQ-ERP-JOB_vitest_api_20261122T155017.json }
+      - { etapa: OQ, prueba: OQ-ERP-AUT-001-UI (automatizaciones), estado: preliminar_pasa, evidencia: evidencias/automatizaciones/OQ-ERP-JOB-001_02_automatizaciones_ejecutadas.png }
+      - { etapa: OQ, prueba: OQ-ERP-JOB-004 (registro en la base), estado: preliminar_pasa, evidencia: evidencias/automatizaciones/OQ-ERP-JOB-004_ejecuciones_y_avisos_20261122T155017.log }
+  - id: URS-ERP-AUT-002
+    cat: Automatizaciones
+    req: "Verificación diaria de integridad: cuadre del libro, líneas de control con tercero y disparadores de control activos; si falla, aviso crítico al jefe contable, TI y el auditor, que se cierra solo al corregirse (mitiga R-03)."
+    just: "El dueño de la base podría desactivar controles."
+    criticidad: Crítica
+    di: true
+    criterio: "Con lines_guard desactivado el proceso lo detecta y avisa; al reactivarlo el aviso se cierra."
+    fuente: "Solicitud de TI del 22/11/2026 (CC-ERP-006)"
+    fase: 2
+    diseno: [ERP-006]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-07] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-AUT-002 (disparador desactivado), estado: preliminar_pasa, evidencia: evidencias/automatizaciones/OQ-ERP-JOB_vitest_api_20261122T155017.json }
+  - id: URS-ERP-AUT-003
+    cat: Automatizaciones
+    req: "Lo contable que generan las automatizaciones (depreciación mensual, cruces) se hace con autor 'Automatización'; los asientos nacen en borrador y los contabiliza una persona; los cruces pueden deshacerse con motivo."
+    just: "Mantiene la segregación de funciones (C16)."
+    criticidad: Crítica
+    di: true
+    criterio: "Depreciación de febrero creada por el usuario técnico en borrador, contabilizada por el jefe; cruce nocturno con autor técnico; segunda ejecución no duplica."
+    fuente: "Solicitud de TI del 22/11/2026 (CC-ERP-006)"
+    fase: 2
+    diseno: [ERP-006]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-07] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-AUT-003 (API), estado: preliminar_pasa, evidencia: evidencias/automatizaciones/OQ-ERP-JOB_vitest_api_20261122T155017.json }
+      - { etapa: OQ, prueba: OQ-ERP-JOB-004 (autores), estado: preliminar_pasa, evidencia: evidencias/automatizaciones/OQ-ERP-JOB-004_ejecuciones_y_avisos_20261122T155017.log }
+  - id: URS-ERP-AUT-004
+    cat: Automatizaciones
+    req: "Avisos por rol: cartera vencida por cliente, pagos por vencer, borradores antiguos, movimientos bancarios sin conciliar, períodos sin cerrar desde el día 5, comprobantes sin emitir, depreciación lista; sin duplicados mientras siguen abiertos y con cierre automático cuando la situación se resuelve."
+    just: "Que nada importante dependa de que alguien se acuerde."
+    criticidad: Mayor
+    di: true
+    criterio: "El aviso de cartera vencida aparece y se cierra cuando el cliente paga; marcar como leído baja el contador."
+    fuente: "Solicitud de TI del 22/11/2026 (CC-ERP-006)"
+    fase: 2
+    diseno: [ERP-006]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-07] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-AUT-004 (API), estado: preliminar_pasa, evidencia: evidencias/automatizaciones/OQ-ERP-JOB_vitest_api_20261122T155017.json }
+      - { etapa: OQ, prueba: OQ-ERP-AUT-004-UI (avisos), estado: preliminar_pasa, evidencia: evidencias/automatizaciones/OQ-ERP-JOB-002_01_avisos_del_jefe_contable.png }
+      - { etapa: OQ, prueba: OQ-ERP-AUT-004-UI (campana), estado: preliminar_pasa, evidencia: evidencias/automatizaciones/OQ-ERP-JOB-002_02_campana_en_la_pantalla_de_modulos.png }
+  - id: URS-ERP-AUT-005
+    cat: Automatizaciones
+    req: "Automatizaciones inmediatas: al importar un extracto se concilia en el acto; al contabilizar un cobro o pago se cruza con las partidas más antiguas del tercero."
+    just: "Menos trabajo manual y menos errores."
+    criticidad: Mayor
+    di: true
+    criterio: "Extracto de prueba: 3 de 4 conciliados al importar; cobro desde el auxiliar sin partidas abiertas después de contabilizarlo."
+    fuente: "Solicitud de TI del 22/11/2026 (CC-ERP-006)"
+    fase: 2
+    diseno: [ERP-006]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-07] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-AUT-005 (API), estado: preliminar_pasa, evidencia: evidencias/automatizaciones/OQ-ERP-JOB_vitest_api_20261122T155017.json }
+      - { etapa: OQ, prueba: OQ-ERP-JOB-003 (8 órdenes aleatorios), estado: preliminar_pasa, evidencia: evidencias/automatizaciones/OQ-ERP-JOB-003_orden_aleatorio_20261122T155017.log }
+
+  # --- Fase 4 (GxP): maestros e inventario por lote ------------------------------------------------
+  - id: URS-ERP-INV-001
+    cat: Inventario por lote (Fase 4, GxP)
+    req: "Producto único con sus códigos equivalentes en los catálogos del SPI; bodegas y ubicaciones con temperatura; solo Bodega y el jefe contable crean maestros."
+    just: "Plan E4: producto único con equivalencias a los catálogos del SPI."
+    criticidad: Mayor
+    di: true
+    criterio: "Producto con equivalencia SPI creado por Bodega; búsqueda por código SPI; contador sin permiso."
+    fuente: "Plan Fase 4"
+    fase: 4
+    diseno: [ERP-007]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-08] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-INV-001 (API), estado: preliminar_pasa, evidencia: evidencias/fase4/OQ-ERP-F4_vitest_api_20261122T161307.json }
+      - { etapa: OQ, prueba: OQ-ERP-INV-001-UI (productos y bodegas), estado: preliminar_pasa, evidencia: evidencias/fase4/OQ-ERP-INV-008_01_productos_y_bodegas.png }
+  - id: URS-ERP-INV-002
+    cat: Inventario por lote (Fase 4, GxP)
+    req: "Todo lote recibido entra en cuarentena; solo Calidad lo libera o lo bloquea, con motivo, usuario y hora; las transiciones están controladas por la base y un lote vencido no cambia de estado."
+    just: "GxP (ARCSA, buenas prácticas de almacenamiento)."
+    criticidad: Crítica
+    di: true
+    criterio: "Bodega no libera (403); sin motivo rechazado; cuarentena desde liberado → ERP_LOT_TRANSITION; vencido no se libera."
+    fuente: "Plan Fase 4; ARCSA-DE-2026-003-DASP"
+    fase: 4
+    diseno: [ERP-007]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-08] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-INV-002 (API y base), estado: preliminar_pasa, evidencia: evidencias/fase4/OQ-ERP-F4_vitest_api_20261122T161307.json }
+      - { etapa: OQ, prueba: OQ-ERP-INV-002-UI (cuarentena), estado: preliminar_pasa, evidencia: evidencias/fase4/OQ-ERP-INV-004_01_lotes_en_cuarentena.png }
+      - { etapa: OQ, prueba: OQ-ERP-INV-002-UI (liberar con motivo), estado: preliminar_pasa, evidencia: evidencias/fase4/OQ-ERP-INV-004_02_liberar_lote_con_motivo.png }
+  - id: URS-ERP-INV-003
+    cat: Inventario por lote (Fase 4, GxP)
+    req: "Solo se despachan lotes liberados y vigentes; el despacho sugiere y aplica FEFO (vence primero, sale primero); las existencias nunca quedan negativas."
+    just: "Trazabilidad y seguridad del paciente."
+    criticidad: Crítica
+    di: true
+    criterio: "Lote en cuarentena → STOCK_LOT_NOT_RELEASED; vencido → STOCK_LOT_EXPIRED; 90 donde hay 80 → STOCK_NEGATIVE; FEFO 70 = 50 del lote que vence en marzo + 20 del de junio; en la base 0 negativos y 0 despachos indebidos."
+    fuente: "Plan Fase 4 (FEFO)"
+    fase: 4
+    diseno: [ERP-007]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-08] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-INV-003 (API y base), estado: preliminar_pasa, evidencia: evidencias/fase4/OQ-ERP-F4_vitest_api_20261122T161307.json }
+      - { etapa: OQ, prueba: OQ-ERP-INV-003-UI (sugerencia FEFO), estado: preliminar_pasa, evidencia: evidencias/fase4/OQ-ERP-INV-003_01_despacho_fefo_sugerencia.png }
+      - { etapa: OQ, prueba: OQ-ERP-INV-003-UI (despacho por lotes), estado: preliminar_pasa, evidencia: evidencias/fase4/OQ-ERP-INV-003_02_despacho_por_lotes_y_costo.png }
+      - { etapa: OQ, prueba: OQ-ERP-DB-004 (sin negativos ni despachos indebidos), estado: preliminar_pasa, evidencia: evidencias/fase4/OQ-ERP-DB-004_verificacion_base_20261122T161307.log }
+  - id: URS-ERP-INV-004
+    cat: Inventario por lote (Fase 4, GxP)
+    req: "Movimientos inmutables de doble entrada (de una ubicación a otra o hacia fuera de la empresa); los errores se corrigen con otro movimiento; los documentos no se borran."
+    just: "Integridad del kardex (ALCOA+)."
+    criticidad: Crítica
+    di: true
+    criterio: "UPDATE o DELETE de un movimiento, incluso por el dueño → ERP_STOCK_IMMUTABLE; la transferencia no genera asiento ni cambia el valor."
+    fuente: "Plan Fase 4"
+    fase: 4
+    diseno: [ERP-007]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-08] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-INV-004 (API y base), estado: preliminar_pasa, evidencia: evidencias/fase4/OQ-ERP-F4_vitest_api_20261122T161307.json }
+  - id: URS-ERP-INV-005
+    cat: Inventario por lote (Fase 4, GxP)
+    req: "Kardex valorado con costo promedio ponderado por producto, exacto al centavo; la última salida se lleva el residuo."
+    just: "Valoración del inventario."
+    criticidad: Crítica
+    di: true
+    criterio: "10 + 6,50 → promedio 11,00; 3 × 3,333333 = 10,00 → salidas 3,33 y 6,67 y valor final 0,00."
+    fuente: "Plan Fase 4; política de costeo D4 (borrador)"
+    fase: 4
+    diseno: [ERP-007]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-08] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-INV-005 (API), estado: preliminar_pasa, evidencia: evidencias/fase4/OQ-ERP-F4_vitest_api_20261122T161307.json }
+      - { etapa: OQ, prueba: OQ-ERP-INV-005-UI (kardex), estado: preliminar_pasa, evidencia: evidencias/fase4/OQ-ERP-INV-007_01_kardex_glucosa.png }
+  - id: URS-ERP-INV-006
+    cat: Inventario por lote (Fase 4, GxP)
+    req: "Cada recepción, despacho o ajuste genera su asiento en borrador (inventario contra recepciones por facturar, costo de ventas contra inventario, mermas y ajustes contra inventario) y el kardex valorado es igual a la cuenta de inventario del mayor; la diferencia se verifica cada día."
+    just: "Criterio de salida de la Fase 4: kardex valorado = cuenta de inventario."
+    criticidad: Crítica
+    di: true
+    criterio: "Prueba: kardex = mayor después de contabilizar; demostración: 111.800,00 = 111.800,00 = suma de movimientos; la verificación diaria lo controla."
+    fuente: "Plan Fase 4, criterios de salida"
+    fase: 4
+    diseno: [ERP-007]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-08] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-INV-006 (API), estado: preliminar_pasa, evidencia: evidencias/fase4/OQ-ERP-F4_vitest_api_20261122T161307.json }
+      - { etapa: OQ, prueba: OQ-ERP-INV-006-UI (kardex = mayor), estado: preliminar_pasa, evidencia: evidencias/fase4/OQ-ERP-INV-006_02_kardex_igual_al_mayor.png }
+      - { etapa: OQ, prueba: OQ-ERP-DB-004 (tres totales iguales), estado: preliminar_pasa, evidencia: evidencias/fase4/OQ-ERP-DB-004_verificacion_base_20261122T161307.log }
+  - id: URS-ERP-INV-007
+    cat: Inventario por lote (Fase 4, GxP)
+    req: "Toma física: foto de las existencias al iniciar, conteo de Bodega, aprobación de otra persona (jefe contable) y ajuste automático de las diferencias con su asiento; una toma cerrada no cambia."
+    just: "Criterio de salida: toma física = ERP con diferencias justificadas."
+    criticidad: Crítica
+    di: true
+    criterio: "Cerrar con líneas sin contar → COUNT_INCOMPLETE; Bodega no aprueba (403); diferencia de 1 unidad → ajuste de 11,00; editar después de cerrar → 409."
+    fuente: "Plan Fase 4"
+    fase: 4
+    diseno: [ERP-007]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-08] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-INV-007 (API y base), estado: preliminar_pasa, evidencia: evidencias/fase4/OQ-ERP-F4_vitest_api_20261122T161307.json }
+      - { etapa: OQ, prueba: OQ-ERP-INV-007-UI (conteo), estado: preliminar_pasa, evidencia: evidencias/fase4/OQ-ERP-INV-005_01_toma_fisica_con_diferencia.png }
+      - { etapa: OQ, prueba: OQ-ERP-INV-007-UI (aprobada con ajuste), estado: preliminar_pasa, evidencia: evidencias/fase4/OQ-ERP-INV-005_02_toma_fisica_aprobada_con_ajuste.png }
+  - id: URS-ERP-INV-008
+    cat: Inventario por lote (Fase 4, GxP)
+    req: "Automatización diaria de lotes: marca los vencidos, avisa a Bodega y Calidad de los que vencen en 60 días y a Calidad de la cuarentena prolongada."
+    just: "Evita despachar vencidos y reduce mermas."
+    criticidad: Mayor
+    di: true
+    criterio: "El proceso marca vencido un lote cuya fecha pasó, con motivo de la automatización."
+    fuente: "Plan Fase 4; CC-ERP-006"
+    fase: 4
+    diseno: [ERP-007]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-08] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-INV-008 (API), estado: preliminar_pasa, evidencia: evidencias/fase4/OQ-ERP-F4_vitest_api_20261122T161307.json }
+  - id: URS-ERP-INV-009
+    cat: Inventario por lote (Fase 4, GxP)
+    req: "Validación GxP con Calidad: IQ/OQ/PQ del inventario por lote contra la resolución ARCSA vigente, migración del inventario real desde Oracle y reemplazo del CSV del SPI; un mes de operación de Logística sin el CSV."
+    just: "Criterios de salida de la Fase 4."
+    criticidad: Crítica
+    di: true
+    criterio: "Toma física real = ERP; Logística opera un mes sin CSV; dictamen de Calidad."
+    fuente: "Plan Fase 4"
+    fase: 4
+    diseno: [ERP-007]
+    dq: { estado: pendiente }
+    verificaciones:
+      - { etapa: PQ, prueba: PQ-ERP-INV-001, estado: pendiente }
+  - id: URS-ERP-SRI-R-001
+    cat: Compras con el SRI (Fase 5)
+    req: "Importar el TXT de comprobantes recibidos del portal del SRI: columnas por nombre, importes exactos, tipo tomado de la clave de acceso, sin duplicar por clave ni por archivo (huella SHA-256) y consulta inmediata de cada clave."
+    just: "Instrucción de TI: obtener las compras desde el SRI mediante su TXT. Reemplaza la digitación de facturas de proveedores."
+    criticidad: Crítica
+    di: true
+    criterio: "4 claves importadas; el mismo TXT otra vez → 0 nuevas; 0,10 + 0,20 = 0,30 exacto; la NC se reconoce por la clave."
+    fuente: "Instrucción de TI del 22/11/2026; CC-ERP-008"
+    fase: 5
+    diseno: [ERP-008]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-09] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-SRI-R-001 (API), estado: preliminar_pasa, evidencia: evidencias/fase5/OQ-ERP-F5_vitest_api_20261122T165203.json }
+      - { etapa: OQ, prueba: OQ-ERP-SRI-R-001-UI (TXT importado), estado: preliminar_pasa, evidencia: evidencias/fase5/OQ-ERP-SRI-R-001_02_txt_importado_y_consultado_en_el_sri.png }
+      - { etapa: OQ, prueba: OQ-ERP-SRI-R-006 (importes frente al SPI), estado: preliminar_pasa, evidencia: evidencias/fase5/OQ-ERP-SRI-R-006_importes_spi_vs_erp_20261122T165203.log }
+  - id: URS-ERP-SRI-R-002
+    cat: Compras con el SRI (Fase 5)
+    req: "Ingresar un comprobante por la clave de acceso del RIDE (lector de código de barras; acepta espacios y guiones) y consultarlo en el acto."
+    just: "Instrucción de TI: con el RIDE hacer la consulta."
+    criticidad: Mayor
+    di: true
+    criterio: "Clave con guiones → se normaliza a 49 dígitos y queda autorizada con su XML."
+    fuente: "Instrucción de TI del 22/11/2026"
+    fase: 5
+    diseno: [ERP-008]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-09] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-SRI-R-002 (API), estado: preliminar_pasa, evidencia: evidencias/fase5/OQ-ERP-F5_vitest_api_20261122T165203.json }
+      - { etapa: OQ, prueba: OQ-ERP-SRI-R-002-UI (clave del RIDE), estado: preliminar_pasa, evidencia: evidencias/fase5/OQ-ERP-SRI-R-003_01_consulta_por_clave_del_ride.png }
+  - id: URS-ERP-SRI-R-003
+    cat: Compras con el SRI (Fase 5)
+    req: "Consultar cada clave en AutorizacionComprobantesOffline, guardar el XML autorizado inalterable con su huella y reintentar con espera creciente (no encontrado 1 h/6 h/1 día/3 días; sin conexión 1/15/120/1.440 min) mediante una automatización cada 15 minutos que avisa de lo listo y de lo no autorizado."
+    just: "Mismo criterio para todas las automatizaciones con el SRI; calendario reutilizado del SPI."
+    criticidad: Crítica
+    di: true
+    criterio: "Pendiente que vence → el proceso lo consulta; cambiar el XML → ERP_SRI_RECEIVED_IMMUTABLE."
+    fuente: "Instrucción de TI; SPI viaticosSriEnrichment.service.js"
+    fase: 5
+    diseno: [ERP-008]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-09] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-SRI-R-003 (API), estado: preliminar_pasa, evidencia: evidencias/fase5/OQ-ERP-F5_vitest_api_20261122T165203.json }
+      - { etapa: OQ, prueba: OQ-ERP-SRI-R-003 (base), estado: preliminar_pasa, evidencia: evidencias/fase5/OQ-ERP-DB-005_verificacion_base_20261122T165203.log }
+      - { etapa: OQ, prueba: OQ-ERP-AUT-SRI-001-UI, estado: preliminar_pasa, evidencia: evidencias/fase5/OQ-ERP-AUT-SRI-001_01_automatizaciones_sri_ejecutadas.png }
+  - id: URS-ERP-SRI-R-004
+    cat: Compras con el SRI (Fase 5)
+    req: "Comprobaciones del XML antes de registrar: clave consultada, comprador = RUC de la empresa, proveedor, total e IVA contra el TXT; proveedor creado por su RUC si no existe."
+    just: "Evita registrar facturas ajenas o alteradas."
+    criticidad: Crítica
+    di: true
+    criterio: "Comprador distinto → SRI_BUYER; total distinto del TXT → SRI_TOTAL_MISMATCH; no autorizada → SRI_NOT_AUTHORIZED."
+    fuente: "CC-ERP-008"
+    fase: 5
+    diseno: [ERP-008]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-09] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-SRI-R-004 (API), estado: preliminar_pasa, evidencia: evidencias/fase5/OQ-ERP-F5_vitest_api_20261122T165203.json }
+      - { etapa: OQ, prueba: OQ-ERP-SRI-R-004-UI (comprobaciones), estado: preliminar_pasa, evidencia: evidencias/fase5/OQ-ERP-SRI-R-002_01_factura_recibida_con_comprobaciones.png }
+  - id: URS-ERP-SRI-R-005
+    cat: Compras con el SRI (Fase 5)
+    req: "Registrar la factura del proveedor una sola vez: asiento en borrador con gasto y centro de costo (sin orden) o recepciones por facturar (con orden), IVA en compras y cuenta por pagar con tercero y vencimiento."
+    just: "Integra compras con contabilidad y cuentas por pagar."
+    criticidad: Crítica
+    di: true
+    criterio: "1.437,50 → 6.1.04 SER 1.250,00 + IVA 187,50 / proveedor 1.437,50; segundo registro → SRI_RECEIVED_DONE."
+    fuente: "Plan Fase 5"
+    fase: 5
+    diseno: [ERP-008]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-09] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-SRI-R-005 (API), estado: preliminar_pasa, evidencia: evidencias/fase5/OQ-ERP-F5_vitest_api_20261122T165203.json }
+      - { etapa: OQ, prueba: OQ-ERP-SRI-R-005-UI (asiento), estado: preliminar_pasa, evidencia: evidencias/fase5/OQ-ERP-SRI-R-005_01_asiento_de_la_factura_del_proveedor.png }
+  - id: URS-ERP-SRI-R-006
+    cat: Compras con el SRI (Fase 5)
+    req: "Registro contable de notas de crédito y retenciones recibidas."
+    just: "Completa el ciclo de compras."
+    criticidad: Mayor
+    di: true
+    criterio: "NC recibida → reduce la cuenta por pagar del proveedor; retención → crédito tributario."
+    fuente: "CC-ERP-008 (diferido)"
+    fase: 5
+    diseno: [ERP-008]
+    dq: { estado: pendiente }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-SRI-R-007, estado: pendiente }
+  - id: URS-ERP-SRI-R-007
+    cat: Compras con el SRI (Fase 5)
+    req: "Prueba contra el servicio real del SRI (producción) con comprobantes reales de la empresa."
+    just: "En el prototipo el SRI es simulado."
+    criticidad: Crítica
+    di: true
+    criterio: "Un TXT real del mes se importa y todas sus claves quedan autorizadas o con su motivo."
+    fuente: "CC-ERP-008 (diferido a producción)"
+    fase: 5
+    diseno: [ERP-008]
+    dq: { estado: pendiente }
+    verificaciones:
+      - { etapa: PQ, prueba: PQ-ERP-SRI-R-001, estado: pendiente }
+  - id: URS-ERP-SRI-E-001
+    cat: Compras con el SRI (Fase 5)
+    req: "Automatización diaria que consulta por clave el estado ante el SRI de nuestras facturas y notas de crédito emitidas que no constan autorizadas (mismo criterio)."
+    just: "Mismo criterio para todas las automatizaciones con el SRI."
+    criticidad: Mayor
+    di: true
+    criterio: "Documentos emitidos sin autorización → sri_status y fecha de consulta; sólo cambian esos campos."
+    fuente: "Instrucción de TI del 22/11/2026"
+    fase: 5
+    diseno: [ERP-008]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-09] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-SRI-E-001 (API), estado: preliminar_pasa, evidencia: evidencias/fase5/OQ-ERP-F5_vitest_api_20261122T165203.json }
+      - { etapa: OQ, prueba: OQ-ERP-SRI-E-001 (base), estado: preliminar_pasa, evidencia: evidencias/fase5/OQ-ERP-DB-005_verificacion_base_20261122T165203.log }
+  - id: URS-ERP-OC-001
+    cat: Órdenes de compra (Fase 5)
+    req: "Orden de compra con líneas de producto y costo; quien la registra no la aprueba (C16) y el rol compras no aprueba."
+    just: "Segregación de funciones en compras."
+    criticidad: Crítica
+    di: true
+    criterio: "El creador aprueba → 409; compras aprueba → 403; el jefe aprueba la de otra persona."
+    fuente: "Plan Fase 5"
+    fase: 5
+    diseno: [ERP-008]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-09] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-OC-001 (API), estado: preliminar_pasa, evidencia: evidencias/fase5/OQ-ERP-F5_vitest_api_20261122T165203.json }
+  - id: URS-ERP-OC-002
+    cat: Órdenes de compra (Fase 5)
+    req: "Recepción contra la orden aprobada: ingreso a cuarentena al costo de la orden contra recepciones por facturar, con tolerancia de 5 %."
+    just: "Integra compras con inventario por lote."
+    criticidad: Mayor
+    di: true
+    criterio: "50 × 100,00 → lote en cuarentena por 5.000,00; recibir más del 105 % → rechazo."
+    fuente: "Plan Fase 5"
+    fase: 5
+    diseno: [ERP-008]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-09] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-OC-002 (API), estado: preliminar_pasa, evidencia: evidencias/fase5/OQ-ERP-F5_vitest_api_20261122T165203.json }
+      - { etapa: OQ, prueba: OQ-ERP-OC-002-UI (recepción), estado: preliminar_pasa, evidencia: evidencias/fase5/OQ-ERP-OC-002_01_recepcion_contra_la_orden.png }
+  - id: URS-ERP-OC-003
+    cat: Órdenes de compra (Fase 5)
+    req: "Conciliación de tres vías: la factura del proveedor asociada a una orden no supera lo recibido y no facturado + 1 %."
+    just: "Evita pagar lo no recibido."
+    criticidad: Crítica
+    di: true
+    criterio: "Factura mayor a lo recibido → PO_MISMATCH; factura de 5.000,00 contra 5.000,00 recibidos → recepciones por facturar."
+    fuente: "Plan Fase 5"
+    fase: 5
+    diseno: [ERP-008]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-09] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-OC-003 (API), estado: preliminar_pasa, evidencia: evidencias/fase5/OQ-ERP-F5_vitest_api_20261122T165203.json }
+      - { etapa: OQ, prueba: OQ-ERP-OC-003-UI (tres vías), estado: preliminar_pasa, evidencia: evidencias/fase5/OQ-ERP-SRI-R-004_02_registrada_con_tres_vias.png }
+      - { etapa: OQ, prueba: OQ-ERP-OC-003-UI (orden facturada), estado: preliminar_pasa, evidencia: evidencias/fase5/OQ-ERP-OC-003_01_orden_recibida_y_facturada.png }
+  - id: URS-ERP-VEN-001
+    cat: Ventas (Fase 5)
+    req: "Pedido de venta a un cliente activo que solo se confirma con existencias liberadas y vigentes suficientes en la bodega."
+    just: "No vender lo que no se puede despachar (GxP)."
+    criticidad: Crítica
+    di: true
+    criterio: "200 kits con 170 liberados y 100 en cuarentena → SO_NO_STOCK."
+    fuente: "Plan Fase 5"
+    fase: 5
+    diseno: [ERP-008]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-09] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-VEN-001 (API), estado: preliminar_pasa, evidencia: evidencias/fase5/OQ-ERP-F5_vitest_api_20261122T165203.json }
+      - { etapa: OQ, prueba: OQ-ERP-VEN-002-UI (bloqueo), estado: preliminar_pasa, evidencia: evidencias/fase5/OQ-ERP-VEN-002_01_confirmacion_bloqueada_sin_existencias_liberadas.png }
+  - id: URS-ERP-VEN-002
+    cat: Ventas (Fase 5)
+    req: "Despacho del pedido confirmado por Bodega con salida FEFO y asiento de costo de ventas en borrador."
+    just: "Integra ventas con inventario."
+    criticidad: Crítica
+    di: true
+    criterio: "Despacha GLU2703B (vence antes) y CTL2704A (liberado), no el lote en cuarentena."
+    fuente: "Plan Fase 5"
+    fase: 5
+    diseno: [ERP-008]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-09] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-VEN-002 (API), estado: preliminar_pasa, evidencia: evidencias/fase5/OQ-ERP-F5_vitest_api_20261122T165203.json }
+      - { etapa: OQ, prueba: OQ-ERP-VEN-003-UI (egreso FEFO), estado: preliminar_pasa, evidencia: evidencias/fase5/OQ-ERP-VEN-003_02_egreso_fefo_con_lotes.png }
+  - id: URS-ERP-VEN-003
+    cat: Ventas (Fase 5)
+    req: "Factura electrónica del pedido despachado con la misma lógica de la Fase 3 (secuencial, clave, XML, asiento)."
+    just: "Una sola lógica de facturación."
+    criticidad: Crítica
+    di: true
+    criterio: "Pedido despachado → factura emitida y enlazada; facturar un pedido no despachado → SO_TRANSITION."
+    fuente: "Plan Fase 5"
+    fase: 5
+    diseno: [ERP-008]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-09] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-VEN-003 (API), estado: preliminar_pasa, evidencia: evidencias/fase5/OQ-ERP-F5_vitest_api_20261122T165203.json }
+      - { etapa: OQ, prueba: OQ-ERP-VEN-004-UI (factura), estado: preliminar_pasa, evidencia: evidencias/fase5/OQ-ERP-VEN-004_02_factura_electronica_emitida.png }
+  - id: URS-ERP-COM-001
+    cat: Ventas (Fase 5)
+    req: "Liquidación de importación con costo en destino, guía de remisión electrónica y comodatos serializados por equipo."
+    just: "Completan compras y ventas de Famproject."
+    criticidad: Mayor
+    di: true
+    criterio: "Por definir con Compras, Logística y Comercial."
+    fuente: "CC-ERP-008 (diferido)"
+    fase: 5
+    diseno: []
+    dq: { estado: pendiente }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-COM-009, estado: pendiente }
+  - id: URS-ERP-CRE-001
+    cat: Crédito y cobranza
+    req: "Estado de crédito por cliente calculado en una sola función de la base: al día, vencido en plazo de gracia, bloqueado (mora mayor que los días de gracia del cliente o saldo mayor que su cupo), bloqueado con excepción y cartera castigada; la política (gracia, cupo, correo) la cambia solo el jefe contable con motivo."
+    just: "Umbral configurable por cliente (decisión de TI); una sola regla para ERP, SPI y LabControl."
+    criticidad: Crítica
+    di: true
+    criterio: "10 días vencido con gracia 30 → vencido en gracia; gracia 5 → bloqueado; saldo 800 con cupo 750 → bloqueado; ventas no cambia la política (403)."
+    fuente: "Solicitud de TI del 22/11/2026; CC-ERP-009"
+    fase: 5
+    diseno: [ERP-009, ERP-010]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-10] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-CRE-001, estado: preliminar_pasa, evidencia: evidencias/credito/OQ-ERP-CRE_vitest_api_20261122T184500.json }
+      - { etapa: OQ, prueba: OQ-ERP-CRE-001-UI, estado: preliminar_pasa, evidencia: evidencias/credito/OQ-ERP-CRE-001_01_credito_y_cobranza_lista.png }
+  - id: URS-ERP-CRE-002
+    cat: Crédito y cobranza
+    req: "La base impide confirmar un pedido de venta y emitir una factura de un cliente bloqueado o con cartera castigada, a la fecha actual (las notas de crédito no se bloquean)."
+    just: "Prohibición de aprobar facturas y generar pedidos."
+    criticidad: Crítica
+    di: true
+    criterio: "Emitir factura → 409 CREDIT_BLOCKED; UPDATE directo del pedido → ERP_CREDIT_BLOCKED."
+    fuente: "Solicitud de TI del 22/11/2026; CC-ERP-009"
+    fase: 5
+    diseno: [ERP-009, ERP-010]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-10] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-CRE-002, estado: preliminar_pasa, evidencia: evidencias/credito/OQ-ERP-CRE_vitest_api_20261122T184500.json }
+      - { etapa: OQ, prueba: OQ-ERP-CRE-002-UI, estado: preliminar_pasa, evidencia: evidencias/credito/OQ-ERP-CRE-002_01_pedido_bloqueado_por_credito.png }
+      - { etapa: OQ, prueba: OQ-ERP-CRE-002-DB, estado: preliminar_pasa, evidencia: evidencias/credito/OQ-ERP-CRE-DB_verificacion_base_20261122T184500.log }
+  - id: URS-ERP-CRE-003
+    cat: Crédito y cobranza
+    req: "Excepción temporal del bloqueo autorizada por el jefe contable con motivo, máximo 30 días, revocable con motivo e inalterable; no aplica a la cartera castigada."
+    just: "Los clientes son laboratorios clínicos: no dejar sin reactivos a los pacientes mientras se acuerda el pago."
+    criticidad: Crítica
+    di: true
+    criterio: "31 días → 400; ventas → 403; con excepción se emite; revocada → bloqueado; borrar → ERP_CREDIT_EXCEPTION_IMMUTABLE."
+    fuente: "Solicitud de TI del 22/11/2026; CC-ERP-009"
+    fase: 5
+    diseno: [ERP-009, ERP-010]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-10] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-CRE-003, estado: preliminar_pasa, evidencia: evidencias/credito/OQ-ERP-CRE_vitest_api_20261122T184500.json }
+      - { etapa: OQ, prueba: OQ-ERP-CRE-003-UI, estado: preliminar_pasa, evidencia: evidencias/credito/OQ-ERP-CRE-003_02_excepcion_vigente_y_consultas_de_labcontrol.png }
+  - id: URS-ERP-CRE-004
+    cat: Crédito y cobranza
+    req: "Cartera castigada: marca del jefe contable con motivo; bloqueo total, revoca las excepciones vigentes y no admite nuevas; levantarla exige motivo."
+    just: "Clientes con cartera castigada."
+    criticidad: Crítica
+    di: true
+    criterio: "Contador → 403; excepción posterior → CREDIT_WRITTEN_OFF; al levantarla sigue bloqueado si hay mora."
+    fuente: "Solicitud de TI del 22/11/2026; CC-ERP-009"
+    fase: 5
+    diseno: [ERP-009, ERP-010]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-10] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-CRE-004, estado: preliminar_pasa, evidencia: evidencias/credito/OQ-ERP-CRE_vitest_api_20261122T184500.json }
+  - id: URS-ERP-CRE-005
+    cat: Crédito y cobranza
+    req: "Automatización diaria de cobranza: estado de cuenta por correo al cliente con facturas vencidas (primer día y luego cada N días), con el aviso de bloqueo; avisos internos de clientes bloqueados (Ventas y Contabilidad) y sin correo; correo inalterable."
+    just: "Notificación automática a clientes en mora o con cartera castigada."
+    criticidad: Mayor
+    di: true
+    criterio: "Un correo por cliente en 7 días con el total vencido; aviso a Ventas; aviso de cliente sin correo; cambiar el correo → ERP_EMAIL_IMMUTABLE."
+    fuente: "Solicitud de TI del 22/11/2026; CC-ERP-009"
+    fase: 5
+    diseno: [ERP-009, ERP-010]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-10] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-CRE-005, estado: preliminar_pasa, evidencia: evidencias/credito/OQ-ERP-CRE_vitest_api_20261122T184500.json }
+      - { etapa: OQ, prueba: OQ-ERP-CRE-005-UI, estado: preliminar_pasa, evidencia: evidencias/credito/OQ-ERP-CRE-004_01_automatizacion_cobranza_ejecutada.png }
+      - { etapa: OQ, prueba: OQ-ERP-CRE-005-UI-correo, estado: preliminar_pasa, evidencia: evidencias/credito/OQ-ERP-CRE-001_02_cliente_bloqueado_con_estado_de_cuenta.png }
+  - id: URS-ERP-CRE-006
+    cat: Crédito y cobranza
+    req: "Consulta de servicio del estado de crédito para el SPI y LabControl con una clave por sistema (comparación en tiempo constante); cada consulta queda registrada; LabControl y el SPI no crean ni aprueban pedidos de un cliente bloqueado y permiten el pedido si el ERP no responde."
+    just: "Pedidos que vienen del SPI y de LabControl."
+    criticidad: Crítica
+    di: true
+    criterio: "Sin clave o clave errónea → 401; bloqueado → blocked=true y registro; LabControl → 409 CREDIT_BLOCKED; SPI → 409 CREDIT_BLOCKED; ERP caído → permitido y registrado."
+    fuente: "Solicitud de TI del 22/11/2026; CC-ERP-009"
+    fase: 5
+    diseno: [ERP-009, ERP-010]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-10] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-CRE-006, estado: preliminar_pasa, evidencia: evidencias/credito/OQ-ERP-CRE_vitest_api_20261122T184500.json }
+      - { etapa: OQ, prueba: OQ-LC-CRE-001-UI-bloqueado, estado: preliminar_pasa, evidencia: evidencias/credito/OQ-LC-CRE-001_01_labcontrol_pedido_bloqueado_por_credito.png }
+      - { etapa: OQ, prueba: OQ-LC-CRE-001-UI-excepcion, estado: preliminar_pasa, evidencia: evidencias/credito/OQ-LC-CRE-001_02_labcontrol_pedido_enviado_con_excepcion.png }
+  - id: URS-ERP-CRE-007
+    cat: Crédito y cobranza
+    req: "Producción: transporte real del correo de Cobranzas, asiento del castigo y provisión según la política del FBOH, activación de la verificación del SPI y carga de los días de gracia y cupos reales."
+    just: "Diferido a producción."
+    criticidad: Mayor
+    di: true
+    criterio: "Correo real recibido por un cliente piloto; política firmada; SPI con la bandera activa en staging."
+    fuente: "Solicitud de TI del 22/11/2026; CC-ERP-009"
+    fase: 5
+    diseno: [ERP-009, ERP-010]
+    dq: { estado: pendiente, evidencia: [VAL-ERP-05 §DQ-10] }
+    verificaciones:
+      - { etapa: PQ, prueba: PQ-ERP-CRE-001, estado: pendiente }
+  - id: URS-ERP-EQ-001
+    cat: Venta por equivalencias
+    req: "En productos con determinaciones por kit, el pedido se registra en determinaciones y el sistema calcula y muestra antes de guardar los kits completos a despachar, el saldo del cliente que se usa y el sobrante."
+    just: "Facturación por equivalencias solicitada por clientes y contratos (SERCOP)."
+    criticidad: Crítica
+    di: true
+    criterio: "1.200 det con kit de 500 → 3 kits, sobran 300; 2.000 det con kit de 800 → 3 kits, sobran 400; 300 det con saldo de 400 → 0 kits."
+    fuente: "Solicitud de TI del 22/11/2026; CC-ERP-010"
+    fase: 5
+    diseno: [ERP-011, ERP-012, ERP-013, ERP-014]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-11] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-EQ-001, estado: preliminar_pasa, evidencia: evidencias/equivalencias/OQ-ERP-EQ_vitest_api_20261122T200000.json }
+      - { etapa: OQ, prueba: OQ-ERP-EQ-001-UI, estado: preliminar_pasa, evidencia: evidencias/equivalencias/OQ-ERP-EQ-002_01_pedido_2000_det_vista_previa_3_kits.png }
+  - id: URS-ERP-EQ-002
+    cat: Venta por equivalencias
+    req: "El despacho saca kits completos por FEFO con su lote; el sobrante queda como saldo del cliente en un libro inalterable por cliente y producto, que se descuenta del siguiente despacho sin quedar negativo ni usarse dos veces."
+    just: "Decisión de TI: saldo a favor que se descuenta."
+    criticidad: Crítica
+    di: true
+    criterio: "2.000 det → 3 kits y saldo 400; 1.600 det → 2 kits usando 400; borrar el libro → ERP_DET_IMMUTABLE; consumo mayor al saldo → ERP_DET_NEGATIVE."
+    fuente: "CC-ERP-010"
+    fase: 5
+    diseno: [ERP-011, ERP-012, ERP-013, ERP-014]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-11] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-EQ-002, estado: preliminar_pasa, evidencia: evidencias/equivalencias/OQ-ERP-EQ_vitest_api_20261122T200000.json }
+      - { etapa: OQ, prueba: OQ-ERP-EQ-002-UI, estado: preliminar_pasa, evidencia: evidencias/equivalencias/OQ-ERP-EQ-002_02_despachados_3_kits_quedan_400_det.png }
+      - { etapa: OQ, prueba: OQ-ERP-EQ-003-UI, estado: preliminar_pasa, evidencia: evidencias/equivalencias/OQ-ERP-EQ-003_01_siguiente_pedido_usa_el_saldo.png }
+      - { etapa: OQ, prueba: OQ-ERP-EQ-002-DB, estado: preliminar_pasa, evidencia: evidencias/equivalencias/OQ-ERP-EQ-DB_verificacion_base_20261122T200000.log }
+  - id: URS-ERP-EQ-003
+    cat: Venta por equivalencias
+    req: "La factura electrónica muestra las determinaciones pedidas al precio por determinación; el costo del sobrante pasa a inventario en poder de clientes y vuelve a costo de ventas cuando el saldo se usa; al cerrar el contrato el jefe contable bonifica el saldo con motivo."
+    just: "Decisión de TI: inventario en poder del cliente; el costo con su ingreso."
+    criticidad: Crítica
+    di: true
+    criterio: "Factura 2.000 det × 0,85 = 1.700,00; asiento inventario en poder de clientes 200,00 contra costo de ventas; bonificación de 100 det = 50,00; ventas no bonifica (403)."
+    fuente: "CC-ERP-010"
+    fase: 5
+    diseno: [ERP-011, ERP-012, ERP-013, ERP-014]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-11] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-EQ-003, estado: preliminar_pasa, evidencia: evidencias/equivalencias/OQ-ERP-EQ_vitest_api_20261122T200000.json }
+      - { etapa: OQ, prueba: OQ-ERP-EQ-003-UI, estado: preliminar_pasa, evidencia: evidencias/equivalencias/OQ-ERP-EQ-002_03_factura_en_determinaciones.png }
+  - id: URS-ERP-EQ-004
+    cat: Venta por equivalencias
+    req: "La equivalencia de un producto no cambia si tiene pedidos registrados (otra presentación = otro producto)."
+    just: "DEV-ERP-013."
+    criticidad: Mayor
+    di: true
+    criterio: "Cambiar 800 → 500 det con pedidos → 409 PRODUCT_DET_IN_USE; los datos sanitarios sí se actualizan."
+    fuente: "DEV-ERP-013"
+    fase: 5
+    diseno: [ERP-011, ERP-012, ERP-013, ERP-014]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-11] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-EQ-004, estado: preliminar_pasa, evidencia: evidencias/equivalencias/OQ-ERP-EQ_vitest_api_20261122T200000.json }
+  - id: URS-ERP-ARCSA-001
+    cat: "ARCSA: producto y lote"
+    req: "Registro sanitario (número, vigencia, estado y titular) y autorización del titular para distribuir por producto; sin registro vigente o sin autorización no se recibe ni se despacha un dispositivo médico; los mantiene Calidad con motivo."
+    just: "Res. ARCSA-DE-2026-003-DASP (Disp. General Segunda; Art. 71)."
+    criticidad: Crítica
+    di: true
+    criterio: "Sin registro → SANITARY_REG; vencido o suspendido → rechazo; sin autorización → DISTRIBUTION_AUTH; bodega no edita (403)."
+    fuente: "Res. ARCSA-DE-2026-003-DASP"
+    fase: 5
+    diseno: [ERP-011, ERP-012, ERP-013, ERP-014]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-11] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-ARCSA-001, estado: preliminar_pasa, evidencia: evidencias/equivalencias/OQ-ERP-EQ_vitest_api_20261122T200000.json }
+      - { etapa: OQ, prueba: OQ-ERP-ARCSA-001-UI, estado: preliminar_pasa, evidencia: evidencias/equivalencias/OQ-ERP-ARCSA-001_01_productos_con_estado_sanitario.png }
+      - { etapa: OQ, prueba: OQ-ERP-ARCSA-001-UI-bloqueo, estado: preliminar_pasa, evidencia: evidencias/equivalencias/OQ-ERP-ARCSA-001_02_despacho_bloqueado_registro_suspendido.png }
+      - { etapa: OQ, prueba: OQ-ERP-ARCSA-001-DB, estado: preliminar_pasa, evidencia: evidencias/equivalencias/OQ-ERP-EQ-DB_verificacion_base_20261122T200000.log }
+  - id: URS-ERP-ARCSA-002
+    cat: "ARCSA: producto y lote"
+    req: "Todo despacho identifica al cliente destinatario; la trazabilidad del lote muestra proveedor, clientes con lo despachado y lo devuelto, y lo que queda en bodega, con lista exportable para el retiro de mercado."
+    just: "Instructivo BPADT de ARCSA: lote por destinatario; registros de distribución para el retiro."
+    criticidad: Crítica
+    di: true
+    criterio: "Despacho sin destinatario → STOCK_RECIPIENT; la traza muestra al cliente con 5 despachados y 1 devuelto."
+    fuente: "Instructivo BPADT (ARCSA)"
+    fase: 5
+    diseno: [ERP-011, ERP-012, ERP-013, ERP-014]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-11] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-ARCSA-002, estado: preliminar_pasa, evidencia: evidencias/equivalencias/OQ-ERP-EQ_vitest_api_20261122T200000.json }
+      - { etapa: OQ, prueba: OQ-ERP-ARCSA-002-UI, estado: preliminar_pasa, evidencia: evidencias/equivalencias/OQ-ERP-ARCSA-002_01_trazabilidad_del_lote_para_retiro.png }
+  - id: URS-ERP-ARCSA-003
+    cat: "ARCSA: producto y lote"
+    req: "Devoluciones de clientes: solo de un lote despachado a ese cliente, al área de devoluciones (de la que no se despacha); Calidad investiga y decide reintegrar o dar de baja; quien recibe no decide; el registro es inalterable."
+    just: "Instructivo BPADT de ARCSA: reclamos y devoluciones."
+    criticidad: Crítica
+    di: true
+    criterio: "Más de lo despachado → RETURN_NOT_DISPATCHED; fuera del área → RETURNS_AREA; salir sin decisión → RETURNS_AREA; bodega no decide (403); segunda decisión → 409."
+    fuente: "Instructivo BPADT (ARCSA)"
+    fase: 5
+    diseno: [ERP-011, ERP-012, ERP-013, ERP-014]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-11] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-ARCSA-003, estado: preliminar_pasa, evidencia: evidencias/equivalencias/OQ-ERP-EQ_vitest_api_20261122T200000.json }
+      - { etapa: OQ, prueba: OQ-ERP-ARCSA-003-UI, estado: preliminar_pasa, evidencia: evidencias/equivalencias/OQ-ERP-ARCSA-003_01_devolucion_decision_de_calidad.png }
+      - { etapa: OQ, prueba: OQ-ERP-ARCSA-003-UI-reintegro, estado: preliminar_pasa, evidencia: evidencias/equivalencias/OQ-ERP-ARCSA-003_02_devolucion_reintegrada.png }
+  - id: URS-ERP-ARCSA-004
+    cat: "ARCSA: producto y lote"
+    req: "Rol de responsable técnico (químico o bioquímico farmacéutico) y responsable designado del retiro de mercado."
+    just: "Res. ARCSA-DE-2026-003-DASP (definiciones); instructivo BPADT."
+    criticidad: Mayor
+    di: true
+    criterio: "Por definir con Calidad."
+    fuente: "Revisión regulatoria (propuesto)"
+    fase: 5
+    diseno: [ERP-011, ERP-012, ERP-013, ERP-014]
+    dq: { estado: pendiente }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-ARCSA-004, estado: pendiente }
+  - id: URS-ERP-ARCSA-005
+    cat: "ARCSA: producto y lote"
+    req: "Registro de tecnovigilancia: eventos adversos asociados a un lote y su reporte."
+    just: "Res. ARCSA-DE-2026-003-DASP, Art. 70."
+    criticidad: Mayor
+    di: true
+    criterio: "Por definir con Calidad."
+    fuente: "Revisión regulatoria (propuesto)"
+    fase: 5
+    diseno: [ERP-011, ERP-012, ERP-013, ERP-014]
+    dq: { estado: pendiente }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-ARCSA-005, estado: pendiente }
+  - id: URS-ERP-ARCSA-006
+    cat: "ARCSA: producto y lote"
+    req: "Política de retención y respaldo: documentos de compra, recepción, almacenamiento, despacho y transporte hasta un año después de la expiración (cinco años sin expiración)."
+    just: "Instructivo BPADT de ARCSA, documentación."
+    criticidad: Mayor
+    di: true
+    criterio: "Política firmada y verificada en IQ (respaldo y restauración)."
+    fuente: "Revisión regulatoria (propuesto)"
+    fase: 5
+    diseno: [ERP-011, ERP-012, ERP-013, ERP-014]
+    dq: { estado: pendiente }
+    verificaciones:
+      - { etapa: OQ, prueba: IQ-ERP-ARCSA-006, estado: pendiente }
+  - id: URS-ERP-ARCSA-007
+    cat: "ARCSA: producto y lote"
+    req: "Usuarios: cambio obligatorio de la contraseña temporal, nadie cambia su propio rol (con motivo), doble factor para calidad y revisión trimestral de accesos."
+    just: "LOPDP; firma de decisiones GxP; revisión de usuarios y permisos."
+    criticidad: Mayor
+    di: true
+    criterio: "Por construir."
+    fuente: "Revisión de usuarios y permisos (propuesto)"
+    fase: 5
+    diseno: [ERP-011, ERP-012, ERP-013, ERP-014]
+    dq: { estado: pendiente }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-SEC-ARCSA-007, estado: pendiente }
+  - id: URS-ERP-RES-001
+    cat: "Pedido: reserva y crédito"
+    req: "Separación en tiempo real: mientras se arma el pedido lo pedido queda separado 15 minutos y se muestra lo disponible; al registrarse la reserva pasa al pedido; si no se registra vence sola; nadie despacha ni da de baja lo separado para otro pedido."
+    just: "Solicitud de TI del 22/11/2026."
+    criticidad: Crítica
+    di: true
+    criterio: "10 en stock y 8 separados por otro → disponibles 2; cancelar el formulario → 10; despacho manual de 4 con 7 separados → STOCK_RESERVED; anular el pedido libera."
+    fuente: "Solicitud de TI del 22/11/2026; CC-ERP-011"
+    fase: 5
+    diseno: [ERP-015, ERP-016]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-12] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-RES-001, estado: preliminar_pasa, evidencia: evidencias/reservas/OQ-ERP-RES_vitest_api_20261122T210000.json }
+      - { etapa: OQ, prueba: OQ-ERP-RES-001-UI, estado: preliminar_pasa, evidencia: evidencias/reservas/OQ-ERP-RES-001_02_vendedor_2_ve_lo_separado_por_otro.png }
+      - { etapa: OQ, prueba: OQ-ERP-RES-002-UI, estado: preliminar_pasa, evidencia: evidencias/reservas/OQ-ERP-RES-002_01_pedido_registrado_y_confirmado_con_reserva.png }
+  - id: URS-ERP-RES-002
+    cat: "Pedido: reserva y crédito"
+    req: "Al registrar el pedido se verifica el crédito: cliente en mora o sobre su cupo → espera aprobación del jefe contable (nunca quien lo registró) con reserva de 48 horas; rechazo anula y libera; cartera castigada no se registra; la aprobación cubre la factura del pedido."
+    just: "Solicitud de TI del 22/11/2026; CC-ERP-009."
+    criticidad: Crítica
+    di: true
+    criterio: "Mora → pending_approval y aviso al jefe; ventas aprueba → 403; el creador aprueba → SO_SELF_APPROVAL; sin aprobar no se despacha; aprobado → se despacha y factura; factura suelta → CREDIT_BLOCKED; castigado → CREDIT_BLOCKED."
+    fuente: "Solicitud de TI del 22/11/2026; CC-ERP-011"
+    fase: 5
+    diseno: [ERP-015, ERP-017]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-12] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-RES-003, estado: preliminar_pasa, evidencia: evidencias/reservas/OQ-ERP-RES_vitest_api_20261122T210000.json }
+      - { etapa: OQ, prueba: OQ-ERP-RES-003-UI (espera), estado: preliminar_pasa, evidencia: evidencias/reservas/OQ-ERP-RES-003_01_pedido_espera_aprobacion_de_credito.png }
+      - { etapa: OQ, prueba: OQ-ERP-RES-003-UI (aprobado), estado: preliminar_pasa, evidencia: evidencias/reservas/OQ-ERP-RES-003_03_pedido_aprobado_y_confirmado.png }
+  - id: URS-ERP-RES-003
+    cat: "Pedido: reserva y crédito"
+    req: "Integración ERP ↔ SPI sin duplicar: el pedido del SPI se crea en el ERP por API (reserva y crédito); el despacho del ERP se envía al SPI, que registra el expediente y genera el acta con QR; la recepción del cliente vuelve al ERP."
+    just: "Cada dato con un solo dueño (registro de reservas y flujo, §3)."
+    criticidad: Mayor
+    di: true
+    criterio: "Por construir en staging local del SPI con la bandera apagada."
+    fuente: "Propuesto"
+    fase: 5
+    diseno: []
+    dq: { estado: pendiente }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-RES-004, estado: pendiente }
+  - id: URS-ERP-SRI-AP-001
+    cat: "Comprobantes al SRI: aprobación"
+    req: "Todo comprobante que Famproject emite al SRI (factura, nota de crédito, retención, guía de remisión y los que se agreguen) pasa por aprobación: quien lo prepara lo envía, el jefe contable (nunca quien lo preparó) lo aprueba o lo rechaza con motivo y, al aprobarlo, el sistema lo emite (secuencial, clave, XML y asiento)."
+    just: "Solicitud de TI del 22/11/2026."
+    criticidad: Crítica
+    di: true
+    criterio: "Aprobar sin enviar → SRI_APPROVAL; enviar otro → 403; editar por aprobar → 409; el contador aprueba → 403; el jefe aprueba lo propio → SRI_SELF_APPROVAL; rechazo → borrador con motivo; emitido por el sistema con aprobador registrado; SQL directo → ERP_SRI_APPROVAL."
+    fuente: "Solicitud de TI del 22/11/2026; CC-ERP-012"
+    fase: 5
+    diseno: [ERP-018, ERP-019]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-13] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-SRI-AP-001, estado: preliminar_pasa, evidencia: evidencias/aprobacion_sri/OQ-ERP-SRI-AP_vitest_api_20261122T220000.json }
+      - { etapa: OQ, prueba: OQ-ERP-SRI-AP-001-UI (bandeja), estado: preliminar_pasa, evidencia: evidencias/aprobacion_sri/OQ-ERP-SRI-AP-004_01_bandeja_por_aprobar_del_jefe_contable.png }
+      - { etapa: OQ, prueba: OQ-ERP-SRI-AP-001-UI (factura), estado: preliminar_pasa, evidencia: evidencias/aprobacion_sri/OQ-ERP-SRI-AP-001_02_factura_aprobada_y_emitida_por_el_sistema.png }
+      - { etapa: OQ, prueba: OQ-ERP-SRI-AP-001-DB, estado: preliminar_pasa, evidencia: evidencias/aprobacion_sri/OQ-ERP-SRI-AP-DB_verificacion_base_20261122T220000.log }
+  - id: URS-ERP-SRI-AP-002
+    cat: "Comprobantes al SRI: aprobación"
+    req: "Comprobante de retención (07, XML 2.0.0) generado desde la factura del proveedor registrada, con códigos de renta e IVA de un catálogo mantenido por el jefe contable (por validar con la tabla oficial); una retención por factura; asiento proveedor contra retenciones por pagar; aviso si supera los 5 días."
+    just: "Retenciones que Famproject emite al SRI."
+    criticidad: Crítica
+    di: true
+    criterio: "1.000 + IVA 150 con 312 (2 %) y código 1 (30 %) → 20,00 + 45,00 = 65,00; segunda retención → WITHHOLDING_EXISTS; XML con codigoRetencion y numDocSustento; asiento 65,00 contra 20,00 y 45,00."
+    fuente: "Solicitud de TI del 22/11/2026; ficha técnica de comprobantes electrónicos del SRI"
+    fase: 5
+    diseno: [ERP-018]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-13] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-SRI-AP-002, estado: preliminar_pasa, evidencia: evidencias/aprobacion_sri/OQ-ERP-SRI-AP_vitest_api_20261122T220000.json }
+      - { etapa: OQ, prueba: OQ-ERP-SRI-AP-002-UI, estado: preliminar_pasa, evidencia: evidencias/aprobacion_sri/OQ-ERP-SRI-AP-003_03_retencion_aprobada_y_emitida_por_el_sistema.png }
+  - id: URS-ERP-SRI-AP-003
+    cat: "Comprobantes al SRI: aprobación"
+    req: "Guía de remisión (06, XML 1.1.0) generada desde el despacho: transportista, placa, ruta, fechas, destinatario, motivo y detalle con lote y vencimiento; una guía por despacho; sin asiento."
+    just: "Traslado de la mercadería (SRI) y trazabilidad del lote (ARCSA)."
+    criticidad: Crítica
+    di: true
+    criterio: "Guía con GR-KIT × 3 lote GR-L1; segunda guía → WAYBILL_EXISTS; XML con placa y detAdicional Lote; sin asiento."
+    fuente: "Solicitud de TI del 22/11/2026; ficha técnica del SRI"
+    fase: 5
+    diseno: [ERP-018]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-13] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-SRI-AP-003, estado: preliminar_pasa, evidencia: evidencias/aprobacion_sri/OQ-ERP-SRI-AP_vitest_api_20261122T220000.json }
+      - { etapa: OQ, prueba: OQ-ERP-SRI-AP-003-UI, estado: preliminar_pasa, evidencia: evidencias/aprobacion_sri/OQ-ERP-SRI-AP-002_02_guia_aprobada_y_emitida_por_el_sistema.png }
+  - id: URS-ERP-SRI-AP-004
+    cat: "Comprobantes al SRI: aprobación"
+    req: "Nota de débito (05), liquidación de compra (03), RIDE de retención y guía, firma XAdES-BES y envío al SRI al aprobar; validación XSD y del catálogo por el asesor tributario."
+    just: "Completar los comprobantes y la validez tributaria."
+    criticidad: Mayor
+    di: true
+    criterio: "Por construir con el certificado de la empresa."
+    fuente: "Pendiente"
+    fase: 5
+    diseno: []
+    dq: { estado: pendiente }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-ERP-SRI-AP-004, estado: pendiente }

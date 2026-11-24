@@ -92,6 +92,8 @@ const ensureFolderCache = new Map(); // `${parentId}::${name}` -> { folder, expi
 
 /** ♻️ Obtiene o crea carpeta dentro de un parent */
 async function ensureFolder(name, parentId) {
+  // Staging local sin Google: carpeta ficticia (los archivos van a disco, ver isLocalStagingDrive).
+  if (isLocalStagingDrive()) return { id: `local-folder-${String(name || "").replace(/[^a-zA-Z0-9_-]/g, "_")}`, name };
   const cacheKey = `${parentId}::${name}`;
   const cached = ensureFolderCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) return cached.folder;
@@ -103,6 +105,7 @@ async function ensureFolder(name, parentId) {
 }
 
 async function ensureFolderPath(names = [], rootId) {
+  if (isLocalStagingDrive()) return { id: "local-folder", name: names.join("/") };
   if (!rootId) {
     const err = new Error("Se requiere rootId para resolver la ruta de carpetas");
     err.status = 500;
@@ -495,7 +498,28 @@ async function makeFileAnyoneReadable(fileId) {
 }
 
 /** 📤 Subir archivo o firma PNG */
+// Staging local (NODE_ENV=staging con base en localhost) no tiene credenciales de Google: las subidas se guardan
+// en %LOCALAPPDATA%/FamSPI-staging/drive para poder probar flujos completos (fotos de odometro, comprobantes).
+// Nunca aplica en produccion (NODE_ENV=production, base en Neon).
+const isLocalStagingDrive = () => String(process.env.NODE_ENV || "").trim().toLowerCase() === "staging"
+  && ["localhost", "127.0.0.1"].includes(String(process.env.DB_HOST || "").trim())
+  && String(process.env.STAGING_LOCAL_DRIVE || "on").toLowerCase() !== "off";
+
+function storeLocalStagingFile(name, buffer) {
+  const fs = require("fs");
+  const path = require("path");
+  const dir = path.join(process.env.LOCALAPPDATA || require("os").tmpdir(), "FamSPI-staging", "drive");
+  fs.mkdirSync(dir, { recursive: true });
+  const id = `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const file = path.join(dir, `${id}-${String(name || "archivo").replace(/[^a-zA-Z0-9._-]/g, "_")}`);
+  fs.writeFileSync(file, buffer);
+  const url = `file:///${file.split(path.sep).join("/")}`;
+  logger.info({ file }, "[DRIVE] Staging local: archivo guardado en disco (sin Google Drive)");
+  return { id, name, webViewLink: url, webContentLink: url, contentHash: computeSha256HexFromBuffer(buffer) };
+}
+
 async function uploadBase64File(name, base64, mimeType = "image/png", parentId, options = {}) {
+  if (isLocalStagingDrive()) return storeLocalStagingFile(name, Buffer.from(base64, "base64"));
   try {
     const buffer = Buffer.from(base64, "base64");
     const contentHash = computeSha256HexFromBuffer(buffer);

@@ -543,14 +543,15 @@ const normalizeOperationalDestinationCity = (value) => {
 
 const OPERATIONAL_FUEL_TYPES = new Set(["extra", "ecopais", "super", "diesel"]);
 
-// Guarda consumo y tipo de combustible de la salida. Al cerrar solo completa lo que falte (no pisa lo de la salida).
+// Guarda consumo y tipo de combustible de la salida (se piden al cerrarla, junto al kilometraje final).
+// Lo enviado al cierre prevalece; si no se envia, se conserva lo que hubiera.
 const saveOperationalFuelProfile = async (exceptionId, payload = {}) => {
   if (!exceptionId || (payload.fuelConsumption == null && !payload.fuelType)) return;
   try {
     await db.query(
       `UPDATE attendance_exceptions
-          SET fuel_consumption_l_100km = COALESCE(fuel_consumption_l_100km, $2::numeric),
-              fuel_type = COALESCE(fuel_type, $3::text)
+          SET fuel_consumption_l_100km = COALESCE($2::numeric, fuel_consumption_l_100km),
+              fuel_type = COALESCE($3::text, fuel_type)
         WHERE id = $1`,
       [exceptionId, payload.fuelConsumption ?? null, payload.fuelType ?? null]
     );

@@ -1,8 +1,6 @@
 import React from "react";
-import AsistenciaStepper from "../components/AsistenciaStepper";
+import FieldFormPage from "../workspace/FieldFormPage";
 
-const Asistencia = () => {
-  return <AsistenciaStepper />;
-};
+const AsistenciaPage = () => <FieldFormPage formKey="asistencia" />;
 
-export default Asistencia;
+export default AsistenciaPage;

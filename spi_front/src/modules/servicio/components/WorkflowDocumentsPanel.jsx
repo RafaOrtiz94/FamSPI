@@ -1,165 +1,91 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { FiAlertTriangle, FiFileText, FiRefreshCw } from "react-icons/fi";
-import Button from "../../../core/ui/components/Button";
-import Card from "../../../core/ui/components/Card";
+import { motion } from "framer-motion";
+import { FiAlertTriangle, FiExternalLink, FiFileText, FiRefreshCw } from "react-icons/fi";
 import { getWorkflowCatalog, listWorkflowDocuments } from "../../../core/api/servicioApi";
+import { toStatusLabel } from "../../../core/utils/workflowUi";
+import { driveLink, formatDateTime } from "../workspace/forms/FormKit";
 
-let catalogCache = null;
 let catalogPromise = null;
-
-const loadCatalogOnce = async () => {
- if (catalogCache) return catalogCache;
- if (!catalogPromise) {
- catalogPromise = getWorkflowCatalog({ with_compatibility: true, include_inactive: false })
- .then((rows) => {
- catalogCache = Array.isArray(rows) ? rows : [];
- return catalogCache;
- })
- .catch(() => []);
- }
- return catalogPromise;
+const loadCatalogOnce = () => {
+  if (!catalogPromise) {
+    catalogPromise = getWorkflowCatalog({ with_compatibility: true, include_inactive: false })
+      .then((rows) => (Array.isArray(rows) ? rows : []))
+      .catch(() => []);
+  }
+  return catalogPromise;
 };
 
-const toDriveLink = (fileId) => (fileId ? `https://drive.google.com/file/d/${fileId}/view` : null);
+/** Documentos emitidos en el flujo, con aviso si alguna plantilla quedó incompatible. */
+const WorkflowDocumentsPanel = ({ sourceType, sourceId }) => {
+  const [rows, setRows] = useState([]);
+  const [catalog, setCatalog] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
 
-const formatDate = (value) => {
- if (!value) return "N/D";
- const date = new Date(value);
- if (Number.isNaN(date.getTime())) return "N/D";
- return date.toLocaleString("es-EC");
-};
+  const load = async () => {
+    if (!sourceType || !sourceId) return;
+    setLoading(true);
+    setError("");
+    try {
+      const docs = await listWorkflowDocuments({ source_type: sourceType, source_id: sourceId });
+      setRows(Array.isArray(docs) ? docs : []);
+    } catch (err) {
+      setError(err?.message || "No se pudieron cargar los documentos");
+    } finally {
+      setLoading(false);
+    }
+  };
 
-const WorkflowDocumentsPanel = ({ sourceType, sourceId, summary = null }) => {
- const [rows, setRows] = useState([]);
- const [loading, setLoading] = useState(false);
- const [error, setError] = useState("");
- const [catalogRows, setCatalogRows] = useState([]);
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sourceType, sourceId]);
 
- const loadData = async () => {
- if (!sourceType || !sourceId) return;
- setLoading(true);
- setError("");
- try {
- const docs = await listWorkflowDocuments({ source_type: sourceType, source_id: sourceId });
- setRows(Array.isArray(docs) ? docs : []);
- } catch (err) {
- setError(err?.message || "No se pudieron cargar documentos del workflow");
- } finally {
- setLoading(false);
- }
- };
+  useEffect(() => {
+    let alive = true;
+    loadCatalogOnce().then((r) => alive && setCatalog(r));
+    return () => { alive = false; };
+  }, []);
 
- useEffect(() => {
- loadData();
- // eslint-disable-next-line react-hooks/exhaustive-deps
- }, [sourceType, sourceId]);
+  const incompatible = useMemo(() => {
+    const bad = new Set(catalog.filter((c) => c?.compatibility?.is_compatible === false).map((c) => String(c.document_code || "").toUpperCase()));
+    return Array.from(new Set(rows.map((r) => String(r.document_code || "").toUpperCase()))).filter((code) => bad.has(code));
+  }, [catalog, rows]);
 
- useEffect(() => {
- let mounted = true;
- loadCatalogOnce().then((rows) => {
- if (!mounted) return;
- setCatalogRows(Array.isArray(rows) ? rows : []);
- });
- return () => {
- mounted = false;
- };
- }, []);
-
- const incompatibleByCode = useMemo(() => {
- const map = {};
- catalogRows.forEach((item) => {
- const code = String(item?.document_code || "").toUpperCase();
- if (!code) return;
- if (item?.compatibility?.is_compatible === false) {
- map[code] = item.compatibility;
- }
- });
- return map;
- }, [catalogRows]);
-
- const generatedCodes = useMemo(
- () => Array.from(new Set(rows.map((row) => String(row?.document_code || "").toUpperCase()).filter(Boolean))),
- [rows],
- );
-
- const incompatibleGenerated = generatedCodes.filter((code) => Boolean(incompatibleByCode[code]));
-
- return (
- <Card className="rounded-xl border border-slate-200 bg-white p-3 shadow-none">
- <div className="flex items-center justify-between gap-2">
- <div>
- <p className="text-xs uppercase tracking-wide text-slate-500">Expediente documental ST</p>
- <h4 className="text-sm font-semibold text-slate-900">
- {rows.length} documento{rows.length === 1 ? "" : "s"}
- </h4>
- </div>
- <Button size="sm" variant="secondary" icon={FiRefreshCw} onClick={loadData} loading={loading}>
- Recargar
- </Button>
- </div>
-
- {summary?.document_codes?.length ? (
- <div className="mt-2 flex flex-wrap gap-1.5">
- {summary.document_codes.map((code) => (
- <span
- key={code}
- className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700"
- >
- {code}
- </span>
- ))}
- </div>
- ) : null}
-
- {incompatibleGenerated.length > 0 ? (
- <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800">
- <div className="flex items-center gap-2 font-medium">
- <FiAlertTriangle size={14} />
- Compatibilidad de plantilla pendiente
- </div>
- <p className="mt-1">
- Hay documentos emitidos con incompatibilidades detectadas: {incompatibleGenerated.join(", ")}.
- </p>
- </div>
- ) : null}
-
- {error ? (
- <p className="mt-2 text-xs text-rose-700">{error}</p>
- ) : rows.length === 0 ? (
- <p className="mt-2 text-xs text-slate-500">No hay documentos registrados en este workflow.</p>
- ) : (
- <div className="mt-3 space-y-2">
- {rows.slice(0, 8).map((row) => {
- const link = toDriveLink(row?.drive_file_id);
- return (
- <div key={row.id} className="flex items-center justify-between rounded-lg border border-slate-200 px-2 py-2">
- <div className="min-w-0">
- <p className="truncate text-xs font-medium text-slate-900">
- {row.document_code} {row.stage_key ? `· ${row.stage_key}` : ""}
- </p>
- <p className="text-xs text-slate-500">{formatDate(row.created_at)}</p>
- </div>
- {link ? (
- <a
- href={link}
- target="_blank"
- rel="noreferrer"
- className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 underline"
- >
- <FiFileText size={12} />
- Ver
- </a>
- ) : (
- <span className="text-xs text-slate-400">Sin archivo</span>
- )}
- </div>
- );
- })}
- </div>
- )}
- </Card>
- );
+  if (error) return <p className="text-xs" style={{ color: "var(--st-danger)" }}>{error}</p>;
+  return (
+    <div className="space-y-2">
+      {incompatible.length ? (
+        <p className="flex items-start gap-2 rounded-xl p-2.5 text-xs" style={{ background: "var(--st-warning-soft)", color: "var(--st-warning)" }}>
+          <FiAlertTriangle size={14} className="mt-0.5 shrink-0" /> Documentos emitidos con plantilla incompatible: {incompatible.join(", ")}.
+        </p>
+      ) : null}
+      {!rows.length ? (
+        <p className="py-4 text-center text-sm" style={{ color: "var(--st-text-faint)" }}>{loading ? "Cargando documentos…" : "Aún no se emiten documentos en este flujo."}</p>
+      ) : (
+        <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {rows.slice(0, 12).map((row, i) => {
+            const link = driveLink(row.drive_file_id);
+            return (
+              <motion.li key={row.id || i} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.04 }} className="flex min-w-0 items-center gap-3 rounded-xl border p-2.5" style={{ borderColor: "var(--st-border)" }}>
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg" style={{ background: "var(--st-accent-soft)", color: "var(--st-accent)" }}><FiFileText size={16} /></span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-semibold" style={{ color: "var(--st-text)" }}>{row.document_code}{row.stage_key ? ` · ${toStatusLabel(row.stage_key)}` : ""}</p>
+                  <p className="text-xs" style={{ color: "var(--st-text-muted)" }}>{formatDateTime(row.created_at)}</p>
+                </div>
+                {link ? (
+                  <a href={link} target="_blank" rel="noreferrer" aria-label={`Abrir ${row.document_code}`} className="rounded-lg p-2" style={{ color: "var(--st-accent)" }}><FiExternalLink size={15} /></a>
+                ) : <span className="text-[11px]" style={{ color: "var(--st-text-faint)" }}>Sin archivo</span>}
+              </motion.li>
+            );
+          })}
+        </ul>
+      )}
+      <button type="button" onClick={load} className="inline-flex items-center gap-1 text-xs font-semibold" style={{ color: "var(--st-accent)" }}>
+        <FiRefreshCw size={12} className={loading ? "animate-spin" : ""} /> Recargar
+      </button>
+    </div>
+  );
 };
 
 export default WorkflowDocumentsPanel;
-

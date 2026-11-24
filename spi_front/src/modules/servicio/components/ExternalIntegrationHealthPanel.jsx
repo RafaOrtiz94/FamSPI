@@ -1,92 +1,73 @@
 import React from "react";
-import { FiActivity, FiAlertTriangle, FiCheckCircle, FiRefreshCw, FiSlash } from "react-icons/fi";
-import Button from "../../../core/ui/components/Button";
-import ServicioCard from "../design/ServicioCard";
+import { motion } from "framer-motion";
+import { FiActivity, FiAlertTriangle, FiCheckCircle, FiFileText, FiInbox, FiSlash, FiToggleLeft, FiToggleRight, FiXCircle } from "react-icons/fi";
+import { TONE_STYLE } from "../workspace/activityModel";
 
+// "Sin contrato" no es una falla del sistema: es un proveedor pendiente de firma comercial (estado esperado).
+// Se muestra neutro, distinto del error de configuración, que sí es una falla.
 const statusMeta = (status) => {
-  const normalized = String(status || "").toLowerCase();
-  if (normalized === "healthy_mock" || normalized === "stub_ready") {
-    return { label: normalized === "healthy_mock" ? "Operativo (mock)" : "Stub listo", icon: FiCheckCircle, tone: "var(--st-success)" };
-  }
-  if (normalized === "disabled") {
-    return { label: "Deshabilitado", icon: FiSlash, tone: "var(--st-text-faint)" };
-  }
-  // "Bloqueado por contrato" NO es una falla del sistema -- es un proveedor
-  // pendiente de firma comercial, estado esperado y estable (§3.9 del plan
-  // de rework: no debe confundirse visualmente con un error real). Antes ya
-  // se distinguian en el codigo (blocked_contract vs degraded) pero con los
-  // mismos colores de alerta (ambar/rosa) que el resto de la app nunca usa
-  // -- este componente era el unico de todo el modulo que no usaba
-  // tokens.css, coloreaba con clases Tailwind sueltas (slate/emerald/rose).
-  if (normalized === "blocked_contract") {
-    return { label: "Sin contrato — pendiente de firma comercial", icon: FiAlertTriangle, tone: "var(--st-text-muted)" };
-  }
-  if (normalized === "degraded") {
-    return { label: "Error de configuración", icon: FiAlertTriangle, tone: "var(--st-danger)" };
-  }
-  return { label: "Sin estado", icon: FiActivity, tone: "var(--st-text-faint)" };
+  const value = String(status || "").toLowerCase();
+  if (value === "healthy_mock") return { label: "Operativo (simulado)", Icon: FiCheckCircle, tone: "success", live: true };
+  if (value === "stub_ready") return { label: "Listo para conectar", Icon: FiCheckCircle, tone: "success", live: true };
+  if (value === "disabled") return { label: "Deshabilitado", Icon: FiSlash, tone: "neutral" };
+  if (value === "blocked_contract") return { label: "Pendiente de firma comercial", Icon: FiFileText, tone: "neutral" };
+  if (value === "degraded") return { label: "Error de configuración", Icon: FiAlertTriangle, tone: "danger", live: true };
+  return { label: "Sin estado", Icon: FiActivity, tone: "neutral" };
 };
+const TITLES = { navify: "Navify", online_support: "Online Support", rexis: "REXIS", goapp: "GoApp" };
 
-const titleMap = { navify: "Navify", online_support: "Online Support", rexis: "REXIS", goapp: "GoApp" };
+const Chip = ({ icon: Icon, children, tone = "neutral" }) => (
+  <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: TONE_STYLE[tone].soft, color: TONE_STYLE[tone].color }}>
+    <Icon size={11} /> {children}
+  </span>
+);
 
-const ExternalIntegrationHealthPanel = ({ providers = [], loading = false, onRefresh = null }) => {
-  const safeProviders = Array.isArray(providers) ? providers : [];
+/** Estado de cada integración externa: activación, contrato, cola y datos faltantes. */
+const ExternalIntegrationHealthPanel = ({ providers = [] }) => {
+  const list = Array.isArray(providers) ? providers : [];
+  if (!list.length) return <p className="py-6 text-center text-sm" style={{ color: "var(--st-text-faint)" }}>No hay información de salud disponible.</p>;
   return (
-    <ServicioCard className="p-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-base font-semibold" style={{ color: "var(--st-text)", fontFamily: "var(--st-font-display)" }}>Salud de integraciones</h2>
-          <p className="text-xs" style={{ color: "var(--st-text-muted)" }}>Estado de feature flag, contrato y cola por proveedor externo.</p>
-        </div>
-        {onRefresh ? <Button variant="secondary" size="sm" icon={FiRefreshCw} onClick={onRefresh} loading={loading}>Recargar salud</Button> : null}
-      </div>
-
-      <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
-        {safeProviders.map((provider) => {
-          const meta = statusMeta(provider?.status);
-          const StatusIcon = meta.icon;
-          const missingConfig = Array.isArray(provider?.missing_config) ? provider.missing_config : [];
-          const missingContractData = Array.isArray(provider?.missing_contract_data) ? provider.missing_contract_data : [];
-          const isContractPending = String(provider?.status || "").toLowerCase() === "blocked_contract";
-
-          return (
-            <div
-              key={provider?.provider || Math.random()}
-              className="rounded-[var(--st-radius-md)] border p-3"
-              style={{ borderColor: "var(--st-border)", background: isContractPending ? "var(--st-surface-sunken)" : "var(--st-surface)" }}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <p className="text-sm font-semibold" style={{ color: "var(--st-text)" }}>{titleMap[provider?.provider] || provider?.provider || "Proveedor"}</p>
-                  <p className="text-xs" style={{ color: "var(--st-text-faint)" }}>Pendientes cola: {provider?.pending_jobs || 0} · Fallidos: {provider?.failed_jobs || 0}</p>
-                </div>
-                <span className="inline-flex items-center gap-1.5 rounded-[3px] px-2 py-1 text-xs font-medium" style={{ color: meta.tone }}>
-                  <StatusIcon size={13} /> {meta.label}
+    <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+      {list.map((provider, i) => {
+        const meta = statusMeta(provider?.status);
+        const tone = TONE_STYLE[meta.tone];
+        const missingConfig = Array.isArray(provider?.missing_config) ? provider.missing_config : [];
+        const missingContract = Array.isArray(provider?.missing_contract_data) ? provider.missing_contract_data : [];
+        return (
+          <motion.article
+            key={provider?.provider || i}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: i * 0.06 }}
+            className="rounded-[var(--st-radius-md)] border p-4"
+            style={{ borderColor: meta.tone === "danger" ? "var(--st-danger)" : "var(--st-border)", background: "var(--st-surface)" }}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-3">
+                <span className="relative flex h-10 w-10 items-center justify-center rounded-xl" style={{ background: tone.soft, color: tone.color }}>
+                  <meta.Icon size={18} />
+                  {meta.live ? (
+                    <motion.span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full" style={{ background: tone.color }} animate={{ opacity: [1, 0.25, 1] }} transition={{ duration: 1.6, repeat: Infinity }} />
+                  ) : null}
                 </span>
+                <div>
+                  <p className="text-sm font-semibold" style={{ color: "var(--st-text)" }}>{TITLES[provider?.provider] || provider?.provider || "Proveedor"}</p>
+                  <p className="text-xs" style={{ color: tone.color }}>{meta.label}</p>
+                </div>
               </div>
-
-              <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
-                <span className="rounded-[var(--st-radius-sm)] border px-2 py-1" style={{ borderColor: "var(--st-border)", color: "var(--st-text-muted)" }}>Feature flag: {provider?.enabled ? "ON" : "OFF"}</span>
-                <span className="rounded-[var(--st-radius-sm)] border px-2 py-1" style={{ borderColor: "var(--st-border)", color: "var(--st-text-muted)" }}>Contrato: {provider?.contract_approved ? "Aprobado" : "Pendiente"}</span>
-              </div>
-
-              {missingConfig.length > 0 ? (
-                <p className="mt-2 text-xs" style={{ color: "var(--st-danger)" }}>Config faltante: {missingConfig.join(", ")}</p>
-              ) : null}
-              {missingContractData.length > 0 ? (
-                <p className="mt-2 text-xs" style={{ color: "var(--st-text-muted)" }}>Datos externos faltantes: {missingContractData.join(" · ")}</p>
-              ) : null}
             </div>
-          );
-        })}
-
-        {safeProviders.length === 0 ? (
-          <p className="rounded-[var(--st-radius-md)] border border-dashed p-4 text-sm" style={{ borderColor: "var(--st-border)", color: "var(--st-text-faint)" }}>
-            No hay información de salud disponible.
-          </p>
-        ) : null}
-      </div>
-    </ServicioCard>
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              <Chip icon={provider?.enabled ? FiToggleRight : FiToggleLeft} tone={provider?.enabled ? "success" : "neutral"}>{provider?.enabled ? "Activado" : "Desactivado"}</Chip>
+              <Chip icon={FiFileText} tone={provider?.contract_approved ? "success" : "neutral"}>{provider?.contract_approved ? "Contrato aprobado" : "Contrato pendiente"}</Chip>
+              <Chip icon={FiInbox} tone={(provider?.pending_jobs || 0) ? "info" : "neutral"}>{provider?.pending_jobs || 0} en cola</Chip>
+              <Chip icon={FiXCircle} tone={(provider?.failed_jobs || 0) ? "danger" : "neutral"}>{provider?.failed_jobs || 0} fallidos</Chip>
+            </div>
+            {missingConfig.length ? <p className="mt-2 text-xs" style={{ color: "var(--st-danger)" }}>Falta configurar: {missingConfig.join(", ")}</p> : null}
+            {missingContract.length ? <p className="mt-2 text-xs leading-relaxed" style={{ color: "var(--st-text-muted)" }}>Datos del proveedor pendientes: {missingContract.join(" · ")}</p> : null}
+          </motion.article>
+        );
+      })}
+    </div>
   );
 };
 

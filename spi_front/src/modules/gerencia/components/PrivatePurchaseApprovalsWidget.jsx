@@ -426,7 +426,8 @@ const PurchaseApprovalModal = ({ purchase, timelineData, onApprove, onReject, lo
  CONTRACT: 'Contrato',
  INSPECTION_ACT: 'Acta de inspeccion de ambiente',
  DELIVERY_ACT: 'Acta de entrega',
- COMODATO: 'Documento comodato'
+ COMODATO: 'Documento comodato',
+ 'F.ST-19': 'F.ST-19 Requerimiento de proceso de compra'
  };
  return map[docType] || docType?.replace(/_/g, ' ') || 'Documento';
  };

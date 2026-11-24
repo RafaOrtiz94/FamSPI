@@ -1,12 +1,12 @@
 import React, { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useSearchParams } from "react-router-dom";
-import { FiChevronLeft, FiChevronRight, FiCheckCircle, FiUpload } from "react-icons/fi";
-import Button from "../../../core/ui/components/Button";
+import { FiUpload } from "react-icons/fi";
 import { generateTrainingCoordinationPDF } from "../../../core/api/servicioApi";
 import { useUI } from "../../../core/ui/UIContext";
 import FirmaDigital from "./FirmaDigital";
 import ServicioCard from "../design/ServicioCard";
+import { StepperFrame, StepperDone } from "../workspace/forms/StepperFrame";
 import ServicioBadge from "../design/ServicioBadge";
 import "../design/tokens.css";
 
@@ -134,40 +134,8 @@ const EntrenamientoStepper = ({ workflowContext: workflowContextProp = null, onC
     }
   };
 
-  const renderStepIndicator = () => (
-    <div className="mb-8 flex items-center justify-center">
-      {STEPS.map((step, index) => (
-        <React.Fragment key={step.id}>
-          <button
-            onClick={() => goToStep(index)}
-            disabled={index > Math.max(...completedSteps) + 1}
-            className="flex h-10 w-10 items-center justify-center rounded-full border-2 transition-colors"
-            style={
-              index === currentStep
-                ? { background: "var(--st-accent)", borderColor: "var(--st-accent)", color: "#fff" }
-                : completedSteps.has(index)
-                  ? { background: "var(--st-success)", borderColor: "var(--st-success)", color: "#fff" }
-                  : index <= Math.max(...completedSteps, 0) + 1
-                    ? { borderColor: "var(--st-border)", color: "var(--st-text-muted)" }
-                    : { borderColor: "var(--st-border)", color: "var(--st-text-faint)", cursor: "not-allowed" }
-            }
-          >
-            {completedSteps.has(index) ? <FiCheckCircle className="h-5 w-5" /> : <span className="text-sm font-medium">{index + 1}</span>}
-          </button>
-          {index < STEPS.length - 1 && (
-            <div className="mx-4 h-0.5 flex-1" style={{ background: completedSteps.has(index) ? "var(--st-success)" : "var(--st-border)" }} />
-          )}
-        </React.Fragment>
-      ))}
-    </div>
-  );
-
-  const StepHeader = ({ title, description }) => (
-    <div className="text-center">
-      <h3 className="text-lg font-semibold" style={{ color: "var(--st-text)", fontFamily: "var(--st-font-display)" }}>{title}</h3>
-      <p className="mt-1 text-sm" style={{ color: "var(--st-text-muted)" }}>{description}</p>
-    </div>
-  );
+  // El marco (StepperFrame) ya muestra el título y la descripción del paso.
+  const StepHeader = () => null;
 
   const renderStepContent = () => {
     switch (currentStep) {
@@ -300,18 +268,19 @@ const EntrenamientoStepper = ({ workflowContext: workflowContextProp = null, onC
 
   if (isCompleted && completionData) {
     return (
-      <div className="st-scope mx-auto max-w-4xl p-6">
-        {!hideHeader && (
-          <div className="mb-8 text-center">
-            <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full" style={{ background: "var(--st-success-soft)" }}>
-              <FiCheckCircle className="h-8 w-8" style={{ color: "var(--st-success)" }} />
-            </div>
-            <h1 className="text-2xl font-bold" style={{ color: "var(--st-text)", fontFamily: "var(--st-font-display)" }}>¡Coordinación Completada!</h1>
-            <p className="mt-2 text-sm" style={{ color: "var(--st-text-muted)" }}>La coordinación de entrenamiento ha sido registrada correctamente</p>
-          </div>
-        )}
-
-        <ServicioCard className="mb-6 p-6">
+      <StepperDone
+        title="¡Coordinación completada!"
+        message="La coordinación del entrenamiento quedó registrada y el PDF se guardó en Drive."
+        actionLabel="Nueva Coordinación de Entrenamiento"
+        actionIcon={FiUpload}
+        onAction={() => {
+              setIsCompleted(false);
+              setCompletionData(null);
+              reset();
+              setCurrentStep(0);
+              setCompletedSteps(new Set());
+            }}
+      >
           <h3 className="mb-4 text-lg font-semibold" style={{ color: "var(--st-text)" }}>Resumen de la Coordinación</h3>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div className="space-y-3">
@@ -346,51 +315,28 @@ const EntrenamientoStepper = ({ workflowContext: workflowContextProp = null, onC
               </div>
             </div>
           </div>
-        </ServicioCard>
-
-        <div className="flex justify-center">
-          <Button
-            onClick={() => {
-              setIsCompleted(false);
-              setCompletionData(null);
-              reset();
-              setCurrentStep(0);
-              setCompletedSteps(new Set());
-            }}
-            icon={FiUpload}
-          >
-            Nueva Coordinación de Entrenamiento
-          </Button>
-        </div>
-      </div>
+        </StepperDone>
     );
   }
 
   return (
-    <div className="st-scope mx-auto max-w-4xl p-6">
-      {!hideHeader && (
-        <div className="mb-8">
-          <h1 className="text-center text-2xl font-bold" style={{ color: "var(--st-text)", fontFamily: "var(--st-font-display)" }}>Coordinación de la Fecha de Entrenamiento</h1>
-          <p className="mt-2 text-center text-sm" style={{ color: "var(--st-text-muted)" }}>Formulario F.ST-04 - V03 - Planificación de entrenamientos</p>
-        </div>
-      )}
-
-      {renderStepIndicator()}
-
-      <form onSubmit={handleSubmit(onSubmit)}>
-        <ServicioCard className="mb-6 p-6">{renderStepContent()}</ServicioCard>
-
-        <div className="flex items-center justify-between">
-          <Button type="button" variant="secondary" onClick={prevStep} disabled={currentStep === 0} icon={FiChevronLeft}>Anterior</Button>
-          <div className="text-sm" style={{ color: "var(--st-text-muted)" }}>Paso {currentStep + 1} de {STEPS.length}</div>
-          {currentStep === STEPS.length - 1 ? (
-            <Button type="submit" disabled={isGeneratingPDF} icon={FiCheckCircle}>{isGeneratingPDF ? "Procesando..." : "Completar Coordinación"}</Button>
-          ) : (
-            <Button type="button" onClick={nextStep} icon={FiChevronRight}>Siguiente</Button>
-          )}
-        </div>
-      </form>
-    </div>
+    <StepperFrame
+      title="Coordinación de la fecha de entrenamiento"
+      subtitle="Formulario F.ST-04 · V03 · planificación del entrenamiento"
+      showTitle={!hideHeader}
+      maxWidth="max-w-4xl"
+      steps={STEPS}
+      currentStep={currentStep}
+      completedSteps={completedSteps}
+      onStepClick={goToStep}
+      onPrev={prevStep}
+      onNext={nextStep}
+      onSubmit={handleSubmit(onSubmit)}
+      submitting={isGeneratingPDF}
+      submitLabel="Completar coordinación"
+    >
+      {renderStepContent()}
+    </StepperFrame>
   );
 };
 

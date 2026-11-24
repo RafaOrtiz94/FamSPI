@@ -783,6 +783,7 @@ exports.registerSiteInspection = async (req, res, next) => {
       client_signer_name,
       follow_up_date,
       is_reinspection,
+      additional_requirements,
       expected_updated_at,
     } = req.body || {};
 
@@ -796,6 +797,7 @@ exports.registerSiteInspection = async (req, res, next) => {
       client_signer_name,
       follow_up_date,
       is_reinspection,
+      additional_requirements,
       expected_updated_at,
     });
 

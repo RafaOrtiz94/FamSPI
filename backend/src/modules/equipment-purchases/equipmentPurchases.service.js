@@ -1826,6 +1826,7 @@ async function generateFst07InspectionDocument({
   clientSignerName,
   followUpDate,
   isReinspection,
+  additionalRequirements = [],
 }) {
   const folderId = request?.drive_folder_id || null;
   if (!folderId) {
@@ -1836,7 +1837,6 @@ async function generateFst07InspectionDocument({
   }
 
   const now = new Date();
-  const checklistRows = buildFst07ChecklistDisplayRows(checklist);
   const equipmentNamesById = await resolveInspectionEquipmentNames(request?.equipment || []);
   const equipmentName =
     (Array.isArray(request?.equipment) ? request.equipment : [])
@@ -1852,63 +1852,23 @@ async function generateFst07InspectionDocument({
       .join(", ") || "Equipo no especificado";
 
   const clientName = request?.client_name || "Cliente";
-  const inspectionDate = formatDateEsLabel(request?.inspection_scheduled_date);
   const responsible = String(responsibleName || user?.fullname || user?.name || user?.email || "").trim() || "N/D";
   const clientSigner = String(clientSignerName || "").trim() || "N/D";
-  const resultLabel =
-    result === "compliant"
-      ? "AREA LISTA PARA INSTALACION: SI"
-      : "AREA LISTA PARA INSTALACION: NO (REQUIERE REINSPECCION)";
-  const subtitle = isReinspection
-    ? "F.ST-07 - INSPECCION DE AMBIENTE (REINSPECCION)"
-    : "F.ST-07 - INSPECCION DE AMBIENTE";
-
-  const pdfBuffer = await new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ margin: 40, size: "A4" });
-    const chunks = [];
-    doc.on("data", (chunk) => chunks.push(chunk));
-    doc.on("error", reject);
-    doc.on("end", () => resolve(Buffer.concat(chunks)));
-
-    doc.fontSize(13).font("Helvetica-Bold").text(subtitle, { align: "center" });
-    doc.moveDown(0.6);
-    doc.fontSize(10).font("Helvetica");
-    doc.text(`Fecha: ${inspectionDate}`);
-    doc.text(`Cliente: ${clientName}`);
-    doc.text(`Equipo: ${equipmentName}`);
-    doc.text(`Responsable: ${responsible}`);
-    doc.text(`Representante cliente: ${clientSigner}`);
-    doc.moveDown(0.6);
-    doc.font("Helvetica-Bold").text("Checklist de inspección");
-    doc.moveDown(0.3);
-    doc.font("Helvetica");
-
-    checklistRows.forEach((row, index) => {
-      doc.text(`${index + 1}. ${row.label}`, { continued: true });
-      doc.font("Helvetica-Bold").text(`  [${row.answer}]`);
-      doc.font("Helvetica");
-    });
-
-    doc.moveDown(0.6);
-    doc.font("Helvetica-Bold").text("Observaciones y recomendaciones");
-    doc.font("Helvetica").text(observations || "Sin observaciones");
-    doc.moveDown(0.2);
-    doc.text(recommendations || "Sin recomendaciones");
-    doc.moveDown(0.6);
-    doc.font("Helvetica-Bold").text("Resultado de inspección");
-    doc.font("Helvetica").text(resultLabel);
-
-    if (result !== "compliant") {
-      doc.text(`Fecha propuesta para seguimiento: ${formatDateEsLabel(followUpDate)}`);
-    }
-
-    doc.moveDown(0.6);
-    doc.text("Firma Famproject: ________________________________");
-    doc.text("Firma Cliente: __________________________________");
-    doc.text("Sello Cliente: __________________________________");
-    doc.moveDown(0.2);
-    doc.fontSize(8).fillColor("#475569").text(`Generado por SPI el ${now.toISOString()}`);
-    doc.end();
+  // Plantilla oficial F.ST-07 (V04); si Drive/Docs falla, el generador cae a su PDF de respaldo.
+  const { buffer: pdfBuffer } = await require("../servicio/fst07Pdf.service").generateFst07PdfBuffer({
+    clientName,
+    equipmentName,
+    // Re-inspeccion: la visita de hoy es la fecha reagendada tras el "no conforme" anterior.
+    scheduledDate: (isReinspection && request?.site_inspection_follow_up_date) || request?.inspection_scheduled_date,
+    responsibleName: responsible,
+    result,
+    checklist,
+    observations,
+    recommendations,
+    additionalRequirements,
+    followUpDate,
+    isReinspection,
+    clientSignerName: clientSigner === "N/D" ? "" : clientSigner,
   });
 
   const safeClient = String(clientName).trim().replace(/[\\/:*?"<>|]+/g, "-").slice(0, 80) || "Cliente";
@@ -2754,6 +2714,14 @@ async function createPurchaseRequest({
     await crmPurchaseSyncService.syncPublicPurchaseCreated(created.id, user);
   } catch (crmSyncError) {
     logger.warn({ crmSyncError, requestId: created.id }, "No se pudo sincronizar creacion de compra publica con CRM");
+  }
+
+  if (requestType === "purchase") {
+    try {
+      await require("../servicio/fst19Document.service").generateForPublicPurchase(created.id);
+    } catch (fst19Error) {
+      logger.warn({ error: fst19Error.message, requestId: created.id }, "[F.ST-19] No se pudo generar para compra publica");
+    }
   }
 
   return created;
@@ -4020,6 +3988,7 @@ async function registerSiteInspection({
   client_signer_name,
   follow_up_date,
   is_reinspection,
+  additional_requirements = [],
   expected_updated_at,
 }) {
   await ensureTables();
@@ -4107,7 +4076,8 @@ async function registerSiteInspection({
     responsibleName,
     clientSignerName,
     followUpDate: normalizedFollowUpDate,
-    isReinspection: Boolean(is_reinspection),
+    isReinspection: Boolean(is_reinspection) || getInspectionSiteState(request?.extra || {}).result === "non_compliant",
+    additionalRequirements: additional_requirements,
   });
 
   const prevExtra = request?.extra || {};
