@@ -661,14 +661,13 @@ class NotificationManager {
               priority: resolvedPriority,
             }));
           }
-          if (push && this.pushChannelEnabled) {
-            queueOps.push(this.enqueueDispatch(notification.id, "push", {
-              data,
-              processKey,
-              priority: resolvedPriority,
-            }));
-          }
           await Promise.all(queueOps);
+          // Push en el momento (no espera a la cola, que solo corre L-V 7:00-19:00).
+          // Solo si falla de forma transitoria se encola para reintento: cero escrituras extra
+          // en el camino feliz.
+          if (push && this.pushChannelEnabled) {
+            await this.sendPushNow(notification, data, { processKey, priority: resolvedPriority });
+          }
         } catch (queueError) {
           logger.error(
             { error: queueError.message, notificationId: notification.id },
@@ -703,6 +702,19 @@ class NotificationManager {
         '[NOTIFICATIONS] Error en sendNotification — el flujo principal no se interrumpe'
       );
       return null;
+    }
+  }
+
+  /** Push inmediato; ante fallo transitorio deja un reintento en la cola. Nunca lanza. */
+  async sendPushNow(notification, data = {}, { processKey = null, priority = 0 } = {}) {
+    try {
+      await this.sendPushNotification(notification, data, { strict: true });
+    } catch (error) {
+      try {
+        await this.enqueueDispatch(notification.id, "push", { data, processKey, priority });
+      } catch (queueError) {
+        logger.warn({ error: queueError.message, notificationId: notification?.id }, "[NOTIFICATIONS] No se pudo encolar el reintento de push");
+      }
     }
   }
 
@@ -1148,7 +1160,10 @@ class NotificationManager {
             topic: `notification-${notification?.id || "general"}`,
           });
           delivered += 1;
-          await pushSubscriptionsService.registerDeliverySuccess({ endpoint: row.endpoint });
+          const lastSeen = row.last_seen_at ? new Date(row.last_seen_at).getTime() : 0;
+          if (Number(row.failure_count || 0) > 0 || Date.now() - lastSeen > 24 * 60 * 60 * 1000) {
+            await pushSubscriptionsService.registerDeliverySuccess({ endpoint: row.endpoint });
+          }
         } catch (error) {
           const statusCode = Number(error?.statusCode || error?.status || 0);
           const errorMessage = serializePushError(error);

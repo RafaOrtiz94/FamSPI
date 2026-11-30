@@ -44,7 +44,7 @@ const {
   createSiteInspectionError,
   normalizeDateOnlyInput,
 } = require("../servicio/siteInspectionRules.service");
-const { resolveFst07Report } = require("../servicio/fst07Pdf.service");
+const { resolveFst07Report, resolveSignedFst07Upload } = require("../servicio/fst07Pdf.service");
 const { toRows: toFst07Rows } = require("../servicio/fst07Template.service");
 const { trackFst07WorkflowDocument } = require("../servicio/fst07.service");
 
@@ -776,6 +776,49 @@ function buildHttpError(message, status = 400) {
   const error = new Error(message);
   error.status = status;
   return error;
+}
+
+const CLIENT_STATUS_LABELS = {
+  approved: "ya está registrado como cliente",
+  pending_approval: "ya tiene una solicitud pendiente de aprobación",
+  pending_consent: "ya tiene una solicitud pendiente de consentimiento",
+  rejected: "tiene una solicitud rechazada; corrígela desde tus solicitudes en lugar de crear una nueva",
+};
+
+// ruc_cedula es UNIQUE en client_requests: avisar antes de que el INSERT/UPDATE falle con 500.
+async function findExistingClientByRuc(rucCedula, excludeId = null) {
+  const ruc = String(rucCedula || "").trim();
+  if (!ruc) return { exists: false };
+  const { rows } = await db.query(
+    `SELECT id, status, created_by,
+            COALESCE(NULLIF(commercial_name, ''), NULLIF(legal_person_business_name, ''),
+                     NULLIF(TRIM(CONCAT(natural_person_firstname, ' ', natural_person_lastname)), '')) AS name
+       FROM client_requests
+      WHERE ruc_cedula = $1 AND ($2::int IS NULL OR id <> $2)
+      LIMIT 1`,
+    [ruc, excludeId],
+  );
+  const row = rows[0];
+  if (!row) return { exists: false };
+  const label = CLIENT_STATUS_LABELS[row.status] || "ya está registrado";
+  return {
+    exists: true,
+    id: row.id,
+    status: row.status,
+    name: row.name || null,
+    message: `El RUC/cédula ${ruc}${row.name ? ` (${row.name})` : ""} ${label}.${
+      row.status === "approved" ? " Si necesitas trabajarlo, pide a Backoffice que te lo asigne." : ""
+    }`,
+  };
+}
+
+async function assertRucAvailable(rucCedula, excludeId = null) {
+  const existing = await findExistingClientByRuc(rucCedula, excludeId);
+  if (existing.exists) {
+    const error = buildHttpError(existing.message, 409);
+    error.details = { existing_client_request_id: existing.id, status: existing.status };
+    throw error;
+  }
 }
 
 function hashConsentEmailCode(tokenId, code) {
@@ -2382,28 +2425,8 @@ async function markRequestCompleted(requestId, { actorUser, resultMeta = {} } = 
   return updated;
 }
 
-// F.ST-07 para F.ST-20 "independientes": la solicitud vive nativa en
-// `requests` (sin tabla intermedia como BC/compras), y la coordinacion
-// (tecnico + fecha) ya quedo guardada como actividad en
-// servicio.cronograma_actividades_tecnicas (source_type='solicitud_inspeccion')
-// al aprobar -- se reusa esa fila en vez de duplicar el dato en el payload.
-async function registerIndependentInspectionResult(requestId, body = {}, user = null, signedFile = null) {
-  const { rows: reqRows } = await db.query(
-    `SELECT r.id, r.status, r.payload, r.requester_id, rt.code AS type_code
-       FROM requests r
-       LEFT JOIN request_types rt ON rt.id = r.request_type_id
-      WHERE r.id = $1
-      LIMIT 1`,
-    [requestId],
-  );
-  const request = reqRows[0];
-  if (!request) {
-    throw createSiteInspectionError("Solicitud no encontrada", { status: 404, code: "REQUEST_NOT_FOUND" });
-  }
-  if (request.type_code !== "F.ST-20") {
-    throw createSiteInspectionError("Esta solicitud no es una inspeccion de ambiente", { status: 400, code: "REQUEST_TYPE_MISMATCH" });
-  }
-
+// Actividad coordinada de la F.ST-20 independiente; solo la jefatura de servicio o el tecnico asignado actuan sobre ella.
+async function assertCanRegisterIndependentInspection(requestId, user) {
   const { rows: activityRows } = await db.query(
     `SELECT activity_date, user_id, (SELECT COALESCE(fullname, name, email) FROM public.users WHERE id = a.user_id) AS user_name
        FROM servicio.cronograma_actividades_tecnicas a
@@ -2430,6 +2453,32 @@ async function registerIndependentInspectionResult(requestId, body = {}, user = 
       code: "SITE_INSPECTION_FORBIDDEN",
     });
   }
+  return activity;
+}
+
+// F.ST-07 para F.ST-20 "independientes": la solicitud vive nativa en
+// `requests` (sin tabla intermedia como BC/compras), y la coordinacion
+// (tecnico + fecha) ya quedo guardada como actividad en
+// servicio.cronograma_actividades_tecnicas (source_type='solicitud_inspeccion')
+// al aprobar -- se reusa esa fila en vez de duplicar el dato en el payload.
+async function registerIndependentInspectionResult(requestId, body = {}, user = null, signedFile = null) {
+  const { rows: reqRows } = await db.query(
+    `SELECT r.id, r.status, r.payload, r.requester_id, rt.code AS type_code
+       FROM requests r
+       LEFT JOIN request_types rt ON rt.id = r.request_type_id
+      WHERE r.id = $1
+      LIMIT 1`,
+    [requestId],
+  );
+  const request = reqRows[0];
+  if (!request) {
+    throw createSiteInspectionError("Solicitud no encontrada", { status: 404, code: "REQUEST_NOT_FOUND" });
+  }
+  if (request.type_code !== "F.ST-20") {
+    throw createSiteInspectionError("Esta solicitud no es una inspeccion de ambiente", { status: 400, code: "REQUEST_TYPE_MISMATCH" });
+  }
+
+  const activity = await assertCanRegisterIndependentInspection(requestId, user);
 
   const normalizedResult = normalizeInspectionResult(body?.result);
   if (!normalizedResult) {
@@ -2502,6 +2551,8 @@ async function registerIndependentInspectionResult(requestId, body = {}, user = 
     inspection_additional_requirements: toFst07Rows(body?.additional_requirements),
     inspection_client_signer_name: clientSignerName || null,
     inspection_report_signed_upload: report.signed,
+    // Conforme generado por el sistema: queda abierto hasta subir el F.ST-07 firmado por el cliente.
+    inspection_client_signature_pending: normalizedResult === "compliant" && !report.signed,
     inspection_report_file_id: stored.id,
     inspection_report_link: stored.webViewLink || null,
     inspection_result_registered_by: user?.email || null,
@@ -2541,10 +2592,12 @@ async function registerIndependentInspectionResult(requestId, body = {}, user = 
           AND COALESCE(lower(status), 'programado') IN ('programado', 'confirmado', 'en_proceso')`,
       [String(requestId)],
     );
-    await markRequestCompleted(requestId, {
-      actorUser: user,
-      resultMeta: { source: "independent_site_inspection", result: normalizedResult },
-    });
+    if (report.signed) {
+      await markRequestCompleted(requestId, {
+        actorUser: user,
+        resultMeta: { source: "independent_site_inspection", result: normalizedResult },
+      });
+    }
   }
 
   await trackFst07WorkflowDocument({
@@ -2557,6 +2610,7 @@ async function registerIndependentInspectionResult(requestId, body = {}, user = 
     result: normalizedResult,
     followUpDate: normalizedFollowUpDate,
     isReinspection: Boolean(body?.is_reinspection),
+    clientSignaturePending: nextPayload.inspection_client_signature_pending,
     clientName,
     equipmentName: equipmentName || null,
     user,
@@ -2606,6 +2660,74 @@ async function registerIndependentInspectionResult(requestId, body = {}, user = 
   }
 
   return { result: normalizedResult, payload: nextPayload };
+}
+
+// Sube el F.ST-07 firmado por el cliente sobre un resultado ya registrado. Si era conforme, cierra la F.ST-20.
+async function uploadSignedInspectionReport(requestId, user = null, signedFile = null) {
+  const { rows } = await db.query(
+    `SELECT r.id, r.payload, rt.code AS type_code
+       FROM requests r
+       LEFT JOIN request_types rt ON rt.id = r.request_type_id
+      WHERE r.id = $1
+      LIMIT 1`,
+    [requestId],
+  );
+  const request = rows[0];
+  if (!request) throw createSiteInspectionError("Solicitud no encontrada", { status: 404, code: "REQUEST_NOT_FOUND" });
+  if (request.type_code !== "F.ST-20") {
+    throw createSiteInspectionError("Esta solicitud no es una inspeccion de ambiente", { status: 400, code: "REQUEST_TYPE_MISMATCH" });
+  }
+  const payload = typeof request.payload === "string" ? JSON.parse(request.payload) : request.payload || {};
+  if (!payload.inspection_result || !payload.inspection_report_file_id) {
+    throw createSiteInspectionError("Primero registra el resultado del F.ST-07", { status: 409, code: "SITE_INSPECTION_RESULT_MISSING" });
+  }
+  await assertCanRegisterIndependentInspection(requestId, user);
+
+  const clientName = payload?.nombre_cliente || "Cliente";
+  const report = await resolveSignedFst07Upload({ signedFile, clientName });
+  const { folders } = await resolveRequestFolder(requestId);
+  const parentFolder = folders.requestFolderId || folders.typeFolderId || folders.departmentFolderId || folders.rootId;
+  const stored = await uploadBase64File(report.fileName, report.buffer.toString("base64"), report.mimeType, parentFolder);
+  if (!stored?.id) {
+    throw createSiteInspectionError("No se pudo almacenar el F.ST-07 firmado en Drive", { status: 500, code: "SITE_INSPECTION_REPORT_FAILED" });
+  }
+  await db.query(
+    `INSERT INTO request_attachments(request_id, drive_file_id, drive_link, mime_type, uploaded_by, title)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    [requestId, stored.id, stored.webViewLink || null, report.mimeType, user?.id || null, "F.ST-07 Inspección de Ambiente (firmado por el cliente)"],
+  );
+
+  const nextPayload = {
+    ...payload,
+    inspection_client_signature_pending: false,
+    inspection_report_signed_upload: true,
+    client_signed_report_file_id: stored.id,
+    client_signed_report_link: stored.webViewLink || null,
+    client_signed_at: new Date().toISOString(),
+    client_signed_by_email: user?.email || null,
+  };
+  await db.query(`UPDATE requests SET payload = $1::jsonb, updated_at = now() WHERE id = $2`, [JSON.stringify(nextPayload), requestId]);
+
+  if (payload.inspection_result === "compliant") {
+    await markRequestCompleted(requestId, {
+      actorUser: user,
+      resultMeta: { source: "independent_site_inspection", result: "compliant", client_signed: true },
+    });
+  }
+  await trackFst07WorkflowDocument({
+    sourceType: "commercial_request",
+    sourceId: String(requestId),
+    requestId,
+    driveFileId: stored.id,
+    driveFolderId: parentFolder,
+    driveLink: stored.webViewLink || null,
+    result: payload.inspection_result,
+    followUpDate: payload.inspection_follow_up_date || null,
+    clientName,
+    user,
+    metadata: { source_module: "requests", request_id: requestId, client_signed: true },
+  });
+  return { payload: nextPayload };
 }
 
 async function resolveRequesterProfile({ requester_id, requester_email, requester_name }) {
@@ -2908,6 +3030,7 @@ async function createClientRequest(user, rawData = {}, rawFiles = {}) {
 
   const { commercial_name, client_email } = data;
   const rucCedula = data.ruc_cedula || null;
+  await assertRucAvailable(rucCedula);
   const consentRecipientEmail = data.consent_recipient_email || client_email;
   const consentEmailTokenId = data.consent_email_token_id?.trim() || null;
   let verifiedConsentToken = null;
@@ -3606,6 +3729,8 @@ async function updateClientRequest(id, user, rawData = {}, rawFiles = {}) {
     ]),
   );
 
+  if (data.ruc_cedula) await assertRucAvailable(data.ruc_cedula, request.id);
+
   const normalizedFiles = rawFiles && typeof rawFiles === "object" ? rawFiles : {};
 
   const fileIds = {};
@@ -3716,9 +3841,11 @@ module.exports = {
   processCreditRequestDecision,
   markRequestCompleted,
   registerIndependentInspectionResult,
+  uploadSignedInspectionReport,
   cancelRequest,
   resubmit,
   createClientRequest,
+  findExistingClientByRuc,
   listClientRequests,
   getClientRequestSummary,
   getClientRequestById,

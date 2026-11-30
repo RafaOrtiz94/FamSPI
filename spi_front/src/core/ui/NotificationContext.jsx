@@ -289,6 +289,30 @@ export const NotificationProvider = ({ children }) => {
  };
  }, [isAuthenticated]);
 
+ // Tiempo real sin costo extra: el service worker avisa cuando llega un push, y al volver a la
+ // pestaña se refresca si pasó más de 2 min. Solo consulta la base cuando hay algo que ver.
+ const lastRefreshRef = useRef(0);
+ useEffect(() => {
+ if (!isAuthenticated) return undefined;
+ const run = () => {
+ lastRefreshRef.current = Date.now();
+ refreshRef.current();
+ };
+ const onMessage = (event) => {
+ if (event?.data?.type === "SPI_NOTIFICATION") run();
+ };
+ const onVisible = () => {
+ if (!document.hidden && Date.now() - lastRefreshRef.current > 2 * 60 * 1000) run();
+ };
+ const sw = typeof navigator !== "undefined" ? navigator.serviceWorker : null;
+ sw?.addEventListener("message", onMessage);
+ document.addEventListener("visibilitychange", onVisible);
+ return () => {
+ sw?.removeEventListener("message", onMessage);
+ document.removeEventListener("visibilitychange", onVisible);
+ };
+ }, [isAuthenticated]);
+
  const enableDevicePush = useCallback(async () => {
  setPushState((prev) => ({ ...prev, loading: true, error: null }));
  try {

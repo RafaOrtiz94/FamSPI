@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { FiAlertTriangle, FiChevronDown, FiChevronRight, FiDownload, FiLayers, FiRefreshCw, FiUpload, FiTrendingUp } from "react-icons/fi";
 import { useSearchParams } from "react-router-dom";
+import { useAuth } from "../../../core/auth/useAuth";
 
 import {
   confirmProductInventoryImport,
@@ -200,13 +201,13 @@ const ExcludedGroups = ({ onChanged }) => {
   );
 };
 
-const AlertsTab = ({ alerts, days, onDays, loading, onChanged }) => {
+const AlertsTab = ({ alerts, days, onDays, loading, onChanged, readOnly = false }) => {
   if (!alerts) return <p className="text-sm text-warm-ash">{loading ? "Cargando alertas..." : "Sin datos."}</p>;
   const { expiring, stock, shortages, changes } = alerts;
   const row = "flex justify-between gap-3 border-b border-soft-border/60 py-1.5 text-sm last:border-0";
   return (
     <div className="space-y-5">
-      <ExcludedGroups onChanged={onChanged} />
+      {!readOnly && <ExcludedGroups onChanged={onChanged} />}
       <AlertSection
         title="Lotes por vencer"
         tone="text-caution-amber"
@@ -278,7 +279,7 @@ const AlertsTab = ({ alerts, days, onDays, loading, onChanged }) => {
 const card = "rounded-2xl border border-soft-border bg-white shadow-ambient";
 const input = "min-h-10 rounded-xl border border-slate-300 px-3 text-sm";
 
-const StockTab = ({ products, loading, onSaved }) => {
+const StockTab = ({ products, loading, onSaved, readOnly = false }) => {
   const [search, setSearch] = useState("");
   const [group, setGroup] = useState("");
   const [onlyZero, setOnlyZero] = useState(false);
@@ -364,7 +365,7 @@ const StockTab = ({ products, loading, onSaved }) => {
                       <tr className="bg-paper-white/70">
                         <td />
                         <td colSpan={6} className="py-2 pr-3">
-                          <ProductSettingsPanel key={`${p.code}-${p.min_stock}`} product={p} onSaved={onSaved} />
+                          {!readOnly && <ProductSettingsPanel key={`${p.code}-${p.min_stock}`} product={p} onSaved={onSaved} />}
                           <table className="w-full text-xs">
                             <thead className="text-warm-ash">
                               <tr><th className="py-1 text-left">Lote</th><th className="text-right">Existencia</th><th className="text-left pl-4">Vence</th><th className="text-left">Seccion</th><th className="text-left">Stand</th><th className="text-left">Bodega</th></tr>
@@ -421,7 +422,8 @@ const DiffList = ({ title, items, tone, render }) => (
   </div>
 );
 
-const ImportsTab = ({ imports, onImported }) => {
+// Carga del CSV de existencias del ERP. Se reutiliza en el egreso de consumibles (backoffice debe cargarlo antes).
+export const InventoryUploadCard = ({ onImported, title = "Actualizar desde el ERP", hint = "El CSV reemplaza las existencias vigentes. Revisa las diferencias antes de confirmar." }) => {
   const [file, setFile] = useState(null);
   const [fileBase64, setFileBase64] = useState("");
   const [preview, setPreview] = useState(null);
@@ -466,76 +468,81 @@ const ImportsTab = ({ imports, onImported }) => {
   const diff = preview?.diff;
   const warnings = preview?.warnings || [];
   return (
-    <div className="space-y-5">
-      <section className={`${card} p-5`}>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <p className="text-sm font-semibold text-ink-slate">Actualizar desde el ERP</p>
-            <p className="text-xs text-warm-ash">El CSV reemplaza las existencias vigentes. Revisa las diferencias antes de confirmar.</p>
-          </div>
-          <label className={`inline-flex min-h-10 cursor-pointer items-center gap-2 self-start rounded-2xl bg-action-blue px-4 text-sm font-semibold text-white ${busy ? "pointer-events-none opacity-60" : ""}`}>
-            <FiUpload size={14} />
-            {busy && !preview ? "Leyendo..." : "Seleccionar CSV"}
-            <input type="file" accept=".csv,text/csv" className="hidden" onChange={onPick} />
-          </label>
+    <section className={`${card} p-5`}>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p className="text-sm font-semibold text-ink-slate">Actualizar desde el ERP</p>
+          <p className="text-xs text-warm-ash">El CSV reemplaza las existencias vigentes. Revisa las diferencias antes de confirmar.</p>
         </div>
+        <label className={`inline-flex min-h-10 cursor-pointer items-center gap-2 self-start rounded-2xl bg-action-blue px-4 text-sm font-semibold text-white ${busy ? "pointer-events-none opacity-60" : ""}`}>
+          <FiUpload size={14} />
+          {busy && !preview ? "Leyendo..." : "Seleccionar CSV"}
+          <input type="file" accept=".csv,text/csv" className="hidden" onChange={onPick} />
+        </label>
+      </div>
 
-        {error && <p className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
-        {done && <p className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{done}</p>}
+      {error && <p className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
+      {done && <p className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{done}</p>}
 
-        {preview && (
-          <div className="mt-5 space-y-4">
-            <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-ink-slate">
-              <span><b>{file?.name}</b></span>
-              <span>{preview.product_count} productos</span>
-              <span>{preview.row_count} lotes</span>
-              <span>{preview.catalog_matched} enlazados al catalogo</span>
-            </div>
-            {preview.error_count > 0 && (
-              <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-                <p className="font-semibold">{preview.error_count} linea(s) no reconocidas. No se puede confirmar hasta corregir el archivo.</p>
-                <ul className="mt-1 space-y-0.5 font-mono text-[11px]">
-                  {preview.errors.map((e) => <li key={e.line}>Linea {e.line}: {e.text}</li>)}
-                </ul>
-              </div>
-            )}
-            {warnings.length > 0 && (
-              <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-                <p className="font-semibold">Revisa antes de confirmar: el archivo podria no ser el correcto.</p>
-                <ul className="mt-1 list-disc space-y-0.5 pl-5">
-                  {warnings.map((w) => <li key={w.code}>{w.message}</li>)}
-                </ul>
-                <label className="mt-2 flex items-start gap-2">
-                  <input type="checkbox" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} className="mt-1" />
-                  <span>Revise el archivo y confirmo que es el reporte completo y actual del ERP.</span>
-                </label>
-              </div>
-            )}
-            {!preview.has_previous ? (
-              <p className="text-sm text-warm-ash">Es la primera carga: todos los productos entran como nuevos.</p>
-            ) : (
-              <div className="grid gap-3 lg:grid-cols-3">
-                <DiffList title="Cambian de existencia" tone="text-action-blue" items={diff.changed} render={(i) => `${fmt(i.previous_stock)} → ${fmt(i.stock)}`} />
-                <DiffList title="Nuevos" tone="text-emerald-700" items={diff.added} render={(i) => fmt(i.stock)} />
-                <DiffList title="Ya no aparecen" tone="text-red-600" items={diff.removed} render={(i) => fmt(i.stock)} />
-              </div>
-            )}
-            <div className="flex gap-2">
-              <button
-                type="button"
-                disabled={busy || preview.error_count > 0 || (warnings.length > 0 && !acknowledged)}
-                onClick={onConfirm}
-                className="min-h-10 rounded-2xl bg-action-blue px-4 text-sm font-semibold text-white disabled:opacity-50"
-              >
-                {busy ? "Registrando..." : "Confirmar carga"}
-              </button>
-              <button type="button" disabled={busy} onClick={reset} className="min-h-10 rounded-2xl px-4 text-sm font-semibold text-ink-slate ring-1 ring-soft-border">
-                Descartar
-              </button>
-            </div>
+      {preview && (
+        <div className="mt-5 space-y-4">
+          <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-ink-slate">
+            <span><b>{file?.name}</b></span>
+            <span>{preview.product_count} productos</span>
+            <span>{preview.row_count} lotes</span>
+            <span>{preview.catalog_matched} enlazados al catalogo</span>
           </div>
-        )}
-      </section>
+          {preview.error_count > 0 && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+              <p className="font-semibold">{preview.error_count} linea(s) no reconocidas. No se puede confirmar hasta corregir el archivo.</p>
+              <ul className="mt-1 space-y-0.5 font-mono text-[11px]">
+                {preview.errors.map((e) => <li key={e.line}>Linea {e.line}: {e.text}</li>)}
+              </ul>
+            </div>
+          )}
+          {warnings.length > 0 && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+              <p className="font-semibold">Revisa antes de confirmar: el archivo podria no ser el correcto.</p>
+              <ul className="mt-1 list-disc space-y-0.5 pl-5">
+                {warnings.map((w) => <li key={w.code}>{w.message}</li>)}
+              </ul>
+              <label className="mt-2 flex items-start gap-2">
+                <input type="checkbox" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} className="mt-1" />
+                <span>Revise el archivo y confirmo que es el reporte completo y actual del ERP.</span>
+              </label>
+            </div>
+          )}
+          {!preview.has_previous ? (
+            <p className="text-sm text-warm-ash">Es la primera carga: todos los productos entran como nuevos.</p>
+          ) : (
+            <div className="grid gap-3 lg:grid-cols-3">
+              <DiffList title="Cambian de existencia" tone="text-action-blue" items={diff.changed} render={(i) => `${fmt(i.previous_stock)} → ${fmt(i.stock)}`} />
+              <DiffList title="Nuevos" tone="text-emerald-700" items={diff.added} render={(i) => fmt(i.stock)} />
+              <DiffList title="Ya no aparecen" tone="text-red-600" items={diff.removed} render={(i) => fmt(i.stock)} />
+            </div>
+          )}
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={busy || preview.error_count > 0 || (warnings.length > 0 && !acknowledged)}
+              onClick={onConfirm}
+              className="min-h-10 rounded-2xl bg-action-blue px-4 text-sm font-semibold text-white disabled:opacity-50"
+            >
+              {busy ? "Registrando..." : "Confirmar carga"}
+            </button>
+            <button type="button" disabled={busy} onClick={reset} className="min-h-10 rounded-2xl px-4 text-sm font-semibold text-ink-slate ring-1 ring-soft-border">
+              Descartar
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+};
+
+const ImportsTab = ({ imports, onImported, readOnly = false }) => (
+    <div className="space-y-5">
+      {!readOnly && <InventoryUploadCard onImported={onImported} />}
 
       <section className={`${card} p-5`}>
         <p className="text-sm font-semibold text-ink-slate">Historial de cargas</p>
@@ -559,14 +566,19 @@ const ImportsTab = ({ imports, onImported }) => {
         )}
       </section>
     </div>
-  );
-};
+);
 
 /** Inventario de producto: foto de existencias por lote cargada desde el CSV del ERP. */
+// Gerencia consulta en solo lectura: sin carga de CSV ni ajustes (igual que el backend).
+const READ_ONLY_ROLES = new Set(["gerencia", "gerencia_general", "gerente_general", "director", "gerente"]);
+
 const ProductInventoryPage = () => {
+  const { user } = useAuth();
+  const readOnly = READ_ONLY_ROLES.has(String(user?.role || "").toLowerCase());
   const [params, setParams] = useSearchParams();
   const [status, setStatus] = useState(null);
-  const tab = TABS.some((t) => t.id === params.get("tab")) ? params.get("tab") : (status?.stale ? "imports" : "stock");
+  // Si el inventario está viejo se abre en Cargas para subirlo; gerencia (solo lectura) siempre en Existencias.
+  const tab = TABS.some((t) => t.id === params.get("tab")) ? params.get("tab") : (status?.stale && !readOnly ? "imports" : "stock");
   const [products, setProducts] = useState([]);
   const [imports, setImports] = useState([]);
   const [alerts, setAlerts] = useState(null);
@@ -637,7 +649,7 @@ const ProductInventoryPage = () => {
         </div>
       </header>
 
-      <InventoryFreshnessBanner status={status} onUpload={tab !== "imports" ? () => setParams({ tab: "imports" }) : undefined} />
+      <InventoryFreshnessBanner status={status} readOnly={readOnly} onUpload={tab !== "imports" && !readOnly ? () => setParams({ tab: "imports" }) : undefined} />
 
       <nav className="flex flex-wrap gap-2">
         {TABS.map((t) => {
@@ -664,10 +676,13 @@ const ProductInventoryPage = () => {
 
       {error && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
 
-      {tab === "stock" && <StockTab products={products} loading={loading} onSaved={load} />}
-      {tab === "alerts" && <AlertsTab alerts={alerts} days={days} onDays={setDays} loading={loading} onChanged={load} />}
+      {readOnly && (
+        <p className="rounded-xl border border-sky-100 bg-sky-50 px-4 py-2 text-xs text-sky-800">Vista de consulta: la carga del inventario y los ajustes los hacen Logística y Operaciones.</p>
+      )}
+      {tab === "stock" && <StockTab products={products} loading={loading} onSaved={load} readOnly={readOnly} />}
+      {tab === "alerts" && <AlertsTab alerts={alerts} days={days} onDays={setDays} loading={loading} onChanged={load} readOnly={readOnly} />}
       {tab === "planning" && <PlanningTab />}
-      {tab === "imports" && <ImportsTab imports={imports} onImported={load} />}
+      {tab === "imports" && <ImportsTab imports={imports} onImported={load} readOnly={readOnly} />}
     </div>
   );
 };

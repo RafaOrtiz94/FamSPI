@@ -364,9 +364,16 @@ async function getOnboardingFlags(client, userId) {
   );
   const profile = rows[0]?.profile || {};
   const onboarding = profile?.onboarding || {};
+  // El checklist "Salida / Desvinculacion" que usa TH no tiene casillas salida_equipos /
+  // salida_cuentas: la etapa operativa nunca llegaba al 100 % y ninguna desvinculacion se
+  // podia cerrar (prod 2026-11-28: 7 procesos iniciados, 0 tareas completadas). Se derivan
+  // de las casillas reales del checklist.
+  const flag = (key) => toBoolean(onboarding?.[key]);
   return {
-    salida_equipos: toBoolean(onboarding?.salida_equipos),
-    salida_cuentas: toBoolean(onboarding?.salida_cuentas),
+    salida_equipos:
+      flag("salida_equipos") ||
+      (flag("acta_descargo_herramientas") && flag("acta_entrega_equipos_comunicacion")),
+    salida_cuentas: flag("salida_cuentas") || flag("eliminacion_accesos_sistemas"),
     salida_sri: toBoolean(onboarding?.salida_sri),
     liquidacion: toBoolean(onboarding?.liquidacion),
   };
@@ -1321,6 +1328,7 @@ async function getWorkspace(userId) {
 
 module.exports = {
   buildOffboardingRequestCode,
+  getOnboardingFlags,
   getWorkspace,
   updateTask,
   runLiquidation,

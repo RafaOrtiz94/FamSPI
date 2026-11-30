@@ -6,6 +6,7 @@ export const STAGES = [
   { key: "decide", label: "Por decidir", mineLabel: "Por decidir", hint: "Esperan aprobación, técnico y fecha" },
   { key: "active", label: "En curso", mineLabel: "Por visitar", hint: "Coordinadas y en ejecución" },
   { key: "reinspection", label: "Re-inspección", mineLabel: "Re-inspección", hint: "Sitio no conforme, visita reagendada" },
+  { key: "signature", label: "Por firmar", mineLabel: "Por firmar", hint: "F.ST-07 conforme: falta subir el firmado por el cliente" },
   { key: "closed", label: "Cerradas", mineLabel: "Hechas", hint: "Completadas o rechazadas" },
 ];
 
@@ -38,6 +39,8 @@ const daysSince = (value) => (value ? Math.floor((Date.now() - new Date(value).g
 // ---------------- Inspecciones ----------------
 const inspectionStage = (item) => {
   const status = lower(item.status);
+  if (status === "pending_client_signature") return "signature";
+  if (item.sourceType === "independientes" && item.payload?.inspection_client_signature_pending && !CLOSED.includes(status)) return "signature";
   if (status === "non_compliant_reinspection_pending") return "reinspection";
   if (item.sourceType === "independientes" && item.payload?.inspection_result === "non_compliant" && !CLOSED.includes(status)) return "reinspection";
   if (CLOSED.includes(status)) return "closed";
@@ -103,7 +106,12 @@ export const normalizePurchaseItems = (publicRows = [], privateRows = []) => {
       requestId: row.inspection_request_id || null,
       clientName,
       city: row.city || row.delivery_city || "",
-      status: row.inspection_coordination_status || (row.inspection_scheduled_date ? "accepted" : "pending"),
+      // Tras el F.ST-07 manda el estado de la inspección en sitio (por firmar, re-inspección o conforme cerrada).
+      status: ["pending_client_signature", "non_compliant_reinspection_pending"].includes(row.site_inspection_status)
+        ? row.site_inspection_status
+        : row.site_inspection_status === "ready_for_installation"
+          ? "completed"
+          : row.inspection_coordination_status || (row.inspection_scheduled_date ? "accepted" : "pending"),
       requestedAt: row.inspection_requested_at || row.updated_at || row.created_at || null,
       scheduledDate: row.inspection_scheduled_date || "",
       proposedDate: row.inspection_proposed_date || "",
@@ -113,6 +121,9 @@ export const normalizePurchaseItems = (publicRows = [], privateRows = []) => {
       assignedTechnicianId: row.inspection_assigned_technician_id || "",
       assignedTechnicianName: row.inspection_assigned_technician_name || "",
       siteResult: row.site_inspection_result || "",
+      followUpDate: String(row.site_inspection_follow_up_date || "").slice(0, 10),
+      reportLink: row.site_inspection_report_link || "",
+      clientSignedLink: row.site_inspection_client_signed_report_link || "",
       expectedUpdatedAt: row.updated_at || null,
       tipoInspeccion: "normal",
       raw: row,

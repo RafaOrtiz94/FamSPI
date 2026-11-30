@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import RoleGatedAction from '../../components/RoleGatedAction';
-import TabBadge from '../../components/TabBadge';
+import { StageHeader } from '../components/StageKit';
 import BlockerAlert from '../../components/BlockerAlert';
 import WorkflowStep from '../../components/WorkflowStep';
 import FileUploadZone from '../../../../../core/ui/components/FileUploadZone';
@@ -79,14 +79,21 @@ const ContractTab = ({ purchase, type, userRoles, refresh }) => {
   const inspectionCovered = Boolean(purchase?.inspection_covered_by_bc) || Boolean(purchase?.inspection_request_id);
   // Nueva precondición: proforma firmada por el proveedor cargada en AvailabilityTab
   const signedProformaUploaded = Boolean(purchase?.extra?.proforma_signed_file_id);
+  // Con una unidad del stock interno reservada no hay proforma del proveedor (el backend la acepta igual).
+  const internalReservation = Boolean(purchase?.extra?.internal_reservation?.unit_id) && !purchase?.extra?.internal_reservation?.released_at;
+  const availabilityClosed = signedProformaUploaded || internalReservation;
+  const inspectionStageReady = ['inspection_requested', 'inspection_coordinated'].includes(purchase?.status) ||
+    (isBcComodato && inspectionCovered && purchase?.status === 'client_registered');
+  // Misma regla para el estado del paso y para la zona de subida (antes el paso decía "Te toca"
+  // solo con la proforma, aunque faltaran el registro del cliente o la inspección).
+  const privateDraftReady = isPurchasePrivate && availabilityClosed && inspectionStageReady && !purchase?.contract_document_id;
+  const privateDraftHint = !availabilityClosed
+    ? 'Falta cerrar la disponibilidad: proforma del proveedor firmada o unidad del stock interno reservada.'
+    : !inspectionStageReady
+      ? 'Falta registrar al cliente y solicitar la inspección operativa (pestaña Flujo comercial).'
+      : null;
 
-  const canUploadPrivateDraft =
-    isPurchasePrivate &&
-    signedProformaUploaded &&
-    (['inspection_requested', 'inspection_coordinated'].includes(purchase?.status) ||
-      (isBcComodato && inspectionCovered && purchase?.status === 'client_registered')) &&
-    canUploadDraftRole &&
-    !purchase?.contract_document_id;
+  const canUploadPrivateDraft = privateDraftReady && canUploadDraftRole;
 
   // Gerencia — solo puede aprobar/rechazar (sin subir archivo)
   const canGerenciaDecide  = userRoles.some((r) =>
@@ -331,18 +338,12 @@ const ContractTab = ({ purchase, type, userRoles, refresh }) => {
   };
 
   return (
-    <div className="flex flex-col min-w-0">
-      <div className="flex items-center justify-between px-6 py-4 bg-white border-b border-slate-200">
-        <div>
-          <h2 className="text-lg font-semibold text-ink-slate">Contrato</h2>
-          <p className="text-xs text-warm-ash mt-0.5">Documentacion, adjuntos y firmas</p>
-        </div>
-        <TabBadge status={isEnabled ? (contractLink ? 'completado' : 'pendiente') : 'bloqueado'} />
-      </div>
+    <div className="flex min-w-0 flex-col gap-4">
+      <StageHeader stage="contrato" title="Contrato" subtitle="Borrador, firmas del cliente y de la gerencia, y contrato con el proveedor." status={isEnabled ? (contractLink ? 'completado' : 'pendiente') : 'bloqueado'} />
 
-      <div className="p-6 space-y-6">
+      <div className="space-y-4">
         {error && (
-          <div className="p-4 bg-red-50 border border-red-200 rounded-xl">
+          <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl">
             <p className="text-xs text-red-700">{error}</p>
           </div>
         )}
@@ -394,9 +395,10 @@ const ContractTab = ({ purchase, type, userRoles, refresh }) => {
               actor="Backoffice Comercial"
               status={roleStepStatus(
                 Boolean(contractLink),
-                signedProformaUploaded && !contractLink,
+                privateDraftReady && !contractLink,
                 ['backoffice_comercial','jefe_comercial','gerencia','gerencia_general'],
               )}
+              pendingHint={privateDraftHint}
               completedAt={purchase?.contract_uploaded_at || undefined}
             >
               {/* Backoffice y gerencia: zona de subida completa */}

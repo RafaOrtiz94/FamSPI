@@ -3,12 +3,15 @@ const db = require("../../config/db");
 
 const has = (user, roles) => {
   const role = String(user?.role || "").toLowerCase();
-  return ["admin", "administrador"].includes(role) || roles.includes(role);
+  const extra = Array.isArray(user?.extra_roles) ? user.extra_roles : [];
+  return ["admin", "administrador"].includes(role) || roles.includes(role) || extra.some((r) => roles.includes(String(r).toLowerCase()));
 };
 
 const LOGISTICS = ["jefe_logistica", "logistica"];
-const OPERATIONS = ["jefe_operaciones", "operaciones", "gerencia", "gerencia_general"];
-const COMMERCIAL = ["comercial", "asesor_comercial", "analista_comercial", "acp_comercial", "backoffice", "backoffice_comercial", "jefe_comercial"];
+// backoffice_comercial registra egreso + factura de cada pedido aprobado (antes del despacho).
+const BILLING = ["backoffice_comercial"];
+const OPERATIONS = ["jefe_operaciones", "operaciones", "jefe_financiero", "gerencia", "gerencia_general"];
+const COMMERCIAL = ["comercial", "asesor_comercial", "analista_comercial", "acp_comercial", "backoffice", "jefe_comercial"];
 const OWN_ONLY = ["comercial", "asesor_comercial"];
 
 async function getKpis({ user }) {
@@ -16,9 +19,9 @@ async function getKpis({ user }) {
   if (has(user, LOGISTICS)) {
     const { rows } = await db.query(
       `SELECT
-         (SELECT COUNT(*) FROM public.consumable_orders WHERE status IN ('approved', 'partially_dispatched'))::int AS orders_to_dispatch,
-         (SELECT COALESCE(MAX(CURRENT_DATE - COALESCE(approved_at, submitted_at, created_at)::date), 0)
-            FROM public.consumable_orders WHERE status IN ('approved', 'partially_dispatched'))::int AS oldest_waiting_days,
+         (SELECT COUNT(*) FROM public.consumable_dispatch_shipments WHERE status = 'pending')::int AS orders_to_dispatch,
+         (SELECT COALESCE(MAX(CURRENT_DATE - egreso_at::date), 0)
+            FROM public.consumable_dispatch_shipments WHERE status = 'pending')::int AS oldest_waiting_days,
          (SELECT COUNT(DISTINCT dispatch_batch_id) FROM public.consumable_dispatch_lines
            WHERE sent_units > 0 AND date_trunc('month', COALESCE(dispatch_date, dispatched_at::date)) = date_trunc('month', CURRENT_DATE))::int AS dispatches_month,
          (SELECT COUNT(*) FROM public.consumable_dispatch_receipts WHERE status = 'pending')::int AS receipts_pending,
@@ -26,6 +29,21 @@ async function getKpis({ user }) {
            WHERE status = 'discrepancy' AND responded_at > NOW() - INTERVAL '30 days')::int AS receipts_discrepancy`,
     );
     result.logistics = rows[0];
+  }
+  if (has(user, BILLING)) {
+    const { rows } = await db.query(
+      `WITH waiting AS (
+         SELECT o.id, COALESCE(o.approved_at, o.submitted_at, o.created_at) AS since
+           FROM public.consumable_orders o
+          WHERE o.status IN ('approved', 'partially_dispatched')
+            AND NOT EXISTS (SELECT 1 FROM public.consumable_dispatch_shipments sh WHERE sh.consumable_order_id = o.id AND sh.status = 'pending')
+       )
+       SELECT (SELECT COUNT(*) FROM waiting)::int AS orders_to_egress,
+              (SELECT COALESCE(MAX(CURRENT_DATE - since::date), 0) FROM waiting)::int AS oldest_egress_days,
+              (SELECT COUNT(*) FROM public.consumable_dispatch_invoices
+                WHERE date_trunc('month', invoice_date) = date_trunc('month', CURRENT_DATE))::int AS invoiced_month`,
+    );
+    result.billing = rows[0];
   }
   if (has(user, OPERATIONS)) {
     const { rows } = await db.query(

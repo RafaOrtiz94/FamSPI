@@ -3,7 +3,7 @@ jest.mock("../../../config/logger", () => ({ info: jest.fn(), warn: jest.fn(), e
 jest.mock("uuid", () => ({ v4: () => "00000000-0000-4000-8000-000000000000" }));
 
 const {
-  normalizeText, normalizeNumeric, normalizeItemType, normalizeBoolean, hasAnyRole,
+  normalizeText, normalizeNumeric, normalizeItemType, normalizeBoolean, hasAnyRole, isOwnFilesOnly,
 } = require("../consumableFiles.service");
 
 describe("consumable-files – normalizeText", () => {
@@ -52,5 +52,23 @@ describe("consumable-files – hasAnyRole", () => {
   });
   it("no reconoce un usuario sin el rol permitido", () => {
     expect(hasAnyRole({ role: "tecnico" }, new Set(["gerencia"]))).toBe(false);
+  });
+});
+
+describe("consumable-files - visibilidad de expedientes", () => {
+  it("no limita a expedientes propios al financiero con rol extra de backoffice comercial", () => {
+    const user = {
+      role: "financiero",
+      scope: "comercial",
+      extra_roles: ["backoffice_comercial"],
+    };
+
+    expect(hasAnyRole(user, new Set(["backoffice_comercial"]))).toBe(true);
+    expect(isOwnFilesOnly(user)).toBe(false);
+  });
+
+  it("mantiene el filtro de propiedad para un asesor comercial", () => {
+    expect(isOwnFilesOnly({ role: "comercial" })).toBe(true);
+    expect(isOwnFilesOnly({ role: "asesor_comercial" })).toBe(true);
   });
 });

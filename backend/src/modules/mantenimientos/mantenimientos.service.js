@@ -8,6 +8,7 @@ const {
 } = require("../../utils/drive");
 const { logAction } = require("../../utils/audit");
 const { sendMail } = require("../../utils/mailer");
+const notificationManager = require("../notifications/notificationManager");
 const documents = require("../documents/document.service");
 const files = require("../files/file.service");
 
@@ -273,6 +274,22 @@ async function createMantenimiento({
     });
 
     await client.query("COMMIT");
+
+    if (responsable_id) {
+      // El correo sale abajo; aquí campana + push para el responsable.
+      notificationManager
+        .sendNotification({
+          userId: responsable_id,
+          customTitle: `Mantenimiento programado #${row.id}`,
+          customMessage: `Mantenimiento del equipo ${equipoLabel} el ${formatHumanDate(fecha)}.`,
+          type: "task",
+          source: "servicio.cronograma.mantenimiento",
+          email: false,
+          push: true,
+          meta: { maintenance_id: row.id, target_path: "/dashboard/servicio-tecnico/mantenimientos", cta_label: "Ver mantenimiento" },
+        })
+        .catch((err) => logger.warn({ err }, "No se pudo avisar el mantenimiento al responsable"));
+    }
 
     await sendMail({
       to: [process.env.SMTP_FROM, responsable_email].filter(Boolean),

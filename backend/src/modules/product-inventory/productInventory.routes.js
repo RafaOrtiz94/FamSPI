@@ -9,19 +9,26 @@ const router = express.Router();
 // Decision de negocio: cargan y consultan Logistica y Operaciones (admin bypasea en requireRole).
 const inventoryRoles = ["jefe_logistica", "logistica", "jefe_operaciones", "operaciones"];
 
-router.use(verifyToken, requireRole(inventoryRoles));
-router.get("/", ctrl.listCurrent);
-router.get("/imports", ctrl.listImports);
-router.get("/status", ctrl.getStatus);
-router.get("/alerts", ctrl.getAlerts);
-router.get("/planning", ctrl.getPlanning);
-router.get("/export", ctrl.exportReport);
-router.get("/by-catalog", ctrl.getStockByCatalog);
-router.patch("/settings/:code", ctrl.setProductSettings);
-router.patch("/links/:code", ctrl.setCatalogLink);
-router.get("/groups", ctrl.listGroups);
-router.patch("/groups/:group", ctrl.setGroupExcluded);
-router.post("/imports/preview", ctrl.previewImport);
-router.post("/imports", ctrl.confirmImport);
+// Gerencia General consulta en solo lectura (decisión 2026-11-28): ve existencias, alertas,
+// planificación, historial de cargas y el reporte; no carga CSV ni cambia ajustes.
+const readOnlyRoles = ["gerencia"]; // grupo: gerencia, gerencia_general, gerente_general...
+const readers = [...inventoryRoles, ...readOnlyRoles];
+
+// Excepcion: backoffice_comercial y jefe_financiero consultan existencias desde el Control de Consumibles.
+router.get("/by-catalog", verifyToken, requireRole([...inventoryRoles, "backoffice_comercial", "jefe_financiero"]), ctrl.getStockByCatalog);
+// backoffice_comercial carga el inventario del ERP antes de cada egreso (obligatorio, decision 2026-11-25).
+router.get("/status", verifyToken, requireRole([...inventoryRoles, "backoffice_comercial", ...readOnlyRoles]), ctrl.getStatus);
+router.post("/imports/preview", verifyToken, requireRole([...inventoryRoles, "backoffice_comercial"]), ctrl.previewImport);
+router.post("/imports", verifyToken, requireRole([...inventoryRoles, "backoffice_comercial"]), ctrl.confirmImport);
+router.get("/", verifyToken, requireRole(readers), ctrl.listCurrent);
+router.get("/imports", verifyToken, requireRole(readers), ctrl.listImports);
+router.get("/alerts", verifyToken, requireRole(readers), ctrl.getAlerts);
+router.get("/planning", verifyToken, requireRole(readers), ctrl.getPlanning);
+router.get("/export", verifyToken, requireRole(readers), ctrl.exportReport);
+router.get("/groups", verifyToken, requireRole(readers), ctrl.listGroups);
+// Cambios: solo Logística y Operaciones.
+router.patch("/settings/:code", verifyToken, requireRole(inventoryRoles), ctrl.setProductSettings);
+router.patch("/links/:code", verifyToken, requireRole(inventoryRoles), ctrl.setCatalogLink);
+router.patch("/groups/:group", verifyToken, requireRole(inventoryRoles), ctrl.setGroupExcluded);
 
 module.exports = router;

@@ -128,14 +128,14 @@ function buildEdits(tables, data) {
   replaceIn(cell(tables.inspection, 1, 0), "<<Fecha>>", data.followUpDate || "No aplica");
   replaceIn(cell(tables.signature, 0, 1), "_________________", data.clientSignerName || "_________________");
 
-  // 8. Re-inspección: solo cuando esta visita es una re-inspección
-  const reinspection = data.isReinspection;
-  replaceIn(cell(tables.reinspection, 0, 1), "<<Fecha>>", reinspection ? data.inspectionDate : "");
-  replaceIn(cell(tables.reinspection, 1, 1), "<<Responsable>>", reinspection ? data.responsibleName : "");
-  if (reinspection) {
-    replaceIn(cell(tables.ready, 1, data.compliant ? 1 : 2), "[   ]", "[X]");
-    if (tables.reinspectionSignature && data.clientSignerName) {
-      replaceIn(cell(tables.reinspectionSignature, 0, 1), "_________________", data.clientSignerName);
+  // 8. Re-inspección: solo cuando esta visita es una re-inspección (los puntos 1-7 son de la primera inspección)
+  const re = data.reinspection;
+  replaceIn(cell(tables.reinspection, 0, 1), "<<Fecha>>", re ? re.date : "");
+  replaceIn(cell(tables.reinspection, 1, 1), "<<Responsable>>", re ? re.responsibleName : "");
+  if (re) {
+    replaceIn(cell(tables.ready, 1, re.compliant ? 1 : 2), "[   ]", "[X]");
+    if (tables.reinspectionSignature && re.clientSignerName) {
+      replaceIn(cell(tables.reinspectionSignature, 0, 1), "_________________", re.clientSignerName);
     }
   }
   return edits;
@@ -155,14 +155,13 @@ async function renderFst07FromTemplate({
   equipmentName,
   scheduledDate,
   responsibleName,
-  result,
   checklist,
   observations,
   recommendations,
   additionalRequirements,
   followUpDate,
-  isReinspection = false,
   clientSignerName = null,
+  reinspection = null,
 }) {
   const doc = await copyTemplate(process.env.DOC_TEMPLATE_FST07 || DEFAULT_TEMPLATE_ID, `F.ST-07 temporal - ${clientName || "Cliente"}`, null);
   try {
@@ -178,8 +177,14 @@ async function renderFst07FromTemplate({
       recommendations: toRows(recommendations),
       followUpDate: formatDate(followUpDate),
       clientSignerName: String(clientSignerName || "").trim(),
-      isReinspection: Boolean(isReinspection),
-      compliant: String(result || "").toLowerCase() === "compliant",
+      reinspection: reinspection
+        ? {
+            date: formatDate(reinspection.date),
+            responsibleName: String(reinspection.responsibleName || "").trim(),
+            clientSignerName: String(reinspection.clientSignerName || "").trim(),
+            compliant: Boolean(reinspection.compliant),
+          }
+        : null,
     });
     const requests = toRequests(edits);
     if (requests.length) await docs.documents.batchUpdate({ documentId: doc.id, requestBody: { requests } });

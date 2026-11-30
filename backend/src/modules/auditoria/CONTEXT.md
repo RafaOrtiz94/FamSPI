@@ -39,3 +39,9 @@ Prefijo: `/api/v1/auditoria`
 
 ## 9. Notas técnicas
 - Módulo de solo lectura — no expone endpoints de escritura
+
+## Resumen para gerencia (2026-11-28)
+
+- `GET /auditoria/summary?days=1|7|30` (máx. 90): `totals` (cambios sin lecturas, acciones `*_failed`, acciones sensibles —eliminar, rechazar, cancelar, desactivar, reabrir—, personas activas), `by_module` y `by_user` (top 8 de cambios; sin `anon`), últimas fallidas y sensibles, y `modules` para el filtro.
+- `GET /auditoria?only_changes=true` oculta las lecturas (list, listar, meta, get…, ver, export) que el middleware también registra y que eran la mayoría del registro. El filtro por módulo iguala guion y guion bajo (`equipment-purchases` = `equipment_purchases`).
+- Pantalla `spi_front/src/modules/gerencia/Auditoria.jsx` rehecha con la skill de diseño.

@@ -114,7 +114,11 @@ async function suggestClientsForCommunication({ user, communication }) {
     .slice(0, MAX_CLIENT_SUGGESTIONS);
 }
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 async function getCommunicationOrThrow(id, user) {
+  // Un id que no es UUID hacía fallar la consulta en Postgres y se respondía 500.
+  if (!UUID_PATTERN.test(String(id || ""))) throw httpError("Comunicacion no encontrada.", 404, "GMAIL_CONTEXT_NOT_FOUND");
   const { rows } = await db.query(
     `SELECT *
        FROM gmail_context_communications
@@ -195,11 +199,23 @@ async function listCommunications({ user, status, page = 1, pageSize = 25 }) {
       LIMIT $${params.length - 1} OFFSET $${params.length}`,
     params,
   );
+  // Contadores por estado (mismo alcance de usuario) para las pestañas de la pantalla.
+  const ownerParams = isAdmin(user) ? [] : [Number(user.id)];
+  const { rows: countRows } = await db.query(
+    `SELECT status, COUNT(*)::int AS total
+       FROM gmail_context_communications
+       ${isAdmin(user) ? "" : "WHERE registered_by_user_id = $1"}
+      GROUP BY status`,
+    ownerParams,
+  );
+  const counts = { pending_link: 0, linked: 0, discarded: 0, new_client_requested: 0 };
+  countRows.forEach((row) => { counts[row.status] = Number(row.total) || 0; });
   return {
     items: rows.map(formatCommunication),
     page: safePage,
     page_size: safePageSize,
     total: Number(rows[0]?.total_count || 0),
+    counts,
   };
 }
 
@@ -219,53 +235,46 @@ async function getClientSuggestions({ id, user }) {
   return suggestClientsForCommunication({ user, communication });
 }
 
-async function findUniqueAutomaticProcess(clientRequestId) {
-  const { rows } = await db.query(
-    `SELECT entity_type, entity_id, label
-       FROM (
-         SELECT 'public_purchase'::text AS entity_type, id::text AS entity_id, client_name AS label
-           FROM equipment_purchase_requests
-          WHERE purchase_type = 'public' AND client_id = $1
-          LIMIT 2
-       ) public_processes
-     UNION ALL
-     SELECT entity_type, entity_id, label
-       FROM (
-         SELECT 'private_purchase'::text AS entity_type, id::text AS entity_id,
-                COALESCE(client_snapshot->>'commercial_name', client_snapshot->>'name', 'Compra privada') AS label
-           FROM private_purchase_requests
-          WHERE client_request_id = $1
-          LIMIT 2
-       ) private_processes`,
+// Procesos de un cliente. Compra pública: client_id o client_request_id. Compra privada: casi
+// ninguna guarda client_request_id (0 de 23 en staging), así que también se cruza por el id del
+// cliente guardado en client_snapshot o por su RUC/cédula. Business Case: v_business_cases.client_id.
+async function findClientProcesses(clientRequestId) {
+  const { rows: clientRows } = await db.query(
+    `SELECT NULLIF(TRIM(ruc_cedula), '') AS ruc FROM client_requests WHERE id = $1 LIMIT 1`,
     [clientRequestId],
+  );
+  const ruc = clientRows[0]?.ruc || null;
+  const { rows } = await db.query(
+    `SELECT * FROM (
+       SELECT 'public_purchase'::text AS entity_type, id::text AS entity_id,
+              client_name AS label, status::text AS status, created_at
+         FROM equipment_purchase_requests
+        WHERE purchase_type = 'public' AND COALESCE(request_type, 'purchase') <> 'business_case'
+          AND (client_id = $1 OR client_request_id = $1)
+       UNION ALL
+       SELECT 'private_purchase'::text AS entity_type, id::text AS entity_id,
+              COALESCE(client_snapshot->>'commercial_name', client_snapshot->>'name', 'Compra privada') AS label,
+              status::text AS status, created_at
+         FROM private_purchase_requests
+        WHERE client_request_id = $1
+           OR client_snapshot->>'id' = $1::text
+           OR client_snapshot->>'registered_client_id' = $1::text
+           OR ($2::text IS NOT NULL AND (client_snapshot->>'client_identifier' = $2 OR client_snapshot->>'ruc' = $2))
+       UNION ALL
+       SELECT 'business_case'::text AS entity_type, business_case_id::text AS entity_id,
+              COALESCE(client_name, 'Business Case') AS label, status::text AS status, created_at
+         FROM v_business_cases
+        WHERE client_id = $1
+     ) processes
+     ORDER BY created_at DESC NULLS LAST
+     LIMIT 25`,
+    [clientRequestId, ruc],
   );
   return rows;
 }
 
-async function getProcessCandidates({ id, user, clientRequestId }) {
-  assertUser(user);
-  await getCommunicationOrThrow(id, user);
-  const normalizedClientId = Number(clientRequestId);
-  if (!Number.isInteger(normalizedClientId) || normalizedClientId <= 0) {
-    throw httpError("Cliente invalido para consultar sus procesos.", 400, "GMAIL_CONTEXT_CLIENT_INVALID");
-  }
-
-  const { rows } = await db.query(
-    `SELECT 'public_purchase'::text AS entity_type, id::text AS entity_id,
-            client_name AS label, status::text AS status, created_at
-       FROM equipment_purchase_requests
-      WHERE purchase_type = 'public' AND client_id = $1
-     UNION ALL
-     SELECT 'private_purchase'::text AS entity_type, id::text AS entity_id,
-            COALESCE(client_snapshot->>'commercial_name', client_snapshot->>'name', 'Compra privada') AS label,
-            status::text AS status, created_at
-       FROM private_purchase_requests
-      WHERE client_request_id = $1
-      ORDER BY created_at DESC
-      LIMIT 25`,
-    [normalizedClientId],
-  );
-
+// Deja solo los procesos donde el usuario participa (los demás responden 403 al vincular).
+async function filterAccessibleProcesses(rows, user) {
   const accessible = [];
   for (const row of rows) {
     try {
@@ -278,10 +287,21 @@ async function getProcessCandidates({ id, user, clientRequestId }) {
         created_at: row.created_at || null,
       });
     } catch (error) {
-      if (error?.status !== 403) throw error;
+      if (![403, 404].includes(error?.status)) throw error;
     }
   }
   return accessible;
+}
+
+async function getProcessCandidates({ id, user, clientRequestId }) {
+  assertUser(user);
+  await getCommunicationOrThrow(id, user);
+  const normalizedClientId = Number(clientRequestId);
+  if (!Number.isInteger(normalizedClientId) || normalizedClientId <= 0) {
+    throw httpError("Cliente invalido para consultar sus procesos.", 400, "GMAIL_CONTEXT_CLIENT_INVALID");
+  }
+
+  return filterAccessibleProcesses(await findClientProcesses(normalizedClientId), user);
 }
 
 async function autoLinkCommunication({ id, user }) {
@@ -294,7 +314,7 @@ async function autoLinkCommunication({ id, user }) {
   }
 
   const client = suggestions[0];
-  const processes = await findUniqueAutomaticProcess(client.id);
+  const processes = await filterAccessibleProcesses(await findClientProcesses(client.id), user);
   if (processes.length !== 1) {
     throw httpError("El cliente no tiene un único proceso compatible para vincular automáticamente.", 409, "GMAIL_CONTEXT_PROCESS_AMBIGUOUS");
   }
@@ -325,7 +345,7 @@ async function searchProcesses({ user, entityType, q }) {
   }
 
   const config = entityType === "public_purchase"
-    ? { table: "equipment_purchase_requests", typeFilter: "purchase_type = 'public'", clientName: "client_name" }
+    ? { table: "equipment_purchase_requests", typeFilter: "purchase_type = 'public' AND COALESCE(request_type, 'purchase') <> 'business_case'", clientName: "client_name" }
     : { table: "private_purchase_requests", typeFilter: "TRUE", clientName: "COALESCE(client_snapshot->>'commercial_name', client_snapshot->>'name', '')" };
   const { rows } = await db.query(
     `SELECT id::text AS entity_id, ${config.clientName} AS client_name, status::text AS status, created_at
@@ -336,13 +356,13 @@ async function searchProcesses({ user, entityType, q }) {
       LIMIT 25`,
     [query, `%${query}%`],
   );
-  return rows.map((row) => ({
+  return filterAccessibleProcesses(rows.map((row) => ({
     entity_type: entityType,
     entity_id: row.entity_id,
-    label: row.client_name || `${entityType} ${row.entity_id}`,
+    label: row.client_name || "Proceso sin cliente visible",
     status: row.status || null,
     created_at: row.created_at || null,
-  }));
+  })), user);
 }
 
 async function linkCommunication({ id, user, entityType, entityId, clientRequestId = null }) {
@@ -417,6 +437,7 @@ module.exports = {
   searchClients,
   getClientSuggestions,
   getProcessCandidates,
+  findClientProcesses,
   autoLinkCommunication,
   searchProcesses,
   linkCommunication,

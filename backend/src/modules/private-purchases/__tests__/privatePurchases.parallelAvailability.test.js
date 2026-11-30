@@ -42,14 +42,14 @@ describe("privatePurchases – pista paralela de disponibilidad", () => {
 
   it("la solicitud de proforma desde el chat valida sin enviar ni registrar (dryRun)", async () => {
     db.query.mockResolvedValue({ rows: [bcComodato({ status: "offer_sent", extra: { availability_stage: "confirmed" } })] });
-    const result = await service.validateNotesEmail("proforma_request", "pp-1", { id: 7, role: "acp_comercial" });
+    const result = await service.validateNotesEmail("proforma_request", "pp-1", { id: 7, role: "jefe_operaciones" });
     expect(result).toEqual({ ok: true });
     expect(db.query.mock.calls.some(([sql]) => String(sql).includes("UPDATE"))).toBe(false);
   });
 
   it("la solicitud de proforma desde el chat exige disponibilidad confirmada", async () => {
     db.query.mockResolvedValue({ rows: [bcComodato({ status: "offer_sent", extra: { availability_stage: "requested" } })] });
-    await expect(service.validateNotesEmail("proforma_request", "pp-1", { id: 7, role: "acp_comercial" }))
+    await expect(service.validateNotesEmail("proforma_request", "pp-1", { id: 7, role: "jefe_operaciones" }))
       .rejects.toMatchObject({ status: 409 });
   });
 
@@ -70,5 +70,16 @@ describe("privatePurchases – pista paralela de disponibilidad", () => {
     await expect(
       service.uploadContract("pp-1", { fileId: "f-1" }, { id: 7, role: "comercial" }),
     ).rejects.toMatchObject({ status: 409, code: "INSPECTION_REQUIRED_BEFORE_CONTRACT" });
+  });
+
+  it("el contrato no se guarda si el estado no permite pasar a firma del cliente", async () => {
+    jest.spyOn(service, "_assertNotPaused").mockResolvedValue();
+    db.query.mockResolvedValue({ rows: [bcComodato({
+      status: "client_registration_requested", business_case_id: null, offer_kind: "venta", contract_document_id: null,
+    })] });
+    await expect(
+      service.uploadContract("pp-1", { fileId: "f-1" }, { id: 7, role: "backoffice_comercial" }),
+    ).rejects.toMatchObject({ status: 409, code: "INVALID_STATUS_FOR_CONTRACT" });
+    expect(db.query.mock.calls.some(([sql]) => /UPDATE private_purchase_requests/i.test(String(sql)))).toBe(false);
   });
 });

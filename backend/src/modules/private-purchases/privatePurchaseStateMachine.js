@@ -491,10 +491,10 @@ class PrivatePurchaseStateMachine {
                 break;
 
             case PRIVATE_PURCHASE_STATES.ACP_AVAILABILITY_REQUESTED:
-                // Notify ACP: backoffice/jefe_comercial ya reenvio la solicitud,
-                // esperan que ACP gestione disponibilidad con el proveedor.
+                // Avisar a Jefe de Operaciones: gestiona la disponibilidad con el proveedor
+                // (antes ACP; cambio 2026-11-28).
                 {
-                    const acpToNotify = await this._getUsersByRole('acp_comercial');
+                    const acpToNotify = await this._getUsersByRole('jefe_operaciones');
                     recipients.push(...acpToNotify.map(u => ({
                         userId: u.id,
                         sendEmail: true,
@@ -518,7 +518,7 @@ class PrivatePurchaseStateMachine {
                         userId: u.id,
                         sendEmail: true,
                         sendChat: true,
-                        extraInfo: 'ACP confirmo disponibilidad, envia la oferta al cliente'
+                        extraInfo: 'Operaciones confirmo disponibilidad, envia la oferta al cliente'
                     })));
                 }
                 break;

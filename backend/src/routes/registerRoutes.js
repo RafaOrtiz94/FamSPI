@@ -91,11 +91,18 @@ const crmFamRoutes = require("../modules/crm-fam/crm.routes");
 const workManagementRoutes = require("../modules/work-management/workManagement.routes");
 const suggestionBoxPublicRoutes = require("../modules/suggestion-box/suggestionBox.public.routes");
 const consumableReceiptsPublicRoutes = require("../modules/consumable-files/consumableReceipts.public.routes");
+const trainingSurveyPublicRoutes = require("../modules/servicio/fst06Survey.public.routes");
+const trainingExamPublicRoutes = require("../modules/servicio/fst08Exam.public.routes");
+const applicantsPublicRoutes = require("../modules/applicants/applicants.public.routes");
 const suggestionBoxRoutes = require("../modules/suggestion-box/suggestionBox.routes");
 const labcontrolBridgeRoutes = require("../modules/labcontrol-bridge/labcontrolBridge.routes");
 const erpBridgeRoutes = require("../modules/erp-bridge/erpBridge.routes");
 
 function mountPublicRoutes(app) {
+  // Visor de Google simulado: solo existe en el staging local (NODE_ENV=staging + base en localhost).
+  if (require("../config/stagingGoogleSim").isLocalStagingSim()) {
+    app.use("/api/v1/staging-sim", require("../modules/staging-sim/stagingSim.routes"));
+  }
   // API interna para FAM LabControl: sin JWT de usuario; OIDC de cuenta de servicio + HMAC.
   // Apagada salvo LABCONTROL_BRIDGE_ENABLED=true (responde 404).
   app.use("/internal/labcontrol/v1", labcontrolBridgeRoutes);
@@ -108,10 +115,14 @@ function mountPublicRoutes(app) {
   app.use("/api/v1/suggestion-box/public", suggestionBoxPublicRoutes);
   // Confirmacion de recepcion de consumibles por el cliente (token del acta, sin JWT).
   app.use("/api/v1/consumable-receipts/public", consumableReceiptsPublicRoutes);
+  app.use("/api/v1/training-survey/public", trainingSurveyPublicRoutes);
+  app.use("/api/v1/training-exam/public", trainingExamPublicRoutes);
   app.use("/api/v1/ti-assets/public", tiAssetsPublicRoutes);
   // Baja, apertura y clic de campanas CRM: se identifican por token del destinatario, sin JWT.
   app.use("/api/v1/crm-campaigns", crmCampaignPublicRoutes);
   app.use("/api/applicants", applicantsRoutes);
+  // Postulacion publica por vacante (token de la solicitud de personal, sin JWT).
+  app.use("/api/v1/applicants/public", applicantsPublicRoutes);
   // LEGACY (2026-08-12): Mundial 2026 termino, endpoint desactivado (ver require arriba).
   // app.use("/api/v1/world-cup-2026", worldCup2026Routes);
   // Webhook público de EspoCRM — sin JWT, validado por X-Hook-Secret

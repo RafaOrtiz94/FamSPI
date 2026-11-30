@@ -277,6 +277,7 @@ exports.createOrder = async (req, res, next) => {
       fileId: req.params.id,
       period: req.body?.period,
       notes: req.body?.notes,
+      extraReason: req.body?.extra_reason,
       lines: req.body?.lines || [],
       user: req.user,
     });
@@ -292,6 +293,7 @@ exports.reviewExtra = async (req, res, next) => {
       orderId: req.params.orderId,
       decision: req.body?.decision,
       lines: req.body?.lines || [],
+      notes: req.body?.notes,
       user: req.user,
     });
     res.json({ ok: true, data: detail });
@@ -306,8 +308,10 @@ exports.dispatchOrder = async (req, res, next) => {
       orderId: req.params.orderId,
       lines: req.body?.lines || [],
       notes: req.body?.notes,
-      dispatchDate: req.body?.dispatch_date,
       egresoNumber: req.body?.egreso_number,
+      egresoDate: req.body?.egreso_date,
+      invoiceNumber: req.body?.invoice_number,
+      invoiceDate: req.body?.invoice_date,
       user: req.user,
     });
     res.json({ ok: true, data: detail });
@@ -401,8 +405,29 @@ exports.reviewSwap = wrap((req) => swaps.reviewSwap({
 
 // Trazabilidad: lote, historial y plazo del contrato (consumableTrace.service).
 const trace = require("./consumableTrace.service");
+// Mejoras de flujo (migracion 363): facturacion por egreso, diferencias, semaforo de stock, cobertura de canje.
+const flow = require("./consumableFlow.service");
+exports.invoiceDispatch = wrap(async (req) => {
+  const { file_id: fileId } = await flow.invoiceDispatch({
+    batchId: req.params.batchId, invoiceNumber: req.body?.invoice_number, invoiceDate: req.body?.invoice_date, notes: req.body?.notes, user: req.user,
+  });
+  return service.getFileDetail(fileId);
+});
+exports.resolveReceipt = wrap(async (req) => {
+  const { file_id: fileId } = await flow.resolveReceipt({
+    batchId: req.params.batchId, resolution: req.body?.resolution, notes: req.body?.notes, lines: req.body?.lines, user: req.user,
+  });
+  return service.getFileDetail(fileId);
+});
+exports.getEgresoInventoryCheck = wrap((req) => service.getEgresoInventoryCheck(req.params.orderId));
+exports.shipDispatch = wrap((req) => service.shipDispatch({ batchId: req.params.batchId, shipDate: req.body?.ship_date, notes: req.body?.notes, user: req.user }));
+exports.returnDispatch = wrap((req) => service.returnDispatch({ batchId: req.params.batchId, reason: req.body?.reason, user: req.user }));
+exports.getStockStatus = wrap(async (req) => flow.getStockStatus((await service.getFileDetail(req.params.id)).control));
+exports.previewSwap = wrap((req) => flow.previewSwap({
+  fileId: req.params.id, targetLineId: req.body?.target_line_id, targetUnits: req.body?.target_units, sources: req.body?.sources,
+}));
 exports.searchByLot = wrap((req) => trace.searchDispatchesByLot({ lot: req.query?.lot }));
-exports.getTimeline = wrap((req) => trace.getFileTimeline(req.params.id));
+exports.getTimeline = wrap((req) => trace.getFileTimeline(req.params.id, { showMoney: flow.canSeeMoney(req.user) }));
 exports.setContractTerm = wrap((req) => trace.setContractTerm({
   fileId: req.params.id,
   contractStart: req.body?.contract_start,

@@ -46,6 +46,18 @@ const createFst14Draft = () => ({
   findings: '', corrective_actions: '', logistics_chain_notes: '', photos: [],
 });
 
+const createFst14CompletionDraft = () => ({
+  actions_performed: '',
+  reception_photo_link: '',
+  equipment_condition_photo_link: '',
+  installed_equipment_photo_link: '',
+  verification_document_item: '',
+  verification_document_name: '',
+  verification_document_observations: '',
+  conclusions: '',
+  annexes: '',
+});
+
 const PublicPurchaseInstallationPanel = ({ request, onRefresh }) => {
   const { showToast } = useUI();
   const { user }      = useAuth();
@@ -58,11 +70,13 @@ const PublicPurchaseInstallationPanel = ({ request, onRefresh }) => {
 
   const [open, setOpen]               = useState(false);
   const [saving, setSaving]           = useState(false);
+  const [actionError, setActionError] = useState('');
   const [activeSection, setActiveSection] = useState(null);
 
   const [dispatchDraft, setDispatchDraft]     = useState({ required_date: '', requires_notice: true, client_address: '' });
   const [logisticsDraft, setLogisticsDraft]   = useState({ status: 'completed', guide_reference: '', proforma_reference: '', notes: '' });
   const [fst14Draft, setFst14Draft]           = useState(createFst14Draft());
+  const [fst14CompletionDraft, setFst14CompletionDraft] = useState(createFst14CompletionDraft());
   const [fst14Errors, setFst14Errors]         = useState({});
   const [verifDraft, setVerifDraft]           = useState({ applies: '', source_reference: '', justification: '' });
 
@@ -70,21 +84,27 @@ const PublicPurchaseInstallationPanel = ({ request, onRefresh }) => {
   const dispatchRequest     = wf.dispatch_request || {};
   const logisticsValidation = wf.logistics_validation || {};
   const visualReception     = wf.visual_reception || {};
+  const installationCompletion = visualReception.installation_completion || {};
   const verificationDecision= wf.verification_decision || {};
   const verificationCycle   = wf.verification_cycle || {};
   const closureGate         = wf.closure_gate || {};
+  const fst10FinalFileId = request?.delivery_act_document_id || wf?.delivery_act?.final_file_id || null;
+  const fst10FinalLink = request?.delivery_act_document_link || wf?.delivery_act?.final_link || (fst10FinalFileId ? `https://drive.google.com/file/d/${fst10FinalFileId}/view` : null);
 
   if (!DELIVERY_STATUSES.has(request?.status)) return null;
 
   const doAction = async (action, payload) => {
     setSaving(true);
+    setActionError('');
     try {
       await updatePublicPurchaseInstallationWorkflow(request.id, { action, payload, expected_updated_at: request.updated_at });
       setActiveSection(null);
       showToast('Actualizado correctamente', 'success');
       onRefresh?.();
     } catch (err) {
-      showToast(err?.response?.data?.error || 'Error al actualizar', 'error');
+      const message = err?.response?.data?.message || err?.response?.data?.error || 'Error al actualizar';
+      setActionError(message);
+      showToast(message, 'error');
     } finally {
       setSaving(false);
     }
@@ -111,10 +131,19 @@ const PublicPurchaseInstallationPanel = ({ request, onRefresh }) => {
     doAction('verification_decision', { applies: verifDraft.applies === 'true', source_reference: verifDraft.source_reference, justification: verifDraft.justification });
   };
 
+  const handleFst14Completion = () => {
+    if (!fst14CompletionDraft.actions_performed.trim() || !fst14CompletionDraft.conclusions.trim()) {
+      setActionError('Completa acciones realizadas y conclusiones.');
+      return;
+    }
+    doAction('complete_fst14_installation', fst14CompletionDraft);
+  };
+
   const steps = [
     { key: 'dispatch',      label: 'Solicitud de despacho',          done: Boolean(dispatchRequest.required_date),     status: stepStatus(Boolean(dispatchRequest.required_date), dispatchRequest.required_date) },
     { key: 'logistics',     label: 'Validación logística',           done: logisticsValidation.status === 'completed', status: stepStatus(logisticsValidation.status === 'completed', logisticsValidation.status) },
     { key: 'fst14',         label: 'Recepción visual F.ST-14',       done: visualReception.status === 'completed',     status: stepStatus(visualReception.status === 'completed', visualReception.status) },
+    { key: 'fst14_completion', label: 'F.ST-14 fase 2 · Instalación y cierre', done: installationCompletion.status === 'completed', status: stepStatus(installationCompletion.status === 'completed', fst10FinalFileId ? 'active' : 'pending') },
     { key: 'verification',  label: 'Verificación F.ST-09',           done: Boolean(verificationDecision.decided_at),   status: stepStatus(Boolean(verificationDecision.decided_at), verificationDecision.decided_at) },
   ];
 
@@ -150,6 +179,11 @@ const PublicPurchaseInstallationPanel = ({ request, onRefresh }) => {
           <div className="h-1 bg-slate-100 rounded-full overflow-hidden">
             <div className="h-full bg-action-blue rounded-full transition-[width] duration-500" style={{ width: `${donePct}%` }} />
           </div>
+          {actionError && (
+            <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700">
+              <FiAlertTriangle size={14} className="mt-0.5 shrink-0" /> {actionError}
+            </div>
+          )}
 
           {/* Stepper vertical */}
           <ol className="space-y-0">
@@ -270,6 +304,61 @@ const PublicPurchaseInstallationPanel = ({ request, onRefresh }) => {
                                   <FiLock size={13} aria-hidden="true" />
                                   Solo técnicos pueden registrar F.ST-14.
                                 </div>
+                              )}
+                            </Card>
+                          )}
+
+                          {step.key === 'fst14_completion' && (
+                            <Card className="p-4 space-y-4 border border-slate-200 rounded-2xl">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div className="rounded-xl border border-green-200 bg-green-50 px-3 py-2.5">
+                                  <p className="text-[11px] font-semibold uppercase text-green-700">F.ST-14 fase 1</p>
+                                  <p className="mt-1 text-sm font-semibold text-operative-green">
+                                    {visualReception.status === 'completed' ? 'Completada' : 'Pendiente'}
+                                  </p>
+                                  {visualReception.report_link && <a href={visualReception.report_link} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs font-medium text-action-blue hover:underline">Abrir PDF fase 1</a>}
+                                </div>
+                                <div className={`rounded-xl border px-3 py-2.5 ${fst10FinalFileId ? 'border-green-200 bg-green-50' : 'border-amber-200 bg-amber-50'}`}>
+                                  <p className="text-[11px] font-semibold uppercase text-slate-600">F.ST-10 final</p>
+                                  <p className={`mt-1 text-sm font-semibold ${fst10FinalFileId ? 'text-operative-green' : 'text-amber-800'}`}>{fst10FinalFileId ? 'Firmado' : 'Pendiente de firma'}</p>
+                                  {fst10FinalLink && <a href={fst10FinalLink} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs font-medium text-action-blue hover:underline">Abrir F.ST-10 firmado</a>}
+                                </div>
+                              </div>
+
+                              {installationCompletion.status === 'completed' ? (
+                                <div className="rounded-xl border border-green-200 bg-green-50 px-3 py-2.5">
+                                  <p className="text-sm font-semibold text-operative-green">F.ST-14 final generado</p>
+                                  {installationCompletion.final_report_link && <a href={installationCompletion.final_report_link} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs font-semibold text-action-blue hover:underline">Abrir informe final</a>}
+                                </div>
+                              ) : !fst10FinalFileId ? (
+                                <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-800">
+                                  <FiLock size={13} className="mt-0.5 shrink-0" /> La fase 2 se habilita cuando exista el F.ST-10 final firmado.
+                                </div>
+                              ) : canTech ? (
+                                <div className="space-y-3">
+                                  <label className="block"><span className="text-xs font-medium text-ink-slate">Acciones realizadas *</span><textarea rows={3} value={fst14CompletionDraft.actions_performed} onChange={(event) => setFst14CompletionDraft((previous) => ({ ...previous, actions_performed: event.target.value }))} className={INPUT_CLS} /></label>
+                                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+                                    {[
+                                      ['reception_photo_link', 'Evidencia de recepción'],
+                                      ['equipment_condition_photo_link', 'Condición del equipo'],
+                                      ['installed_equipment_photo_link', 'Equipo instalado'],
+                                    ].map(([field, label]) => (
+                                      <label key={field} className="block"><span className="text-xs font-medium text-ink-slate">{label}</span><input type="url" value={fst14CompletionDraft[field]} onChange={(event) => setFst14CompletionDraft((previous) => ({ ...previous, [field]: event.target.value }))} placeholder="Enlace de Drive" className={INPUT_CLS} /></label>
+                                    ))}
+                                  </div>
+                                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                    <label className="block"><span className="text-xs font-medium text-ink-slate">Ítem documental</span><input value={fst14CompletionDraft.verification_document_item} onChange={(event) => setFst14CompletionDraft((previous) => ({ ...previous, verification_document_item: event.target.value }))} className={INPUT_CLS} /></label>
+                                    <label className="block"><span className="text-xs font-medium text-ink-slate">Documento</span><input value={fst14CompletionDraft.verification_document_name} onChange={(event) => setFst14CompletionDraft((previous) => ({ ...previous, verification_document_name: event.target.value }))} className={INPUT_CLS} /></label>
+                                  </div>
+                                  <label className="block"><span className="text-xs font-medium text-ink-slate">Observación documental</span><textarea rows={2} value={fst14CompletionDraft.verification_document_observations} onChange={(event) => setFst14CompletionDraft((previous) => ({ ...previous, verification_document_observations: event.target.value }))} className={INPUT_CLS} /></label>
+                                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                    <label className="block"><span className="text-xs font-medium text-ink-slate">Conclusiones *</span><textarea rows={3} value={fst14CompletionDraft.conclusions} onChange={(event) => setFst14CompletionDraft((previous) => ({ ...previous, conclusions: event.target.value }))} className={INPUT_CLS} /></label>
+                                    <label className="block"><span className="text-xs font-medium text-ink-slate">Anexos</span><textarea rows={3} value={fst14CompletionDraft.annexes} onChange={(event) => setFst14CompletionDraft((previous) => ({ ...previous, annexes: event.target.value }))} className={INPUT_CLS} /></label>
+                                  </div>
+                                  <Button size="sm" onClick={handleFst14Completion} loading={saving}>Completar F.ST-14 y generar informe final</Button>
+                                </div>
+                              ) : (
+                                <div className="flex items-center gap-2 text-sm text-warm-ash"><FiLock size={13} /> Solo técnico o jefatura técnica puede completar la fase 2.</div>
                               )}
                             </Card>
                           )}

@@ -253,7 +253,9 @@ const processOperationalOvertimeNotifications = async () => {
         type: "alert",
         source: "attendance_operational",
         priority: 2,
-        email: true,
+        // Avisos de asistencia: campana del SPI + push, sin correo (requerimiento 2026-11-29).
+        email: false,
+        push: true,
         meta: {
           exception_id: row.id,
           start_time: row.start_time,

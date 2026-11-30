@@ -821,6 +821,49 @@ exports.registerSiteInspection = async (req, res, next) => {
   }
 };
 
+exports.uploadSignedSiteInspection = async (req, res, next) => {
+  try {
+    const updated = await service.uploadSignedSiteInspection({ id: req.params.id, user: req.user, file: req.file });
+    respondAndBroadcast({
+      res,
+      req,
+      payload: normalizeDatesDeep(updated, {
+        endpoint: "equipment_purchases",
+        keysToNormalize: ["created_at", "updated_at", "provider_response_at"],
+      }),
+      action: "site_inspection_client_signed",
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// F.ST-10 de compras públicas: draft | assign | logistics-signed | final (cada paso valida su rol).
+exports.deliveryActStep = async (req, res, next) => {
+  try {
+    const { act_base64, file_name, mime_type, file_id, ...rest } = req.body || {};
+    const updated = await require("./publicDeliveryAct.service").runDeliveryActStep({
+      id: req.params.id,
+      step: req.params.step,
+      user: req.user,
+      payload: { ...rest, actBase64: act_base64, fileName: file_name, mimeType: mime_type, fileId: file_id },
+    });
+    const normalizedUpdated = normalizeDatesDeep(updated, {
+      endpoint: "equipment_purchases",
+      keysToNormalize: ["created_at", "updated_at", "provider_response_at"],
+    });
+    respondAndBroadcast({
+      res,
+      req,
+      payload: normalizedUpdated,
+      action: "delivery_act_updated",
+      meta: { delivery_act_step: String(req.params.step || "").toLowerCase() },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 exports.updateInstallationWorkflow = async (req, res, next) => {
   try {
     const { action, payload, expected_updated_at } = req.body || {};

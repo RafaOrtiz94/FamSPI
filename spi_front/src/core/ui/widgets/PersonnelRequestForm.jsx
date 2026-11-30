@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { FiBriefcase, FiMapPin, FiSave, FiX } from "react-icons/fi";
+import { FiBriefcase, FiCheckCircle, FiChevronRight, FiFileText, FiMapPin, FiSave, FiUserCheck, FiUsers, FiX } from "react-icons/fi";
 import toast from "react-hot-toast";
 import { createPortal } from "react-dom";
 
@@ -123,6 +123,23 @@ const PersonnelRequestForm = ({ onClose, onSuccess, isModal = true }) => {
 
         <form onSubmit={handleSubmit}>
           <div className="space-y-6 px-4 py-5 sm:px-6 sm:py-6">
+            {/* Que pasa despues: el mismo recorrido que ve Talento Humano */}
+            <ol className="flex flex-wrap items-center gap-x-2 gap-y-2 rounded-2xl border border-sky-100 bg-gradient-to-r from-sky-50 to-indigo-50 px-4 py-3 text-xs text-slate-600">
+              {[
+                { icon: FiFileText, label: "Envías la solicitud", current: true },
+                { icon: FiCheckCircle, label: "TH y Gerencia la revisan" },
+                { icon: FiUsers, label: "TH publica el enlace y selecciona" },
+                { icon: FiUserCheck, label: "Contratación e incorporación" },
+              ].map((step, i) => (
+                <li key={step.label} className="flex items-center gap-2">
+                  {i > 0 && <FiChevronRight size={12} className="text-slate-300" aria-hidden="true" />}
+                  <span className={`flex h-6 w-6 items-center justify-center rounded-full ${step.current ? "bg-blue-600 text-white" : "bg-white text-sky-600 border border-sky-100"}`}>
+                    <step.icon size={12} />
+                  </span>
+                  <span className={step.current ? "font-semibold text-blue-700" : ""}>{step.label}</span>
+                </li>
+              ))}
+            </ol>
             <section className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
               <div className="mb-4 flex items-center gap-2">
                 <FiBriefcase className="text-blue-600" size={22} />

@@ -142,6 +142,13 @@ router.post(
   requireRole(serviceTechnicalCoreRoles),
   controller.createActividadTecnica
 );
+// Corregir actividades del cronograma: solo jefatura de servicio (grupo jefe_servicio; admin pasa).
+router.put(
+  "/actividades/:id",
+  verifyToken,
+  requireRole(["jefe_servicio"]),
+  controller.updateActividadTecnica
+);
 router.get(
   "/cronograma/feed",
   verifyToken,
@@ -245,6 +252,44 @@ router.post(
   requireRole(serviceTechnicalCoreRoles),
   controller.generateTrainingEvaluationPDF
 );
+// F.ST-06 en línea: enlace público para que cada participante responda su encuesta.
+router.post(
+  "/entrenamiento/encuesta/enlace",
+  verifyToken,
+  requireRole(serviceTechnicalCoreRoles),
+  async (req, res, next) => {
+    try {
+      const { createSurveyLink } = require("./fst06Survey.service");
+      res.json({ ok: true, data: await createSurveyLink({ ...req.body, user: req.user }) });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+// F.ST-08 en línea: banco de preguntas (lo carga jefe_servicio), enlace del examen y calificación.
+const examRoute = (fn) => async (req, res, next) => {
+  try {
+    const exam = require("./fst08Exam.service");
+    res.json({ ok: true, data: await fn(exam, req) });
+  } catch (error) {
+    next(error);
+  }
+};
+const questionBankWriteRoles = ["jefe_servicio", "jefe_servicio_tecnico"];
+router.get("/entrenamiento/banco-preguntas/equipos", verifyToken, requireRole(serviceTechnicalCoreRoles),
+  examRoute((exam) => exam.listBankEquipment()));
+router.get("/entrenamiento/banco-preguntas", verifyToken, requireRole(serviceTechnicalCoreRoles),
+  examRoute((exam, req) => exam.listBankQuestions(req.query)));
+router.post("/entrenamiento/banco-preguntas", verifyToken, requireRole(questionBankWriteRoles),
+  examRoute((exam, req) => exam.addBankQuestions({ ...req.body, user: req.user })));
+router.put("/entrenamiento/banco-preguntas/:id", verifyToken, requireRole(questionBankWriteRoles),
+  examRoute((exam, req) => exam.updateBankQuestion({ id: req.params.id, question: req.body?.question })));
+router.delete("/entrenamiento/banco-preguntas/:id", verifyToken, requireRole(questionBankWriteRoles),
+  examRoute((exam, req) => exam.deleteBankQuestion({ id: req.params.id })));
+router.post("/entrenamiento/examen/enlace", verifyToken, requireRole(serviceTechnicalCoreRoles),
+  examRoute((exam, req) => exam.createExamLink({ ...req.body, user: req.user })));
+router.post("/entrenamiento/examen/calificar", verifyToken, requireRole(serviceTechnicalCoreRoles),
+  examRoute((exam, req) => exam.gradeExam({ ...req.body, user: req.user })));
 router.post(
   "/entrenamiento/evaluacion-especialista/pdf",
   verifyToken,

@@ -181,6 +181,24 @@ const getDocumentCompatibility = async (documentCode, { forceRefresh = false } =
   }
 
   const expectedFields = toUniqueArray(templateRecord.field_dictionary || []);
+  // Plantillas de Google Docs: no hay PDF local que leer; las etiquetas las reemplaza su generador.
+  if (templateRecord.metadata?.template_source === "google_docs") {
+    const googleDocResult = {
+      ok: true,
+      document_code: normalizedCode,
+      document_name: templateRecord.document_name,
+      procedure_code: templateRecord.procedure_code,
+      version: templateRecord.version,
+      template_source: "google_docs",
+      google_doc_template_id: templateRecord.metadata.google_doc_template_id || null,
+      expected_fields: expectedFields,
+      is_compatible: true,
+      issues: [],
+      checked_at: new Date().toISOString(),
+    };
+    compatibilityCache.set(normalizedCode, { cachedAt: now, data: googleDocResult });
+    return googleDocResult;
+  }
   const templatePath = templateRecord.template_path || null;
   const readResult = await loadPdfFieldNames(templatePath);
 

@@ -276,10 +276,26 @@ const servicioCasosExternosLink = {
 };
 
 const gerenciaContractApprovalsLink = {
-  name: "Album de Compras",
+  name: "Contratos y compras",
   icon: FiCheckCircle,
-  path: "/dashboard/gerencia/compras-album",
+  path: "/dashboard/gerencia/aprobaciones-contratos",
   category: "compras-equipos",
+};
+
+// Control gerencial: activos TI, asignaciones y tiempos de procesos (solo lectura).
+const gerenciaControlLink = {
+  name: "Control gerencial",
+  icon: FiCpu,
+  path: "/dashboard/gerencia/control",
+  category: "administracion",
+};
+
+// Requisiciones de personal (Gerencia revisa el primer paso) e ingresos.
+const gerenciaPersonnelLink = {
+  name: "Personal y requisiciones",
+  icon: FiUsers,
+  path: "/dashboard/talento-humano/workspace-personal",
+  category: "personas",
 };
 
 const talentoLinks = [
@@ -494,24 +510,28 @@ export const getPriorityGroups = (scope, role, auditActive, extraRoles = []) => 
 
   // 📊 GERENCIA - Enfoque en control y supervisión
   if (["gerencia", "gerencia_general", "gerente_general", "director"].includes(scope)) {
-    groups.critical.push(businessCaseLink, aprobacionesPlanLink); // Estrategia y Control
-    if (["gerencia", "gerencia_general"].includes(scope)) {
-      groups.critical.push(famSheetsLink);
-    }
-    // Acceso post-evento para responder preguntas y exportar reportes
-    if (scope === "gerencia_general") {
-      groups.secondary.push(kickoffLink);
-    }
-    groups.primary.push(gerenciaContractApprovalsLink, collabResumenLink, permisosLink, auditLinks[0]);
+    // Arriba lo que gerencia decide (rework 2026-11-28); en los menús, lo que observa por área.
+    groups.critical.push(gerenciaContractApprovalsLink, businessCaseLink, aprobacionesPlanLink);
+    // Ventas
+    if (["gerencia", "gerencia_general"].includes(scope)) groups.primary.push(famSheetsLink);
     groups.primary.push(deliveryCeilingsLink);
-    groups.secondary.push(workManagementLink, ...crmFamLinks);
-    groups.secondary.push(capacitacionesLink, firmaLink, auditPrepLink);
-    groups.admin.push(...talentoLinks);
+    // Compras y equipos: expedientes, consumo de insumos con valores y parque de equipos
+    groups.primary.push(purchasesWorkspaceLink, consumablesControlLink, productInventoryLink, equipmentWorkspaceLink, collabResumenLink);
+    // Personas
+    groups.primary.push(gerenciaPersonnelLink, permisosLink, asistenciaReportesLink, teamLiveMapLink("/dashboard/gerencia/mapa-equipo"), ...talentoLinks);
+    // Administración
+    groups.primary.push(gerenciaControlLink, auditLinks[0]);
+    groups.secondary.push(...crmFamLinks, workManagementLink, capacitacionesLink, firmaLink, auditPrepLink);
+    // Acceso post-evento para responder preguntas y exportar reportes
+    if (scope === "gerencia_general") groups.secondary.push(kickoffLink);
   }
 
   // 💰 FINANZAS - Control presupuestario
   else if (["finanzas", "jefe_finanzas", "jefe_financiero", "financiero", "contador"].includes(scope)) {
     groups.primary.push(viaticosLink, collabEntregasLink, asistenciaReportesLink, permisosLink);
+    if (scope === "jefe_financiero" || roleSet.has("jefe_financiero")) {
+      groups.primary.push(consumablesControlLink);
+    }
     if (!hideBusinessCaseForFinance) {
       groups.primary.push(businessCaseLink);
     }
@@ -753,6 +773,10 @@ export const getPriorityGroups = (scope, role, auditActive, extraRoles = []) => 
       !groups.secondary.includes(clientRequestsPortfolioLink)
     ) {
       groups.primary.push(clientRequestsPortfolioLink);
+    }
+    // Factura los pedidos de consumibles aprobados (bandeja "Por facturar").
+    if (![...groups.critical, ...groups.primary, ...groups.secondary].includes(consumablesControlLink)) {
+      groups.primary.push(consumablesControlLink);
     }
   }
 
@@ -1289,8 +1313,12 @@ const NavigationBar = () => {
       </nav>
 
       {/* Dock inferior móvil — reemplaza el menú hamburguesa (DESIGN.md §6) */}
-      <nav
-        className="fixed inset-x-0 bottom-0 z-30 flex border-t border-[var(--border)] bg-[var(--surface)] pb-[env(safe-area-inset-bottom)] md:hidden"
+      {typeof document !== "undefined" ? createPortal(
+        <>
+          {/* Se monta fuera del dashboard para mantener position:fixed
+          anclado al viewport movil aunque un ancestro use filter/transform. */}
+          <nav
+            className="fixed inset-x-0 bottom-0 z-30 flex border-t border-[var(--border)] bg-[var(--surface)] pb-[env(safe-area-inset-bottom)] md:hidden"
         aria-label="Navegación principal"
       >
         {bottomTabs.map((link) => (
@@ -1370,7 +1398,10 @@ const NavigationBar = () => {
             </motion.div>
           </div>
         )}
-      </AnimatePresence>
+          </AnimatePresence>
+        </>,
+        document.body
+      ) : null}
     </>
   );
 };

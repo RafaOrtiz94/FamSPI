@@ -97,3 +97,9 @@ export const exportAuditoriaCSV = async (filters = {}) => {
  throw new Error("No se pudo exportar el CSV de auditoría");
  }
 };
+
+// Resumen del período para gerencia: cambios, fallos, acciones sensibles, por módulo y por persona.
+export const getAuditSummary = async (days = 7) => {
+  const { data } = await api.get("/auditoria/summary", { params: { days } });
+  return data?.data || null;
+};

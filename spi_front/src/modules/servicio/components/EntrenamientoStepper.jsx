@@ -22,7 +22,7 @@ const inputStyle = { borderColor: "var(--st-border)", color: "var(--st-text)", b
 const labelClass = "mb-1 block text-sm font-medium";
 const labelStyle = { color: "var(--st-text-muted)" };
 
-const EntrenamientoStepper = ({ workflowContext: workflowContextProp = null, onCompleted = null, hideHeader = false }) => {
+const EntrenamientoStepper = ({ workflowContext: workflowContextProp = null, prefill = null, onCompleted = null, hideHeader = false }) => {
   const [searchParams] = useSearchParams();
   const queryWorkflowContext = {
     source_type: searchParams.get("source_type") || undefined,
@@ -45,6 +45,12 @@ const EntrenamientoStepper = ({ workflowContext: workflowContextProp = null, onC
     formState: { errors },
   } = useForm({
     defaultValues: {
+      // Precarga desde el expediente (compra) o la actividad que abre el formulario.
+      ORDNumero: prefill?.ORDNumero || "",
+      ORDCliente: prefill?.ORDCliente || prefill?.client_name || "",
+      ORDEquipo: prefill?.ORDEquipo || prefill?.equipment_name || "",
+      ORDSerie: prefill?.ORDSerie || prefill?.equipment_serial || "",
+      ORDResponsable: prefill?.ORDResponsable || prefill?.responsable || "",
       Fecha_Inicio: new Date().toISOString().split("T")[0],
       Fecha_final: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
       Dias: 5,
@@ -114,6 +120,8 @@ const EntrenamientoStepper = ({ workflowContext: workflowContextProp = null, onC
         Obs_3: data.Obs_3 || "",
         Obs_4: data.Obs_4 || "",
         Firma_af_image: data.Firma_af_image,
+        // F.ST-04 V04: nombre que aparece en la celda de firma del cliente (firma a mano).
+        NombreCliente: (data.NombreCliente || "").trim(),
       };
 
       const result = await generateTrainingCoordinationPDF(pdfData, workflowContext);
@@ -245,6 +253,12 @@ const EntrenamientoStepper = ({ workflowContext: workflowContextProp = null, onC
         return (
           <div className="space-y-6">
             <StepHeader title="Certificación y Firma" description="Firma digital de compromiso para la coordinación del entrenamiento" />
+            <ServicioCard className="p-4">
+              <label className={labelClass} style={labelStyle}>Nombre de quien firma por el cliente</label>
+              <input type="text" placeholder="Nombre completo del representante del cliente" {...register("NombreCliente")} className={inputClass} style={inputStyle} />
+              <p className="mt-1 text-xs" style={{ color: "var(--st-text-faint)" }}>Aparece en la celda de firma del cliente; el cliente firma a mano el documento impreso.</p>
+            </ServicioCard>
+
             <ServicioCard className="p-4">
               <h4 className="mb-4 font-medium" style={{ color: "var(--st-text)" }}>Firma Famproject</h4>
               <div onClick={(e) => e.preventDefault()}>

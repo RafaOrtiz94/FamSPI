@@ -18,6 +18,8 @@ const helmet = require("helmet");
 const { rateLimit, ipKeyGenerator } = require("express-rate-limit");
 
 const logger = require("./config/logger");
+// Staging local: simular Google antes de que cualquier modulo cree sus clientes (config/stagingGoogleSim.js).
+require("./config/stagingGoogleSim").install(require("googleapis").google);
 const { helmetConfig, corsConfig, isProd } = require("./config/security");
 const mLogger = require("./middlewares/loggerMiddleware");
 const { auditMiddleware } = require("./middlewares/auditMiddleware");

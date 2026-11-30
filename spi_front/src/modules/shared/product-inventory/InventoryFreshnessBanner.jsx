@@ -9,7 +9,7 @@ const fmtDateTime = (value) => (value ? new Date(value).toLocaleString("es-EC", 
  * si no es de hoy, las existencias pueden estar mal y se avisa a quien puede cargarla.
  * onUpload (boton) o uploadHref (enlace) llevan a la pestana de cargas.
  */
-const InventoryFreshnessBanner = ({ status, onUpload, uploadHref, compact = false }) => {
+const InventoryFreshnessBanner = ({ status, onUpload, uploadHref, compact = false, readOnly = false }) => {
   if (!status) return null;
   if (!status.stale) {
     if (compact) return null;
@@ -29,7 +29,7 @@ const InventoryFreshnessBanner = ({ status, onUpload, uploadHref, compact = fals
       <div className="flex items-start gap-2 text-sm text-amber-900">
         <FiAlertTriangle className="mt-0.5 shrink-0" size={16} />
         <div>
-          <p className="font-semibold">Sube el inventario del ERP de hoy</p>
+          <p className="font-semibold">{readOnly ? "El inventario no está actualizado hoy" : "Sube el inventario del ERP de hoy"}</p>
           <p className="text-xs">{detail}</p>
         </div>
       </div>

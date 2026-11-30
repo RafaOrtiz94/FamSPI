@@ -15,10 +15,16 @@ const notificationManager = require("../modules/notifications/notificationManage
 const TIMEZONE = "America/Guayaquil";
 const WAIT_DAYS = 3;
 const ORDER_REMINDER_FROM_DAY = 5;
+const REVIEW_WAIT_DAYS = 2; // excedentes y canjes sin revisar
+const INVOICE_WAIT_DAYS = 1; // pedidos aprobados sin egreso (backoffice) y egresos sin despachar (logistica)
 const WORKSPACE = "/dashboard/purchases/workspace/consumibles";
 
 async function usersByRoles(roles) {
-  const { rows } = await db.query("SELECT id FROM public.users WHERE active = true AND LOWER(role) = ANY($1::text[])", [roles]);
+  // Incluye roles extra (migracion 276), ej. backoffice_comercial otorgado a un financiero.
+  const { rows } = await db.query(
+    "SELECT id FROM public.users WHERE active = true AND (LOWER(role) = ANY($1::text[]) OR COALESCE(extra_roles, '{}'::text[]) && $1::text[])",
+    [roles],
+  );
   return rows.map((row) => row.id);
 }
 
@@ -38,7 +44,7 @@ async function notify(userIds, { title, message, path }) {
 }
 
 async function runOnce() {
-  const result = { inventory: 0, orders: 0, receipts: 0, files_without_order: 0 };
+  const result = { inventory: 0, orders: 0, receipts: 0, files_without_order: 0, reviews: 0, invoices: 0 };
   const { rows: [ctx] } = await db.query(
     `SELECT EXTRACT(DAY FROM NOW() AT TIME ZONE $1)::int AS day,
             to_char(NOW() AT TIME ZONE $1, 'YYYY-MM') AS period,
@@ -81,6 +87,46 @@ async function runOnce() {
       title: "Entregas sin confirmacion del cliente",
       message: `${receipts.length} despacho(s) llevan mas de ${WAIT_DAYS} dias sin que el cliente confirme la recepcion. Haz seguimiento con el acta.`,
       path: `${WORKSPACE}?tab=files`,
+    });
+  }
+
+  const { rows: [reviews] } = await db.query(
+    `SELECT (SELECT COUNT(*) FROM public.consumable_orders
+               WHERE status = 'extra_pending' AND COALESCE(submitted_at, created_at) < NOW() - make_interval(days => $1))::int AS extras,
+            (SELECT COUNT(*) FROM public.consumable_swaps
+               WHERE status = 'pending' AND requested_at < NOW() - make_interval(days => $1))::int AS swaps`,
+    [REVIEW_WAIT_DAYS],
+  );
+  if (reviews.extras + reviews.swaps > 0) {
+    result.reviews = await notify(await usersByRoles(["jefe_operaciones"]), {
+      title: "Excedentes y canjes esperando tu revision",
+      message: `${reviews.extras} excedente(s) y ${reviews.swaps} canje(s) llevan mas de ${REVIEW_WAIT_DAYS} dias sin revisar. El asesor no puede avanzar hasta tu decision.`,
+      path: `${WORKSPACE}?tab=extra`,
+    });
+  }
+
+  const { rows: [waiting] } = await db.query(
+    `SELECT
+       (SELECT COUNT(*) FROM public.consumable_orders o
+         WHERE o.status IN ('approved', 'partially_dispatched')
+           AND COALESCE(o.approved_at, o.submitted_at, o.created_at) < NOW() - make_interval(days => $1)
+           AND NOT EXISTS (SELECT 1 FROM public.consumable_dispatch_shipments sh WHERE sh.consumable_order_id = o.id AND sh.status = 'pending'))::int AS egress,
+       (SELECT COUNT(*) FROM public.consumable_dispatch_shipments
+         WHERE status = 'pending' AND egreso_at < NOW() - make_interval(days => $1))::int AS ship`,
+    [INVOICE_WAIT_DAYS],
+  );
+  if (waiting.egress > 0) {
+    result.invoices = await notify(await usersByRoles(["backoffice_comercial"]), {
+      title: "Pedidos de consumibles esperando egreso",
+      message: `${waiting.egress} pedido(s) aprobados siguen sin egreso ni factura. Sube el inventario del ERP y registra el egreso.`,
+      path: `${WORKSPACE}?tab=egress`,
+    });
+  }
+  if (waiting.ship > 0) {
+    result.shipments = await notify(await usersByRoles(["jefe_logistica"]), {
+      title: "Egresos de consumibles por despachar",
+      message: `${waiting.ship} egreso(s) facturados llevan mas de ${INVOICE_WAIT_DAYS} dia(s) sin despacho.`,
+      path: `${WORKSPACE}?tab=dispatch`,
     });
   }
 

@@ -10,19 +10,37 @@ const LABELS = {
   order_approved: "Pedido aprobado",
   order_cancelled: "Pedido cancelado",
   dispatch: "Despacho registrado",
+  egreso: "Egreso registrado (backoffice)",
+  shipped: "Despachado por logistica",
+  egreso_returned: "Egreso devuelto por logistica",
   swap_requested: "Canje solicitado",
   swap_approved: "Canje aprobado",
   swap_rejected: "Canje rechazado",
   swap_cancelled: "Canje cancelado",
+  dispatch_invoiced: "Egreso facturado",
+  receipt_received: "Cliente confirmo la recepcion",
+  receipt_discrepancy: "Cliente reporto una diferencia",
+  receipt_replenish: "Diferencia: se repone",
+  receipt_closed: "Diferencia cerrada",
+  price_changed: "Precio actualizado",
 };
 
 const DOT = {
   dispatch: "bg-teal-500",
+  egreso: "bg-action-blue",
+  shipped: "bg-teal-500",
+  egreso_returned: "bg-alert-red",
   file_cancelled: "bg-red-500",
   order_cancelled: "bg-red-500",
   swap_rejected: "bg-red-500",
   swap_approved: "bg-emerald-500",
   order_approved: "bg-emerald-500",
+  dispatch_invoiced: "bg-action-blue",
+  receipt_received: "bg-emerald-500",
+  receipt_discrepancy: "bg-red-500",
+  receipt_replenish: "bg-amber-500",
+  receipt_closed: "bg-slate-400",
+  price_changed: "bg-violet-500",
 };
 
 const fmt = (value) => Number(value || 0).toLocaleString("es-EC", { maximumFractionDigits: 3 });

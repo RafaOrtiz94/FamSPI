@@ -11,12 +11,13 @@ import {
   FiTruck,
   FiUser,
   FiCheck,
+  FiUploadCloud,
   FiX,
 } from "react-icons/fi";
 import Modal from "../../../../core/ui/components/Modal";
 import Button from "../../../../core/ui/components/Button";
 import { useUI } from "../../../../core/ui/UIContext";
-import { getRequestById } from "../../../../core/api/requestsApi";
+import { getRequestById, uploadSignedFst07 } from "../../../../core/api/requestsApi";
 import { getTechnicalScheduleFeed } from "../../../../core/api/availabilityApi";
 import {
   generateWithdrawalActPDF,
@@ -33,7 +34,7 @@ import { SERVICE_FORMS } from "../formRegistry";
 import { TONE_STYLE } from "../activityModel";
 import { SOURCE_LABEL, STAGES, WITHDRAWAL_STATUS, formatShortDate } from "./requestsModel";
 
-const STAGE_TONE = { decide: "warning", active: "info", reinspection: "danger", closed: "success" };
+const STAGE_TONE = { decide: "warning", active: "info", reinspection: "danger", signature: "accent", closed: "success" };
 const inputClass = "mt-1 w-full rounded-xl border px-3 py-2 text-sm outline-none focus:ring-2";
 const inputStyle = { borderColor: "var(--st-border)", color: "var(--st-text)", background: "var(--st-surface)" };
 
@@ -57,6 +58,7 @@ const RequestModal = ({ card, open, onClose, lead, technicians = [], serviceEngi
   const [step, setStep] = useState("detail");
   const [saving, setSaving] = useState(false);
   const [draft, setDraft] = useState({ technicianId: "", date: "", notes: "", reason: "" });
+  const [signedFile, setSignedFile] = useState(null);
   const [conflict, setConflict] = useState(null);
   const [documents, setDocuments] = useState([]);
   const [workflow, setWorkflow] = useState(null);
@@ -96,6 +98,7 @@ const RequestModal = ({ card, open, onClose, lead, technicians = [], serviceEngi
   useEffect(() => {
     setStep("detail");
     setDraft({ technicianId: "", date: "", notes: "", reason: "" });
+    setSignedFile(null);
     setDocuments([]);
     setWorkflow(null);
     if (open) loadDetail();
@@ -224,6 +227,31 @@ const RequestModal = ({ card, open, onClose, lead, technicians = [], serviceEngi
         />
       );
     }
+  } else if (!isWithdrawal && card.stage === "reinspection" && card.sourceType === "compras" && !card.clientSignedLink && canAct) {
+    // No conforme: el F.ST-07 lo firman cliente e ingeniero y se sube antes de la re-inspección.
+    actionBlock = (
+      <div className="space-y-3 rounded-[var(--st-radius-md)] border p-4" style={{ borderColor: "var(--st-border)" }}>
+        <p className="text-sm" style={{ color: "var(--st-text-muted)" }}>
+          Sitio no conforme. Descarga el F.ST-07, hazlo firmar por el cliente y el ingeniero y súbelo. Después podrás registrar la re-inspección
+          {card.followUpDate ? ` del ${formatShortDate(card.followUpDate)}` : ""}.
+        </p>
+        {card.reportLink ? (
+          <a href={card.reportLink} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-xs font-semibold" style={{ color: "var(--st-info)" }}>
+            <FiFileText size={12} /> Descargar F.ST-07 para firmar <FiExternalLink size={11} />
+          </a>
+        ) : null}
+        <input type="file" accept="application/pdf,image/jpeg,image/png" onChange={(event) => setSignedFile(event.target.files?.[0] || null)} className="block w-full text-sm" />
+        <Button
+          leftIcon={FiUploadCloud}
+          loading={saving}
+          disabled={!signedFile}
+          className="w-full justify-center"
+          onClick={() => act(() => uploadSignedFst07(card.purchaseType, card.sourceId, signedFile), "F.ST-07 no conforme firmado cargado")}
+        >
+          Subir F.ST-07 firmado
+        </Button>
+      </div>
+    );
   } else if (!isWithdrawal && ["active", "reinspection"].includes(card.stage) && canAct) {
     actionBlock = (
       <div className="flex flex-col gap-2 rounded-[var(--st-radius-md)] border p-4 sm:flex-row sm:items-center sm:justify-between" style={{ borderColor: "var(--st-border)" }}>
@@ -234,6 +262,30 @@ const RequestModal = ({ card, open, onClose, lead, technicians = [], serviceEngi
         </p>
         <Button leftIcon={FiClipboard} onClick={() => setStep("result")} className="justify-center">
           {card.stage === "reinspection" ? "Registrar re-inspección" : "Registrar resultado F.ST-07"}
+        </Button>
+      </div>
+    );
+  } else if (!isWithdrawal && card.stage === "signature" && canAct) {
+    // F.ST-07 conforme ya generado: el cliente lo firma y se sube para cerrar la inspección y habilitar la instalación.
+    actionBlock = (
+      <div className="space-y-3 rounded-[var(--st-radius-md)] border p-4" style={{ borderColor: "var(--st-border)" }}>
+        <p className="text-sm" style={{ color: "var(--st-text-muted)" }}>
+          Inspección conforme. Sube el F.ST-07 firmado por el cliente para cerrarla y habilitar la instalación.
+        </p>
+        {card.reportLink ? (
+          <a href={card.reportLink} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-xs font-semibold" style={{ color: "var(--st-info)" }}>
+            <FiFileText size={12} /> Ver F.ST-07 generado para imprimir <FiExternalLink size={11} />
+          </a>
+        ) : null}
+        <input type="file" accept="application/pdf,image/jpeg,image/png" onChange={(event) => setSignedFile(event.target.files?.[0] || null)} className="block w-full text-sm" />
+        <Button
+          leftIcon={FiUploadCloud}
+          loading={saving}
+          disabled={!signedFile}
+          className="w-full justify-center"
+          onClick={() => act(() => uploadSignedFst07(card.sourceType === "compras" ? card.purchaseType : card.sourceType, card.sourceId, signedFile), "F.ST-07 firmado cargado: inspección cerrada")}
+        >
+          Subir F.ST-07 firmado
         </Button>
       </div>
     );
@@ -371,11 +423,14 @@ const RequestModal = ({ card, open, onClose, lead, technicians = [], serviceEngi
             <motion.div key="result" initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 12 }} className="space-y-3">
               {back}
               <Fst07ResultPanel
-                minDate={card.scheduledDate || card.minDate}
+                minDate={(card.stage === "reinspection" && card.followUpDate) || card.scheduledDate || card.minDate}
                 saving={saving}
                 allowUpload={["bc", "independientes"].includes(card.sourceType)}
+                reinspection={card.stage === "reinspection" && card.sourceType === "compras"}
                 onSubmit={(payload) =>
-                  act(() => actions.registerResult(card, payload), payload.result === "compliant" ? "Inspección conforme registrada" : "Re-inspección reagendada: se generó el F.ST-07")
+                  act(() => actions.registerResult(card, payload), card.sourceType === "compras"
+                    ? "F.ST-07 generado: descárgalo, hazlo firmar y súbelo"
+                    : payload.result === "compliant" ? "Inspección conforme registrada" : "Re-inspección reagendada: se generó el F.ST-07")
                 }
               />
             </motion.div>

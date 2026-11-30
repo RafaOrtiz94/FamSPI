@@ -1,6 +1,12 @@
-import React from 'react';
-import { FiGitCommit, FiArrowDown } from 'react-icons/fi';
-import TabBadge from '../../components/TabBadge';
+import React, { useMemo } from 'react';
+import { motion, useReducedMotion } from 'framer-motion';
+import {
+  FiBriefcase, FiCalendar, FiCheckCircle, FiFileText, FiGitCommit, FiMail, FiPackage, FiPenTool,
+  FiPlusCircle, FiSearch, FiTool, FiTruck, FiUser, FiXCircle,
+} from 'react-icons/fi';
+import { StageHeader, StageLayout } from '../components/StageKit';
+import { EmptyIllustrated, fadeUp } from '../../../../../core/ui/components/PageKit';
+import { getPurchaseStatusLabel } from '../../purchaseStatusLabels';
 
 const getEvents = (timeline) => {
   if (Array.isArray(timeline)) return timeline;
@@ -9,99 +15,166 @@ const getEvents = (timeline) => {
   return [];
 };
 
+// Tipos que el backend manda sin etiqueta (compra privada) o con nombres antiguos.
 const EVENT_LABELS_ES = {
   request_created: 'Solicitud creada',
-  state_transition: 'Cambio de etapa del proceso',
-  site_inspection_recorded: 'Inspeccion tecnica registrada',
+  current_state: 'Estado actual del expediente',
+  client_registered: 'Cliente registrado',
+  site_inspection_recorded: 'Inspección técnica registrada',
+  inspection_requested: 'Inspección solicitada',
+  inspection_coordinated: 'Inspección coordinada',
   delivery_dates_set: 'Fechas de entrega definidas',
+  estimated_arrival_set: 'Fecha estimada de llegada definida',
+  equipment_arrived: 'Equipo llegó a bodega',
+  provider_response: 'Respuesta del proveedor registrada',
   provider_response_saved: 'Respuesta del proveedor registrada',
+  reservation_requested: 'Reserva de equipo solicitada',
   availability_requested: 'Disponibilidad solicitada al proveedor',
   availability_confirmed: 'Disponibilidad confirmada',
+  offer_uploaded: 'Oferta cargada',
   offer_sent: 'Oferta enviada al cliente',
+  signed_offer_uploaded: 'Oferta firmada por el cliente',
   offer_signed: 'Oferta firmada por el cliente',
+  contract_draft_uploaded: 'Borrador de contrato cargado',
+  contract_client_signed_uploaded: 'Contrato firmado por el cliente',
+  contract_signed_uploaded: 'Contrato firmado',
   contract_uploaded: 'Contrato cargado',
   contract_signed: 'Contrato firmado',
-  inspection_requested: 'Inspeccion solicitada',
-  installation_started: 'Instalacion iniciada',
+  installation_started: 'Instalación iniciada',
   dispatch_registered: 'Despacho registrado',
   delivery_confirmed: 'Entrega confirmada',
 };
 
-const humanize = (value) => String(value || '')
-  .trim()
-  .toLowerCase()
-  .replace(/[^a-z0-9_ -]/g, '')
-  .replace(/[-\s]+/g, '_');
+const CATEGORIES = [
+  { test: /reject|rechaz|cancel/, icon: FiXCircle, tone: 'bg-rose-50 text-rose-600' },
+  { test: /created|creada/, icon: FiPlusCircle, tone: 'bg-sky-50 text-sky-600' },
+  { test: /availability|provider|proforma|reserv/, icon: FiSearch, tone: 'bg-sky-50 text-sky-600' },
+  { test: /offer|oferta|sercop|portal|puja|adjudic/, icon: FiPenTool, tone: 'bg-indigo-50 text-indigo-600' },
+  { test: /contract|contrato|acta/, icon: FiFileText, tone: 'bg-indigo-50 text-indigo-600' },
+  { test: /inspection|fst14|verification|install|tecn/, icon: FiTool, tone: 'bg-amber-50 text-amber-600' },
+  { test: /dispatch|arrived|arrival|logistics|despach/, icon: FiTruck, tone: 'bg-amber-50 text-amber-600' },
+  { test: /deliver|entreg/, icon: FiCheckCircle, tone: 'bg-emerald-50 text-emerald-600' },
+  { test: /client/, icon: FiUser, tone: 'bg-sky-50 text-sky-600' },
+  { test: /email|mail|correo/, icon: FiMail, tone: 'bg-sky-50 text-sky-600' },
+  { test: /equipment|equipo/, icon: FiPackage, tone: 'bg-amber-50 text-amber-600' },
+];
 
 const getEventTime = (event) => event.timestamp || event.created_at || event.occurred_at || event.updated_at || '';
-const getRawAction = (event) => event.action || event.event_type || event.type || event.description || 'evento';
+const getRawType = (event) => String(event.type || event.eventType || event.event_type || event.action || '').toLowerCase();
 
-const toSpanishAction = (event) => {
-  const raw = getRawAction(event);
-  const normalized = humanize(raw);
-  if (EVENT_LABELS_ES[normalized]) return EVENT_LABELS_ES[normalized];
-  return String(raw)
-    .replace(/[_-]+/g, ' ')
-    .replace(/\b\w/g, (char) => char.toUpperCase());
+const getLabel = (event) => {
+  if (event.label) return event.label;
+  const type = getRawType(event);
+  if (type === 'state_transition') {
+    const next = event.nextState || event.newState || event.to_status;
+    return next ? `Pasó a: ${getPurchaseStatusLabel(next)}` : 'Cambio de etapa';
+  }
+  if (EVENT_LABELS_ES[type]) return EVENT_LABELS_ES[type];
+  if (event.description) return event.description;
+  return 'Actividad del expediente';
 };
 
-const toTime = (value) => {
-  if (!value) return 'Sin fecha';
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return String(value);
-  return parsed.toLocaleString('es-EC', { dateStyle: 'short', timeStyle: 'short' });
+const getActor = (event) => event.actorName || event.actor_name || event.actor_email || event.created_by_email || event.actor || null;
+
+const roleLabel = (role) => String(role || '').replace(/_/g, ' ').trim();
+// "· Nombre (rol)", sin repetir el rol cuando el nombre ya es el rol.
+const actorLine = (actor, role) => {
+  const r = roleLabel(role);
+  if (!actor) return r ? ` · ${r}` : '';
+  const plain = (v) => v.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+  if (!r || plain(actor).includes(plain(r))) return ` · ${actor}`;
+  return ` · ${actor} (${r})`;
+};
+
+const getCategory = (event) => {
+  if (event.source === 'business_case') return { icon: FiBriefcase, tone: 'bg-indigo-50 text-indigo-600' };
+  const key = `${getRawType(event)} ${String(event.label || '').toLowerCase()}`;
+  return CATEGORIES.find((c) => c.test.test(key)) || { icon: FiGitCommit, tone: 'bg-slate-100 text-slate-500' };
+};
+
+const parseDate = (value) => {
+  const d = value ? new Date(value) : null;
+  return d && !Number.isNaN(d.getTime()) ? d : null;
+};
+
+const dayLabel = (date) => {
+  if (!date) return 'Sin fecha';
+  const today = new Date();
+  const yesterday = new Date(); yesterday.setDate(today.getDate() - 1);
+  if (date.toDateString() === today.toDateString()) return 'Hoy';
+  if (date.toDateString() === yesterday.toDateString()) return 'Ayer';
+  return date.toLocaleDateString('es-EC', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 };
 
 const ExpedienteTimelineTab = ({ timeline }) => {
-  const events = getEvents(timeline)
-    .slice()
-    .sort((a, b) => new Date(getEventTime(a)).getTime() - new Date(getEventTime(b)).getTime());
+  const reduce = useReducedMotion();
+  const groups = useMemo(() => {
+    const events = getEvents(timeline)
+      .map((event) => ({ event, date: parseDate(getEventTime(event)) }))
+      .sort((a, b) => (b.date?.getTime() || 0) - (a.date?.getTime() || 0));
+    const map = new Map();
+    events.forEach((item) => {
+      const key = item.date ? item.date.toDateString() : 'none';
+      if (!map.has(key)) map.set(key, { label: dayLabel(item.date), items: [] });
+      map.get(key).items.push(item);
+    });
+    return [...map.values()];
+  }, [timeline]);
+  const total = groups.reduce((n, g) => n + g.items.length, 0);
+  let index = 0;
 
   return (
-    <div className="flex flex-col min-w-0">
-      <div className="flex items-center justify-between px-6 py-4 bg-white border-b border-slate-200">
-        <div>
-          <h2 className="text-lg font-semibold text-ink-slate">Timeline</h2>
-          <p className="text-xs text-warm-ash mt-0.5">Diagrama de flujo del proceso</p>
-        </div>
-        <TabBadge status={events.length ? 'completado' : 'pendiente'} />
-      </div>
+    <StageLayout>
+      <StageHeader
+        stage="timeline"
+        title="Línea de tiempo"
+        subtitle="Todo lo que ha pasado en el expediente, lo más reciente arriba."
+        badgeLabel={total ? `${total} evento${total === 1 ? '' : 's'}` : undefined}
+        badgeVariant={total ? 'active' : undefined}
+      />
 
-      <div className="p-6">
-        {!events.length ? (
-          <div className="bg-white rounded-xl border border-soft-border p-6 text-xs text-warm-ash text-center">
-            Aun no hay eventos para graficar el flujo.
-          </div>
-        ) : (
-          <div className="bg-white rounded-2xl border border-soft-border shadow-ambient p-5">
-            <h3 className="text-sm font-semibold text-ink-slate mb-4">Flujo cronologico</h3>
-            <div className="space-y-2">
-              {events.map((event, index) => (
-                <div key={event.id || `${index}-${getEventTime(event)}`} className="flex flex-col items-center">
-                  <div className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
-                    <div className="flex items-center gap-2">
-                      <FiGitCommit size={13} className="text-action-blue" />
-                      <p className="text-sm font-semibold text-ink-slate">{toSpanishAction(event)}</p>
-                      {event.source === 'business_case' && (
-                        <span className="rounded-full border border-action-blue/20 bg-action-blue/5 px-2 py-0.5 text-[10px] font-semibold text-action-blue">
-                          Business Case
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[11px] text-warm-ash mt-1">{toTime(getEventTime(event))}</p>
-                  </div>
-                  {index < events.length - 1 && (
-                    <div className="h-7 flex items-center text-slate-400">
-                      <FiArrowDown size={14} />
-                    </div>
-                  )}
-                </div>
-              ))}
+      {!total ? (
+        <div className="rounded-3xl border border-slate-200 bg-white">
+          <EmptyIllustrated icon={FiCalendar} accents={[FiGitCommit]} tone="slate" title="Todavía no hay movimientos" description="Cada paso que se registre en las etapas del expediente aparecerá aquí con su fecha y responsable." />
+        </div>
+      ) : (
+        <section className="rounded-3xl border border-slate-200 bg-white p-4 sm:p-6">
+          {groups.map((group) => (
+            <div key={group.label} className="mb-5 last:mb-0">
+              <p className="mb-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-sky-700 first-letter:uppercase">{group.label}</p>
+              <ol className="relative space-y-3 border-l-2 border-sky-100 pl-6">
+                {group.items.map(({ event, date }) => {
+                  const { icon: Icon, tone } = getCategory(event);
+                  const actor = getActor(event);
+                  const reason = event.reason && event.reason !== 'Estado actual' ? event.reason : null;
+                  const i = index++;
+                  return (
+                    <motion.li key={event.id || `${i}-${getEventTime(event)}`} {...fadeUp(reduce, Math.min(i, 8))} className="relative">
+                      <span className={`absolute -left-[42px] top-1 flex h-8 w-8 items-center justify-center rounded-xl ring-4 ring-white ${tone}`}>
+                        <Icon size={15} />
+                      </span>
+                      <div className="rounded-2xl border border-slate-100 bg-slate-50/60 px-4 py-3">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="text-sm font-semibold text-slate-800">{getLabel(event)}</p>
+                          {event.source === 'business_case' && (
+                            <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">Business Case</span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          {date ? date.toLocaleTimeString('es-EC', { hour: '2-digit', minute: '2-digit' }) : 'Sin hora'}
+                          {actorLine(actor, event.actorRole)}
+                        </p>
+                        {reason && <p className="mt-1 text-xs text-slate-600">Motivo: {reason}</p>}
+                      </div>
+                    </motion.li>
+                  );
+                })}
+              </ol>
             </div>
-          </div>
-        )}
-      </div>
-    </div>
+          ))}
+        </section>
+      )}
+    </StageLayout>
   );
 };
 

@@ -31,7 +31,6 @@ import {
   downloadAttendanceMonthlyReport,
   downloadAttendancePDF,
   generateCollaboratorBirthdayBenefitQr,
-  getAttendanceRegularizationsPanel,
   getCollaboratorBirthdayBenefit,
   getAttendanceWorkspaceCollaborator,
   getAttendanceWorkspaceOverview,
@@ -50,6 +49,9 @@ import Modal from "../../../core/ui/components/Modal";
 import { WORKSPACE_PAGE_CLASS } from "../../../core/ui/workspaceLayout";
 import AttendanceMapView from "../components/attendance-reports/AttendanceMapView";
 import LiveOperationalMap from "../components/attendance-reports/LiveOperationalMap";
+import GeneralRegularizationsModal from "../components/attendance-reports/GeneralRegularizationsModal";
+import { motion, useReducedMotion } from "framer-motion";
+import { EmptyIllustrated, HeroButton, PageHero, fadeUp } from "../components/ui/ThKit";
 import { parseCoordinatePair } from "../utils/attendanceGeo";
 import famLogo from "../../../assets/famproject_logo.png";
 
@@ -375,7 +377,7 @@ const TabBtn = ({ active, children, onClick }) => (
     type="button"
     onClick={onClick}
     className={`cursor-pointer whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-semibold transition active:scale-[0.97] ${
-      active ? "bg-[#1E293B] text-white" : "text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#1F2937]"
+      active ? "bg-blue-600 text-white shadow-sm" : "text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#1F2937]"
     }`}
   >
     {children}
@@ -1656,41 +1658,12 @@ const REG_TYPE_LABEL = {
   offline_sync_adjustment: "Ajuste sincronizacion offline",
 };
 
-const REG_MARK_LABEL = {
-  missing_clock_in: "Entrada",
-  late_arrival: "Entrada",
-  missing_lunch_out: "Salida a almuerzo",
-  missing_lunch_in: "Regreso de almuerzo",
-  early_departure: "Salida",
-  missing_clock_out: "Salida",
-  wrong_location: "Marcación registrada",
-  field_operation_adjustment: "Marcación de operación en campo",
-  client_visit_adjustment: "Marcación de visita a cliente",
-  offline_sync_adjustment: "Marcación sincronizada sin conexión",
-};
-
-const getRegularizationMarkLabel = (type) => REG_MARK_LABEL[type] || "Marcación por regularizar";
-
 const normalizeAttendanceDateValue = (value) => {
   const raw = String(value || "").trim();
   if (!raw) return "";
   const match = raw.match(/^(\d{4}-\d{2}-\d{2})(?:[T\s].*)?$/);
   return match?.[1] || raw;
 };
-
-const GENERAL_REGULARIZATION_TYPE_OPTIONS = [
-  { value: "", label: "Todos los tipos" },
-  { value: "late_arrival", label: "Atraso" },
-  { value: "early_departure", label: "Salida anticipada" },
-  { value: "missing_clock_in", label: "Entrada faltante" },
-  { value: "missing_lunch_out", label: "Salida almuerzo faltante" },
-  { value: "missing_lunch_in", label: "Retorno almuerzo faltante" },
-  { value: "missing_clock_out", label: "Salida faltante" },
-  { value: "wrong_location", label: "Ubicacion incorrecta" },
-  { value: "field_operation_adjustment", label: "Ajuste operacion campo" },
-  { value: "client_visit_adjustment", label: "Ajuste visita cliente" },
-  { value: "offline_sync_adjustment", label: "Ajuste sincronizacion offline" },
-];
 
 // Mismos roles que el backend (attendance.routes.js, LIVE_MAP_ROLES); el servidor es quien decide.
 const LIVE_MAP_ROLES = new Set([
@@ -2212,526 +2185,6 @@ const GestionTab = ({ userId, rows, range, periodLabel, canManageTelework = fals
 
 // ─── Expediente panel ─────────────────────────────────────────────────────────
 
-const GeneralRegularizationsModal = ({ open, onClose }) => {
-  const [filters, setFilters] = useState({
-    search: "",
-    startDate: "",
-    endDate: "",
-    regularizationType: "",
-  });
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [selectedEntries, setSelectedEntries] = useState({});
-  const [selectedFormal, setSelectedFormal] = useState({});
-  const [entryTimes, setEntryTimes] = useState({});
-
-  const load = useCallback(async () => {
-    if (!open) return;
-    setLoading(true);
-    try {
-      const res = await getAttendanceRegularizationsPanel(filters);
-      setData(res?.data || null);
-    } catch (err) {
-      toast.error(err?.response?.data?.message || "No se pudo cargar la regularizacion general.");
-      setData(null);
-    } finally {
-      setLoading(false);
-    }
-  }, [filters, open]);
-
-  useEffect(() => {
-    if (!open) return;
-    void load();
-  }, [open, load]);
-
-  useEffect(() => {
-    if (!open) return;
-    const rows = Array.isArray(data?.pending_entry_regularizations)
-      ? data.pending_entry_regularizations
-      : [];
-    const nextTimes = {};
-    rows.forEach((row) => {
-      const key = `${row.user_id}:${normalizeAttendanceDateValue(row.date)}`;
-      nextTimes[key] = row.entry_time ? fmtTime(row.entry_time) : "09:00";
-    });
-    setEntryTimes(nextTimes);
-    setSelectedEntries({});
-    setSelectedFormal({});
-  }, [data, open]);
-
-  const pendingEntries = Array.isArray(data?.pending_entry_regularizations)
-    ? data.pending_entry_regularizations
-    : [];
-  const formalRegs = Array.isArray(data?.formal_regularizations)
-    ? data.formal_regularizations
-    : [];
-  const historyRegs = Array.isArray(data?.regularization_history)
-    ? data.regularization_history
-    : [];
-  const summary = data?.summary || {};
-
-  const selectedEntryRows = pendingEntries.filter((row) => {
-    const key = `${row.user_id}:${normalizeAttendanceDateValue(row.date)}`;
-    return selectedEntries[key];
-  });
-  const selectedFormalRows = formalRegs.filter((row) => selectedFormal[row.id]);
-
-  const handleToggleAllEntries = () => {
-    const shouldSelectAll = selectedEntryRows.length !== pendingEntries.length;
-    setSelectedEntries(
-      shouldSelectAll
-        ? pendingEntries.reduce((acc, row) => {
-            acc[`${row.user_id}:${normalizeAttendanceDateValue(row.date)}`] = true;
-            return acc;
-          }, {})
-        : {}
-    );
-  };
-
-  const handleToggleAllFormal = () => {
-    const shouldSelectAll = selectedFormalRows.length !== formalRegs.length;
-    setSelectedFormal(
-      shouldSelectAll
-        ? formalRegs.reduce((acc, row) => {
-            acc[row.id] = true;
-            return acc;
-          }, {})
-        : {}
-    );
-  };
-
-  const handleBatchApplyEntries = async () => {
-    if (!selectedEntryRows.length) return;
-    setSubmitting(true);
-    let okCount = 0;
-    let failCount = 0;
-    for (const row of selectedEntryRows) {
-      const date = normalizeAttendanceDateValue(row.date);
-      const key = `${row.user_id}:${date}`;
-      try {
-        await applyEntryRegularization({
-          userId: row.user_id,
-          date,
-          entryTime: entryTimes[key] || "09:00",
-        });
-        okCount += 1;
-      } catch {
-        failCount += 1;
-      }
-    }
-    setSubmitting(false);
-    if (okCount) toast.success(`${okCount} entrada(s) regularizada(s).`);
-    if (failCount) toast.error(`${failCount} regularizacion(es) no se pudieron aplicar.`);
-    await load();
-  };
-
-  const handleBatchTransition = async (status) => {
-    if (!selectedFormalRows.length) return;
-    setSubmitting(true);
-    let okCount = 0;
-    let failCount = 0;
-    for (const row of selectedFormalRows) {
-      try {
-        await transitionAttendanceRegularization(row.id, { status });
-        okCount += 1;
-      } catch {
-        failCount += 1;
-      }
-    }
-    setSubmitting(false);
-    if (okCount) {
-      toast.success(
-        `${okCount} solicitud(es) ${status === "approved" ? "aprobada(s)" : "rechazada(s)"}`
-      );
-    }
-    if (failCount) toast.error(`${failCount} solicitud(es) no se pudieron actualizar.`);
-    await load();
-  };
-
-  return (
-    <Modal
-      open={open}
-      onClose={() => !submitting && onClose?.()}
-      title="Regularizacion general"
-      maxWidth="max-w-6xl"
-    >
-      <div className="space-y-5">
-        <div className="grid gap-3 md:grid-cols-4">
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
-              Buscar colaborador
-            </span>
-            <div className="flex h-11 items-center gap-2 rounded-[14px] border border-[#D1D5DB] px-3 focus-within:border-[#2563EB] focus-within:ring-2 focus-within:ring-[#0EA5E9]/20">
-              <FiSearch size={14} className="text-[#9CA3AF]" />
-              <input
-                type="text"
-                value={filters.search}
-                onChange={(e) => setFilters((prev) => ({ ...prev, search: e.target.value }))}
-                placeholder="Nombre, correo, cargo o cedula"
-                className="w-full bg-transparent text-sm text-[#1F2937] outline-none placeholder:text-[#9CA3AF]"
-              />
-            </div>
-          </label>
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
-              Desde
-            </span>
-            <input
-              type="date"
-              value={filters.startDate}
-              onChange={(e) => setFilters((prev) => ({ ...prev, startDate: e.target.value }))}
-              className="h-11 rounded-[14px] border border-[#D1D5DB] px-3 text-sm text-[#1F2937] outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#0EA5E9]/20"
-            />
-          </label>
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
-              Hasta
-            </span>
-            <input
-              type="date"
-              value={filters.endDate}
-              onChange={(e) => setFilters((prev) => ({ ...prev, endDate: e.target.value }))}
-              className="h-11 rounded-[14px] border border-[#D1D5DB] px-3 text-sm text-[#1F2937] outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#0EA5E9]/20"
-            />
-          </label>
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
-              Tipo formal
-            </span>
-            <select
-              value={filters.regularizationType}
-              onChange={(e) => setFilters((prev) => ({ ...prev, regularizationType: e.target.value }))}
-              className="h-11 rounded-[14px] border border-[#D1D5DB] px-3 text-sm text-[#1F2937] outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#0EA5E9]/20"
-            >
-              {GENERAL_REGULARIZATION_TYPE_OPTIONS.map((option) => (
-                <option key={option.value || "all"} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 rounded-[16px] border border-[#E5E7EB] bg-[#F9FAFB] p-3">
-          <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-[#1F2937] shadow-sm">
-            Total: {summary.total ?? 0}
-          </span>
-          <span className="rounded-full bg-[#FFFBEB] px-3 py-1 text-xs font-semibold text-[#B45309]">
-            Entradas pendientes: {summary.pending_entries ?? 0}
-          </span>
-          <span className="rounded-full bg-[#EFF6FF] px-3 py-1 text-xs font-semibold text-[#1D4ED8]">
-            Solicitudes formales de regularizacion: {summary.formal_pending ?? 0}
-          </span>
-          <span className="rounded-full bg-[#F3F4F6] px-3 py-1 text-xs font-semibold text-[#4B5563]">
-            Historial: {summary.history_total ?? 0}
-          </span>
-          <button
-            type="button"
-            onClick={load}
-            disabled={loading || submitting}
-            className="ml-auto inline-flex cursor-pointer items-center gap-1.5 rounded-[12px] border border-[#E5E7EB] bg-white px-3.5 py-2 text-xs font-semibold text-[#1F2937] transition hover:bg-[#F3F4F6] disabled:cursor-wait disabled:opacity-60"
-          >
-            <FiRefreshCw className={loading ? "animate-spin" : ""} size={12} />
-            Actualizar listado
-          </button>
-        </div>
-
-        {loading ? (
-          <div className="flex h-56 items-center justify-center">
-            <FiRefreshCw className="animate-spin text-[#D1D5DB]" size={22} />
-          </div>
-        ) : (
-          <div className="space-y-5">
-            <div className="grid gap-5 xl:grid-cols-[1.05fr_1fr]">
-            <section className="overflow-hidden rounded-[20px] border border-[#FDE68A] bg-[#FFFBEB]">
-              <div className="flex flex-wrap items-center gap-2 border-b border-[#FDE68A] px-4 py-3">
-                <div>
-                  <h3 className="text-sm font-semibold text-[#92400E]">Marcaciones de entrada pendientes</h3>
-                  <p className="text-xs text-[#B45309]">
-                    Este bloque aplica únicamente la marcación de entrada solicitada por el colaborador.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleToggleAllEntries}
-                  disabled={!pendingEntries.length || submitting}
-                  className="ml-auto cursor-pointer rounded-[10px] border border-[#FCD34D] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#92400E] transition hover:bg-[#FEF3C7] disabled:opacity-50"
-                >
-                  {selectedEntryRows.length === pendingEntries.length && pendingEntries.length
-                    ? "Quitar seleccion"
-                    : "Seleccionar todas"}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleBatchApplyEntries}
-                  disabled={!selectedEntryRows.length || submitting}
-                  className="cursor-pointer rounded-[10px] bg-[#2563EB] px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-[#1D4ED8] disabled:opacity-50"
-                >
-                  Aplicar seleccionadas ({selectedEntryRows.length})
-                </button>
-              </div>
-              <div className="max-h-[62dvh] space-y-2 overflow-y-auto p-3">
-                {!pendingEntries.length ? (
-                  <EmptySection
-                    icon={FiCheck}
-                    title="Sin entradas pendientes"
-                    description="No hay marcaciones de entrada pendientes con los filtros actuales."
-                  />
-                ) : (
-                  pendingEntries.map((row) => {
-                    const key = `${row.user_id}:${normalizeAttendanceDateValue(row.date)}`;
-                    return (
-                      <label
-                        key={key}
-                        className="flex flex-col gap-3 rounded-[16px] border border-[#FDE68A] bg-white p-4"
-                      >
-                        <div className="flex flex-wrap items-start gap-3">
-                          <input
-                            type="checkbox"
-                            checked={Boolean(selectedEntries[key])}
-                            onChange={(e) =>
-                              setSelectedEntries((prev) => ({ ...prev, [key]: e.target.checked }))
-                            }
-                            className="mt-1 h-4 w-4 rounded border-[#D1D5DB] text-[#2563EB] focus:ring-[#0EA5E9]"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-semibold text-[#1F2937]">{row.fullname}</span>
-                              <span className="rounded-full bg-[#FFFBEB] px-2 py-0.5 text-[10px] font-semibold text-[#B45309]">
-                                {fmtDate(row.date)}
-                              </span>
-                            </div>
-                            <p className="text-xs text-[#6B7280]">
-                              {row.cargo || "Sin cargo"}
-                              {row.department_name ? ` · ${row.department_name}` : ""}
-                            </p>
-                            <p className="text-[11px] font-semibold text-[#B45309]">
-                              Marcación a regularizar: Entrada
-                            </p>
-                            <p className="font-mono text-[11px] text-[#9CA3AF]">
-                              {row.email || "--"}
-                              {row.cedula ? ` · CI ${row.cedula}` : ""}
-                            </p>
-                            {row.reason ? (
-                              <div className="rounded-[12px] border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-xs text-[#92400E]">
-                                <span className="font-semibold">Observacion:</span> {row.reason}
-                              </div>
-                            ) : null}
-                            <p className="mt-2 font-mono text-[11px] text-[#6B7280]">
-                              Hora de solicitud: {row.request_created_at ? fmtTime(row.request_created_at) : "No disponible"}
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex flex-wrap items-end gap-3">
-                          <label className="flex min-w-[180px] flex-col gap-1">
-                            <span className="text-[11px] font-semibold text-[#6B7280]">Hora de entrada a regularizar</span>
-                            <input
-                              type="time"
-                              value={entryTimes[key] || "09:00"}
-                              onChange={(e) =>
-                                setEntryTimes((prev) => ({ ...prev, [key]: e.target.value }))
-                              }
-                              className="h-10 rounded-[12px] border border-[#D1D5DB] px-3 font-mono text-sm text-[#1F2937] outline-none focus:border-[#2563EB]"
-                            />
-                            <span className="text-[11px] text-[#6B7280]">
-                              Se registrará como la hora de entrada de esta fecha.
-                            </span>
-                          </label>
-                          <div className="min-w-[180px] rounded-[12px] border border-[#D1D5DB] bg-[#F9FAFB] px-3 py-2">
-                            <p className="text-[11px] font-semibold text-[#6B7280]">Cambio de hora</p>
-                            <p className="mt-0.5 font-mono text-sm font-semibold text-[#1F2937]">
-                              {row.request_created_at ? fmtTime(row.request_created_at) : "--:--"} → {entryTimes[key] || "09:00"}
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            disabled={submitting}
-                            onClick={async () => {
-                              setSubmitting(true);
-                              try {
-                                await applyEntryRegularization({
-                                  userId: row.user_id,
-                                  date: normalizeAttendanceDateValue(row.date),
-                                  entryTime: entryTimes[key] || "09:00",
-                                });
-                                toast.success("Entrada regularizada correctamente.");
-                                await load();
-                              } catch (err) {
-                                toast.error(err?.response?.data?.message || "Error al aplicar entrada.");
-                              } finally {
-                                setSubmitting(false);
-                              }
-                            }}
-                            className="cursor-pointer rounded-[12px] border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-2 text-xs font-semibold text-[#1D4ED8] transition hover:bg-[#DBEAFE] disabled:opacity-50"
-                          >
-                            Aplicar ahora
-                          </button>
-                        </div>
-                      </label>
-                    );
-                  })
-                )}
-              </div>
-            </section>
-
-            <section className="overflow-hidden rounded-[20px] border border-[#DBEAFE] bg-[#F8FBFF]">
-              <div className="flex flex-wrap items-center gap-2 border-b border-[#DBEAFE] px-4 py-3">
-                <div>
-                  <h3 className="text-sm font-semibold text-[#1D4ED8]">Solicitudes formales de regularizacion</h3>
-                  <p className="text-xs text-[#4B5563]">
-                    Revisa la marcación afectada y la hora solicitada antes de aprobar o rechazar.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleToggleAllFormal}
-                  disabled={!formalRegs.length || submitting}
-                  className="ml-auto cursor-pointer rounded-[10px] border border-[#BFDBFE] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#1D4ED8] transition hover:bg-[#EFF6FF] disabled:opacity-50"
-                >
-                  {selectedFormalRows.length === formalRegs.length && formalRegs.length
-                    ? "Quitar seleccion"
-                    : "Seleccionar todas"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleBatchTransition("approved")}
-                  disabled={!selectedFormalRows.length || submitting}
-                  className="cursor-pointer rounded-[10px] border border-[#DCFCE7] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#16A34A] transition hover:bg-[#DCFCE7] disabled:opacity-50"
-                >
-                  Aprobar ({selectedFormalRows.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleBatchTransition("rejected")}
-                  disabled={!selectedFormalRows.length || submitting}
-                  className="cursor-pointer rounded-[10px] border border-[#FEE2E2] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#DC2626] transition hover:bg-[#FEE2E2] disabled:opacity-50"
-                >
-                  Rechazar ({selectedFormalRows.length})
-                </button>
-              </div>
-              <div className="max-h-[62dvh] space-y-2 overflow-y-auto p-3">
-                {!formalRegs.length ? (
-                  <EmptySection
-                    icon={FiCheck}
-                    title="Sin solicitudes formales"
-                    description="No hay solicitudes formales pendientes con los filtros actuales."
-                  />
-                ) : (
-                  formalRegs.map((row) => (
-                    <label
-                      key={row.id}
-                      className="flex flex-col gap-3 rounded-[16px] border border-[#DBEAFE] bg-white p-4"
-                    >
-                      <div className="flex flex-wrap items-start gap-3">
-                        <input
-                          type="checkbox"
-                          checked={Boolean(selectedFormal[row.id])}
-                          onChange={(e) =>
-                            setSelectedFormal((prev) => ({ ...prev, [row.id]: e.target.checked }))
-                          }
-                          className="mt-1 h-4 w-4 rounded border-[#D1D5DB] text-[#2563EB] focus:ring-[#0EA5E9]"
-                        />
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-semibold text-[#1F2937]">{row.affected_name}</span>
-                            <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[10px] font-semibold text-[#1D4ED8]">
-                              Marcación: {getRegularizationMarkLabel(row.regularization_type)}
-                            </span>
-                            <span className="rounded-full bg-[#F3F4F6] px-2 py-0.5 text-[10px] font-semibold text-[#6B7280]">
-                              {fmtDate(row.attendance_date)}
-                            </span>
-                          </div>
-                          <p className="text-xs text-[#6B7280]">
-                            {row.cargo || "Sin cargo"}
-                            {row.department_name ? ` · ${row.department_name}` : ""}
-                          </p>
-                          <p className="text-[11px] font-semibold text-[#1D4ED8]">
-                            Incumplimiento: {REG_TYPE_LABEL[row.regularization_type] || row.regularization_type}
-                          </p>
-                          <p className="font-mono text-[11px] text-[#6B7280]">
-                            Hora solicitada: {row.requested_timestamp ? fmtTime(row.requested_timestamp) : "No indicada"}
-                          </p>
-                          <p className="font-mono text-[11px] text-[#9CA3AF]">
-                            {row.affected_email || "--"}
-                            {row.cedula ? ` · CI ${row.cedula}` : ""}
-                          </p>
-                          {row.reason ? (
-                            <div className="rounded-[12px] border border-[#DBEAFE] bg-[#F8FBFF] px-3 py-2 text-xs text-[#374151]">
-                              <span className="font-semibold text-[#1D4ED8]">Observacion:</span> {row.reason}
-                            </div>
-                          ) : null}
-                        </div>
-                      </div>
-                    </label>
-                  ))
-                )}
-              </div>
-            </section>
-            </div>
-
-            <section className="overflow-hidden rounded-[20px] border border-[#E5E7EB] bg-white">
-              <div className="border-b border-[#E5E7EB] px-4 py-3">
-                <h3 className="text-sm font-semibold text-[#1F2937]">Historial de regularizaciones</h3>
-                <p className="text-xs text-[#6B7280]">
-                  Regularizaciones procesadas por Talento Humano en todos los períodos, según los filtros actuales.
-                </p>
-              </div>
-              <div className="max-h-[62dvh] space-y-2 overflow-y-auto p-3">
-                {!historyRegs.length ? (
-                  <EmptySection
-                    icon={FiCheck}
-                    title="Sin historial de regularizaciones"
-                    description="No hay regularizaciones procesadas con los filtros actuales."
-                  />
-                ) : (
-                  historyRegs.map((row) => {
-                    const processedAt = row.applied_at || row.approved_at || row.rejected_at || row.cancelled_at || row.updated_at;
-                    return (
-                      <article key={row.id} className="rounded-[12px] border border-[#E5E7EB] bg-[#F9FAFB] px-4 py-3">
-                        <div className="flex flex-wrap items-start justify-between gap-3">
-                          <div className="min-w-0 flex-1 space-y-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-semibold text-[#1F2937]">{row.affected_name || row.affected_email}</span>
-                              <Badge tone={REG_STATUS_TONE[row.status] || "neutral"}>
-                                {REG_STATUS_LABEL[row.status] || row.status}
-                              </Badge>
-                              <span className="rounded-full bg-[#EAF0FF] px-2 py-0.5 text-[10px] font-semibold text-[#234BA4]">
-                                Marcación: {getRegularizationMarkLabel(row.regularization_type)}
-                              </span>
-                              <span className="font-mono text-[11px] text-[#6B7280]">{fmtDate(row.attendance_date)}</span>
-                            </div>
-                            <p className="text-xs text-[#6B7280]">
-                              {row.cargo || "Sin cargo"}{row.department_name ? ` · ${row.department_name}` : ""}
-                            </p>
-                            {row.reason ? (
-                              <p className="text-xs text-[#374151]">
-                                <span className="font-semibold">Observación:</span> {row.reason}
-                              </p>
-                            ) : null}
-                            <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono text-[11px] text-[#6B7280]">
-                              <span>Solicitada: {row.created_at ? fmtDate(row.created_at) : "--"}{row.created_at ? ` · ${fmtTime(row.created_at)}` : ""}</span>
-                              <span>Procesada: {processedAt ? `${fmtDate(processedAt)} · ${fmtTime(processedAt)}` : "--"}</span>
-                              {row.approver_name ? <span>Por: {row.approver_name}</span> : null}
-                              {row.regularization_type === "missing_clock_in" && row.registered_entry_time ? (
-                                <span>Entrada registrada: {fmtTime(row.registered_entry_time)}</span>
-                              ) : null}
-                            </div>
-                          </div>
-                        </div>
-                      </article>
-                    );
-                  })
-                )}
-              </div>
-            </section>
-          </div>
-        )}
-      </div>
-    </Modal>
-  );
-};
-
 const ExpedientePanel = ({ detail, loading, onScheduleMeeting, onDownloadRh, pLabel, range, canManageTelework = false }) => {
   const [activeTab, setActiveTab] = useState(TABS.MARKS);
   const [selectedMark, setSelectedMark] = useState(null);
@@ -2751,12 +2204,14 @@ const ExpedientePanel = ({ detail, loading, onScheduleMeeting, onDownloadRh, pLa
 
   if (!collaborator) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-3 py-16">
-        <FiUser size={26} className="text-[#D1D5DB]" />
-        <p className="text-sm font-semibold text-[#1F2937]">Selecciona un expediente</p>
-        <p className="max-w-64 text-center text-xs text-[#6B7280]">
-          Elige un colaborador en la lista para ver su reporte detallado de asistencia.
-        </p>
+      <div className="pt-8">
+        <EmptyIllustrated
+          icon={FiUser}
+          accents={[FiClock, FiCalendar, FiMapPin]}
+          tone="sky"
+          title="Selecciona un expediente"
+          description="Elige un colaborador en la lista para ver su reporte detallado de asistencia."
+        />
       </div>
     );
   }
@@ -2784,7 +2239,7 @@ const ExpedientePanel = ({ detail, loading, onScheduleMeeting, onDownloadRh, pLa
       {/* Collaborator header */}
       <div className="flex flex-col gap-3 border-b border-[#F3F4F6] px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full bg-[#1E293B] text-sm font-semibold text-white">
+          <div className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-sky-100 to-indigo-100 text-sm font-semibold text-blue-700">
             {getInitials(collaborator.fullname)}
           </div>
           <div>
@@ -3117,6 +2572,7 @@ const OperationalExitsReportModal = ({ open, onClose, range, search }) => {
 };
 
 const AsistenciaReportes = () => {
+  const reduce = useReducedMotion();
   const { user } = useAuth();
   const canManageTelework = hasExactTalentHumanRole(user);
   const showLiveMap = canViewLiveMap(user);
@@ -3138,7 +2594,10 @@ const AsistenciaReportes = () => {
   const [selectedId, setSelectedId] = useState(null);
   const [meetingTarget, setMeetingTarget] = useState(null);
   const [showDetail, setShowDetail] = useState(false);
-  const [generalRegularizationsOpen, setGeneralRegularizationsOpen] = useState(false);
+  // ?regularizaciones=1 (acceso desde el Inicio de TH) abre el modal directo.
+  const [generalRegularizationsOpen, setGeneralRegularizationsOpen] = useState(
+    () => new URLSearchParams(window.location.search).get("regularizaciones") === "1"
+  );
 
   const range = useMemo(
     () => buildRange(periodMode, dayValue, monthValue, yearValue),
@@ -3272,83 +2731,26 @@ const AsistenciaReportes = () => {
 
   return (
     <div className={`${WORKSPACE_PAGE_CLASS} gap-4`}>
-      {/* Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <div className="mb-1.5 inline-flex items-center rounded-full bg-[#F3F4F6] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#6B7280]">
-            Talento Humano
-          </div>
-          <h1 className="text-xl font-semibold tracking-tight text-[#1F2937]">Asistencia por expediente</h1>
-          <p className="text-xs text-[#6B7280]">{pLabel}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {showLiveMap && (
-            <button
-              type="button"
-              onClick={() => setLiveMapOpen(true)}
-              className="cursor-pointer inline-flex items-center gap-1.5 rounded-[12px] border border-[#BFDBFE] bg-[#EFF6FF] px-3.5 py-2 text-xs font-semibold text-[#1D4ED8]"
-            >
-              <FiMapPin size={12} />
-              Mapa en vivo
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setOperationalReportOpen(true)}
-            className="cursor-pointer inline-flex items-center gap-1.5 rounded-[12px] border border-[#E5E7EB] bg-white px-3.5 py-2 text-xs font-semibold text-[#1F2937] shadow-[0_2px_10px_rgba(0,0,0,0.06)] transition hover:bg-[#F9FAFB] active:scale-[0.97]"
-          >
-            <FiMapPin size={12} />
-            Salidas operacionales
-          </button>
-          <button
-            type="button"
-            onClick={() => setGeneralRegularizationsOpen(true)}
-            className="cursor-pointer inline-flex items-center gap-1.5 rounded-[12px] border border-[#E5E7EB] bg-white px-3.5 py-2 text-xs font-semibold text-[#1F2937] shadow-[0_2px_10px_rgba(0,0,0,0.06)] transition hover:bg-[#F9FAFB] active:scale-[0.97]"
-          >
-            <FiEdit2 size={12} />
-            Regularizacion general
-          </button>
-          <button
-            type="button"
-            onClick={loadOverview}
-            disabled={loadingOverview}
-            className="cursor-pointer inline-flex items-center gap-1.5 rounded-[12px] border border-[#E5E7EB] bg-white px-3.5 py-2 text-xs font-semibold text-[#6B7280] shadow-[0_2px_10px_rgba(0,0,0,0.06)] transition hover:bg-[#F9FAFB] active:scale-[0.97] disabled:cursor-wait disabled:opacity-60"
-          >
-            <FiRefreshCw className={loadingOverview ? "animate-spin" : ""} size={12} />
-            Actualizar
-          </button>
-          <button
-            type="button"
-            onClick={handleDownloadBulkRh}
-            disabled={downloadingBulkRh}
-            className="cursor-pointer inline-flex items-center gap-1.5 rounded-[12px] border border-[#E5E7EB] bg-white px-3.5 py-2 text-xs font-semibold text-[#1F2937] shadow-[0_2px_10px_rgba(0,0,0,0.06)] transition hover:bg-[#F9FAFB] active:scale-[0.97] disabled:cursor-wait disabled:opacity-60"
-          >
-            <FiDownload className={downloadingBulkRh ? "animate-spin" : ""} size={12} />
-            {downloadingBulkRh ? "Generando..." : "F-RH general"}
-          </button>
-          <button
-            type="button"
-            onClick={() => handleDownloadMonthlyReport("pdf")}
-            disabled={downloadingMonthlyReport}
-            className="cursor-pointer inline-flex items-center gap-1.5 rounded-[12px] border border-[#E5E7EB] bg-white px-3.5 py-2 text-xs font-semibold text-[#1F2937] shadow-[0_2px_10px_rgba(0,0,0,0.06)] transition hover:bg-[#F9FAFB] active:scale-[0.97] disabled:cursor-wait disabled:opacity-60"
-          >
-            <FiDownload className={downloadingMonthlyReport ? "animate-spin" : ""} size={12} />
-            {downloadingMonthlyReport ? "Generando..." : "Reporte PDF"}
-          </button>
-          <button
-            type="button"
-            onClick={() => handleDownloadMonthlyReport("excel")}
-            disabled={downloadingMonthlyReport}
-            className="cursor-pointer inline-flex items-center gap-1.5 rounded-[12px] border border-[#D9E8C8] bg-[#F6FBEF] px-3.5 py-2 text-xs font-semibold text-[#3F6212] shadow-[0_2px_10px_rgba(0,0,0,0.06)] transition hover:bg-[#EEF8DE] active:scale-[0.97] disabled:cursor-wait disabled:opacity-60"
-          >
-            <FiDownload className={downloadingMonthlyReport ? "animate-spin" : ""} size={12} />
-            {downloadingMonthlyReport ? "Generando..." : "Reporte Excel"}
-          </button>
-        </div>
-      </div>
+      <PageHero
+        title="Asistencia por expediente"
+        subtitle="Marcaciones, incumplimientos, horas extra y salidas operacionales de cada colaborador."
+        icon={FiClock}
+        accents={[FiMapPin, FiCalendar, FiUsers]}
+        chips={[
+          { icon: FiCalendar, label: pLabel },
+          { icon: FiUsers, label: `${collaborators.length} expediente(s)` },
+        ]}
+        actions={
+          <>
+            {showLiveMap && <HeroButton icon={FiMapPin} onClick={() => setLiveMapOpen(true)}>Mapa en vivo</HeroButton>}
+            <HeroButton icon={FiMapPin} onClick={() => setOperationalReportOpen(true)}>Salidas operacionales</HeroButton>
+            <HeroButton primary icon={FiEdit2} onClick={() => setGeneralRegularizationsOpen(true)}>Regularización general</HeroButton>
+          </>
+        }
+      />
 
       {/* Toolbar: period + search */}
-      <div className="rounded-[16px] border border-[#E5E7EB] bg-white px-4 py-3 shadow-[0_2px_10px_rgba(0,0,0,0.06)]">
+      <div className="rounded-3xl border border-slate-200 bg-white px-4 py-3">
         <div className="flex flex-wrap items-center gap-3">
           {/* Period pills */}
           <div className="flex items-center gap-0.5 rounded-full bg-[#F3F4F6] p-1">
@@ -3359,7 +2761,7 @@ const AsistenciaReportes = () => {
                 onClick={() => setPeriodMode(opt.key)}
                 className={`cursor-pointer rounded-full px-3 py-1 text-xs font-semibold transition active:scale-[0.97] ${
                   periodMode === opt.key
-                    ? "bg-white text-[#1F2937] shadow-[0_1px_4px_rgba(0,0,0,0.08)]"
+                    ? "bg-white text-blue-700 shadow-[0_1px_4px_rgba(0,0,0,0.08)]"
                     : "text-[#6B7280] hover:text-[#1F2937]"
                 }`}
               >
@@ -3401,6 +2803,25 @@ const AsistenciaReportes = () => {
               </button>
             )}
           </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={loadOverview} disabled={loadingOverview} className="cursor-pointer inline-flex items-center gap-1.5 rounded-[12px] border border-[#E5E7EB] bg-white px-3.5 py-2 text-xs font-semibold text-[#1F2937] shadow-[0_2px_10px_rgba(0,0,0,0.06)] transition hover:bg-[#F9FAFB] active:scale-[0.97] disabled:cursor-wait disabled:opacity-60">
+              <FiRefreshCw className={loadingOverview ? "animate-spin" : ""} size={12} />
+              Actualizar
+            </button>
+            <button type="button" onClick={handleDownloadBulkRh} disabled={downloadingBulkRh} className="cursor-pointer inline-flex items-center gap-1.5 rounded-[12px] border border-[#E5E7EB] bg-white px-3.5 py-2 text-xs font-semibold text-[#1F2937] shadow-[0_2px_10px_rgba(0,0,0,0.06)] transition hover:bg-[#F9FAFB] active:scale-[0.97] disabled:cursor-wait disabled:opacity-60">
+              <FiDownload className={downloadingBulkRh ? "animate-spin" : ""} size={12} />
+              {downloadingBulkRh ? "Generando..." : "F-RH general"}
+            </button>
+            <button type="button" onClick={() => handleDownloadMonthlyReport("pdf")} disabled={downloadingMonthlyReport} className="cursor-pointer inline-flex items-center gap-1.5 rounded-[12px] border border-[#E5E7EB] bg-white px-3.5 py-2 text-xs font-semibold text-[#1F2937] shadow-[0_2px_10px_rgba(0,0,0,0.06)] transition hover:bg-[#F9FAFB] active:scale-[0.97] disabled:cursor-wait disabled:opacity-60">
+              <FiDownload className={downloadingMonthlyReport ? "animate-spin" : ""} size={12} />
+              {downloadingMonthlyReport ? "Generando..." : "PDF"}
+            </button>
+            <button type="button" onClick={() => handleDownloadMonthlyReport("excel")} disabled={downloadingMonthlyReport} className="cursor-pointer inline-flex items-center gap-1.5 rounded-[12px] border border-[#D9E8C8] bg-[#F6FBEF] px-3.5 py-2 text-xs font-semibold text-[#3F6212] transition hover:bg-[#EEF8DE] active:scale-[0.97] disabled:cursor-wait disabled:opacity-60">
+              <FiDownload className={downloadingMonthlyReport ? "animate-spin" : ""} size={12} />
+              {downloadingMonthlyReport ? "Generando..." : "Excel"}
+            </button>
+          </div>
         </div>
 
         {overview?.meta?.warnings?.length ? (
@@ -3410,15 +2831,13 @@ const AsistenciaReportes = () => {
         ) : null}
       </div>
 
-      {/* Summary stats strip */}
-      <div className="flex flex-wrap divide-x divide-[#F3F4F6] overflow-hidden rounded-[16px] border border-[#E5E7EB] bg-white shadow-[0_2px_10px_rgba(0,0,0,0.06)]">
-        {OVERVIEW_STATS.map((stat) => (
-          <div key={stat.label} className="flex min-w-[100px] flex-1 flex-col gap-0.5 px-4 py-3">
+      {/* Indicadores del periodo */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+        {OVERVIEW_STATS.map((stat, i) => (
+          <motion.div key={stat.label} {...fadeUp(reduce, i)} className="rounded-2xl border border-slate-200 bg-white px-4 py-3">
             <span className="text-[10px] font-semibold uppercase tracking-wider text-[#6B7280]">{stat.label}</span>
-            <span className={`font-mono text-xl font-semibold ${STAT_COLOR[stat.tone] || STAT_COLOR.default}`}>
-              {stat.value}
-            </span>
-          </div>
+            <span className={`mt-0.5 block font-mono text-xl font-semibold ${STAT_COLOR[stat.tone] || STAT_COLOR.default}`}>{stat.value}</span>
+          </motion.div>
         ))}
       </div>
 
@@ -3426,7 +2845,7 @@ const AsistenciaReportes = () => {
       <div className="grid gap-4 lg:grid-cols-[300px_1fr]">
         {/* Collaborator list */}
         <div
-          className={`flex flex-col rounded-[16px] border border-[#E5E7EB] bg-white shadow-[0_2px_10px_rgba(0,0,0,0.06)] ${
+          className={`flex flex-col rounded-3xl border border-slate-200 bg-white ${
             showDetail ? "hidden lg:flex" : "flex"
           }`}
         >
@@ -3444,42 +2863,43 @@ const AsistenciaReportes = () => {
               </div>
             ) : collaborators.length ? (
               <div className="space-y-0.5">
-                {collaborators.map((collab) => {
+                {collaborators.map((collab, index) => {
                   const breaches = Number(collab.metrics?.breaches_total || 0);
                   const isActive = Number(selectedId) === Number(collab.user_id);
                   return (
-                    <button
+                    <motion.button
+                      {...fadeUp(reduce, Math.min(index, 12))}
                       key={collab.user_id}
                       type="button"
                       onClick={() => handleSelectCollaborator(collab.user_id)}
                       className={`group w-full cursor-pointer rounded-[12px] px-3 py-2.5 text-left transition active:scale-[0.98] ${
-                        isActive ? "bg-[#1E293B]" : "hover:bg-[#F9FAFB]"
+                        isActive ? "bg-blue-50 ring-1 ring-blue-200" : "hover:bg-[#F9FAFB]"
                       }`}
                     >
                       <div className="flex items-center gap-2.5">
                         <div className={`flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
-                          isActive ? "bg-white/10 text-white" : "bg-[#F3F4F6] text-[#6B7280]"
+                          isActive ? "bg-blue-600 text-white" : "bg-gradient-to-br from-sky-100 to-indigo-100 text-blue-700"
                         }`}>
                           {getInitials(collab.fullname)}
                         </div>
                         <div className="min-w-0 flex-1">
-                          <p className={`truncate text-xs font-semibold ${isActive ? "text-white" : "text-[#1F2937]"}`}>
+                          <p className={`truncate text-xs font-semibold ${isActive ? "text-blue-800" : "text-[#1F2937]"}`}>
                             {collab.fullname}
                           </p>
-                          <p className={`truncate text-[11px] ${isActive ? "text-white/50" : "text-[#6B7280]"}`}>
+                          <p className={`truncate text-[11px] ${isActive ? "text-blue-600/80" : "text-[#6B7280]"}`}>
                             {collab.cargo || "Sin cargo"}
                           </p>
                         </div>
                         <div className="flex flex-col items-end gap-0.5">
                           {breaches > 0 ? (
                             <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                              isActive ? "bg-[#DC2626]/20 text-[#FCA5A5]" : "bg-[#FEE2E2] text-[#DC2626]"
+                              "bg-[#FEE2E2] text-[#DC2626]"
                             }`}>
                               {breaches}
                             </span>
                           ) : (
                             <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                              isActive ? "bg-white/10 text-white/60" : "bg-[#DCFCE7] text-[#16A34A]"
+                              "bg-[#DCFCE7] text-[#16A34A]"
                             }`}>
                               OK
                             </span>
@@ -3487,7 +2907,7 @@ const AsistenciaReportes = () => {
                           {Number(collab.metrics?.report_overtime_seconds || collab.metrics?.real_overtime_hours || 0) > 0 && (
                             <span
                               title="Total de horas extras (marcaciones + salidas operacionales y teletrabajo)"
-                              className={`font-mono text-[10px] ${isActive ? "text-white/40" : "text-[#6B7280]"}`}
+                              className={`font-mono text-[10px] ${"text-[#6B7280]"}`}
                             >
                               +{Number(collab.metrics?.report_overtime_seconds || 0) > 0
                                 ? fmtDuration({ seconds: collab.metrics.report_overtime_seconds })
@@ -3496,7 +2916,7 @@ const AsistenciaReportes = () => {
                           )}
                         </div>
                       </div>
-                    </button>
+                    </motion.button>
                   );
                 })}
               </div>
@@ -3512,7 +2932,7 @@ const AsistenciaReportes = () => {
 
         {/* Expediente detail panel */}
         <div
-          className={`flex flex-col overflow-hidden rounded-[16px] border border-[#E5E7EB] bg-white shadow-[0_2px_10px_rgba(0,0,0,0.06)] ${
+          className={`flex flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white ${
             showDetail ? "flex" : "hidden lg:flex"
           }`}
         >
@@ -3530,6 +2950,7 @@ const AsistenciaReportes = () => {
             </div>
           )}
 
+          <motion.div key={selectedId || "none"} initial={reduce ? false : { opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.22 }} className="flex min-h-0 flex-1 flex-col">
           <ExpedientePanel
             detail={detail}
             loading={loadingDetail}
@@ -3539,6 +2960,7 @@ const AsistenciaReportes = () => {
             onDownloadRh={handleDownloadRh}
             canManageTelework={canManageTelework}
           />
+          </motion.div>
         </div>
       </div>
 

@@ -503,6 +503,15 @@ export const requestEntryRegularization = async ({ reason } = {}) => {
  return data;
 };
 
+export const requestExitRegularization = async ({ date, exitTime, reason } = {}) => {
+ const { data } = await api.post("/attendance/regularize-exit", {
+  date,
+  exitTime,
+  reason: String(reason || "").trim(),
+ });
+ return data;
+};
+
 export const marcarVisitaSalida = async (payload = {}) => {
  const normalizedPayload = { ...payload };
  const accuracy = extractLocationAccuracy(normalizedPayload.location);

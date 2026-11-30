@@ -41,8 +41,8 @@ const generateFst07PdfkitBuffer = async ({
   observations,
   recommendations,
   followUpDate,
-  isReinspection = false,
   clientSignerName = null,
+  reinspection = null,
 }) => {
   const now = new Date();
   const checklistRows = buildChecklistRows(checklist);
@@ -51,7 +51,7 @@ const generateFst07PdfkitBuffer = async ({
     normalizedResult === SITE_INSPECTION_RESULT.COMPLIANT
       ? "AREA LISTA PARA INSTALACION: SI"
       : "AREA LISTA PARA INSTALACION: NO (REQUIERE REINSPECCION)";
-  const subtitle = isReinspection
+  const subtitle = reinspection
     ? "F.ST-07 - INSPECCION DE AMBIENTE (REINSPECCION)"
     : "F.ST-07 - INSPECCION DE AMBIENTE";
 
@@ -94,11 +94,22 @@ const generateFst07PdfkitBuffer = async ({
     doc.moveDown(0.2);
     doc.text(recommendations || "Sin recomendaciones");
     doc.moveDown(0.6);
-    doc.font("Times-Bold").text("Resultado de inspección");
-    doc.font("Times-Roman").text(resultLabel);
-
-    if (normalizedResult !== SITE_INSPECTION_RESULT.COMPLIANT) {
-      doc.text(`Fecha propuesta para reinspección: ${formatDateEsLabel(followUpDate)}`);
+    if (reinspection) {
+      // Puntos 1-7 de la primera inspección; aquí el punto 8 (re-inspección).
+      if (followUpDate) doc.font("Times-Roman").text(`Fecha propuesta para reinspección: ${formatDateEsLabel(followUpDate)}`);
+      doc.moveDown(0.4);
+      doc.font("Times-Bold").text("8. Re-inspección");
+      doc.font("Times-Roman");
+      doc.text(`Fecha: ${formatDateEsLabel(reinspection.date)}`);
+      doc.text(`Responsable: ${String(reinspection.responsibleName || "N/D").trim() || "N/D"}`);
+      doc.text(reinspection.compliant ? "AREA LISTA PARA INSTALACION: SI" : "AREA LISTA PARA INSTALACION: NO");
+      doc.text(`Firma cliente (re-inspección): ${String(reinspection.clientSignerName || "").trim() || "________________"}`);
+    } else {
+      doc.font("Times-Bold").text("Resultado de inspección");
+      doc.font("Times-Roman").text(resultLabel);
+      if (normalizedResult !== SITE_INSPECTION_RESULT.COMPLIANT) {
+        doc.text(`Fecha propuesta para reinspección: ${formatDateEsLabel(followUpDate)}`);
+      }
     }
 
     doc.moveDown(0.6);
@@ -123,7 +134,24 @@ const buildFst07FileName = ({ clientName, generatedAt = new Date().toISOString()
 };
 
 // F.ST-07 oficial (plantilla V04 de Google Docs); si Drive/Docs falla, cae al PDF de respaldo.
-const generateFst07PdfBuffer = async (args = {}) => {
+// Compatibilidad (Business Case / solicitudes independientes): `isReinspection` sin datos del punto 8
+// llena el punto 8 con los datos de la visita actual, como antes.
+const withReinspection = ({ isReinspection, reinspection, ...args }) => ({
+  ...args,
+  reinspection:
+    reinspection ||
+    (isReinspection
+      ? {
+          date: args.scheduledDate,
+          responsibleName: args.responsibleName,
+          clientSignerName: args.clientSignerName,
+          compliant: String(args.result || "").toLowerCase() === SITE_INSPECTION_RESULT.COMPLIANT,
+        }
+      : null),
+});
+
+const generateFst07PdfBuffer = async (rawArgs = {}) => {
+  const args = withReinspection(rawArgs);
   const generatedAt = new Date().toISOString();
   try {
     const { renderFst07FromTemplate } = require("./fst07Template.service");
@@ -155,8 +183,20 @@ const resolveFst07Report = async ({ signedFile, ...pdfArgs } = {}) => {
   return { buffer, mimeType: "application/pdf", fileName: buildFst07FileName({ clientName: pdfArgs.clientName, generatedAt }), generatedAt, signed: false };
 };
 
+// Subida posterior del F.ST-07 firmado por el cliente: el archivo es obligatorio.
+const resolveSignedFst07Upload = async ({ signedFile, clientName } = {}) => {
+  if (!signedFile?.buffer?.length) {
+    throw createSiteInspectionError("Adjunta el F.ST-07 firmado por el cliente (PDF, JPG o PNG)", {
+      status: 400,
+      code: "SITE_INSPECTION_SIGNED_FILE_REQUIRED",
+    });
+  }
+  return resolveFst07Report({ signedFile, clientName });
+};
+
 module.exports = {
   resolveFst07Report,
+  resolveSignedFst07Upload,
   generateFst07PdfBuffer,
   buildFst07FileName,
   formatDateEsLabel,

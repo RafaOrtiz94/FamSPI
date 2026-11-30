@@ -95,7 +95,26 @@ const registerServiceWorker = () => {
   });
 };
 
+// Staging local: Google se simula en el backend (config/stagingGoogleSim.js). Los enlaces a Drive/Docs
+// que la UI arma con ids "local-..." se abren en el visor local en vez de en Google.
+const installStagingGoogleLinks = () => {
+  if (String(process.env.REACT_APP_ENV_LABEL || "").trim() !== "STAGING LOCAL") return;
+  const api = String(process.env.REACT_APP_API_ABSOLUTE_URL || "http://localhost:8090/api/v1").replace(/\/$/, "");
+  const toLocal = (url) => {
+    const match = String(url || "").match(/(?:drive|docs)\.google\.com\/(?:file|document|spreadsheets)\/d\/(local-[^/?#]+)/);
+    return match ? `${api}/staging-sim/files/${match[1]}` : url;
+  };
+  document.addEventListener("click", (event) => {
+    const link = event.target?.closest?.("a[href]");
+    const local = link && toLocal(link.href);
+    if (link && local !== link.href) link.href = local;
+  }, true);
+  const open = window.open.bind(window);
+  window.open = (url, ...rest) => open(toLocal(url), ...rest);
+};
+
 installChunkLoadRecovery();
+installStagingGoogleLinks();
 registerServiceWorker();
 
 const root = ReactDOM.createRoot(document.getElementById("root"));

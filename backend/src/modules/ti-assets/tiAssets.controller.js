@@ -23,7 +23,17 @@ exports.listAssets = asyncHandler(async (req, res) => {
   res.json({ ok: true, total: data.length, data });
 });
 
-exports.listCustodySummary = asyncHandler(async (_req, res) => {
+// Talento Humano: solo los equipos asignados a un colaborador (panel de desvinculacion)
+exports.listAssetsAssignedToUser = asyncHandler(async (req, res) => {
+  const userId = Number(req.params.userId);
+  if (!Number.isInteger(userId) || userId <= 0) {
+    return res.status(400).json({ ok: false, message: "userId invalido" });
+  }
+  const data = await svc.listAssets({ assignedToUserId: userId, publicBaseUrl: resolvePublicBaseUrl(req) });
+  res.json({ ok: true, total: data.length, data });
+});
+
+exports.listCustodySummary =asyncHandler(async (_req, res) => {
   const data = await svc.listCustodySummary();
   res.json({ ok: true, data });
 });

@@ -94,7 +94,7 @@ function SharedDocumentsLibrary({ documents, busyKey, onUpload }) {
                     const result = await onUpload(entry.key, files[entry.key]);
                     if (result) setFiles((value) => ({ ...value, [entry.key]: null }));
                   }}
-                  className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-naval-slate px-3 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 hover:bg-blue-700 px-3 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <FiUpload aria-hidden="true" />
                   {isBusy ? 'Guardando…' : current ? 'Actualizar' : 'Cargar'}
@@ -230,7 +230,7 @@ export default function PublicPurchaseComplianceTab({ purchase }) {
                 </div>
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-sm font-semibold text-ink-slate">{item.title}</h3>
+                    <h3 className="text-base font-semibold text-slate-900">{item.title}</h3>
                     <span className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${statusTone[item.status]}`}>{statusLabel[item.status]}</span>
                     {item.independent && <span className="rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] text-action-blue">Independiente</span>}
                     {!item.required && !item.independent && <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] text-slate-500">No obligatorio</span>}
@@ -269,7 +269,7 @@ export default function PublicPurchaseComplianceTab({ purchase }) {
                       type="button"
                       disabled={isBusy || data.shared_documents.some((entry) => !entry.document)}
                       onClick={() => act(item.key, () => updatePublicPurchaseComplianceStatus(purchase.id, item.key, 'completed'))}
-                      className="min-h-11 w-full rounded-lg bg-naval-slate px-3 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+                      className="min-h-11 w-full rounded-lg bg-blue-600 hover:bg-blue-700 px-3 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {isBusy ? 'Vinculando…' : 'Vincular vigentes y completar'}
                     </button>
@@ -296,7 +296,7 @@ export default function PublicPurchaseComplianceTab({ purchase }) {
                           type="button"
                           disabled={!item.evidence.length || isBusy}
                           onClick={() => act(item.key, () => updatePublicPurchaseComplianceStatus(purchase.id, item.key, 'completed'))}
-                          className="min-h-11 rounded-lg bg-naval-slate px-3 text-xs font-semibold text-white disabled:opacity-50"
+                          className="min-h-11 rounded-lg bg-blue-600 hover:bg-blue-700 px-3 text-xs font-semibold text-white disabled:opacity-50"
                         >
                           Completar
                         </button>

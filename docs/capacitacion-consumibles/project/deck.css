@@ -1,0 +1,121 @@
+/* Lanzamiento Control de Consumibles: pizarra naval + azul de accion (paleta de FamSPI). */
+:root {
+  --ink: #14213D;
+  --paper: #F6F8FB;
+  --paper-2: #E9EEF6;
+  --blue: #2563EB;
+  --blue-soft: #DCE7FD;
+  --blue-on-dark: #8FB2FF;
+  --body: #4A5568;
+  --body-on-dark: #BFCBE0;
+}
+
+section {
+  padding: 128px;
+  box-sizing: border-box;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: 'Inter', Arial, sans-serif;
+  display: flex;
+  flex-direction: column;
+}
+section.dark { background: var(--ink); color: var(--paper); }
+section.tint { background: var(--paper-2); }
+section.accent { background: var(--blue); color: var(--paper); }
+
+h1, h2, h3 { font-family: 'Space Grotesk', Arial, sans-serif; color: inherit; }
+h1 { font-size: 112px; font-weight: 700; line-height: 1.02; letter-spacing: -2px; }
+h2 { font-size: 64px; font-weight: 700; line-height: 1.08; letter-spacing: -1px; }
+h3 { font-size: 32px; font-weight: 600; line-height: 1.2; }
+p { font-size: 24px; line-height: 1.45; color: var(--body); }
+.dark p, .accent p { color: var(--body-on-dark); }
+.accent p { color: #E6EEFF; }
+
+.eyebrow { font-size: 24px; font-weight: 600; color: var(--blue); letter-spacing: 3px; text-transform: uppercase; margin-bottom: 20px; }
+.dark .eyebrow { color: var(--blue-on-dark); }
+.accent .eyebrow { color: #E6EEFF; }
+.lead { font-size: 32px; line-height: 1.4; }
+
+/* Portada y cierre */
+.logo { width: 260px; height: 80px; object-fit: contain; }
+.cover-body { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 32px; }
+.cover-body .lead { width: 1180px; }
+.date-pill { align-self: flex-start; font-size: 24px; font-weight: 600; color: var(--ink); background: var(--blue-on-dark); padding: 10px 24px; border-radius: 999px; }
+
+/* Diapositiva de contenido: texto a la izquierda, captura a la derecha */
+.split { flex: 1; display: flex; gap: 64px; align-items: center; margin-top: 40px; }
+.split .text { width: 600px; flex-shrink: 0; display: flex; flex-direction: column; gap: 28px; }
+.pt { display: flex; gap: 20px; align-items: flex-start; }
+.pt x-icon { width: 36px; height: 36px; color: var(--blue); flex-shrink: 0; margin-top: 2px; }
+.pt p { font-size: 26px; line-height: 1.4; color: var(--ink); }
+.pt .sub { display: block; }
+.shot { width: 1000px; height: 625px; object-fit: contain; border-radius: 20px; background: #FFFFFF; box-shadow: 0 20px 60px rgba(20, 33, 61, 0.18); }
+.role { align-self: flex-start; font-size: 24px; font-weight: 600; color: var(--blue); background: var(--blue-soft); padding: 8px 20px; border-radius: 999px; margin-bottom: 12px; }
+
+/* Tarjetas */
+.cards { display: flex; gap: 32px; margin-top: 56px; }
+.card { flex: 1; background: #FFFFFF; border-radius: 24px; padding: 40px; display: flex; flex-direction: column; gap: 16px; box-shadow: 0 8px 30px rgba(20, 33, 61, 0.08); }
+.card x-icon { width: 48px; height: 48px; color: var(--blue); }
+.card .card-text { font-size: 26px; color: var(--body); }
+
+/* Flujo de cinco pasos */
+.flow { display: flex; align-items: stretch; margin-top: 72px; }
+.step { width: 268px; background: #1E2E52; border-radius: 24px; padding: 32px 28px; display: flex; flex-direction: column; gap: 14px; }
+.step .num { font-family: 'Space Grotesk', Arial, sans-serif; font-size: 64px; font-weight: 700; color: var(--blue-on-dark); line-height: 1; }
+.step h3 { color: var(--paper); }
+.step .who { font-size: 24px; color: var(--body-on-dark); }
+.step x-icon { width: 40px; height: 40px; color: var(--blue-on-dark); }
+.arrow { width: 81px; display: flex; align-items: center; justify-content: center; }
+.arrow x-shape { width: 44px; height: 22px; background: var(--blue-on-dark); }
+.flow-note { margin-top: 56px; font-size: 28px; }
+
+/* Tabla de roles */
+.roles { margin-top: 40px; font-size: 24px; color: var(--ink); width: 100%; }
+.roles th { text-align: left; color: var(--blue); }
+
+/* Reglas */
+.rules { display: grid; grid-template-columns: 1fr 1fr; gap: 40px 72px; margin-top: 64px; }
+.rule { display: flex; flex-direction: column; gap: 12px; border-top: 3px solid rgba(246, 248, 251, 0.5); padding-top: 24px; }
+.rule h3 { font-size: 40px; color: var(--paper); }
+.rule p { font-size: 26px; }
+
+/* Arranque */
+.timeline { display: flex; gap: 32px; margin-top: 64px; }
+.milestone { flex: 1; border-left: 4px solid var(--blue); padding: 8px 0 8px 32px; display: flex; flex-direction: column; gap: 12px; }
+.milestone .when { font-family: 'Space Grotesk', Arial, sans-serif; font-size: 32px; font-weight: 700; color: var(--blue); }
+.milestone p { font-size: 26px; }
+.where { margin-top: auto; align-self: flex-start; display: flex; gap: 20px; align-items: center; background: #FFFFFF; border-radius: 20px; padding: 24px 32px; box-shadow: 0 8px 30px rgba(20, 33, 61, 0.08); }
+.where x-icon { width: 40px; height: 40px; color: var(--blue); }
+.where p { font-size: 28px; color: var(--ink); }
+
+/* Telefono del cliente */
+.phone { width: 380px; height: 700px; object-fit: contain; border-radius: 32px; background: #FFFFFF; box-shadow: 0 20px 60px rgba(20, 33, 61, 0.18); }
+.mini { width: 560px; height: 350px; object-fit: contain; border-radius: 16px; background: #FFFFFF; box-shadow: 0 12px 40px rgba(20, 33, 61, 0.14); }
+
+/* Movimiento: entra en cascada al llegar la diapositiva */
+@keyframes rise { from { opacity: 0; transform: translateY(24px); } }
+@keyframes fadein { from { opacity: 0; } }
+.rise { animation: rise 600ms ease-out both; animation-delay: calc(var(--i, 0) * 120ms); }
+.fade { animation: fadein 700ms ease-out both; animation-delay: calc(var(--i, 0) * 120ms); }
+
+/* Capacitacion: pasos numerados y secciones por rol */
+.pt .n { font-family: 'Space Grotesk', Arial, sans-serif; font-size: 24px; font-weight: 700; color: #FFFFFF; background: var(--blue); width: 44px; height: 44px; border-radius: 999px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; line-height: 1; }
+.pt .tip { font-size: 24px; color: var(--body); }
+.split .text { gap: 24px; }
+.flow.six .step { width: 222px; padding: 28px 22px; }
+.flow.six .step h3 { font-size: 28px; }
+.flow.six .arrow { width: 66px; }
+.section-hero { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 28px; }
+.section-hero .lead { width: 1200px; }
+.vs { display: flex; gap: 40px; margin-top: 56px; }
+.vs .card h3 { font-size: 36px; }
+.vs .card p { font-size: 26px; color: var(--ink); }
+.vs .card.now { border: 3px solid var(--blue); }
+.tag { align-self: flex-start; font-size: 24px; font-weight: 600; padding: 6px 18px; border-radius: 999px; background: var(--paper-2); color: var(--body); }
+.now .tag { background: var(--blue); color: #FFFFFF; }
+.quick { margin-top: 40px; font-size: 24px; color: var(--ink); width: 100%; }
+.quick th { text-align: left; color: var(--blue); }
+.client { flex: 1; display: flex; gap: 48px; align-items: center; margin-top: 40px; }
+.client .text { width: 560px; flex-shrink: 0; display: flex; flex-direction: column; gap: 24px; }
+.client .mini { width: 600px; height: 380px; }
+.client .phone { width: 340px; height: 660px; }

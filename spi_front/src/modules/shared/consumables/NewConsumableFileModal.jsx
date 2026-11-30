@@ -118,15 +118,15 @@ const NewConsumableFileModal = ({ open, onClose, onCreated }) => {
   return (
     <Modal open={open} onClose={close} title="Nuevo expediente de Control de Consumibles" maxWidth="max-w-5xl">
       <div className="space-y-4">
-        <div className="flex items-center justify-between gap-3 rounded-2xl border border-dashed border-emerald-300 bg-emerald-50 px-4 py-3">
+        <div className="flex items-center justify-between gap-3 rounded-2xl border border-dashed border-blue-200 bg-blue-50/70 px-4 py-3">
           <div className="min-w-0">
-            <p className="text-sm font-semibold text-emerald-800">Leer business case resuelto</p>
-            <p className="text-xs text-emerald-700">
+            <p className="text-sm font-semibold text-action-blue">Leer business case resuelto</p>
+            <p className="text-xs text-warm-ash">
               Completa codigo, cliente, entidad, objeto, equipos y cantidades maximas automaticamente.
               {bcFile ? ` Archivo: ${bcFile.name}` : ""}
             </p>
           </div>
-          <label className="inline-flex min-h-11 flex-shrink-0 cursor-pointer items-center gap-2 rounded-2xl bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-700 active:scale-[0.97]">
+          <label className="inline-flex min-h-11 flex-shrink-0 cursor-pointer items-center gap-2 rounded-2xl bg-action-blue px-4 text-sm font-semibold text-white transition hover:bg-blue-700 active:scale-[0.97]">
             {bcReading ? <FiRefreshCw size={14} className="animate-spin" /> : <FiUpload size={14} />}
             {bcReading ? "Leyendo..." : "Subir archivo"}
             <input
@@ -162,7 +162,7 @@ const NewConsumableFileModal = ({ open, onClose, onCreated }) => {
             type="button"
             onClick={handleCreate}
             disabled={submitting}
-            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl bg-action-blue px-4 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:opacity-60"
           >
             <FiPlus size={14} aria-hidden="true" />
             {submitting ? "Creando..." : "Crear expediente"}

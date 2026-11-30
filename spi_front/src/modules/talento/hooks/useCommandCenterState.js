@@ -405,9 +405,21 @@ export default function useCommandCenterState({ initialView = "solicitudes" } = 
   );
   const selectedCollaborator = useMemo(() => {
     const userFromProfile = collaboratorProfileQuery.data?.data?.user || collaboratorProfileQuery.data?.user;
-    if (userFromProfile) return userFromProfile;
-    if (!resolvedCollaboratorId) return null;
-    return allCollaborators.find((item) => String(item.id) === String(resolvedCollaboratorId)) || null;
+    const listItem = resolvedCollaboratorId
+      ? allCollaborators.find((item) => String(item.id) === String(resolvedCollaboratorId)) || null
+      : null;
+    if (!userFromProfile) return listItem;
+    // El usuario del perfil no trae el estado de salida: se combina con la lista y el checklist
+    // (antes una desvinculacion en curso se mostraba como "Activo" y ofrecia iniciarla otra vez)
+    const profileOnboarding = (collaboratorProfileQuery.data?.data?.profile || collaboratorProfileQuery.data?.profile)?.onboarding || {};
+    return {
+      ...(listItem || {}),
+      ...userFromProfile,
+      offboarding_requested:
+        listItem?.offboarding_requested === true ||
+        userFromProfile?.offboarding_requested === true ||
+        profileOnboarding?.offboarding_requested === true,
+    };
   }, [allCollaborators, collaboratorProfileQuery.data, resolvedCollaboratorId]);
 
   const activeProfileSections = useMemo(() => (resolvedCollaboratorId ? profileSections : applicantProfileSections), [resolvedCollaboratorId, profileSections, applicantProfileSections]);
@@ -568,6 +580,7 @@ export default function useCommandCenterState({ initialView = "solicitudes" } = 
       await queryClient.invalidateQueries({ queryKey: ["talento", "request-workspace", String(variables.requestId)] });
       toast.success("Comentario agregado");
     },
+    onError: (error) => toast.error(error?.response?.data?.message || "No se pudo agregar el comentario."),
   });
 
   const assignMutation = useMutation({
@@ -577,6 +590,7 @@ export default function useCommandCenterState({ initialView = "solicitudes" } = 
       await queryClient.invalidateQueries({ queryKey: ["talento", "requests"] });
       toast.success("Responsable actualizado");
     },
+    onError: (error) => toast.error(error?.response?.data?.message || "No se pudo actualizar el responsable."),
   });
 
   const assignRequesterMutation = useMutation({
@@ -587,6 +601,7 @@ export default function useCommandCenterState({ initialView = "solicitudes" } = 
       await queryClient.invalidateQueries({ queryKey: ["talento", "requests"] });
       toast.success("Jefe de área actualizado");
     },
+    onError: (error) => toast.error(error?.response?.data?.message || "No se pudo actualizar el jefe de área."),
   });
 
   const linkApplicantMutation = useMutation({
@@ -595,6 +610,7 @@ export default function useCommandCenterState({ initialView = "solicitudes" } = 
       await queryClient.invalidateQueries({ queryKey: ["talento", "request-workspace", String(variables.requestId)] });
       await queryClient.invalidateQueries({ queryKey: ["talento", "request-applicants", String(variables.requestId)] });
     },
+    onError: (error) => toast.error(error?.response?.data?.message || "No se pudo vincular el postulante a la solicitud."),
   });
 
   const hireMutation = useMutation({
@@ -608,9 +624,20 @@ export default function useCommandCenterState({ initialView = "solicitudes" } = 
       } else {
         toast.success("Postulante contratado correctamente");
       }
-      navigate(getRouteForEntity("solicitudes"));
       await queryClient.invalidateQueries({ queryKey: ["talento", "requests"] });
+      await queryClient.invalidateQueries({ queryKey: ["talento", "collaborators"] });
+      // Mismo flujo: tras contratar se abre el expediente del nuevo colaborador (incorporacion)
+      const newCollaboratorId = result.collaborator_user_id;
+      if (newCollaboratorId) {
+        setSelectedCollaboratorId(String(newCollaboratorId));
+        setActiveView("colaboradores");
+        setActiveTab("journey");
+        navigate(getRouteForEntity("colaboradores", newCollaboratorId));
+      } else {
+        navigate(getRouteForEntity("solicitudes"));
+      }
     },
+    onError: (error) => toast.error(error?.response?.data?.message || "No se pudo completar la contratación."),
   });
 
   const startOffboardingMutation = useMutation({
@@ -774,26 +801,26 @@ export default function useCommandCenterState({ initialView = "solicitudes" } = 
     if (!applicant?.id) {
       setSelectedApplicantId("");
       setSelectedApplicant(null);
-      await linkApplicantMutation.mutateAsync({ requestId: selectedRequest.id, applicantId: null });
+      linkApplicantMutation.mutate({ requestId: selectedRequest.id, applicantId: null });
       return;
     }
     const response = await getApplicantById(applicant.id);
     setSelectedApplicant(response?.data || response || applicant);
     setSelectedApplicantId(String(applicant.id));
     setActiveTab("applicant");
-    await linkApplicantMutation.mutateAsync({ requestId: selectedRequest.id, applicantId: applicant.id });
+    linkApplicantMutation.mutate({ requestId: selectedRequest.id, applicantId: applicant.id });
   };
 
   const handleAssignCollaborator = async (event) => {
     event?.preventDefault?.();
     if (!selectedRequest?.id) return;
-    await assignMutation.mutateAsync({ requestId: selectedRequest.id, collaboratorId: requestCollaboratorId || null });
+    assignMutation.mutate({ requestId: selectedRequest.id, collaboratorId: requestCollaboratorId || null });
   };
 
   const handleAssignRequester = async (event) => {
     event?.preventDefault?.();
     if (!selectedRequest?.id) return;
-    await assignRequesterMutation.mutateAsync({
+    assignRequesterMutation.mutate({
       requestId: selectedRequest.id,
       requesterId: requestRequesterId || null,
     });
@@ -802,7 +829,7 @@ export default function useCommandCenterState({ initialView = "solicitudes" } = 
   const handleAddComment = async (event) => {
     event?.preventDefault?.();
     if (!selectedRequest?.id || !String(workflowComment || "").trim()) return;
-    await commentMutation.mutateAsync({ requestId: selectedRequest.id, comment: workflowComment.trim(), isInternal: workflowCommentInternal });
+    commentMutation.mutate({ requestId: selectedRequest.id, comment: workflowComment.trim(), isInternal: workflowCommentInternal });
   };
 
   const handleHireApplicant = async () => {
@@ -811,16 +838,12 @@ export default function useCommandCenterState({ initialView = "solicitudes" } = 
       toast.error("Faltan requisitos para contratar (Perfil 100%, Checklist y Contrato).");
       return;
     }
-    await hireMutation.mutateAsync(selectedRequest.id);
+    hireMutation.mutate(selectedRequest.id);
   };
 
   const handleStartOffboarding = async (collaborator, reason = "") => {
-    if (!collaborator?.id) return;
-    const collaboratorName = collaborator?.fullname || collaborator?.email || "este colaborador";
-    const confirmed = window.confirm(
-      `¿Confirmas iniciar desvinculación para ${collaboratorName}?`
-    );
-    if (!confirmed) return;
+    // La confirmacion y el motivo los pide StartOffboardingModal
+    if (!collaborator?.id) return false;
     const collaboratorId = String(collaborator.id);
     try {
       setStartingOffboardingId(collaboratorId);
@@ -838,10 +861,12 @@ export default function useCommandCenterState({ initialView = "solicitudes" } = 
       setActiveView("desvinculacion");
       setActiveTab("offboarding");
       navigate(getRouteForEntity("desvinculacion", collaborator.id));
+      return true;
     } catch (error) {
       toast.error(
         error?.response?.data?.message || "No se pudo iniciar el proceso de desvinculación."
       );
+      return false;
     } finally {
       setStartingOffboardingId(null);
     }

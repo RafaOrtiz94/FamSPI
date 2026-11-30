@@ -732,6 +732,15 @@ exports.registerSiteInspection = async (req, res, next) => {
   }
 };
 
+exports.uploadSignedSiteInspection = async (req, res, next) => {
+  try {
+    const updated = await service.uploadSignedSiteInspection(req.params.id, req.file, req.user);
+    res.json({ ok: true, data: updated });
+  } catch (error) {
+    next(error);
+  }
+};
+
 exports.updateInstallationWorkflow = async (req, res, next) => {
   try {
     const { action, payload, expected_updated_at } = req.body || {};
@@ -1141,6 +1150,12 @@ exports.getTimeline = async (req, res, next) => {
       return userMap.get(userId)?.role || fallback;
     };
 
+    // Hora real en que se entró a un estado (los eventos derivados usaban updated_at, que cambia
+    // con cualquier edición y dejaba "Oferta cargada" después de la entrega).
+    const firstEntryTo = (state) => transitionRows
+      .filter((t) => t.to_state === state)
+      .sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp))[0] || null;
+
     transitions = transitionRows.map(t => ({
       type: 'STATE_TRANSITION',
       eventType: 'STATE_TRANSITION', // FASE 6: Alias FE-compat
@@ -1149,8 +1164,8 @@ exports.getTimeline = async (req, res, next) => {
       actorRole: resolveActorRole(t.transitioned_by),
       actorUserId: t.transitioned_by,
       prevState: t.from_state,
-      nextState: t.next_state,
-      newState: t.next_state, // FASE 6: Alias FE-compat
+      nextState: t.to_state,
+      newState: t.to_state, // FASE 6: Alias FE-compat
       metadata: t.metadata || {},
       reason: t.reason
     }));
@@ -1263,13 +1278,14 @@ exports.getTimeline = async (req, res, next) => {
     }
 
     if (purchaseData.offer_document_id) {
+      const entry = firstEntryTo('offer_sent');
       businessEvents.push({
         type: 'OFFER_UPLOADED',
         eventType: 'OFFER_UPLOADED',
-        timestamp: purchaseData.updated_at,
-        actorName: 'Backoffice',
-        actorRole: 'backoffice_comercial',
-        actorUserId: null,
+        timestamp: entry?.timestamp || purchaseData.updated_at,
+        actorName: entry ? resolveActorName(entry.transitioned_by) : 'Backoffice',
+        actorRole: entry ? resolveActorRole(entry.transitioned_by) : 'backoffice_comercial',
+        actorUserId: entry?.transitioned_by || null,
         metadata: { docType: 'OFFER', fileId: purchaseData.offer_document_id, reason: 'Oferta enviada' }
       });
     }
@@ -1318,13 +1334,14 @@ exports.getTimeline = async (req, res, next) => {
     }
 
     if (purchaseData.contract_document_id) {
+      const contractEntry = firstEntryTo('pending_contract_client_signature');
       businessEvents.push({
         type: 'CONTRACT_DRAFT_UPLOADED',
         eventType: 'CONTRACT_DRAFT_UPLOADED',
-        timestamp: purchaseData.updated_at,
-        actorName: 'Backoffice',
-        actorRole: 'backoffice_comercial',
-        actorUserId: null,
+        timestamp: contractEntry?.timestamp || purchaseData.updated_at,
+        actorName: contractEntry ? resolveActorName(contractEntry.transitioned_by) : 'Backoffice',
+        actorRole: contractEntry ? resolveActorRole(contractEntry.transitioned_by) : 'backoffice_comercial',
+        actorUserId: contractEntry?.transitioned_by || null,
         metadata: { docType: 'CONTRACT_DRAFT', fileId: purchaseData.contract_document_id, reason: 'Contrato borrador subido' }
       });
     }
@@ -1385,12 +1402,14 @@ exports.getTimeline = async (req, res, next) => {
     }
 
     if (purchaseData.delivery_dates_json) {
+      const datesEntry = firstEntryTo('delivery_dates_submitted');
       businessEvents.push({
         type: 'DELIVERY_DATES_SET',
         eventType: 'DELIVERY_DATES_SET', // FASE 6: Alias FE-compat
-        timestamp: purchaseData.updated_at,
-        actorRole: 'asesor_comercial',
-        actorUserId: null,
+        timestamp: datesEntry?.timestamp || purchaseData.updated_at,
+        actorName: datesEntry ? resolveActorName(datesEntry.transitioned_by) : undefined,
+        actorRole: datesEntry ? resolveActorRole(datesEntry.transitioned_by) : 'operaciones',
+        actorUserId: datesEntry?.transitioned_by || null,
         metadata: { deliveryDates: purchaseData.delivery_dates_json, reason: 'Fechas entrega establecidas' }
       });
     }

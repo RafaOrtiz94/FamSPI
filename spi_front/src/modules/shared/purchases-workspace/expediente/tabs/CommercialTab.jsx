@@ -17,7 +17,7 @@ import {
   FiTag,
   FiActivity,
 } from 'react-icons/fi';
-import TabBadge from '../../components/TabBadge';
+import { StageHeader } from '../components/StageKit';
 import { setPurchaseType, setPrivateModality } from '../../../../../core/api/equipmentPurchasesApi';
 import { getEquipmentPurchaseApiError } from '../../../../../core/api/equipmentPurchasesApi';
 import { getBusinessCase } from '../../../../../core/api/businessCaseApi';
@@ -83,7 +83,7 @@ const fmtDate = (iso) => {
 
 /* ═══════════════════════════════════════════════════════════════════════ */
 
-const CommercialTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
+const CommercialTab = ({ purchase, type, userRoles, hasRole, refresh, embedded = false }) => {
   const [selectedModality, setSelectedModality] = useState(purchase?.private_modality || null);
   const [loading,          setLoading]           = useState(false);
   const [error,            setError]             = useState(null);
@@ -271,21 +271,16 @@ const CommercialTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
 
   /* ── render ─────────────────────────────────────────────────────────── */
   return (
-    <div className="flex flex-col min-w-0">
-      {/* Header */}
-      <div className="flex items-center justify-between px-6 py-4 bg-white border-b border-slate-200">
-        <div>
-          <h2 className="text-lg font-semibold text-ink-slate">Comercial</h2>
-          <p className="text-xs text-warm-ash mt-0.5">Detalle de la solicitud, cliente y equipos</p>
-        </div>
-        <TabBadge status={
+    <div className="flex min-w-0 flex-col gap-4">
+      {!embedded && (
+        <StageHeader stage="comercial" title="Comercial" subtitle="Datos de la solicitud, el cliente, los equipos y el Business Case." status={
           (isPurchasePublic && bcId)
             ? (bcIsComplete ? 'completado' : bcIsRejected ? 'rechazado' : 'pendiente')
             : (requiresBusinessCase ? 'pendiente' : 'completado')
         } />
-      </div>
+      )}
 
-      <div className="p-6 space-y-5">
+      <div className="space-y-4">
         {/* Error */}
         {error && (
           <motion.div
@@ -294,7 +289,7 @@ const CommercialTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
             exit={{ opacity: 0, height: 0 }}
             className="overflow-hidden"
           >
-            <div className="p-4 bg-red-50 border border-red-200 rounded-xl flex items-start gap-3">
+            <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl flex items-start gap-3">
               <FiAlertCircle className="text-alert-red mt-0.5 shrink-0" size={18} />
               <p className="text-sm text-red-800">{error}</p>
             </div>
@@ -304,10 +299,10 @@ const CommercialTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
         {/* ═══════════════════════════════════════════════════════════════
             SECCIÓN A — Resumen de la solicitud
         ═══════════════════════════════════════════════════════════════ */}
-        <div className="bg-white rounded-xl border border-soft-border p-5 shadow-ambient">
-          <div className="flex items-center gap-2 mb-4">
-            <FiFileText className="text-action-blue" size={15} />
-            <h3 className="text-sm font-semibold text-ink-slate">Resumen de la solicitud</h3>
+        <div className="rounded-3xl border border-slate-200 bg-white p-5">
+          <div className="flex items-center gap-3 mb-4">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600"><FiFileText size={17} /></span>
+            <h3 className="text-base font-semibold text-slate-900">Resumen de la solicitud</h3>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4">
@@ -412,10 +407,10 @@ const CommercialTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
             SECCIÓN B — Información del cliente
         ═══════════════════════════════════════════════════════════════ */}
         {effectiveClientName !== '—' && (
-          <div className="bg-white rounded-xl border border-soft-border p-5 shadow-ambient">
-            <div className="flex items-center gap-2 mb-4">
-              <FiUser className="text-action-blue" size={15} />
-              <h3 className="text-sm font-semibold text-ink-slate">
+          <div className="rounded-3xl border border-slate-200 bg-white p-5">
+            <div className="flex items-center gap-3 mb-4">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600"><FiUser size={17} /></span>
+              <h3 className="text-base font-semibold text-slate-900">
                 {isPurchasePublic ? 'Cliente' : 'Información del cliente'}
               </h3>
               {clientTypeLabel && (
@@ -484,10 +479,10 @@ const CommercialTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
             SECCIÓN C — Equipo solicitado
         ═══════════════════════════════════════════════════════════════ */}
         {effectiveEquipment.length > 0 && (
-          <div className="bg-white rounded-xl border border-soft-border p-5 shadow-ambient">
-            <div className="flex items-center gap-2 mb-4">
-              <FiPackage className="text-action-blue" size={15} />
-              <h3 className="text-sm font-semibold text-ink-slate">Equipo solicitado</h3>
+          <div className="rounded-3xl border border-slate-200 bg-white p-5">
+            <div className="flex items-center gap-3 mb-4">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600"><FiPackage size={17} /></span>
+              <h3 className="text-base font-semibold text-slate-900">Equipo solicitado</h3>
               <span className="ml-auto text-[10px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">
                 {effectiveEquipment.length} ítem{effectiveEquipment.length !== 1 ? 's' : ''}
               </span>
@@ -560,8 +555,8 @@ const CommercialTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
         {/* ═══════════════════════════════════════════════════════════════
             SECCIÓN 1 — Tipo de compra (editable o solo lectura)
         ═══════════════════════════════════════════════════════════════ */}
-        <div className="bg-white rounded-xl border border-soft-border p-5 shadow-ambient">
-          <h3 className="text-sm font-semibold text-ink-slate mb-4">Tipo de compra</h3>
+        <div className="rounded-3xl border border-slate-200 bg-white p-5">
+          <h3 className="text-base font-semibold text-slate-900 mb-4">Tipo de compra</h3>
 
           {canEditType ? (
             <div className="flex flex-col sm:flex-row gap-3">
@@ -608,10 +603,10 @@ const CommercialTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.2, ease: EASE_OUT }}
-            className="bg-white rounded-xl border border-soft-border p-5 shadow-ambient"
+            className="rounded-3xl border border-slate-200 bg-white p-5"
           >
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-sm font-semibold text-ink-slate">Modalidad</h3>
+              <h3 className="text-base font-semibold text-slate-900">Modalidad</h3>
               {isPurePrivate && (
                 <span className="text-[11px] text-warm-ash px-2 py-0.5 rounded-full bg-slate-100">
                   Definida en la solicitud
@@ -687,11 +682,11 @@ const CommercialTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.2, ease: EASE_OUT }}
-              className="bg-white rounded-xl border border-soft-border p-5 shadow-ambient"
+              className="rounded-3xl border border-slate-200 bg-white p-5"
             >
-              <div className="flex items-center gap-2 mb-4">
-                <FiBriefcase className="text-action-blue" size={18} />
-                <h3 className="text-sm font-semibold text-ink-slate">Business Case</h3>
+              <div className="flex items-center gap-3 mb-4">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600"><FiBriefcase size={17} /></span>
+                <h3 className="text-base font-semibold text-slate-900">Business Case</h3>
               </div>
 
               <div className={`mb-4 flex items-start gap-3 rounded-xl border p-4 ${cfg.bg}`}>
@@ -730,9 +725,9 @@ const CommercialTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
             transition={{ duration: 0.2, ease: EASE_OUT }}
             className="bg-green-soft rounded-xl border border-green-200 p-5"
           >
-            <div className="flex items-center gap-2 mb-2">
-              <FiCheckCircle className="text-operative-green" size={18} />
-              <h3 className="text-sm font-semibold text-ink-slate">No requiere Business Case</h3>
+            <div className="flex items-center gap-3 mb-2">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600"><FiCheckCircle size={17} /></span>
+              <h3 className="text-base font-semibold text-slate-900">No requiere Business Case</h3>
             </div>
             <p className="text-sm text-warm-ash">
               Esta modalidad no requiere Business Case. Puedes continuar con disponibilidad.

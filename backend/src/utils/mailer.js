@@ -511,7 +511,8 @@ async function sendMail({
     return { delivered: false, via: "none", reason: "missing_fields" };
   }
 
-  if (!EMAIL_NOTIFICATIONS_ENABLED || MAIL_GLOBALLY_DISABLED) {
+  // En staging local el correo no se apaga: va a la bandeja simulada (config/stagingGoogleSim.js), nunca a Gmail.
+  if ((!EMAIL_NOTIFICATIONS_ENABLED || MAIL_GLOBALLY_DISABLED) && !require("../config/stagingGoogleSim").isLocalStagingSim()) {
     logger.info("[MAILER] Envio omitido por configuracion global", {
       to: normalizeRecipients(to),
       subject,
@@ -544,6 +545,15 @@ async function sendMail({
   const normalizedHtml = html ? normalizeHumanText(html) : html;
   const normalizedSubject = normalizeHumanText(subject);
   const resolvedReplyTo = normalizeHumanText(replyTo || SYSTEM_MAIL_REPLY_TO || undefined);
+
+  // Staging local: solo la bandeja simulada. Nunca SMTP ni Google Chat (podrian llegar a personas reales).
+  if (require("../config/stagingGoogleSim").isLocalStagingSim()) {
+    return await sendViaServiceAccount({
+      to, subject: normalizedSubject, html: normalizedHtml, text: normalizedText, cc, bcc,
+      replyTo: resolvedReplyTo, from: fromAddress || delegatedUser || undefined,
+      delegatedUser: delegatedUser || undefined, threadId, inReplyTo, references, attachments, requireThreading,
+    });
+  }
 
   try {
     return await sendViaServiceAccount({

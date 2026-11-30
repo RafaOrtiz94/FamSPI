@@ -31,7 +31,6 @@ const sendAndArchive = async (args) => {
   return result;
 };
 const { renderProviderEmail } = require("../../utils/emailTemplate");
-const { generateDeliveryActPdf } = require("./privatePurchases.acta");
 const businessCaseService = require('../business-case/businessCase.service');
 const { getPurchaseBusinessCaseGate } = require('../business-case/businessCasePurchaseGate.service');
 const {
@@ -39,20 +38,22 @@ const {
   SITE_INSPECTION_STATUS,
   normalizeDateOnlyInput,
   normalizeInspectionResult,
-  normalizeFst07Checklist,
   getSiteInspectionState,
   createSiteInspectionError,
   assertFollowUpDateConsistency,
+  buildFst07Visit,
+  fst07DocumentArgs,
 } = require("../servicio/siteInspectionRules.service");
-const { generateFst07PdfBuffer, buildFst07FileName } = require("../servicio/fst07Pdf.service");
+const { generateFst07PdfBuffer, buildFst07FileName, resolveSignedFst07Upload } = require("../servicio/fst07Pdf.service");
 const { trackFst07WorkflowDocument } = require("../servicio/fst07.service");
-const { generateFst14PdfBuffer, buildFst14FileName } = require("../servicio/fst14Pdf.service");
+const { generateFst14PdfBuffer, buildFst14FileName, uploadFst14Photos } = require("../servicio/fst14Pdf.service");
 const { trackFst14WorkflowDocument, trackFst10WorkflowDocument } = require("../servicio/fst14.service");
 const {
   normalizeInstallationWorkflowState,
   buildDispatchRequestPatch,
   buildLogisticsValidationPatch,
   buildVisualReceptionPatch,
+  buildInstallationCompletionPatch,
   buildVerificationDecisionPatch,
   buildVerificationRemediationPatch,
   appendVerificationAttempt,
@@ -67,8 +68,10 @@ const {
   markRequestCompleted,
 } = require("../requests/requests.service");
 const crmPurchaseSyncService = require("../crm-fam/crmPurchaseSync.service");
+const { renderFst10Draft } = require("../servicio/fst10Document.service");
 
 const driveLink = (fileId) => (fileId ? `https://drive.google.com/file/d/${fileId}/view` : null);
+
 const RESERVATION_VALIDITY_DAYS        = 15;
 const RESERVATION_REMINDER_DAYS_BEFORE = 3;
 const RESERVATION_REMINDER_OFFSET_DAYS = RESERVATION_VALIDITY_DAYS - RESERVATION_REMINDER_DAYS_BEFORE; // = 12
@@ -278,7 +281,7 @@ class PrivatePurchasesService {
     let calendarEvent = {};
     try {
       calendarEvent = await createAllDayEvent({
-        summary: `âš ï¸ Reserva por vencer â€” ${purchase.client_snapshot?.commercial_name || purchase.client_snapshot?.name || 'Cliente'}`,
+        summary: `⚠️ Reserva por vencer — ${purchase.client_snapshot?.commercial_name || purchase.client_snapshot?.name || 'Cliente'}`,
         description: `La reserva vence el ${reservationExpiresAt.toLocaleDateString('es-EC')}. Confirma proforma firmada o renueva la reserva.`,
         date: reminderDate,
         attendees: [acpEmail].filter(Boolean),
@@ -458,7 +461,7 @@ class PrivatePurchasesService {
       logger.info({ purchaseId, resolvedRequestId }, '[PR-01][AUTO_INSPECTION] Inspección auto-disparada al subir oferta firmada');
     } catch (autoErr) {
       // No fallamos el upload por error en auto-trigger
-      logger.warn({ autoErr, purchaseId }, '[PR-01][AUTO_INSPECTION] Error al auto-disparar inspección â€” el comercial puede solicitarla manualmente');
+      logger.warn({ autoErr, purchaseId }, '[PR-01][AUTO_INSPECTION] Error al auto-disparar inspección — el comercial puede solicitarla manualmente');
     }
   }
 
@@ -501,6 +504,7 @@ class PrivatePurchasesService {
     row.site_inspection_follow_up_date = state.follow_up_date || null;
     row.site_inspection_report_document_id = state.report_file_id;
     row.site_inspection_report_link = state.report_link;
+    row.site_inspection_client_signed_report_link = state.client_signed_report_link || null;
     row.site_inspection_report_generated_at = state.report_generated_at || null;
     row.site_inspection_ready_for_installation = Boolean(state.ready_for_installation);
     row.site_inspection_requires_reinspection = Boolean(state.requires_reinspection);
@@ -586,17 +590,20 @@ class PrivatePurchasesService {
     return list;
   }
 
-  _assertInstallationClosureReady(row = {}) {
+  _assertInstallationClosureReady(row = {}, { ignoreReasons = [] } = {}) {
     const state = this._parseInstallationWorkflowState(row);
     const gate = state?.closure_gate || {};
-    if (gate.can_close) return state;
+    const ignored = new Set(ignoreReasons);
+    const blockedReasons = (Array.isArray(gate.blocked_reasons) ? gate.blocked_reasons : [])
+      .filter((reason) => !ignored.has(reason));
+    if (blockedReasons.length === 0) return state;
     const error = createInstallationWorkflowError(
       "No se puede cerrar la instalacion: existen prerequisitos pendientes",
       {
         status: 409,
         code: "INSTALLATION_CLOSURE_BLOCKED",
         details: {
-          blocked_reasons: Array.isArray(gate.blocked_reasons) ? gate.blocked_reasons : [],
+          blocked_reasons: blockedReasons,
         },
       },
     );
@@ -1041,15 +1048,15 @@ class PrivatePurchasesService {
     }
 
     if (!clientData || typeof clientData !== 'object') {
-      throw new Error('Datos del cliente requeridos');
+      throw Object.assign(new Error('Datos del cliente requeridos'), { status: 400 });
     }
 
     if (!clientData.name || clientData.name.trim().length === 0) {
-      throw new Error('Nombre del cliente es requerido');
+      throw Object.assign(new Error('Nombre del cliente es requerido'), { status: 400 });
     }
 
     if (!equipment || !Array.isArray(equipment) || equipment.length === 0) {
-      throw new Error('Al menos un equipo es requerido');
+      throw Object.assign(new Error('Al menos un equipo es requerido'), { status: 400 });
     }
 
     const invalidEquipment = equipment.find((eq) => {
@@ -1057,12 +1064,12 @@ class PrivatePurchasesService {
       return !name;
     });
     if (invalidEquipment) {
-      throw new Error('Todos los equipos deben tener al menos nombre o SKU');
+      throw Object.assign(new Error('Todos los equipos deben tener al menos nombre o SKU'), { status: 400 });
     }
 
     const normalizedOfferKind = this._normalizeOfferKind(offerKind, { allowLegacyAlias: true });
     if (!normalizedOfferKind) {
-      throw new Error(`Tipo de oferta inválido. Valores permitidos: ${PRIVATE_OFFER_KIND_ALLOWED.join(', ')}`);
+      throw Object.assign(new Error(`Tipo de oferta inválido. Valores permitidos: ${PRIVATE_OFFER_KIND_ALLOWED.join(', ')}`), { status: 400 });
     }
 
     const client = await db.getClient();
@@ -1170,10 +1177,10 @@ class PrivatePurchasesService {
         logger.error('[PRIVATE_PURCHASE] Error enviando notificacion de creacion:', error);
       }
 
-      // Notificar a ACP y jefe_comercial: la solicitud de disponibilidad llega directo a ACP
+      // Notificar a Jefe de Operaciones y jefe_comercial: la disponibilidad la gestiona Operaciones
       try {
         const recipientGroups = await Promise.all(
-          ['acp_comercial', 'jefe_comercial'].map((role) =>
+          ['jefe_operaciones', 'jefe_comercial'].map((role) =>
             PrivatePurchaseStateMachine._getUsersByRole(role)),
         );
         const recipients = Array.from(
@@ -1668,7 +1675,7 @@ class PrivatePurchasesService {
       case 'acp_comercial':
         // Por status (flujo previo a la oferta) o por la pista paralela del comodato con BC
         // (extra.availability_stage): pendientes, rechazadas y confirmadas aun sin reserva.
-        whereClause = `(status = ANY($1)
+        whereClause = `(status::text = ANY($1)
           OR (extra->>'availability_stage' = ANY($2))
           OR (extra->>'availability_stage' = 'confirmed' AND reservation_email_sent_at IS NULL))`;
         params = [[
@@ -1687,7 +1694,10 @@ class PrivatePurchasesService {
         break;
 
       case 'jefe_operaciones':
-        whereClause = 'status = ANY($1)';
+        // Entregas + disponibilidad (desde 2026-11-28 la gestiona Operaciones en lugar de ACP).
+        whereClause = `(status::text = ANY($1) OR status::text = ANY($2)
+          OR (extra->>'availability_stage' = ANY($3))
+          OR (extra->>'availability_stage' = 'confirmed' AND reservation_email_sent_at IS NULL))`;
         params = [[
           PRIVATE_PURCHASE_STATES.CONTRACT_AVAILABLE,
           PRIVATE_PURCHASE_STATES.DELIVERY_DATES_REQUESTED,
@@ -1699,7 +1709,13 @@ class PrivatePurchasesService {
           PRIVATE_PURCHASE_STATES.DELIVERY_ACT_DRAFT_READY,
           PRIVATE_PURCHASE_STATES.DELIVERY_ACT_TECH_ASSIGNED,
           PRIVATE_PURCHASE_STATES.DELIVERY_ACT_LOGISTICS_SIGNED
-        ]];
+        ], [
+          PRIVATE_PURCHASE_STATES.ACP_AVAILABILITY_REQUESTED,
+          PRIVATE_PURCHASE_STATES.ACP_AVAILABILITY_CU_PENDING,
+          PRIVATE_PURCHASE_STATES.ACP_AVAILABILITY_IMPORT_PENDING,
+          PRIVATE_PURCHASE_STATES.ACP_AVAILABILITY_CONFIRMED,
+          PRIVATE_PURCHASE_STATES.ACP_AVAILABILITY_REJECTED,
+        ], ['requested', 'cu_pending', 'import_pending', 'rejected']];
         break;
 
       case 'jefe_logistica':
@@ -2262,7 +2278,7 @@ class PrivatePurchasesService {
     await this._assertNotPaused(purchaseId);
 
     const { rows: existingRows } = await db.query(
-      'SELECT contract_document_id, inspection_request_id, offer_kind, business_case_id, extra, client_snapshot, drive_folder_id FROM private_purchase_requests WHERE id = $1',
+      'SELECT status, contract_document_id, inspection_request_id, offer_kind, business_case_id, extra, client_snapshot, drive_folder_id FROM private_purchase_requests WHERE id = $1',
       [purchaseId]
     );
 
@@ -2301,6 +2317,17 @@ class PrivatePurchasesService {
         error.code = 'INSPECTION_REQUIRED_BEFORE_CONTRACT';
         throw error;
       }
+    }
+
+    // Validar el estado ANTES de guardar: antes se guardaba el documento y luego fallaba la
+    // transición (p. ej. con el registro del cliente en curso), y el reintento decía "ya fue subido".
+    if (!existingRows[0].contract_document_id
+      && !PrivatePurchaseStateMachine.canTransition(existingRows[0].status, PRIVATE_PURCHASE_STATES.PENDING_CONTRACT_CLIENT_SIGNATURE)) {
+      const error = new Error('El contrato se genera cuando el cliente ya está registrado en el sistema');
+      error.status = 409;
+      error.code = 'INVALID_STATUS_FOR_CONTRACT';
+      error.details = { currentStatus: existingRows[0].status };
+      throw error;
     }
 
     if (existingRows[0].contract_document_id) {
@@ -2835,9 +2862,29 @@ class PrivatePurchasesService {
     return Boolean(purchase.business_case_id) && String(purchase.offer_kind || '').toLowerCase() === 'comodato';
   }
 
+  // Estados posteriores a la disponibilidad y anteriores al contrato (venta/alquiler sin pista paralela).
+  static POST_AVAILABILITY_PRE_CONTRACT = new Set([
+    PRIVATE_PURCHASE_STATES.OFFER_SENT,
+    PRIVATE_PURCHASE_STATES.PENDING_MANAGER_SIGNATURE,
+    PRIVATE_PURCHASE_STATES.PENDING_CLIENT_SIGNATURE,
+    PRIVATE_PURCHASE_STATES.OFFER_SIGNED,
+    PRIVATE_PURCHASE_STATES.PRICE_IMPROVEMENT_REQUESTED,
+    PRIVATE_PURCHASE_STATES.CLIENT_REGISTRATION_REQUESTED,
+    PRIVATE_PURCHASE_STATES.CLIENT_REGISTERED,
+    PRIVATE_PURCHASE_STATES.INSPECTION_REQUESTED,
+    'inspection_coordinated',
+  ].filter(Boolean));
+
   _effectiveAvailabilityStage(purchase = {}) {
-    return PrivatePurchasesService.AVAILABILITY_STAGE_BY_STATUS[purchase.status]
-      || (this._usesParallelAvailability(purchase) ? purchase.extra?.availability_stage || null : null);
+    const byStatus = PrivatePurchasesService.AVAILABILITY_STAGE_BY_STATUS[purchase.status];
+    if (byStatus) return byStatus;
+    if (this._usesParallelAvailability(purchase)) return purchase.extra?.availability_stage || null;
+    // Venta/alquiler: enviar la oferta saca el status de acp_availability_confirmed, pero la
+    // disponibilidad sigue confirmada hasta el contrato. Antes la proforma (que el contrato exige)
+    // quedaba bloqueada si backoffice enviaba la oferta antes de que ACP la gestionara.
+    if ((purchase.provider_response_at || purchase.provider_response)
+      && PrivatePurchasesService.POST_AVAILABILITY_PRE_CONTRACT.has(purchase.status)) return 'confirmed';
+    return null;
   }
 
   _isContractStageOrLater(status) {
@@ -2955,7 +3002,7 @@ class PrivatePurchasesService {
 
   async _notifyInternalReservation(purchaseRow, title, message) {
     try {
-      const roles = ['acp_comercial', 'jefe_comercial', 'jefe_operaciones'];
+      const roles = ['jefe_operaciones', 'jefe_comercial'];
       const groups = await Promise.all(roles.map((role) => this._getUsersByRole(role)));
       const recipients = new Set();
       if (purchaseRow?.created_by) recipients.add(Number(purchaseRow.created_by));
@@ -2989,7 +3036,7 @@ class PrivatePurchasesService {
     const purchase = rows[0];
     const fail = (status, message, code) => { const e = new Error(message); e.status = status; if (code) e.code = code; return e; };
     if (!purchase) throw fail(404, 'Solicitud no encontrada');
-    const isManager = this._hasAnyRoleToken(user, ['acp_comercial', 'jefe_comercial', 'gerencia', 'gerencia_general']);
+    const isManager = this._hasAnyRoleToken(user, ['jefe_operaciones', 'jefe_comercial', 'gerencia', 'gerencia_general']);
     if (!isManager && String(purchase.created_by) !== String(user?.id)) {
       throw fail(403, 'Solo el asesor del expediente puede reservar stock interno', 'ROLE_NOT_ALLOWED');
     }
@@ -3326,8 +3373,8 @@ class PrivatePurchasesService {
   // process-notes valida con assert* ANTES de enviar y registra con register* DESPUES, dejando la
   // compra igual que el envio fijo de startAvailabilityRequest (fecha, destinatarios, hilo Gmail).
   async assertAvailabilityEmailAllowed(purchaseId, user) {
-    if (!this._hasAnyRoleToken(user, ['acp_comercial', 'jefe_comercial', 'gerencia'])) {
-      throw Object.assign(new Error('Solo ACP Comercial o jefatura pueden enviar el correo de disponibilidad'), { status: 403, code: 'ROLE_NOT_ALLOWED' });
+    if (!this._hasAnyRoleToken(user, ['jefe_operaciones', 'jefe_comercial', 'gerencia'])) {
+      throw Object.assign(new Error('Solo Jefe de Operaciones o jefatura pueden enviar el correo de disponibilidad'), { status: 403, code: 'ROLE_NOT_ALLOWED' });
     }
     const { rows } = await db.query(
       `SELECT id, status, business_case_id, offer_kind, extra, equipment, availability_email_sent_at
@@ -3352,8 +3399,8 @@ class PrivatePurchasesService {
   async validateNotesEmail(purpose, purchaseId, user) {
     if (purpose === 'availability_request') return this.assertAvailabilityEmailAllowed(purchaseId, user);
     if (purpose === 'proforma_request') {
-      if (!this._hasAnyRoleToken(user, ['acp_comercial', 'jefe_comercial', 'gerencia'])) {
-        throw Object.assign(new Error('Solo ACP Comercial o jefatura pueden solicitar la proforma'), { status: 403, code: 'ROLE_NOT_ALLOWED' });
+      if (!this._hasAnyRoleToken(user, ['jefe_operaciones', 'jefe_comercial', 'gerencia'])) {
+        throw Object.assign(new Error('Solo Jefe de Operaciones o jefatura pueden solicitar la proforma'), { status: 403, code: 'ROLE_NOT_ALLOWED' });
       }
       return this.requestProformaFromProvider(purchaseId, user, { dryRun: true });
     }
@@ -3603,9 +3650,9 @@ class PrivatePurchasesService {
    * solo permite escritura a esos dos roles).
    */
   async registerProviderDeliveryDate(purchaseId, { date, notes } = {}, user) {
-    const canRegister = this._hasAnyRoleToken(user, ['acp_comercial', 'jefe_operaciones', 'gerencia', 'gerencia_general', 'jefe_comercial']);
+    const canRegister = this._hasAnyRoleToken(user, ['jefe_operaciones', 'gerencia', 'gerencia_general', 'jefe_comercial']);
     if (!canRegister) {
-      const error = new Error('Solo ACP Comercial o Jefe de Operaciones pueden registrar la fecha tentativa de entrega del proveedor');
+      const error = new Error('Solo Jefe de Operaciones o jefatura pueden registrar la fecha tentativa de entrega del proveedor');
       error.status = 403;
       error.code = 'ROLE_NOT_ALLOWED';
       throw error;
@@ -3661,8 +3708,8 @@ class PrivatePurchasesService {
 
   /**
    * El usuario comercial registra la decisión del cliente sobre disponibilidad en CU.
-   *   decision === 'approve' â†’ ACP_AVAILABILITY_CONFIRMED (flujo continúa)
-   *   decision === 'reject'  â†’ REJECTED (flujo termina â€” cliente no acepta CU)
+   *   decision === 'approve' → ACP_AVAILABILITY_CONFIRMED (flujo continúa)
+   *   decision === 'reject'  → REJECTED (flujo termina — cliente no acepta CU)
    */
   async confirmClientCuApproval(purchaseId, user, decision) {
     await ensurePrivateExtraColumn();
@@ -3720,9 +3767,9 @@ class PrivatePurchasesService {
 
   /**
    * El usuario comercial registra la decisión vinculante del cliente sobre importación nueva.
-   * ADVERTENCIA: si el cliente aprueba, la importación queda comprometida â€” no se puede revertir.
-   *   decision === 'approve' â†’ ACP_AVAILABILITY_CONFIRMED + flag extra.import_approved = true
-   *   decision === 'reject'  â†’ REJECTED
+   * ADVERTENCIA: si el cliente aprueba, la importación queda comprometida — no se puede revertir.
+   *   decision === 'approve' → ACP_AVAILABILITY_CONFIRMED + flag extra.import_approved = true
+   *   decision === 'reject'  → REJECTED
    */
   async confirmClientImportApproval(purchaseId, user, decision) {
     await ensurePrivateExtraColumn();
@@ -3810,7 +3857,7 @@ class PrivatePurchasesService {
     let calendarEvent = {};
     try {
       calendarEvent = await createAllDayEvent({
-        summary: `âš ï¸ Reserva por vencer â€” ${purchase.client_snapshot?.commercial_name || purchase.client_snapshot?.name || 'Cliente'}`,
+        summary: `⚠️ Reserva por vencer — ${purchase.client_snapshot?.commercial_name || purchase.client_snapshot?.name || 'Cliente'}`,
         description: `Reserva renovada. Nuevo vencimiento: ${nextExpiry.toLocaleDateString('es-EC')}.`,
         date: reminderDate,
         attendees: [acpEmail].filter(Boolean),
@@ -4522,6 +4569,20 @@ class PrivatePurchasesService {
     const toEcuadorDate = (raw) => new Date(/^\d{4}-\d{2}-\d{2}$/.test(String(raw)) ? `${raw}T00:00:00-05:00` : raw);
     const startDate = startRaw ? toEcuadorDate(startRaw) : null;
     const endDate = endRaw ? toEcuadorDate(endRaw) : null;
+    // Sin fechas validas no se avanza: antes un cuerpo vacio pasaba a delivery_dates_submitted
+    // con las columnas en NULL y el paso "Confirmar fechas" quedaba abierto para siempre.
+    if (!startDate || !endDate || Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) {
+      const error = new Error('Indica la fecha de inicio y de fin de la entrega');
+      error.status = 400;
+      error.code = 'DELIVERY_DATES_REQUIRED';
+      throw error;
+    }
+    if (endDate < startDate) {
+      const error = new Error('La fecha de fin de entrega no puede ser anterior a la de inicio');
+      error.status = 400;
+      error.code = 'DELIVERY_DATES_INVALID';
+      throw error;
+    }
 
     const { rows } = await db.query(query, [
       purchaseId,
@@ -4992,7 +5053,8 @@ class PrivatePurchasesService {
       observations: observationsArray,
       dispatchItems: normalizedItems,
       dispatchedBy,
-      dispatchedAt: dispatchedAtValue,
+      // Fecha tal como la eligió logística ("AAAA-MM-DD"), para que el acta no la desplace un día.
+      dispatchedAt: dispatchedAt || dispatchedAtValue,
       deliveredBy: null,
       deliveredAt: null,
       isDraft: true
@@ -5222,6 +5284,8 @@ class PrivatePurchasesService {
               inspection_scheduled_date,
               site_inspection,
               site_inspection_ready_for_installation,
+              delivery_act_document_id,
+              delivery_act_number,
               installation_workflow
          FROM private_purchase_requests
         WHERE id = $1`,
@@ -5268,7 +5332,11 @@ class PrivatePurchasesService {
       throw error;
     }
 
-    this._assertInstallationClosureReady(existing);
+    // F.ST-10 final es el prerrequisito de la fase 2 de F.ST-14. Al cargarlo,
+    // esos dos motivos son esperables; el resto del gate sigue siendo obligatorio.
+    this._assertInstallationClosureReady(existing, {
+      ignoreReasons: ["FST10_FINAL_REQUIRED", "FST14_INSTALLATION_COMPLETION_PENDING"],
+    });
 
     let resolvedFileId = fileId;
     let resolvedFileLink = fileId ? driveLink(fileId) : null;
@@ -5989,7 +6057,6 @@ class PrivatePurchasesService {
       observations = "",
       recommendations = "",
       follow_up_date = null,
-      is_reinspection = false,
       client_signer_name = "",
       additional_requirements = [],
       expected_updated_at = null,
@@ -6075,11 +6142,11 @@ class PrivatePurchasesService {
       });
     }
 
-    const normalizedChecklist = normalizeFst07Checklist(checklist || {});
+    const previousState = this._parseSiteInspectionState(purchase);
     // Re-inspeccion (la visita previa salio no conforme): la visita de hoy es la fecha reagendada.
     const visitDate =
-      purchase?.site_inspection_result === SITE_INSPECTION_RESULT.NON_COMPLIANT && purchase?.site_inspection_follow_up_date
-        ? purchase.site_inspection_follow_up_date
+      previousState.result === SITE_INSPECTION_RESULT.NON_COMPLIANT && previousState.follow_up_date
+        ? previousState.follow_up_date
         : purchase.inspection_scheduled_date;
     const normalizedFollowUpDate = assertFollowUpDateConsistency({
       result: normalizedResult,
@@ -6133,20 +6200,26 @@ class PrivatePurchasesService {
     );
     const siteInspectionFolder = await ensureFolder("Inspección de ambiente", baseFolderId);
 
-    const { buffer: fst07Buffer, generatedAt } = await generateFst07PdfBuffer({
-      clientName,
-      equipmentName,
-      scheduledDate: visitDate,
-      responsibleName,
+    // Primera inspeccion: puntos 1-7. Re-inspeccion: se conserva la primera y solo se llena el punto 8.
+    const visit = buildFst07Visit({
+      state: previousState,
       result: normalizedResult,
-      checklist: normalizedChecklist,
-      observations: String(observations || "").trim() || "",
-      recommendations: String(recommendations || "").trim() || "",
-      followUpDate: normalizedFollowUpDate || null,
-      isReinspection: Boolean(is_reinspection) || purchase?.site_inspection_result === SITE_INSPECTION_RESULT.NON_COMPLIANT,
+      checklist: checklist || {},
+      observations,
+      recommendations,
       additionalRequirements: additional_requirements,
+      responsibleName,
       clientSignerName,
+      followUpDate: normalizedFollowUpDate,
     });
+    const { buffer: fst07Buffer, generatedAt } = await generateFst07PdfBuffer(
+      fst07DocumentArgs(visit, {
+        clientName,
+        equipmentName,
+        scheduledDate: purchase.inspection_scheduled_date,
+        result: normalizedResult,
+      }),
+    );
 
     const fileName = buildFst07FileName({ clientName, generatedAt });
     const stored = await uploadBase64File(
@@ -6176,16 +6249,15 @@ class PrivatePurchasesService {
       }
     }
 
-    const previousState = this._parseSiteInspectionState(purchase);
     const nowIso = new Date().toISOString();
     const historyEntry = {
       result: normalizedResult,
-      is_reinspection: Boolean(is_reinspection),
-      scheduled_date: normalizeDateOnlyInput(purchase.inspection_scheduled_date) || null,
+      is_reinspection: visit.isReinspection,
+      scheduled_date: visit.visitDate || normalizeDateOnlyInput(purchase.inspection_scheduled_date) || null,
       follow_up_date:
         normalizedResult === SITE_INSPECTION_RESULT.NON_COMPLIANT ? normalizedFollowUpDate || null : null,
-      observations: String(observations || "").trim() || null,
-      recommendations: String(recommendations || "").trim() || null,
+      observations: visit.first.observations,
+      recommendations: visit.first.recommendations,
       responsible_name: responsibleName,
       client_signer_name: clientSignerName,
       inspected_at: nowIso,
@@ -6196,26 +6268,28 @@ class PrivatePurchasesService {
       report_link: reportLink || null,
     };
 
+    // Conforme: la instalacion se habilita recien al subir el F.ST-07 firmado por el cliente.
     const nextState = {
       ...previousState,
       status:
         normalizedResult === SITE_INSPECTION_RESULT.COMPLIANT
-          ? SITE_INSPECTION_STATUS.READY_FOR_INSTALLATION
+          ? SITE_INSPECTION_STATUS.PENDING_CLIENT_SIGNATURE
           : SITE_INSPECTION_STATUS.NON_COMPLIANT_REINSPECTION_PENDING,
+      client_signed_report_file_id: null,
+      client_signed_report_link: null,
+      client_signed_at: null,
+      client_signed_by_email: null,
       result: normalizedResult,
       follow_up_date:
         normalizedResult === SITE_INSPECTION_RESULT.NON_COMPLIANT ? normalizedFollowUpDate || null : null,
       report_file_id: reportFileId,
       report_link: reportLink || null,
       report_generated_at: generatedAt || nowIso,
-      ready_for_installation: normalizedResult === SITE_INSPECTION_RESULT.COMPLIANT,
+      ready_for_installation: false,
       requires_reinspection: normalizedResult !== SITE_INSPECTION_RESULT.COMPLIANT,
-      checklist: normalizedChecklist,
-      observations: String(observations || "").trim() || null,
-      recommendations: String(recommendations || "").trim() || null,
-      responsible_name: responsibleName,
-      client_signer_name: clientSignerName,
-      inspected_at: nowIso,
+      ...visit.first,
+      reinspection: visit.reinspection,
+      inspected_at: visit.isReinspection ? previousState.inspected_at || nowIso : nowIso,
       updated_at: nowIso,
       updated_by: Number.isFinite(Number(user?.id)) ? Number(user.id) : null,
       updated_by_email: user?.email || null,
@@ -6268,12 +6342,6 @@ class PrivatePurchasesService {
       });
     } else if (normalizedResult === SITE_INSPECTION_RESULT.COMPLIANT) {
       await this._closePrivateReinspectionTechnicalActivity(purchaseId);
-      if (updated?.inspection_request_id) {
-        markRequestCompleted(updated.inspection_request_id, {
-          actorUser: user,
-          resultMeta: { source: "private_purchase_site_inspection", result: normalizedResult },
-        }).catch((err) => logger.warn({ err }, "No se pudo completar la solicitud F.ST-20 (compra privada)"));
-      }
     }
 
     await trackFst07WorkflowDocument({
@@ -6285,7 +6353,8 @@ class PrivatePurchasesService {
       driveLink: reportLink || null,
       result: normalizedResult,
       followUpDate: nextState.follow_up_date || null,
-      isReinspection: Boolean(is_reinspection),
+      isReinspection: visit.isReinspection,
+      clientSignaturePending: normalizedResult === SITE_INSPECTION_RESULT.COMPLIANT,
       clientName,
       equipmentName,
       user,
@@ -6300,10 +6369,99 @@ class PrivatePurchasesService {
       updated,
       user,
       normalizedResult === SITE_INSPECTION_RESULT.COMPLIANT
-        ? "F.ST-07 registrado conforme. Se habilita instalación/entrega."
+        ? "F.ST-07 registrado conforme. Falta subir el documento firmado por el cliente para habilitar la instalación."
         : `F.ST-07 no conforme. Reinspección requerida para ${normalizedFollowUpDate || "fecha pendiente"}.`,
     );
 
+    return updated;
+  }
+
+  // Sube el F.ST-07 firmado por el cliente. Si fue conforme, habilita la instalacion y cierra la F.ST-20.
+  async uploadSignedSiteInspection(purchaseId, file, user) {
+    await ensurePrivateSiteInspectionColumns();
+    if (!this._hasAnyRoleToken(user, ["tecnico", "ing_servicio", "jefe_tecnico", "jefe_servicio", "jefe_servicio_tecnico"])) {
+      const error = new Error("No autorizado para subir el F.ST-07 firmado");
+      error.status = 403;
+      error.code = "ROLE_NOT_ALLOWED";
+      throw error;
+    }
+    const { rows } = await db.query(`SELECT * FROM private_purchase_requests WHERE id = $1 LIMIT 1`, [purchaseId]);
+    const purchase = rows[0];
+    if (!purchase) {
+      throw createSiteInspectionError("Solicitud no encontrada", { status: 404, code: "REQUEST_NOT_FOUND" });
+    }
+    const previousState = this._parseSiteInspectionState(purchase);
+    if (!previousState.result || !previousState.report_file_id) {
+      throw createSiteInspectionError("Primero registra el resultado del F.ST-07", { status: 409, code: "SITE_INSPECTION_RESULT_MISSING" });
+    }
+    const clientName =
+      purchase?.client_snapshot?.commercial_name || purchase?.client_snapshot?.name || purchase?.client_snapshot?.client_name || "Cliente";
+    const report = await resolveSignedFst07Upload({ signedFile: file, clientName });
+    const baseFolderId = await this._ensureDriveFolder(purchaseId, purchase.client_snapshot, purchase.drive_folder_id);
+    const siteInspectionFolder = await ensureFolder("Inspección de ambiente", baseFolderId);
+    const folderId = siteInspectionFolder?.id || baseFolderId;
+    const stored = await uploadBase64File(report.fileName, report.buffer.toString("base64"), report.mimeType, folderId);
+    if (!stored?.id) {
+      throw createSiteInspectionError("No se pudo almacenar el F.ST-07 firmado en Drive", { status: 500, code: "SITE_INSPECTION_REPORT_FAILED" });
+    }
+    const link = stored.webViewLink || driveLink(stored.id);
+    if (purchase.inspection_request_id) {
+      try {
+        await addDriveAttachment({
+          request_id: purchase.inspection_request_id,
+          drive_file_id: stored.id,
+          title: "F.ST-07 Inspección de Ambiente (firmado por el cliente)",
+        });
+      } catch (attachmentError) {
+        logger.warn({ attachmentError, purchaseId }, "No se pudo adjuntar F.ST-07 firmado a la solicitud técnica privada");
+      }
+    }
+
+    const compliant = previousState.result === SITE_INSPECTION_RESULT.COMPLIANT;
+    const nextState = {
+      ...previousState,
+      status: compliant ? SITE_INSPECTION_STATUS.READY_FOR_INSTALLATION : previousState.status,
+      ready_for_installation: compliant,
+      client_signed_report_file_id: stored.id,
+      client_signed_report_link: link,
+      client_signed_at: new Date().toISOString(),
+      client_signed_by_email: user?.email || null,
+    };
+    const { rows: updatedRows } = await db.query(
+      `UPDATE private_purchase_requests
+          SET site_inspection = $2::jsonb,
+              site_inspection_status = $3,
+              site_inspection_ready_for_installation = $4,
+              site_inspection_updated_at = now(),
+              updated_at = now()
+        WHERE id = $1
+        RETURNING *`,
+      [purchaseId, JSON.stringify(nextState), nextState.status, Boolean(nextState.ready_for_installation)],
+    );
+    const updated = updatedRows[0];
+    this._applySiteInspectionState(updated);
+    if (compliant && updated?.inspection_request_id) {
+      markRequestCompleted(updated.inspection_request_id, {
+        actorUser: user,
+        resultMeta: { source: "private_purchase_site_inspection", result: "compliant", client_signed: true },
+      }).catch((err) => logger.warn({ err }, "No se pudo completar la solicitud F.ST-20 (compra privada)"));
+    }
+    await trackFst07WorkflowDocument({
+      sourceType: "private_purchase",
+      sourceId: String(updated.id),
+      requestId: updated.inspection_request_id || null,
+      driveFileId: stored.id,
+      driveFolderId: folderId,
+      driveLink: link,
+      result: previousState.result,
+      followUpDate: previousState.follow_up_date || null,
+      clientName,
+      user,
+      metadata: { source_module: "private_purchases", private_purchase_id: updated.id, client_signed: true },
+    });
+    if (compliant) {
+      await this._notifyInspectionStakeholders(purchaseId, updated, user, "F.ST-07 firmado por el cliente. Se habilita instalación/entrega.");
+    }
     return updated;
   }
 
@@ -6488,6 +6646,8 @@ class PrivatePurchasesService {
         clientName: defaultClientName,
         clientAddress: defaultAddress,
         equipmentName: equipmentName || "Equipo",
+        equipment: purchase.equipment || [],
+        serialNumber: purchase?.extra?.serial_number || null,
         inspectionDate: payload.inspection_date || new Date().toISOString(),
         responsibleName: technicalName,
         logisticsValidatorName,
@@ -6507,6 +6667,7 @@ class PrivatePurchasesService {
         result: payload.result || "pass",
         photos: storedPhotos,
         isPreinstallation: true,
+        isCu: Boolean(currentWorkflow?.cu_flow?.is_cu),
       });
 
       const fst14FileName = buildFst14FileName({
@@ -6557,6 +6718,120 @@ class PrivatePurchasesService {
           source_module: "private_purchases",
           private_purchase_id: purchaseId,
           result: nextWorkflow?.visual_reception?.result || null,
+        },
+      });
+    } else if (normalizedAction === "complete_fst14_installation") {
+      const canCompleteInstallation = this._hasAnyRoleToken(user, [
+        "tecnico", "ing_servicio", "esp_app",
+        "jefe_tecnico", "jefe_servicio", "jefe_servicio_tecnico",
+      ]);
+      if (!canCompleteInstallation) {
+        throw createInstallationWorkflowError("Solo el equipo tecnico puede completar F.ST-14", {
+          status: 403,
+          code: "FORBIDDEN",
+        });
+      }
+      if (currentWorkflow.visual_reception.status !== "completed") {
+        throw createInstallationWorkflowError(
+          "Debe completar la recepcion visual F.ST-14 antes de cerrar la instalacion",
+          { status: 409, code: "FST14_PHASE1_REQUIRED" },
+        );
+      }
+      const finalDeliveryActId =
+        purchase.delivery_act_document_id || currentWorkflow.delivery_act?.final_file_id;
+      if (!finalDeliveryActId) {
+        throw createInstallationWorkflowError(
+          "Debe cargar el F.ST-10 final firmado antes de completar F.ST-14",
+          { status: 409, code: "FST10_FINAL_REQUIRED" },
+        );
+      }
+
+      const baseFolderId = await this._ensureDriveFolder(
+        purchaseId,
+        purchase.client_snapshot,
+        purchase.drive_folder_id,
+      );
+      const installationFolder = await ensureFolder("Instalación y entrega", baseFolderId);
+      const reportFolder = await ensureFolder("F.ST-14", installationFolder?.id || baseFolderId);
+      const technicalName = this._formatUserName(user) || user?.email || "Tecnico";
+      const completedAt = new Date().toISOString();
+      // Fotos subidas desde el formulario → carpeta F.ST-14; el informe las inserta como imagen.
+      const photoFields = await uploadFst14Photos(payload, reportFolder?.id || baseFolderId);
+      const { reception_photo: _rp, equipment_condition_photo: _ec, installed_equipment_photo: _ie, ...payloadFields } = payload;
+      const completionPayload = { ...payloadFields, ...photoFields };
+      const installationCompletion = {
+        ...completionPayload,
+        status: "completed",
+        completed_at: completedAt,
+        completed_by_name: technicalName,
+      };
+      const equipmentName = Array.isArray(purchase.equipment)
+        ? purchase.equipment.map((item) => item?.equipment_name || item?.name || item?.label || item?.sku).filter(Boolean).join(", ")
+        : "Equipo";
+      const { buffer: finalBuffer, generatedAt } = await generateFst14PdfBuffer({
+        clientName: defaultClientName,
+        orderReference: purchase.delivery_act_number || null,
+        equipmentName,
+        equipment: purchase.equipment || [],
+        inspectionDate: completedAt,
+        responsibleName: technicalName,
+        guideReference: currentWorkflow.logistics_validation?.guide_reference,
+        proformaReference: currentWorkflow.logistics_validation?.proforma_reference,
+        logisticsChainNotes: currentWorkflow.visual_reception?.logistics_chain_notes,
+        checklist: currentWorkflow.visual_reception?.checklist || {},
+        isCu: Boolean(currentWorkflow.cu_flow?.is_cu),
+        installationCompletion,
+      });
+      const baseFileName = buildFst14FileName({
+        clientName: defaultClientName,
+        generatedAt: new Date(generatedAt),
+      });
+      const storedFinalReport = await uploadBase64File(
+        baseFileName.replace(/\.pdf$/i, " - FINAL.pdf"),
+        finalBuffer.toString("base64"),
+        "application/pdf",
+        reportFolder?.id || baseFolderId,
+      );
+      const finalReportFileId = storedFinalReport?.id || null;
+      if (!finalReportFileId) {
+        throw createInstallationWorkflowError("No se pudo almacenar el F.ST-14 final en Drive", {
+          status: 500,
+          code: "FST14_FINAL_REPORT_STORE_FAILED",
+        });
+      }
+      const finalReportLink = storedFinalReport?.webViewLink || driveLink(finalReportFileId);
+      nextWorkflow = buildInstallationCompletionPatch({
+        workflow: {
+          ...currentWorkflow,
+          delivery_act: {
+            ...currentWorkflow.delivery_act,
+            final_file_id: finalDeliveryActId,
+            final_link: currentWorkflow.delivery_act?.final_link || driveLink(finalDeliveryActId),
+          },
+        },
+        payload: completionPayload,
+        user,
+        report: {
+          file_id: finalReportFileId,
+          link: finalReportLink,
+          generated_at: generatedAt,
+        },
+      });
+      await trackFst14WorkflowDocument({
+        sourceType: "private_purchase",
+        sourceId: String(purchaseId),
+        requestId: purchase.inspection_request_id || null,
+        driveFileId: finalReportFileId,
+        driveFolderId: reportFolder?.id || baseFolderId || null,
+        driveLink: finalReportLink,
+        clientName: defaultClientName,
+        equipmentName,
+        user,
+        metadata: {
+          source_module: "private_purchases",
+          private_purchase_id: purchaseId,
+          phase: "installation_completion",
+          delivery_act_document_id: finalDeliveryActId,
         },
       });
     } else if (normalizedAction === "verification_decision") {
@@ -7632,41 +7907,24 @@ class PrivatePurchasesService {
       purchase?.delivery_end_at ||
       null;
 
-    const pdfBuffer = await generateDeliveryActPdf({
-      actaNumber,
-      clientName,
-      clientId,
-      clientAddress,
-      clientPhone,
-      deliveryDate,
-      dispatchItems,
-      observations,
-      dispatchedBy,
-      dispatchedAt,
-      deliveredBy,
-      deliveredAt
-    });
-
     const baseFolderId = await this._ensureDriveFolder(
       purchaseId,
       purchase?.client_snapshot,
       purchase?.drive_folder_id
     );
     const targetFolder = await ensureFolder('Acta de entrega', baseFolderId);
-    const suffix = isDraft ? '-BORRADOR' : '';
-    const fileName = `ACTA-ENTREGA-${actaNumber}${suffix}.pdf`;
-    const base64 = pdfBuffer.toString('base64');
-    const stored = await uploadBase64File(
-      fileName,
-      base64,
-      'application/pdf',
-      targetFolder?.id || baseFolderId
-    );
-
-    return {
-      fileId: stored?.id || null,
-      link: stored?.webViewLink || (stored?.id ? driveLink(stored.id) : null)
-    };
+    return renderFst10Draft({
+      actaNumber,
+      folderId: targetFolder?.id || baseFolderId,
+      client: { name: clientName, identification: clientId, address: clientAddress, phone: clientPhone },
+      deliveryDate,
+      items: dispatchItems,
+      observations,
+      dispatchedBy,
+      dispatchedAt,
+      deliveredBy,
+      deliveredAt,
+    });
   }
 
   _toDateOnly(value) {
@@ -7815,7 +8073,7 @@ class PrivatePurchasesService {
   }
 
   // ----------------------------------------------------------
-  // WORKFLOW ALIGNMENT â€” supply_control_type
+  // WORKFLOW ALIGNMENT — supply_control_type
   // ----------------------------------------------------------
 
   _deriveSupplyControlType(offerKind, hasCommercialDeliverables = false) {
@@ -7897,7 +8155,7 @@ class PrivatePurchasesService {
   }
 
   // ----------------------------------------------------------
-  // WORKFLOW ALIGNMENT â€” serial_status
+  // WORKFLOW ALIGNMENT — serial_status
   // ----------------------------------------------------------
 
   async registerSerial(purchaseId, user, { serialNumber, unitId = null } = {}) {
@@ -7974,7 +8232,7 @@ class PrivatePurchasesService {
   }
 
   // ----------------------------------------------------------
-  // WORKFLOW ALIGNMENT â€” notificación supply bloqueado
+  // WORKFLOW ALIGNMENT — notificación supply bloqueado
   // ----------------------------------------------------------
 
   async notifySupplyBlocked(purchaseId, { itemName, maxQuantity, sentQty, requestedBy } = {}) {

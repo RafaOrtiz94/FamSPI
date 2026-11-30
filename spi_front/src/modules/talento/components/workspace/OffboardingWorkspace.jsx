@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { motion } from "framer-motion";
-import { FiAlertTriangle, FiCheck, FiCheckCircle, FiCpu, FiFileText, FiLock, FiPackage, FiRefreshCw } from "react-icons/fi";
+import { motion, useReducedMotion } from "framer-motion";
+import { FiCheck, FiCheckCircle, FiCircle, FiCpu, FiDollarSign, FiFileText, FiLock, FiLogOut, FiPackage, FiRefreshCw, FiUserX } from "react-icons/fi";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast";
 
@@ -12,7 +12,7 @@ import {
   runOffboardingLiquidation,
 } from "../../../../core/api/offboardingApi";
 import { listCollabDeliveriesByUser, listCollabSessionsByUser } from "../../../../core/api/collabDeliveriesApi";
-import { listTiAssets } from "../../../../core/api/tiAssetsApi";
+import { listTiAssetsAssignedTo } from "../../../../core/api/tiAssetsApi";
 import PersonnelChecklist from "./PersonnelChecklist";
 
 // ── Panel activos/entregas pendientes de retiro ───────────────────────────────
@@ -26,15 +26,17 @@ function CollabPendingPanel({ collaboratorId }) {
   useEffect(() => {
     if (!collaboratorId) return;
     setLoading(true);
-    Promise.all([
+    // allSettled: si una fuente falla, las demas se siguen mostrando
+    Promise.allSettled([
       listCollabDeliveriesByUser(collaboratorId),
-      listTiAssets(),
+      listTiAssetsAssignedTo(collaboratorId),
       listCollabSessionsByUser(collaboratorId),
     ]).then(([del, ti, sess]) => {
-      setDeliveries((Array.isArray(del) ? del : []).filter((d) => d.status === "entregado"));
-      setTiAssets((Array.isArray(ti) ? ti : []).filter((a) => String(a.assigned_to_id||a.assigned_to_user_id||"") === String(collaboratorId)));
-      setSessions(Array.isArray(sess) ? sess : []);
-    }).catch(() => {}).finally(() => setLoading(false));
+      const ok = (r) => (r.status === "fulfilled" && Array.isArray(r.value) ? r.value : []);
+      setDeliveries(ok(del).filter((d) => d.status === "entregado"));
+      setTiAssets(ok(ti));
+      setSessions(ok(sess));
+    }).finally(() => setLoading(false));
   }, [collaboratorId]);
 
   const retiroActas = useMemo(() => {
@@ -127,13 +129,6 @@ function CollabPendingPanel({ collaboratorId }) {
   );
 }
 
-const STAGE_ORDER = ["OPERATIONAL", "FINANCIAL", "HR"];
-const STAGE_LABELS = {
-  OPERATIONAL: "Etapa 1 - Operativa",
-  FINANCIAL: "Etapa 2 - Financiera",
-  HR: "Etapa 3 - Cierre",
-};
-
 const formatNumber = (value) => Number(value || 0).toFixed(2);
 const formatCurrency = (value) =>
   new Intl.NumberFormat("es-EC", {
@@ -153,6 +148,7 @@ const OffboardingWorkspace = ({
   uploadingDocKey,
 }) => {
   const queryClient = useQueryClient();
+  const reduce = useReducedMotion();
   const [departureDate, setDepartureDate] = useState("");
   const [salaryBase, setSalaryBase] = useState("");
   const [otherDeductions, setOtherDeductions] = useState("0");
@@ -256,6 +252,47 @@ const OffboardingWorkspace = ({
     ];
   }, [liquidation]);
 
+  // Mismas casillas que deriva el backend (offboarding.service getOnboardingFlags).
+  const onboardingFlags = profileData?.onboarding || {};
+  const flag = (key) => onboardingFlags?.[key] === true || onboardingFlags?.[key] === "true";
+  const stageSteps = [
+    {
+      key: "OPERATIONAL",
+      title: "Operativa",
+      icon: FiPackage,
+      done: operationalReady,
+      blocked: false,
+      hint: "Marca estas casillas en el checklist de salida (abajo) para habilitar la liquidación.",
+      items: [
+        { label: "Actas de descargo de herramientas de trabajo", ok: flag("acta_descargo_herramientas") || flag("salida_equipos") },
+        { label: "Actas de entrega de equipos de comunicación", ok: flag("acta_entrega_equipos_comunicacion") || flag("salida_equipos") },
+        { label: "Eliminación de usuario CRM, SPI, ERP y Google", ok: flag("eliminacion_accesos_sistemas") || flag("salida_cuentas"), who: "TI" },
+      ],
+    },
+    {
+      key: "FINANCIAL",
+      title: "Financiera",
+      icon: FiDollarSign,
+      done: financialReady,
+      blocked: !operationalReady,
+      blockedHint: "Se habilita cuando la etapa operativa esté completa.",
+      hint: "Ingresa fecha de salida y salario base, y genera el acta de finiquito.",
+      items: [
+        { label: "Liquidación calculada y acta de finiquito generada", ok: financialReady || Boolean(process?.finiquito_pdf_url) },
+      ],
+    },
+    {
+      key: "HR",
+      title: "Cierre",
+      icon: FiUserX,
+      done: closed,
+      blocked: !financialReady,
+      blockedHint: "Se habilita cuando la liquidación esté generada.",
+      hint: "Usa “Cerrar y desactivar usuario”: el colaborador pasa a pasivo y pierde el acceso.",
+      items: [{ label: "Usuario desactivado y estado pasivo", ok: closed }],
+    },
+  ];
+
   const handleRunLiquidation = async () => {
     await runLiquidationMutation.mutateAsync({
       departure_date: departureDate,
@@ -279,79 +316,93 @@ const OffboardingWorkspace = ({
       transition={{ duration: 0.22, ease: "easeOut" }}
       className="space-y-6"
     >
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h3 className="text-sm font-semibold text-slate-900">Flujo integral de salida laboral</h3>
-            <p className="text-xs text-slate-600">
-              Controla la salida laboral por etapas operativa, financiera y de cierre. La etapa financiera se habilita cuando la etapa operativa esta completa y el cierre desactiva al usuario.
-            </p>
+      <section className="rounded-3xl border border-slate-200 bg-white p-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex items-start gap-3">
+            <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-sky-50 text-sky-600"><FiLogOut size={19} /></span>
+            <div>
+              <h3 className="text-base font-semibold text-slate-900">Salida laboral por etapas</h3>
+              <p className="text-xs text-slate-500">
+                Cada etapa se habilita al completar la anterior. Al cerrar, el usuario se desactiva y pasa a pasivo.
+              </p>
+            </div>
           </div>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={() =>
-              queryClient.invalidateQueries({ queryKey: ["talento", "offboarding", String(collaboratorId || "")] })
-            }
-            leftIcon={<FiRefreshCw title="Icono de sincronizacion de offboarding" />}
-            aria-label="Sincronizar estado de offboarding"
-          >
-            Sincronizar
-          </Button>
-          {offboardingRequested && !closed ? (
+          <div className="flex flex-wrap gap-2">
             <Button
               type="button"
               variant="secondary"
               size="sm"
-              onClick={async () => {
-                const confirmed = window.confirm(
-                  "¿Cancelar la solicitud de desvinculación de este colaborador?"
-                );
-                if (!confirmed) return;
-                await cancelMutation.mutateAsync();
-              }}
-              disabled={cancelMutation.isPending}
+              onClick={() => queryClient.invalidateQueries({ queryKey: ["talento", "offboarding", String(collaboratorId || "")] })}
+              leftIcon={<FiRefreshCw />}
+              aria-label="Sincronizar estado de la desvinculación"
             >
-              {cancelMutation.isPending ? "Cancelando..." : "Cancelar desvinculación"}
+              Sincronizar
             </Button>
-          ) : null}
-        </div>
-        <div className="mt-4 grid gap-3 md:grid-cols-3">
-          {STAGE_ORDER.map((stageKey) => {
-            const stage = stages?.[stageKey] || { done: 0, total: 0, complete: false };
-            const blocked =
-              (stageKey === "FINANCIAL" && !operationalReady) ||
-              (stageKey === "HR" && !financialReady);
-            return (
-              <div
-                key={stageKey}
-                className={`rounded-xl border p-3 ${
-                  stage.complete
-                    ? "border-emerald-200 bg-emerald-50"
-                    : blocked
-                      ? "border-amber-200 bg-amber-50"
-                      : "border-slate-200 bg-slate-50"
-                }`}
+            {offboardingRequested && !closed ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={async () => {
+                  if (!window.confirm("¿Cancelar la solicitud de desvinculación de este colaborador?")) return;
+                  await cancelMutation.mutateAsync();
+                }}
+                disabled={cancelMutation.isPending}
               >
-                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-600">
-                  {STAGE_LABELS[stageKey]}
-                </p>
-                <div className="mt-2 flex items-center gap-2 text-sm font-semibold text-slate-900">
-                  {stage.complete ? (
-                    <FiCheckCircle className="text-emerald-600" title="Etapa completada" />
-                  ) : blocked ? (
-                    <FiLock className="text-amber-700" title="Etapa bloqueada por flujo" />
-                  ) : (
-                    <FiAlertTriangle className="text-slate-600" title="Etapa en proceso" />
-                  )}
-                  {stage.done}/{stage.total}
+                {cancelMutation.isPending ? "Cancelando..." : "Cancelar desvinculación"}
+              </Button>
+            ) : null}
+          </div>
+        </div>
+
+        <ol className="mt-5 grid gap-3 lg:grid-cols-3">
+          {stageSteps.map((step, index) => {
+            const tone = step.done
+              ? "border-emerald-200 bg-emerald-50/60"
+              : step.blocked
+                ? "border-slate-200 bg-slate-50"
+                : "border-sky-200 bg-sky-50/60";
+            return (
+              <motion.li
+                key={step.key}
+                initial={reduce ? false : { opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: reduce ? 0 : index * 0.07 }}
+                className={`relative rounded-2xl border p-4 ${tone}`}
+              >
+                <div className="flex items-center gap-3">
+                  <span className={`flex h-10 w-10 items-center justify-center rounded-xl ${step.done ? "bg-emerald-100 text-emerald-700" : step.blocked ? "bg-slate-200 text-slate-500" : "bg-sky-100 text-sky-700"}`}>
+                    {step.done ? <FiCheckCircle size={18} /> : step.blocked ? <FiLock size={17} /> : <step.icon size={18} />}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Etapa {index + 1}</p>
+                    <p className="text-sm font-semibold text-slate-900">{step.title}</p>
+                  </div>
+                  <span className={`ml-auto rounded-full px-2 py-0.5 text-[10px] font-semibold ${step.done ? "bg-emerald-100 text-emerald-700" : step.blocked ? "bg-slate-200 text-slate-500" : "bg-sky-100 text-sky-700"}`}>
+                    {step.done ? "Completa" : step.blocked ? "Bloqueada" : "En curso"}
+                  </span>
                 </div>
-              </div>
+                <ul className="mt-3 space-y-1.5">
+                  {step.items.map((item) => (
+                    <li key={item.label} className="flex items-start gap-2 text-xs">
+                      {item.ok ? <FiCheck className="mt-0.5 shrink-0 text-emerald-600" size={13} /> : <FiCircle className="mt-0.5 shrink-0 text-slate-300" size={13} />}
+                      <span className={item.ok ? "text-slate-500 line-through decoration-slate-300" : "text-slate-700"}>
+                        {item.label}
+                        {item.who && !item.ok ? <span className="ml-1 text-slate-400">· {item.who}</span> : null}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                {!step.done && (
+                  <p className="mt-3 rounded-xl bg-white/80 px-3 py-2 text-[11px] text-slate-600">
+                    {step.blocked ? step.blockedHint : step.hint}
+                  </p>
+                )}
+              </motion.li>
             );
           })}
-        </div>
-      </div>
+        </ol>
+      </section>
 
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <p className="mb-3 text-sm font-semibold text-slate-900">Checklist de cierre laboral</p>

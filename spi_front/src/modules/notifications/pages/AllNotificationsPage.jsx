@@ -1,96 +1,116 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { getNotificationCtaLabel, resolveNotificationTargetPath } from "../../../core/ui/notificationTarget";
+import { motion, useReducedMotion } from "framer-motion";
 import {
-  FiBell,
-  FiCheckCircle,
-  FiAlertTriangle,
-  FiInfo,
-  FiShoppingCart,
-  FiPackage,
-  FiCalendar,
-  FiFileText,
-  FiZap,
   FiArrowRight,
-  FiX,
+  FiBell,
   FiCheck,
-  FiTrash2,
+  FiCheckCircle,
+  FiClock,
+  FiInbox,
   FiRefreshCw,
+  FiSmartphone,
+  FiTrash2,
+  FiX,
+  FiZap,
 } from "react-icons/fi";
+import { getNotificationCtaLabel, resolveNotificationTargetPath } from "../../../core/ui/notificationTarget";
 import { useNotifications } from "../../../core/ui/NotificationContext";
 import { listAllNotificationsWithHistory } from "../../../core/api/notificationsApi";
+import { AnimatedTabs, EmptyIllustrated, HeroButton, PageHero, SectionCard, fadeUp } from "../../../core/ui/components/PageKit";
+import { DAY_GROUPS, dayGroup, notificationVisual, relativeTime } from "../../../core/ui/notificationVisuals";
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
+/*
+ * Centro de notificaciones (skill diseno-ui-spi, esqueleto B): hero, avisos del dispositivo,
+ * pestañas por estado, filtro por área y lista agrupada por día.
+ */
 
-const typeIcon = {
-  alert: <FiAlertTriangle className="text-amber-500" size={18} />,
-  task: <FiCheckCircle className="text-emerald-500" size={18} />,
-  info: <FiInfo className="text-sky-500" size={18} />,
-  error: <FiAlertTriangle className="text-rose-500" size={18} />,
+const fullDate = (v) =>
+  v ? new Date(v).toLocaleString("es-EC", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+
+const PERMISSION_LABEL = {
+  granted: "Permitido en este navegador",
+  denied: "Bloqueado: habilítalo en la configuración del navegador",
+  default: "Aún no se ha pedido permiso",
 };
 
-const normalizeSource = (s) => String(s || "").trim().toLowerCase();
+function DevicePushCard({ pushState, onEnable, onDisable }) {
+  const on = pushState.subscribed;
+  const blocked = pushState.permission === "denied";
+  const help = !pushState.supported
+    ? pushState.isIos && !pushState.isStandalone
+      ? "En iPhone, abre SPI desde el ícono de la pantalla de inicio para poder activarlos."
+      : "Este navegador no permite avisos en el dispositivo. Seguirás viéndolos aquí y en la campana."
+    : on
+      ? "Te llegarán avisos al instante aunque SPI esté cerrado."
+      : "Actívalos para enterarte al instante de lo que te asignan, aunque SPI esté cerrado.";
 
-const getMetaValue = (notification, keys = []) => {
-  const meta = notification?.meta || {};
-  const data = meta?.data || {};
-  for (const key of keys) {
-    if (meta[key] != null && meta[key] !== "") return meta[key];
-    if (data[key] != null && data[key] !== "") return data[key];
-  }
-  return null;
-};
-
-const resolveIcon = (notification) => {
-  const source = normalizeSource(notification?.source);
-  const tipoSolicitud = String(getMetaValue(notification, ["tipo_solicitud"]) || "").toLowerCase();
-  if (source.startsWith("private_purchase")) return <FiShoppingCart className="text-cyan-600" size={18} />;
-  if (source.startsWith("equipment_purchase")) return <FiPackage className="text-indigo-600" size={18} />;
-  if (source.startsWith("permisos_vacaciones") || source.startsWith("vacaciones")) {
-    return tipoSolicitud === "vacaciones" || source.startsWith("vacaciones")
-      ? <FiCalendar className="text-emerald-600" size={18} />
-      : <FiFileText className="text-amber-600" size={18} />;
-  }
-  return typeIcon[notification?.type] || <FiInfo className="text-slate-400" size={18} />;
-};
-
-const fmt = (dateString) => {
-  if (!dateString) return "";
-  return new Date(dateString).toLocaleString("es-EC", {
-    day: "2-digit", month: "short", year: "numeric",
-    hour: "2-digit", minute: "2-digit",
-  });
-};
-
-const TYPE_LABELS = { alert: "Alerta", task: "Tarea", info: "Info", error: "Error" };
-const ALL_TYPES = ["alert", "task", "info", "error"];
-
-// ── Component ─────────────────────────────────────────────────────────────────
+  return (
+    <SectionCard
+      index={1}
+      icon={FiSmartphone}
+      tone={on ? "bg-emerald-50 text-emerald-600" : "bg-amber-50 text-amber-600"}
+      title="Avisos en este dispositivo"
+      subtitle={help}
+      actions={
+        on ? (
+          <button type="button" onClick={onDisable} disabled={pushState.loading} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+            Desactivar
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onEnable}
+            disabled={pushState.loading || !pushState.supported || blocked}
+            title={blocked ? "El navegador los tiene bloqueados" : undefined}
+            className="rounded-xl bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {pushState.loading ? "Activando…" : "Activar en este dispositivo"}
+          </button>
+        )
+      }
+    >
+      <div className="flex flex-wrap gap-2 px-5 py-3 text-xs">
+        <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-semibold ${on ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-600"}`}>
+          <span className={`h-1.5 w-1.5 rounded-full ${on ? "bg-emerald-500" : "bg-slate-400"}`} />
+          {on ? "Activados" : "Desactivados"}
+        </span>
+        {pushState.supported && (
+          <span className={`rounded-full px-3 py-1 ${blocked ? "bg-rose-50 text-rose-700" : "border border-sky-100 bg-white text-slate-600"}`}>
+            {PERMISSION_LABEL[pushState.permission] || "Permiso desconocido"}
+          </span>
+        )}
+        {pushState.activeSubscriptions > 0 && (
+          <span className="rounded-full border border-sky-100 bg-white px-3 py-1 text-slate-600">
+            {pushState.activeSubscriptions} dispositivo{pushState.activeSubscriptions === 1 ? "" : "s"} con avisos
+          </span>
+        )}
+      </div>
+      {pushState.error && <p className="mx-5 mb-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-700">{pushState.error}</p>}
+    </SectionCard>
+  );
+}
 
 export default function AllNotificationsPage() {
-  const {
-    markAsRead,
-    markAll,
-    removeNotification,
-    clearAll,
-    pushState,
-    enableDevicePush,
-    disableDevicePush,
-  } = useNotifications();
+  const { markAsRead, markAll, removeNotification, clearAll, pushState, enableDevicePush, disableDevicePush, refresh } = useNotifications();
   const navigate = useNavigate();
+  const reduce = useReducedMotion();
 
-  const [allNotifs, setAllNotifs] = useState([]);
+  const [all, setAll] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [statusFilter, setStatusFilter] = useState("all");
-  const [typeFilter, setTypeFilter] = useState("all");
+  const [error, setError] = useState(false);
+  const [tab, setTab] = useState("unread");
+  const [area, setArea] = useState("all");
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [tabChosen, setTabChosen] = useState(false);
 
   const fetchAll = useCallback(async () => {
     setLoading(true);
+    setError(false);
     try {
-      const list = await listAllNotificationsWithHistory();
-      setAllNotifs(list);
+      setAll(await listAllNotificationsWithHistory());
     } catch {
-      // silencioso — el contexto sigue funcionando
+      setError(true);
     } finally {
       setLoading(false);
     }
@@ -98,339 +118,210 @@ export default function AllNotificationsPage() {
 
   useEffect(() => { fetchAll(); }, [fetchAll]);
 
-  const filtered = useMemo(() => {
-    return [...allNotifs]
-      .sort((a, b) => {
-        // Limpiadas al final
-        if (!!a.cleared_at !== !!b.cleared_at) return a.cleared_at ? 1 : -1;
-        const pDiff = (b.priority || 0) - (a.priority || 0);
-        if (pDiff !== 0) return pDiff;
-        return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
-      })
+  const counts = useMemo(() => ({
+    unread: all.filter((n) => !n.cleared_at && n.status !== "read").length,
+    active: all.filter((n) => !n.cleared_at).length,
+    cleared: all.filter((n) => n.cleared_at).length,
+    all: all.length,
+  }), [all]);
+
+  // Si no hay nada sin leer, abrir en "Activas" (salvo que el usuario ya eligió).
+  useEffect(() => {
+    if (!loading && !tabChosen) setTab(counts.unread ? "unread" : "active");
+  }, [loading, counts.unread, tabChosen]);
+
+  const areas = useMemo(() => {
+    const m = new Map();
+    all.forEach((n) => {
+      const a = notificationVisual(n).area;
+      m.set(a, (m.get(a) || 0) + 1);
+    });
+    return [...m.entries()].sort((a, b) => b[1] - a[1]);
+  }, [all]);
+
+  const groups = useMemo(() => {
+    const list = all
       .filter((n) => {
-        if (statusFilter === "unread" && (n.status === "read" || n.cleared_at)) return false;
-        if (statusFilter === "read" && (n.status !== "read" || n.cleared_at)) return false;
-        if (statusFilter === "cleared" && !n.cleared_at) return false;
-        if (statusFilter === "active" && n.cleared_at) return false;
-        if (typeFilter !== "all" && n.type !== typeFilter) return false;
+        if (tab === "unread") return !n.cleared_at && n.status !== "read";
+        if (tab === "active") return !n.cleared_at;
+        if (tab === "cleared") return Boolean(n.cleared_at);
         return true;
-      });
-  }, [allNotifs, statusFilter, typeFilter]);
+      })
+      .filter((n) => area === "all" || notificationVisual(n).area === area)
+      .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+    const byDay = new Map(DAY_GROUPS.map((g) => [g, []]));
+    list.forEach((n) => byDay.get(dayGroup(n.created_at)).push(n));
+    return [...byDay.entries()].filter(([, items]) => items.length);
+  }, [all, tab, area]);
 
-  const activeCount = useMemo(() => allNotifs.filter((n) => !n.cleared_at).length, [allNotifs]);
-  const unreadCount = useMemo(() => allNotifs.filter((n) => !n.cleared_at && n.status !== "read").length, [allNotifs]);
-  const clearedCount = useMemo(() => allNotifs.filter((n) => n.cleared_at).length, [allNotifs]);
+  const after = async (fn) => {
+    await fn();
+    await fetchAll();
+    refresh?.();
+  };
 
-  const resolveTargetPath = resolveNotificationTargetPath;
-
-  const handleItemClick = async (notification) => {
-    if (notification.cleared_at) return;
-    await markAsRead(notification.id);
-    const path = resolveTargetPath(notification);
+  const open = async (n) => {
+    if (n.cleared_at) return;
+    if (n.status !== "read") await markAsRead(n.id);
+    const path = resolveNotificationTargetPath(n);
     if (path) navigate(path);
-    fetchAll();
+    else fetchAll();
   };
 
-  const handleMarkAsRead = async (e, id) => {
-    e.stopPropagation();
-    await markAsRead(id);
-    fetchAll();
-  };
-
-  const handleRemove = async (e, id) => {
-    e.stopPropagation();
-    await removeNotification(id);
-    fetchAll();
-  };
-
-  const handleMarkAll = async () => {
-    await markAll();
-    fetchAll();
-  };
-
-  const handleClearAll = async () => {
-    await clearAll();
-    fetchAll();
-  };
+  const filtersOn = tab !== "unread" || area !== "all";
+  let rowIndex = 0;
 
   return (
-    <div className="flex min-w-0 flex-col gap-6">
-      {/* Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex flex-col gap-1">
-          <div className="flex items-center gap-2">
-            <FiBell size={20} className="text-[#6B7280]" />
-            <h1 className="text-lg font-semibold text-[#1F2937]">Notificaciones</h1>
-            {unreadCount > 0 && (
-              <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-600">
-                {unreadCount} sin leer
-              </span>
-            )}
-          </div>
-          <p className="text-xs text-[#6B7280]">
-            {activeCount} activas · {clearedCount} en historial
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={fetchAll}
-            className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-xl border border-[#E5E7EB] px-3 py-1.5 text-xs font-semibold text-[#374151] transition hover:bg-[#F3F4F6] active:scale-[0.97]"
-          >
-            <FiRefreshCw size={12} />
-            Actualizar
-          </button>
-          <button
-            type="button"
-            onClick={handleMarkAll}
-            disabled={unreadCount === 0}
-            className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-xl border border-[#E5E7EB] px-3 py-1.5 text-xs font-semibold text-[#374151] transition hover:bg-[#F3F4F6] disabled:cursor-not-allowed disabled:opacity-40 active:scale-[0.97]"
-          >
-            <FiCheck size={13} />
-            Marcar todas como leidas
-          </button>
-          <button
-            type="button"
-            onClick={handleClearAll}
-            disabled={activeCount === 0}
-            className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-xl border border-[#FCA5A5] px-3 py-1.5 text-xs font-semibold text-rose-600 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-40 active:scale-[0.97]"
-          >
-            <FiTrash2 size={13} />
-            Limpiar activas
-          </button>
-        </div>
-      </div>
+    <div className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4">
+      <PageHero
+        eyebrow="Centro de notificaciones"
+        title="Notificaciones"
+        subtitle="Todo lo que te asignan o requiere tu atención en SPI. Toca un aviso para ir directo al proceso."
+        icon={FiBell}
+        accents={[FiCheckCircle, FiClock, FiZap]}
+        chips={[
+          counts.unread ? { icon: FiInbox, label: `${counts.unread} sin leer` } : { icon: FiCheckCircle, label: "Estás al día" },
+          counts.cleared ? { icon: FiClock, label: `${counts.cleared} en historial` } : null,
+        ]}
+        actions={
+          <>
+            <HeroButton icon={FiRefreshCw} onClick={fetchAll}>Actualizar</HeroButton>
+            <HeroButton icon={FiCheck} primary onClick={() => after(markAll)} disabled={!counts.unread}>Marcar todas como leídas</HeroButton>
+          </>
+        }
+      />
 
-      <div className="rounded-2xl border border-sky-100 bg-[linear-gradient(135deg,#eff6ff_0%,#f8fafc_45%,#ecfeff_100%)] p-4 shadow-[0_8px_24px_rgba(14,116,144,0.08)]">
-        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-          <div className="min-w-0">
-            <p className="text-sm font-semibold text-slate-800">Notificaciones en el dispositivo</p>
-            <p className="mt-1 text-xs leading-5 text-slate-600">
-              {pushState.supported
-                ? pushState.subscribed
-                  ? "Esta PWA ya puede mostrar alertas del sistema en este dispositivo."
-                  : "Activa las notificaciones para recibir alertas aunque la PWA no este abierta."
-                : pushState.isIos && !pushState.isStandalone
-                ? "En iPhone debes abrir la PWA desde la pantalla de inicio para habilitar push."
-                : "Este navegador no soporta notificaciones push para esta PWA."}
-            </p>
-            <p className="mt-2 text-[11px] font-medium uppercase tracking-[0.18em] text-slate-500">
-              Permiso: {pushState.permission || "desconocido"} · Suscripciones activas: {pushState.activeSubscriptions || 0}
-            </p>
-            {pushState.error && (
-              <p className="mt-2 text-xs font-medium text-rose-600">{pushState.error}</p>
-            )}
+      <DevicePushCard pushState={pushState} onEnable={enableDevicePush} onDisable={disableDevicePush} />
+
+      <SectionCard
+        index={2}
+        icon={FiInbox}
+        tone="bg-indigo-50 text-indigo-600"
+        title="Tus avisos"
+        subtitle="Las limpiadas pasan al historial; no se borran."
+      >
+        <div className="flex flex-col gap-3 border-b border-slate-100 px-4 py-3 sm:flex-row sm:items-center">
+          <div className="min-w-0 flex-1">
+            <AnimatedTabs
+              layoutId="notif-tabs"
+              active={tab}
+              onChange={(k) => { setTab(k); setTabChosen(true); }}
+              tabs={[
+                { key: "unread", label: "Sin leer", count: counts.unread },
+                { key: "active", label: "Activas", badge: counts.active },
+                { key: "cleared", label: "Historial", badge: counts.cleared },
+                { key: "all", label: "Todas", badge: counts.all },
+              ]}
+            />
           </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            {pushState.subscribed ? (
-              <button
-                type="button"
-                onClick={disableDevicePush}
-                disabled={pushState.loading}
-                className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-xl border border-rose-200 bg-white px-4 py-2 text-xs font-semibold text-rose-600 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                Desactivar push
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={enableDevicePush}
-                disabled={pushState.loading || !pushState.supported}
-                className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {pushState.loading ? "Activando..." : "Activar en este iPhone"}
-              </button>
-            )}
+          <select
+            value={area}
+            onChange={(e) => setArea(e.target.value)}
+            aria-label="Filtrar por área"
+            className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-sky-100 sm:w-52"
+          >
+            <option value="all">Todas las áreas</option>
+            {areas.map(([a, n]) => <option key={a} value={a}>{a} ({n})</option>)}
+          </select>
+          <div className="flex shrink-0 justify-end">
+            {confirmClear ? (
+            <span className="flex items-center gap-1.5 text-xs text-rose-700">
+              ¿Limpiar {counts.active}?
+              <button type="button" onClick={() => after(clearAll).then(() => setConfirmClear(false))} className="rounded-lg bg-rose-600 px-2.5 py-1 font-semibold text-white hover:bg-rose-700">Sí, limpiar</button>
+              <button type="button" onClick={() => setConfirmClear(false)} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-semibold text-slate-700">No</button>
+            </span>
+          ) : (
+            <button type="button" onClick={() => setConfirmClear(true)} disabled={!counts.active} className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40">
+              <FiTrash2 size={13} /> Limpiar activas
+            </button>
+          )}
           </div>
         </div>
-      </div>
 
-      {/* Filters */}
-      <div className="flex flex-wrap items-center gap-2">
-        {[
-          { value: "all", label: "Todas" },
-          { value: "active", label: "Activas" },
-          { value: "unread", label: "Sin leer" },
-          { value: "read", label: "Leidas" },
-          { value: "cleared", label: `Historial${clearedCount > 0 ? ` (${clearedCount})` : ""}` },
-        ].map((opt) => (
-          <button
-            key={opt.value}
-            type="button"
-            onClick={() => setStatusFilter(opt.value)}
-            className={`min-h-[32px] cursor-pointer rounded-full px-3 py-1 text-xs font-semibold transition active:scale-[0.97] ${
-              statusFilter === opt.value
-                ? "bg-[#1F2937] text-white"
-                : "border border-[#E5E7EB] text-[#6B7280] hover:bg-[#F3F4F6]"
-            }`}
-          >
-            {opt.label}
-          </button>
-        ))}
-
-        <span className="mx-1 h-4 w-px bg-[#E5E7EB]" />
-
-        <button
-          type="button"
-          onClick={() => setTypeFilter("all")}
-          className={`min-h-[32px] cursor-pointer rounded-full px-3 py-1 text-xs font-semibold transition active:scale-[0.97] ${
-            typeFilter === "all"
-              ? "bg-[#1F2937] text-white"
-              : "border border-[#E5E7EB] text-[#6B7280] hover:bg-[#F3F4F6]"
-          }`}
-        >
-          Todos los tipos
-        </button>
-        {ALL_TYPES.map((t) => (
-          <button
-            key={t}
-            type="button"
-            onClick={() => setTypeFilter(t)}
-            className={`min-h-[32px] cursor-pointer rounded-full px-3 py-1 text-xs font-semibold transition active:scale-[0.97] ${
-              typeFilter === t
-                ? "bg-[#1F2937] text-white"
-                : "border border-[#E5E7EB] text-[#6B7280] hover:bg-[#F3F4F6]"
-            }`}
-          >
-            {TYPE_LABELS[t]}
-          </button>
-        ))}
-      </div>
-
-      {/* Content */}
-      {loading ? (
-        <div className="flex items-center justify-center py-16 text-sm text-[#6B7280]">
-          Cargando notificaciones...
-        </div>
-      ) : filtered.length === 0 ? (
-        <div className="flex flex-col items-center gap-3 py-16 text-center">
-          <FiBell size={40} className="text-[#D1D5DB]" />
-          <p className="text-sm font-medium text-[#1F2937]">No hay notificaciones</p>
-          <p className="text-xs text-[#6B7280]">
-            {statusFilter !== "all" || typeFilter !== "all"
-              ? "Prueba cambiando los filtros."
-              : "Cuando recibas una notificacion aparecera aqui."}
-          </p>
-        </div>
-      ) : (
-        <div className="flex flex-col divide-y divide-[#F3F4F6] rounded-2xl border border-[#E5E7EB] bg-white shadow-[0_2px_10px_rgba(0,0,0,0.06)]">
-          {filtered.map((notif) => {
-            const isCleared = !!notif.cleared_at;
-            const isUnread = !isCleared && notif.status !== "read";
-            const hasTarget = !isCleared && !!resolveTargetPath(notif);
-
-            return (
-              <div
-                key={notif.id}
-                role={hasTarget ? "button" : undefined}
-                tabIndex={hasTarget ? 0 : undefined}
-                onClick={hasTarget ? () => handleItemClick(notif) : undefined}
-                onKeyDown={
-                  hasTarget
-                    ? (e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          handleItemClick(notif);
-                        }
-                      }
-                    : undefined
-                }
-                className={`flex min-h-[64px] items-start gap-3 px-4 py-3.5 transition
-                  ${isCleared ? "opacity-50" : ""}
-                  ${isUnread && !isCleared ? "bg-amber-50/60" : ""}
-                  ${hasTarget ? "cursor-pointer hover:bg-[#F3F4F6] active:scale-[0.99]" : ""}
-                `}
-              >
-                {/* Icon */}
-                <div className={`mt-0.5 shrink-0 ${isCleared ? "grayscale" : ""}`}>
-                  {resolveIcon(notif)}
-                </div>
-
-                {/* Body */}
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <p className={`text-sm font-semibold leading-snug ${isCleared ? "text-[#9CA3AF] line-through" : isUnread ? "text-[#1F2937]" : "text-[#374151]"}`}>
-                      {notif.title}
-                    </p>
-                    {notif.priority >= 2 && !isCleared && (
-                      <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-600">
-                        <FiZap size={9} />
-                        Alta
-                      </span>
-                    )}
-                    {isCleared && (
-                      <span className="rounded-full bg-[#F3F4F6] px-1.5 py-0.5 text-[10px] font-medium text-[#9CA3AF]">
-                        Limpiada
-                      </span>
-                    )}
-                    {notif.type && !isCleared && (
-                      <span className="rounded-full border border-[#E5E7EB] px-1.5 py-0.5 text-[10px] font-medium text-[#6B7280]">
-                        {TYPE_LABELS[notif.type] || notif.type}
-                      </span>
-                    )}
-                  </div>
-                  {notif.message && (
-                    <p className={`mt-0.5 text-xs line-clamp-2 ${isCleared ? "text-[#D1D5DB]" : "text-[#6B7280]"}`}>
-                      {notif.message}
-                    </p>
-                  )}
-                  {hasTarget && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleItemClick(notif);
-                      }}
-                      className="mt-2 inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-lg bg-[#1F2937] px-3 py-1 text-xs font-semibold text-white transition hover:bg-[#374151]"
-                    >
-                      {getNotificationCtaLabel(notif)}
-                      <FiArrowRight size={12} />
-                    </button>
-                  )}
-                  <div className="mt-1 flex flex-wrap items-center gap-2">
-                    <p className="font-mono text-[11px] text-[#9CA3AF]">{fmt(notif.created_at)}</p>
-                    {isCleared && notif.cleared_at && (
-                      <p className="font-mono text-[11px] text-[#D1D5DB]">
-                        Limpiada: {fmt(notif.cleared_at)}
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                {/* Actions */}
-                {!isCleared && (
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {isUnread && <span className="h-2 w-2 rounded-full bg-[#2563EB]" title="Sin leer" />}
-                    {isUnread && (
-                      <button
-                        type="button"
-                        onClick={(e) => handleMarkAsRead(e, notif.id)}
-                        title="Marcar como leida"
-                        className="min-h-[32px] min-w-[32px] cursor-pointer rounded-lg p-1.5 text-[#9CA3AF] transition hover:bg-[#F3F4F6] hover:text-[#2563EB]"
+        {loading ? (
+          <div className="space-y-2 p-4">{[0, 1, 2, 3].map((i) => <div key={i} className="h-16 animate-pulse rounded-2xl bg-slate-100" />)}</div>
+        ) : error ? (
+          <p className="m-4 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">No se pudieron cargar tus notificaciones. Intenta con Actualizar.</p>
+        ) : !groups.length ? (
+          <EmptyIllustrated
+            icon={tab === "unread" && area === "all" ? FiCheckCircle : FiBell}
+            tone={tab === "unread" && area === "all" ? "emerald" : "slate"}
+            title={tab === "unread" && area === "all" ? "No tienes avisos pendientes" : "No hay avisos con este filtro"}
+            description={filtersOn && !(tab === "unread" && area === "all") ? "Prueba con otra pestaña o quita el filtro de área." : "Cuando algo requiera tu atención aparecerá aquí."}
+            action={area !== "all" ? <button type="button" onClick={() => setArea("all")} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">Quitar filtro de área</button> : null}
+          />
+        ) : (
+          <div className="pb-2">
+            {groups.map(([label, items]) => (
+              <div key={label}>
+                <p className="sticky top-0 z-[1] bg-white/95 px-5 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-500 backdrop-blur">{label}</p>
+                <ul className="space-y-2 px-3">
+                  {items.map((n) => {
+                    const { Icon, tone, area: areaLabel } = notificationVisual(n);
+                    const cleared = Boolean(n.cleared_at);
+                    const unread = !cleared && n.status !== "read";
+                    const target = !cleared && resolveNotificationTargetPath(n);
+                    const i = rowIndex++;
+                    return (
+                      <motion.li
+                        key={n.id}
+                        {...fadeUp(reduce, Math.min(i, 8))}
+                        whileHover={target && !reduce ? { y: -2 } : undefined}
+                        onClick={target ? () => open(n) : undefined}
+                        role={target ? "button" : undefined}
+                        tabIndex={target ? 0 : undefined}
+                        onKeyDown={target ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(n); } } : undefined}
+                        className={`group flex items-start gap-3 rounded-2xl border p-3.5 transition ${
+                          cleared
+                            ? "border-slate-100 bg-slate-50/60"
+                            : unread
+                              ? "border-sky-200 bg-sky-50/40 hover:shadow-md hover:shadow-sky-100"
+                              : "border-slate-200 bg-white hover:shadow-md hover:shadow-sky-100"
+                        } ${target ? "cursor-pointer" : ""}`}
                       >
-                        <FiCheck size={14} />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={(e) => handleRemove(e, notif.id)}
-                      title="Limpiar"
-                      aria-label="Limpiar notificacion"
-                      className="min-h-[32px] min-w-[32px] cursor-pointer rounded-lg p-1.5 text-[#9CA3AF] transition hover:bg-rose-50 hover:text-rose-500"
-                    >
-                      <FiX size={14} />
-                    </button>
-                  </div>
-                )}
+                        <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${cleared ? "bg-slate-100 text-slate-400" : tone}`}>
+                          <Icon size={18} />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">{areaLabel}</span>
+                            <span className="text-[11px] text-slate-500" title={fullDate(n.created_at)}>{relativeTime(n.created_at)}</span>
+                            {n.priority >= 2 && !cleared && (
+                              <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700"><FiZap size={9} /> Urgente</span>
+                            )}
+                            {cleared && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">Limpiada {relativeTime(n.cleared_at)}</span>}
+                          </div>
+                          <p className={`mt-0.5 text-sm leading-snug ${cleared ? "text-slate-500" : unread ? "font-semibold text-slate-900" : "font-medium text-slate-700"}`}>{n.title}</p>
+                          {n.message && <p className={`mt-0.5 text-xs leading-relaxed ${cleared ? "text-slate-400" : "text-slate-600"}`}>{n.message}</p>}
+                          {target && (
+                            <span className="mt-1.5 inline-flex items-center gap-1 text-xs font-semibold text-blue-600 group-hover:text-blue-700">
+                              {getNotificationCtaLabel(n)} <FiArrowRight size={12} />
+                            </span>
+                          )}
+                        </div>
+                        {!cleared && (
+                          <div className="flex shrink-0 items-center gap-1">
+                            {unread && (
+                              <button type="button" onClick={(e) => { e.stopPropagation(); after(() => markAsRead(n.id)); }} title="Marcar como leída" aria-label="Marcar como leída" className="rounded-lg p-2 text-slate-400 transition hover:bg-white hover:text-blue-600">
+                                <FiCheck size={15} />
+                              </button>
+                            )}
+                            <button type="button" onClick={(e) => { e.stopPropagation(); after(() => removeNotification(n.id)); }} title="Limpiar" aria-label="Limpiar notificación" className="rounded-lg p-2 text-slate-400 transition hover:bg-rose-50 hover:text-rose-500">
+                              <FiX size={15} />
+                            </button>
+                          </div>
+                        )}
+                      </motion.li>
+                    );
+                  })}
+                </ul>
               </div>
-            );
-          })}
-        </div>
-      )}
+            ))}
+          </div>
+        )}
+      </SectionCard>
 
-      <p className="text-center text-[11px] text-[#9CA3AF]">
-        Se muestran hasta 200 notificaciones incluyendo el historial.
-      </p>
+      <p className="text-center text-[11px] text-slate-500">Se muestran tus últimas 200 notificaciones, incluido el historial.</p>
     </div>
   );
 }

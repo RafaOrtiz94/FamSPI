@@ -30,6 +30,8 @@ export const PURCHASE_ROLE_GROUPS = {
   jefe_tecnico: ['jefe_tecnico', 'jefe_de_tecnico', 'jefe_servicio', 'jefe_servicio_tecnico', 'jefe_de_servicio_tecnico'],
   logistica: ['logistica', 'jefe_logistica'],
   operaciones: ['operaciones', 'jefe_operaciones', 'jefe_de_operaciones', 'analista_operaciones'],
+  // Gestiona disponibilidad, proforma y reserva desde 2026-11-28 (antes ACP).
+  jefe_operaciones: ['jefe_operaciones', 'jefe_de_operaciones'],
   gerencia: ['gerencia', 'gerencia_general', 'gerente_general', 'director', 'gerente'],
   admin: ['admin', 'administrador'],
 };

@@ -7,9 +7,15 @@ Módulo de gestión de postulantes/candidatos. Ruta pública montada en `/api/ap
 
 Prefijo: `/api/applicants` (montado en mountPublicRoutes — sin autenticación JWT global)
 
-- **GET /api/applicants/** — `listApplicants` — sin autenticación
-- **GET /api/applicants/:id** — `getApplicantById` — sin autenticación
-- **POST /api/applicants/import** — `importApplicant` — `applicantsApiKey` middleware + rate limit (10 req/min)
+- **GET /api/applicants/** — `listApplicants` — JWT + rol TH (hasta 2026-11-28 era público: fuga de datos de salud)
+- **GET /api/applicants/:id** — `getApplicantById` — JWT + rol TH
+- **POST /api/applicants/import** — `importApplicant` — `applicantsApiKey` middleware + rate limit (10 req/min). Legacy Google Forms/Apps Script.
+
+### Enlace público por vacante (reemplaza Google Forms, 2026-11-28)
+- **POST /api/v1/personnel-requests/:id/public-link** — TH obtiene/genera el token (`personnel_requests.public_apply_token`, migración 366).
+- **GET /api/v1/applicants/public/:token** — datos públicos de la vacante (`open` = estado `aprobada`/`en_proceso`).
+- **POST /api/v1/applicants/public/:token** — postulación (rate limit 5 / 10 min). `applicantsPublicLink.service.js` filtra por lista blanca, fija cargo y vacante desde el servidor y llama a `importApplicant` con `applicantSource: "enlace_publico"`.
+- Frontend: `/postular/:token` → `modules/talento/pages/ApplicantPublicFormPage.jsx`; botón "Enlace para postulantes" en `PipelineWorkspace.jsx`.
 
 ## 3. Flujo principal
 

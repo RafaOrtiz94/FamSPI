@@ -3,9 +3,12 @@ jest.mock("../../../config/logger", () => ({ info: jest.fn(), warn: jest.fn(), e
 jest.mock("uuid", () => ({ v4: () => "00000000-0000-4000-8000-000000000000" }));
 
 const db = require("../../../config/db");
-const { dispatchOrder } = require("../consumableFiles.service");
+const { dispatchOrder, shipDispatch, returnDispatch } = require("../consumableFiles.service");
 
-const logistica = { id: 9, role: "jefe_logistica" };
+// Flujo 2026-11-25: backoffice_comercial registra egreso + factura; jefe_logistica despacha.
+const backoffice = { id: 9, role: "backoffice_comercial" };
+let inventoryUploadedAt = "2026-11-06T10:00:00Z";
+let pendingShipment = false;
 
 // Pedido aprobado con 2 lineas de 10 unidades; la linea 2 ya tuvo 4 trasladadas a otro pedido.
 const buildClient = () => {
@@ -14,6 +17,10 @@ const buildClient = () => {
     release: jest.fn(),
     query: jest.fn(async (sql, params) => {
       const text = String(sql);
+      if (text.includes("product_inventory_imports i ON i.is_current")) {
+        return { rows: [{ import_id: 3, uploaded_at: inventoryUploadedAt, required_after: "2026-11-05T08:00:00Z" }] };
+      }
+      if (text.includes("consumable_dispatch_shipments WHERE consumable_order_id")) return { rows: pendingShipment ? [{ n: 1 }] : [] };
       if (text.includes("FROM public.consumable_orders")) return { rows: [{ id: 5, status: "approved", consumable_file_id: "f1" }] };
       if (text.includes("FROM public.consumable_order_lines")) {
         return {
@@ -33,24 +40,46 @@ const buildClient = () => {
   return { client, inserts };
 };
 
-const base = { orderId: 5, dispatchDate: "2026-11-05", egresoNumber: "EG-1", user: logistica };
+const base = { orderId: 5, invoiceDate: "2026-11-05", invoiceNumber: "001-002-45", egresoNumber: "EG-1", user: backoffice };
+const oneLine = [{ order_line_id: 1, sent_units: 1 }];
 
-describe("consumable-files – dispatchOrder", () => {
-  test("exige numero de egreso y fecha", async () => {
+describe("consumable-files – dispatchOrder (egreso)", () => {
+  beforeEach(() => { inventoryUploadedAt = "2026-11-06T10:00:00Z"; pendingShipment = false; });
+
+  test("exige numero y fecha de egreso; la factura es opcional", async () => {
     buildClient();
-    await expect(dispatchOrder({ ...base, egresoNumber: " ", lines: [{ order_line_id: 1, sent_units: 1 }] }))
-      .rejects.toMatchObject({ code: "DISPATCH_EGRESO_REQUIRED" });
-    await expect(dispatchOrder({ ...base, dispatchDate: "", lines: [{ order_line_id: 1, sent_units: 1 }] }))
-      .rejects.toMatchObject({ code: "DISPATCH_DATE_REQUIRED" });
+    await expect(dispatchOrder({ ...base, egresoNumber: " ", lines: oneLine })).rejects.toMatchObject({ code: "DISPATCH_EGRESO_REQUIRED" });
+    await expect(dispatchOrder({ ...base, invoiceDate: "", lines: oneLine })).rejects.toMatchObject({ code: "EGRESO_DATE_REQUIRED" });
+    await expect(dispatchOrder({ ...base, invoiceNumber: "x", lines: oneLine })).rejects.toMatchObject({ code: "EGRESO_INVOICE_INVALID" });
   });
 
-  test("solo jefe_logistica despacha", async () => {
-    buildClient();
-    await expect(dispatchOrder({ ...base, user: { id: 1, role: "gerencia" }, lines: [] }))
-      .rejects.toMatchObject({ code: "FORBIDDEN_ORDER_DISPATCH" });
+  test("sin factura registra el egreso y no crea la factura (queda Por facturar)", async () => {
+    const { client, inserts } = buildClient();
+    await dispatchOrder({ ...base, invoiceNumber: "", invoiceDate: null, egresoDate: "2026-11-05", lines: oneLine }).catch(() => null);
+    expect(inserts.length).toBe(2);
+    expect(client.query.mock.calls.some(([sql]) => String(sql).includes("consumable_dispatch_shipments (dispatch_batch_id"))).toBe(true);
+    expect(client.query.mock.calls.some(([sql]) => String(sql).includes("INSERT INTO public.consumable_dispatch_invoices"))).toBe(false);
   });
 
-  test("una linea ausente no se despacha y se guarda egreso/fecha", async () => {
+  test("solo backoffice_comercial registra egresos (logistica ya no)", async () => {
+    buildClient();
+    await expect(dispatchOrder({ ...base, user: { id: 1, role: "jefe_logistica" }, lines: [] }))
+      .rejects.toMatchObject({ code: "FORBIDDEN_ORDER_EGRESO" });
+  });
+
+  test("sin inventario cargado despues del pedido o del ultimo egreso no hay egreso", async () => {
+    buildClient();
+    inventoryUploadedAt = "2026-11-04T10:00:00Z";
+    await expect(dispatchOrder({ ...base, lines: oneLine })).rejects.toMatchObject({ code: "EGRESO_INVENTORY_OUTDATED" });
+  });
+
+  test("un egreso pendiente de despacho bloquea otro egreso del mismo pedido", async () => {
+    buildClient();
+    pendingShipment = true;
+    await expect(dispatchOrder({ ...base, lines: oneLine })).rejects.toMatchObject({ code: "EGRESO_PENDING_SHIPMENT" });
+  });
+
+  test("una linea ausente no sale y se guarda egreso/fecha de factura", async () => {
     const { inserts } = buildClient();
     await dispatchOrder({ ...base, lines: [{ order_line_id: 1, sent_units: 3 }] }).catch(() => null);
     // params: [order, line, sent, pending, notes, user, date, egreso, batch, price congelado]
@@ -64,5 +93,13 @@ describe("consumable-files – dispatchOrder", () => {
     buildClient();
     await expect(dispatchOrder({ ...base, lines: [{ order_line_id: 2, sent_units: 7 }] }))
       .rejects.toMatchObject({ code: "DISPATCH_EXCEEDS_REMAINING" });
+  });
+
+  test("despachar o devolver es solo de jefe_logistica; devolver exige motivo", async () => {
+    const logistica = { id: 2, role: "jefe_logistica" };
+    await expect(shipDispatch({ batchId: "x", shipDate: "2026-11-06", user: backoffice })).rejects.toMatchObject({ code: "FORBIDDEN_ORDER_DISPATCH" });
+    await expect(returnDispatch({ batchId: "x", reason: "falta producto", user: backoffice })).rejects.toMatchObject({ code: "FORBIDDEN_ORDER_DISPATCH" });
+    await expect(returnDispatch({ batchId: "x", reason: "no", user: logistica })).rejects.toMatchObject({ code: "RETURN_REASON_REQUIRED" });
+    await expect(shipDispatch({ batchId: "x", shipDate: "", user: logistica })).rejects.toMatchObject({ code: "DISPATCH_DATE_REQUIRED" });
   });
 });

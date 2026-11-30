@@ -5741,7 +5741,7 @@ async function listarResumenColaboradores({ departmentId = null, year = null, em
   };
 
   for (const user of usersResult.rows) {
-    if (String(user.applicant_source || "").toLowerCase() === "google_forms") {
+    if (["google_forms", "enlace_publico"].includes(String(user.applicant_source || "").toLowerCase())) {
       continue;
     }
     const userEmail = user.email || null;

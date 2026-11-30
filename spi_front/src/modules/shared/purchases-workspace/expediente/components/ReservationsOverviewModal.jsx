@@ -160,7 +160,7 @@ const ReservationsOverviewModal = ({
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="space-y-2">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded-full bg-slate-900 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-white">
+                        <span className="rounded-full bg-sky-100 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-sky-800">
                           {getPurchaseTypeLabel(item?.purchase_type)}
                         </span>
                         {isCurrentPurchase && (

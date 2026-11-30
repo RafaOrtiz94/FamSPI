@@ -33,3 +33,12 @@ JWT de navegador. Valida un ID token Google contra el audience exacto definido
 en `GMAIL_CONTEXT_ADDON_AUDIENCE`, resuelve un usuario SPI activo por correo y
 solo entonces ejecuta el servicio. Si el audience no esta configurado, responde
 `503 GMAIL_CONTEXT_ADDON_NOT_CONFIGURED` y no acepta datos.
+
+## Arreglos y rediseño (2026-11-28)
+
+- Procesos candidatos de un cliente (`findClientProcesses`): compra pública por `client_id` o `client_request_id`; compra privada por `client_request_id`, `client_snapshot.id`, `client_snapshot.registered_client_id` o RUC (`client_identifier`/`ruc`), porque casi ninguna privada guarda `client_request_id`; y Business Case (`v_business_cases.client_id`). Antes las privadas y los BC nunca aparecían.
+- Búsqueda de procesos y autovínculo filtran por acceso real del usuario (`assertParticipantAccess`); antes la búsqueda mostraba procesos que luego daban 403 al vincular.
+- Id que no es UUID → 404 (antes 500 por error de Postgres).
+- `GET /communications` devuelve `counts` por estado.
+- Pantalla `/gmail-context` (`GmailContextCommunications.jsx`) rehecha con la skill de diseño: página completa (antes ventana flotante), indicadores-filtro Por clasificar / Vinculados / Descartados, vista previa del correo, estados de proceso legibles, pasos cliente → proceso → vincular, descarte con confirmación y "Abrir proceso" en los vinculados.
+- Pruebas: `__tests__/gmailContext.service.test.js`.

@@ -136,6 +136,8 @@ const normalizeEvent = (row, overrides = {}) => {
     user_id: Number.isFinite(Number(overrides.user_id ?? row.user_id)) ? Number(overrides.user_id ?? row.user_id) : null,
     user_name: overrides.user_name || row.user_name || null,
     source_path: overrides.source_path || sourceConfig.path,
+    // id en servicio.cronograma_actividades_tecnicas: solo esas filas se corrigen desde el cronograma.
+    activity_id: overrides.activity_id || null,
   };
 };
 
@@ -212,6 +214,7 @@ async function listManualActivities({ from, to, scope, user }) {
   return rows.map((row) =>
     normalizeEvent(row, {
       source_type: row.source_type === "manual" ? "manual" : row.source_type,
+      activity_id: row.id,
     }),
   );
 }

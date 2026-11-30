@@ -23,6 +23,7 @@ import {
 } from 'react-icons/fi';
 import RoleGatedAction from '../../components/RoleGatedAction';
 import TabBadge from '../../components/TabBadge';
+import { StageHeader } from '../components/StageKit';
 import WorkflowStep from '../../components/WorkflowStep';
 import FileUploadZone from '../../../../../core/ui/components/FileUploadZone';
 import { promptDialog } from '../../../../../core/ui/utils/promptDialog';
@@ -45,7 +46,6 @@ import {
   confirmPrivateImportApproval,
   renewPrivatePurchaseReservation,
   uploadPrivatePurchaseProforma,
-  requestPrivatePurchaseProforma,
   uploadPrivatePurchaseSignedProforma,
   getPrivatePurchaseActiveReservations,
   reservePrivatePurchaseInternalUnit,
@@ -120,7 +120,13 @@ const AVAILABILITY_STATUSES = {
 };
 
 /* Roles that can approve/reject on behalf of the client (CU decision) */
-const CU_APPROVAL_ROLES = ['comercial', 'asesor_comercial', 'analista_comercial', 'acp_comercial', 'gerencia', 'gerencia_general', 'jefe_comercial'];
+// Disponibilidad, respuesta del proveedor, proforma y reserva: Jefe de Operaciones (antes ACP, 2026-11-28).
+const AVAILABILITY_ROLES = ['jefe_operaciones', 'gerencia', 'gerencia_general', 'jefe_comercial'];
+// La proforma firmada la firma gerencia y la suben gerencia o ACP.
+const SIGNED_PROFORMA_ROLES = ['acp_comercial', 'gerencia', 'gerencia_general'];
+// Aprobación del cliente en CU: comercial; en pública también ACP (lleva el proceso con la entidad).
+const CU_APPROVAL_ROLES_PRIVATE = ['comercial', 'asesor_comercial', 'analista_comercial', ...AVAILABILITY_ROLES];
+const CU_APPROVAL_ROLES_PUBLIC = ['comercial', 'asesor_comercial', 'analista_comercial', 'acp_comercial', 'gerencia', 'gerencia_general', 'jefe_comercial'];
 
 /* ─── Private purchase availability derivation ─────────────────────────────
  * private_purchase_requests doesn't have an availability_status column —
@@ -206,9 +212,6 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
   const [providerDeliveryNotesDraft, setProviderDeliveryNotesDraft] = useState('');
   const [providerDeliveryLoading,    setProviderDeliveryLoading]    = useState(false);
 
-  /* ── Paso solicitar proforma al proveedor ─────────────────── */
-  const [proformaRequestNotes,  setProformaRequestNotes]  = useState('');
-  const [proformaRequestLoading, setProformaRequestLoading] = useState(false);
 
   /* ── Paso proforma sin firmar + Reserva ───────────────────── */
   const [proformaFile,          setProformaFile]          = useState(null);
@@ -293,7 +296,7 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
   const internalReservation = purchase?.extra?.internal_reservation?.unit_id && !purchase?.extra?.internal_reservation?.released_at
     ? purchase.extra.internal_reservation
     : null;
-  const canUseInternalStock = userRoles.some((r) => ['comercial', 'asesor_comercial', 'analista_comercial', 'acp_comercial', 'jefe_comercial', 'gerencia', 'gerencia_general'].includes(r));
+  const canUseInternalStock = userRoles.some((r) => ['comercial', 'asesor_comercial', 'analista_comercial', 'jefe_operaciones', 'jefe_comercial', 'gerencia', 'gerencia_general'].includes(r));
   const [internalStockBusy, setInternalStockBusy] = useState(null);
   // Comodato con BC sin solicitud al proveedor ni reserva: el paso lo resuelve el asesor (stock interno primero).
   const stockCheckByAdvisor = isPrivate && Boolean(purchase?.availability_parallel) && !purchase?.forwarded_to_acp_at && !internalReservation;
@@ -320,7 +323,7 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
       await forwardPrivatePurchaseToAcp(purchase.id);
       await refresh();
     } catch (err) {
-      setError(err?.response?.data?.message || err.message || 'No se pudo enviar la solicitud al ACP');
+      setError(err?.response?.data?.message || err.message || 'No se pudo enviar la solicitud a Operaciones');
     } finally {
       setInternalStockBusy(null);
     }
@@ -351,8 +354,8 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
    * (no email sending, no provider request forms).
    */
   const actionRoles = isPrivate
-    ? ['acp_comercial', 'gerencia', 'gerencia_general', 'jefe_comercial', 'backoffice_comercial']
-    : ['acp_comercial', 'gerencia', 'gerencia_general', 'jefe_comercial'];
+    ? AVAILABILITY_ROLES
+    : AVAILABILITY_ROLES;
 
   /* ── supplier request / provider response ───────────────────── */
   const runSupplierAction = async (actionName, handler) => {
@@ -443,7 +446,7 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
     }
   };
 
-  const canApproveCu = userRoles.some((r) => CU_APPROVAL_ROLES.includes(r));
+  const canApproveCu = userRoles.some((r) => (isPrivate ? CU_APPROVAL_ROLES_PRIVATE : CU_APPROVAL_ROLES_PUBLIC).includes(r));
   const canResolvePrivateAvailability = userRoles.some((r) => [
     'comercial',
     'asesor_comercial',
@@ -453,7 +456,7 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
     'gerencia_general',
   ].includes(r));
   const canManagePrivateSupplierAvailability = userRoles.some((r) => [
-    'acp_comercial',
+    'jefe_operaciones',
     'jefe_comercial',
     'gerencia',
     'gerencia_general',
@@ -462,7 +465,7 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
     && !purchase?.availability_email_sent_at
     && (isPrivate ? availStatus === 'acp_availability_requested' : purchase?.status === 'pending_provider_assignment');
   const canRenewReservation = userRoles.some((r) => [
-    'acp_comercial',
+    'jefe_operaciones',
     'jefe_comercial',
     'gerencia',
     'gerencia_general',
@@ -585,40 +588,19 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
     }
   };
 
-  /* ── Solicitar proforma al proveedor (envía email por SPI o solo registra) ── */
-  const handleRequestProforma = async (viaEmail = true) => {
+  /* ── Solicitar proforma al proveedor: siempre por el chat del proceso (queda registrado) ── */
+  const handleRequestProforma = () => {
     if (!isPrivate) return;
-    if (viaEmail) {
-      // Correo por el chat del proceso; al enviarlo el backend registra la solicitud.
-      const items = (purchase?.provider_response?.items || []).filter((item) => item?.available_type !== 'none' && item?.decision !== 'reject');
-      openProcessEmail({
-        entityType: 'private_purchase',
-        entityId: purchase.id,
-        purpose: 'proforma_request',
-        to: purchase?.provider_email || providerEmail,
-        subject: `Solicitud de proforma - ${purchase?.client_snapshot?.commercial_name || purchase?.client_snapshot?.name || 'Cliente'}`,
-        body: providerEmailBody('Solicitamos por favor la proforma de los siguientes equipos:', items.length ? items : equipmentItems),
-      });
-      return;
-    }
-    setProformaRequestLoading(true);
-    setError(null);
-    try {
-      await requestPrivatePurchaseProforma(purchase.id, {
-        providerEmail: providerEmail.trim(),
-        notes: proformaRequestNotes.trim(),
-        viaEmail,
-      });
-      setProformaRequestNotes('');
-      await refresh();
-    } catch (err) {
-      const message = typeof err === 'string'
-        ? err
-        : err?.response?.data?.message || err?.response?.data?.error || err?.message || 'No se pudo solicitar la proforma';
-      setError(message);
-    } finally {
-      setProformaRequestLoading(false);
-    }
+    // Al enviar el correo con su purpose, el backend registra la solicitud de proforma.
+    const items = (purchase?.provider_response?.items || []).filter((item) => item?.available_type !== 'none' && item?.decision !== 'reject');
+    openProcessEmail({
+      entityType: 'private_purchase',
+      entityId: purchase.id,
+      purpose: 'proforma_request',
+      to: purchase?.provider_email || providerEmail,
+      subject: `Solicitud de proforma - ${purchase?.client_snapshot?.commercial_name || purchase?.client_snapshot?.name || 'Cliente'}`,
+      body: providerEmailBody('Solicitamos por favor la proforma de los siguientes equipos:', items.length ? items : equipmentItems),
+    });
   };
 
   /* ── Subir proforma firmada por el proveedor ───────────────── */
@@ -729,7 +711,7 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
     : null;
   const reservationExpired = reservationDaysRemaining !== null && reservationDaysRemaining <= 0;
 
-  const canUploadProforma = userRoles.some((r) => ['acp_comercial', 'gerencia', 'gerencia_general', 'jefe_comercial'].includes(r));
+  const canUploadProforma = userRoles.some((r) => AVAILABILITY_ROLES.includes(r));
 
   // Step number offsets (isInternal skips Paso 2 "Registrar respuesta proveedor")
   // Confirmación con cliente
@@ -765,18 +747,11 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
 
   /* ── render ──────────────────────────────────────────────────── */
   return (
-    <div className="flex flex-col min-w-0">
+    <div className="flex min-w-0 flex-col gap-4">
       {/* Header */}
-      <div className="flex items-center justify-between px-6 py-4 bg-white border-b border-slate-200">
-        <div>
-          <h2 className="text-lg font-semibold text-ink-slate">Disponibilidad</h2>
-          <p className="text-xs text-warm-ash mt-0.5">Verificación de disponibilidad del equipo</p>
-        </div>
-        {/* En privadas el contrato exige la proforma firmada: hasta entonces la pestaña sigue pendiente. */}
-        <TabBadge status={statusInfo.variant === 'green' && (!isPrivate || signedProformaUploaded) ? 'completado' : 'pendiente'} />
-      </div>
+      <StageHeader stage="disponibilidad" title="Disponibilidad" subtitle="Confirma si el equipo está en inventario o con el proveedor, resérvalo y gestiona la proforma." status={statusInfo.variant === 'green' && (!isPrivate || signedProformaUploaded) ? 'completado' : 'pendiente'} />
 
-      <div className="p-6 space-y-6">
+      <div className="space-y-4">
         {/* Error global */}
         <AnimatePresence>
           {error && (
@@ -786,7 +761,7 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
               exit={{ opacity: 0, height: 0 }}
               className="overflow-hidden"
             >
-              <div className="p-4 bg-red-50 border border-red-200 rounded-xl">
+              <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl">
                 <div className="flex items-start gap-3">
                   <FiAlertCircle className="text-alert-red mt-0.5 shrink-0" size={18} />
                   <p className="text-sm text-red-800">{error}</p>
@@ -801,8 +776,8 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
         />
 
         {/* Estado actual */}
-        <div className="bg-white rounded-xl border border-soft-border p-5 shadow-ambient">
-          <h3 className="text-sm font-semibold text-ink-slate mb-4">Estado actual</h3>
+        <div className="rounded-3xl border border-slate-200 bg-white p-5">
+          <h3 className="text-base font-semibold text-slate-900 mb-4">Estado actual</h3>
           <div className="flex flex-wrap items-center gap-3 mb-4">
             <div className={`px-3 py-1.5 rounded-full text-xs font-medium ${
               statusInfo.variant === 'green' ? 'bg-green-soft text-operative-green' :
@@ -870,7 +845,7 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
             <div>
               <p className="text-sm font-semibold text-operative-green">Cliente aprobó condición de uso</p>
               <p className="text-xs text-warm-ash mt-0.5">
-                ACP Comercial fue notificado para continuar con la proforma y la reserva del equipo.
+                Jefe de Operaciones fue notificado para continuar con la proforma y la reserva del equipo.
               </p>
             </div>
           </div>
@@ -911,7 +886,7 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
                   <FiUserCheck size={18} />
                 </div>
                 <div>
-                  <h3 className="text-sm font-semibold text-ink-slate">Disponible en condición de uso (CU)</h3>
+                  <h3 className="text-base font-semibold text-slate-900">Disponible en condición de uso (CU)</h3>
                   <p className="text-xs text-warm-ash mt-0.5">
                     El proveedor confirmó que el equipo <strong>no está disponible nuevo</strong>, pero sí en
                     condición de uso. Se requiere la aprobación del cliente para continuar.
@@ -980,7 +955,7 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
                   <FiAlertTriangle size={18} />
                 </div>
                 <div>
-                  <h3 className="text-sm font-semibold text-ink-slate">
+                  <h3 className="text-base font-semibold text-slate-900">
                     Disponible nuevo vía importación — aprobación vinculante del cliente
                   </h3>
                   <p className="text-xs text-warm-ash mt-0.5">
@@ -1063,7 +1038,7 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
                   <FiShield size={18} />
                 </div>
                 <div>
-                  <h3 className="text-sm font-semibold text-ink-slate">
+                  <h3 className="text-base font-semibold text-slate-900">
                     Disponible nuevo vía importación — confirmación ACP requerida
                   </h3>
                   <p className="text-xs text-warm-ash mt-0.5">
@@ -1127,20 +1102,20 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
         <WorkflowStep
           stepNumber={1}
           title={isPrivate ? 'Verificar disponibilidad del equipo' : 'Verificar disponibilidad (inventario / proveedor)'}
-          actor={stockCheckByAdvisor ? 'Asesor Comercial' : 'ACP Comercial'}
+          actor={stockCheckByAdvisor ? 'Asesor Comercial' : 'Jefe de Operaciones'}
           status={roleStepStatus(
             isInternal || Boolean(purchase?.availability_email_sent_at) || Boolean(internalReservation),
             isPrivate
               ? (availStatus === 'acp_availability_requested' || purchase?.status === 'sent_to_acp' || stockCheckByAdvisor)
               : true,
             stockCheckByAdvisor
-              ? ['comercial','asesor_comercial','analista_comercial','acp_comercial','gerencia','gerencia_general','jefe_comercial']
-              : ['acp_comercial','gerencia','gerencia_general','jefe_comercial','backoffice_comercial'],
+              ? ['comercial','asesor_comercial','analista_comercial','jefe_operaciones','gerencia','gerencia_general','jefe_comercial']
+              : AVAILABILITY_ROLES,
           )}
           completedAt={purchase?.availability_email_sent_at || undefined}
         >
           {/* Comodato con BC: primero el stock interno (en tiempo real). Si se reserva una unidad
-              no se pide al proveedor; si no hay o no se usa, se envia la solicitud al ACP
+              no se pide al proveedor; si no hay o no se usa, se envia la solicitud a Operaciones
               (el proveedor tarda hasta 90 dias). La reserva se libera si el BC no es factible. */}
           {isPrivate && purchase?.availability_parallel && (
             <div className="space-y-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs">
@@ -1188,7 +1163,7 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
                     </div>
                   )}
                   {purchase?.forwarded_to_acp_at ? (
-                    <p className="text-warm-ash">Solicitud de disponibilidad enviada al ACP.</p>
+                    <p className="text-warm-ash">Solicitud de disponibilidad enviada a Operaciones.</p>
                   ) : canUseInternalStock && !invLoading && (
                     <button type="button" onClick={handleRequestSupplierAvailability} disabled={Boolean(internalStockBusy)}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 font-semibold text-ink-slate hover:bg-fog disabled:opacity-50">
@@ -1220,7 +1195,7 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
                     <FiPackage size={18} />
                   </div>
                   <div>
-                    <h3 className="text-sm font-semibold text-ink-slate">Inventario interno</h3>
+                    <h3 className="text-base font-semibold text-slate-900">Inventario interno</h3>
                     <p className="text-xs text-warm-ash">Unidades sin asignar disponibles</p>
                   </div>
                 </div>
@@ -1373,7 +1348,7 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
                     <FiMail size={18} />
                   </div>
                   <div>
-                    <h3 className="text-sm font-semibold text-ink-slate">Solicitud al proveedor</h3>
+                    <h3 className="text-base font-semibold text-slate-900">Solicitud al proveedor</h3>
                     <p className="text-xs text-warm-ash">
                       {!hasInternalStock
                         ? 'Sin stock interno — solicita disponibilidad al proveedor'
@@ -1381,8 +1356,8 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
                     </p>
                   </div>
                   {isSupplier && (
-                    <span className="ml-auto px-3 py-1 rounded-full bg-action-blue/10 text-action-blue text-xs font-semibold">
-                      Enviada
+                    <span className={`ml-auto px-3 py-1 rounded-full text-xs font-semibold ${purchase?.availability_email_sent_at ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
+                      {purchase?.availability_email_sent_at ? 'Correo enviado' : 'Falta enviar el correo'}
                     </span>
                   )}
                 </div>
@@ -1424,7 +1399,7 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
                     </button>
                   </div>
                   {!canManagePrivateSupplierAvailability && isPrivate && (
-                    <p className="text-xs text-warm-ash">Solo ACP/gerencia puede enviar solicitud al proveedor.</p>
+                    <p className="text-xs text-warm-ash">Solo Jefe de Operaciones o jefatura pueden enviar la solicitud al proveedor.</p>
                   )}
                   {purchase?.availability_email_sent_at && (
                     <p className="text-xs text-warm-ash">
@@ -1442,11 +1417,11 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
           <WorkflowStep
             stepNumber={2}
             title="Registrar respuesta del proveedor"
-            actor="ACP Comercial"
+            actor="Jefe de Operaciones"
             status={roleStepStatus(
               Boolean(purchase?.provider_response_at),
               Boolean(purchase?.availability_email_sent_at) && availStatus === 'acp_availability_requested',
-              ['acp_comercial','gerencia','gerencia_general','jefe_comercial','backoffice_comercial'],
+              AVAILABILITY_ROLES,
             )}
             completedAt={purchase?.provider_response_at || undefined}
           >
@@ -1586,7 +1561,7 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
                   Registrar respuesta
                 </button>
                 {!canManagePrivateSupplierAvailability && isPrivate && (
-                  <p className="text-xs text-warm-ash">Solo ACP/gerencia puede registrar la respuesta del proveedor.</p>
+                  <p className="text-xs text-warm-ash">Solo Jefe de Operaciones o jefatura pueden registrar la respuesta del proveedor.</p>
                 )}
                 {purchase?.provider_response_at && (
                   <p className="text-xs text-warm-ash">
@@ -1620,7 +1595,7 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
                 <div className="space-y-3">
                   {/* Resumen de la respuesta del proveedor */}
                   <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2">
-                    <p className="text-xs font-semibold text-slate-700">Respuesta registrada por ACP</p>
+                    <p className="text-xs font-semibold text-slate-700">Respuesta registrada por Operaciones</p>
                     <p className="text-xs text-slate-600">
                       <strong>Resultado del proveedor:</strong>{' '}
                       {providerOutcome === 'new'        ? 'Disponible (nuevo)' :
@@ -1705,21 +1680,21 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
           </WorkflowStep>
         )}
 
-        {/* ── Paso: Solicitar proforma al proveedor (email) — ACP ── */}
+        {/* ── Paso: Solicitar proforma al proveedor (email) — Jefe de Operaciones ── */}
         {isPrivate && !internalReservation && (
           <WorkflowStep
             stepNumber={pasoRequestProformaNum}
             title="Solicitar proforma al proveedor"
-            actor="ACP Comercial"
+            actor="Jefe de Operaciones"
             status={roleStepStatus(
               proformaRequested,
               availStatus === 'acp_availability_confirmed' && !proformaRequested,
-              ['acp_comercial','gerencia','gerencia_general','jefe_comercial'],
+              AVAILABILITY_ROLES,
             )}
             completedAt={purchase?.extra?.proforma_request_sent_at || undefined}
           >
             <RoleGatedAction
-              allowedRoles={['acp_comercial', 'gerencia', 'gerencia_general', 'jefe_comercial']}
+              allowedRoles={AVAILABILITY_ROLES}
               userRoles={userRoles}
             >
               <div className="space-y-3">
@@ -1739,14 +1714,13 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
                 ) : (
                   <>
                     <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
-                      Redacta la solicitud en el chat del proceso (texto sugerido, editable), o si ya la solicitaste respondiendo directamente el hilo de Gmail con el proveedor, solo registra el paso como hecho.
+                      La solicitud se envía desde el chat del proceso (texto sugerido, editable) para que el correo quede registrado en el expediente. Si el proveedor ya escribió, responde su correo desde el mismo hilo del chat.
                     </div>
                     <div className="flex flex-col sm:flex-row gap-2">
                       <button
                         type="button"
-                        onClick={() => handleRequestProforma(true)}
+                        onClick={handleRequestProforma}
                         disabled={
-                          proformaRequestLoading ||
                           !canUploadProforma ||
                           availStatus !== 'acp_availability_confirmed'
                         }
@@ -1754,20 +1728,6 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
                       >
                         <FiMail size={14} />
                         Redactar correo en el chat
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleRequestProforma(false)}
-                        disabled={
-                          proformaRequestLoading ||
-                          !canUploadProforma ||
-                          availStatus !== 'acp_availability_confirmed'
-                        }
-                        className="min-h-10 inline-flex items-center justify-center gap-2 px-4 rounded-xl border border-slate-300 bg-white text-ink-slate text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.97] transition"
-                        title="Usa esta opción si ya solicitaste la proforma respondiendo el correo directamente en Gmail"
-                      >
-                        {proformaRequestLoading ? <FiLoader className="animate-spin" size={14} /> : <FiCheckCircle size={14} />}
-                        Ya la solicité por Gmail — solo registrar
                       </button>
                     </div>
                   </>
@@ -1782,16 +1742,16 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
           <WorkflowStep
             stepNumber={paso4Num}
             title="Subir proforma del proveedor y reservar equipo"
-            actor="ACP Comercial"
+            actor="Jefe de Operaciones"
             status={roleStepStatus(
               proformaUploaded,
               proformaRequested && !proformaUploaded,
-              ['acp_comercial','gerencia','gerencia_general','jefe_comercial'],
+              AVAILABILITY_ROLES,
             )}
             completedAt={purchase?.extra?.proforma_uploaded_at || undefined}
           >
             <RoleGatedAction
-              allowedRoles={['acp_comercial', 'gerencia', 'gerencia_general', 'jefe_comercial']}
+              allowedRoles={AVAILABILITY_ROLES}
               userRoles={userRoles}
             >
               <div className="space-y-4">
@@ -1895,28 +1855,28 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
                 )}
 
                 {!canUploadProforma && (
-                  <p className="text-xs text-warm-ash">Solo ACP Comercial o gerencia pueden subir la proforma.</p>
+                  <p className="text-xs text-warm-ash">Solo Jefe de Operaciones o jefatura pueden subir la proforma.</p>
                 )}
               </div>
             </RoleGatedAction>
           </WorkflowStep>
         )}
 
-        {/* ── Paso: Firmar y aprobar proforma (Gerencia / ACP) — habilita contrato ── */}
+        {/* ── Paso: Firmar y aprobar proforma (firma Gerencia; suben Gerencia o ACP) — habilita contrato ── */}
         {isPrivate && !internalReservation && (
           <WorkflowStep
             stepNumber={pasoSignedProformaNum}
             title="Firmar y aprobar proforma"
-            actor="Gerencia General / ACP Comercial"
+            actor="Firma Gerencia · la suben Gerencia o ACP"
             status={roleStepStatus(
               signedProformaUploaded,
               proformaUploaded && !signedProformaUploaded,
-              ['acp_comercial','gerencia','gerencia_general','jefe_comercial'],
+              SIGNED_PROFORMA_ROLES,
             )}
             completedAt={purchase?.extra?.proforma_signed_uploaded_at || undefined}
           >
             <RoleGatedAction
-              allowedRoles={['acp_comercial', 'gerencia', 'gerencia_general', 'jefe_comercial']}
+              allowedRoles={SIGNED_PROFORMA_ROLES}
               userRoles={userRoles}
             >
               <div className="space-y-3">
@@ -1924,7 +1884,7 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
                   <div className="flex items-start gap-2">
                     <FiInfo className="text-action-blue shrink-0 mt-0.5" size={14} />
                     <p className="text-xs text-slate-700">
-                      Gerencia General o ACP Comercial debe firmar la proforma del proveedor y subirla aquí para <strong>habilitar la gestión del contrato</strong>.
+                      Gerencia General firma la proforma del proveedor; Gerencia o ACP Comercial la suben aquí para <strong>habilitar la gestión del contrato</strong>.
                     </p>
                   </div>
                 </div>
@@ -1970,7 +1930,7 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
                 )}
 
                 {!canUploadProforma && (
-                  <p className="text-xs text-warm-ash">Solo Gerencia General o ACP Comercial pueden firmar y aprobar la proforma.</p>
+                  <p className="text-xs text-warm-ash">La proforma la firma Gerencia General; la suben Gerencia o ACP Comercial.</p>
                 )}
               </div>
             </RoleGatedAction>
@@ -2061,7 +2021,7 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
                   )}
 
                   <RoleGatedAction
-                    allowedRoles={['acp_comercial', 'jefe_comercial', 'gerencia', 'gerencia_general']}
+                    allowedRoles={AVAILABILITY_ROLES}
                     userRoles={userRoles}
                   >
                     <button
@@ -2082,7 +2042,7 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
                 <span>
                   {internalReservation
                     ? `Stock interno reservado: ${internalReservation.label}${internalReservation.serial ? ` · serie ${internalReservation.serial}` : ''} (${formatDate(internalReservation.reserved_at)}). Se libera si el Business Case no es factible.`
-                    : 'La reserva de este expediente aparecerá aquí cuando ACP la registre.'}
+                    : 'La reserva de este expediente aparecerá aquí cuando Operaciones la registre.'}
                 </span>
               </div>
             )}
@@ -2094,15 +2054,15 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
              proceso, por eso vive fuera de la secuencia numerada de WorkflowStep.
              Con stock interno reservado no hay proveedor. ── */}
         {isPrivate && !internalReservation && (
-          <div className="bg-white rounded-xl border border-soft-border p-5 shadow-ambient">
+          <div className="rounded-3xl border border-slate-200 bg-white p-5">
             <div className="flex items-start justify-between gap-3 mb-4">
               <div>
-                <h3 className="text-sm font-semibold text-ink-slate flex items-center gap-2">
+                <h3 className="text-base font-semibold text-slate-900 flex items-center gap-2">
                   <FiClock className="text-action-blue" size={15} />
                   Fecha tentativa de entrega del proveedor
                 </h3>
                 <p className="text-xs text-warm-ash mt-0.5">
-                  Registrada por ACP Comercial. Puede actualizarse si el proveedor da una nueva fecha — cada cambio queda en el historial.
+                  Registrada por Jefe de Operaciones. Puede actualizarse si el proveedor da una nueva fecha — cada cambio queda en el historial.
                 </p>
               </div>
               {latestProviderDeliveryDate && (
@@ -2111,7 +2071,7 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
             </div>
 
             <RoleGatedAction
-              allowedRoles={['acp_comercial', 'jefe_operaciones', 'jefe_comercial', 'gerencia', 'gerencia_general']}
+              allowedRoles={AVAILABILITY_ROLES}
               userRoles={userRoles}
             >
               <div className="flex flex-col sm:flex-row gap-2 mb-4">
@@ -2154,7 +2114,7 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
                       {entry.notes && <span className="text-warm-ash ml-2">{entry.notes}</span>}
                     </div>
                     <span className="text-warm-ash">
-                      {entry.registered_by_email || 'ACP'} · {formatDate(entry.registered_at)}
+                      {entry.registered_by_email || 'Operaciones'} · {formatDate(entry.registered_at)}
                     </span>
                   </div>
                 ))}

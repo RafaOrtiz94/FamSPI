@@ -70,7 +70,18 @@ A diferencia de módulos como `business-case`, `clients` **no** usa los grupos d
 
 Ver comentario real en `spi_front/src/routes/AppRoutes.jsx` (~línea 770): la ruta `/dashboard/backoffice/clientes` se agregó específicamente porque `backoffice_comercial` (incl. via `extra_roles`) ya podía editar/asignar según `FULL_ACCESS_ROLES` en `Clientes.jsx`, pero no existía ninguna ruta protegida que lo dejara *llegar* a la página desde el dashboard de backoffice.
 
+### Vista por rol en `Clientes.jsx` (desde 2026-11-29)
+- Capacidades alineadas con el backend: `EDIT_CLIENT_ROLES`/`ASSIGN_CLIENT_ROLES` = jefe_operaciones, jefe_de_operaciones, backoffice_comercial (+admin/administrador); `APPROVE_CLIENT_REQUEST_ROLES` = backoffice_comercial (+admin). `FULL_ACCESS_ROLES` ahora solo significa **ver toda la cartera**, no editar.
+- `roleView` (backoffice → operaciones → jefe → acp → lectura → asesor) decide el texto del `PageHero` y el bloque de cabecera. Jefe comercial, ACP y comercial solo consultan y solicitan (botón «Solicitar cliente nuevo» + `MyNewClientRequestsCard` con el estado y el motivo de rechazo); quien no edita ve «Ver ficha» (formulario en `fieldset disabled`, sedes sin editar).
+- `ClientRequestManagement.jsx` (en `/requests`) y `ClientRequestReview.jsx` solo muestran Aprobar/Rechazar a backoffice_comercial/admin, leyendo también `extra_roles`.
+
 ---
+
+### Asignación de clientes (desde 2026-11-29)
+- Ya no hay selector en cada tarjeta: el botón «Asignar/Cambiar asesor» (solo `canAssignClients`) abre `components/ClientAssignmentModal.jsx`.
+- El backend `POST /clients/:id/assign` SOLO SUMA asesores (upsert por correo). «Reemplazar» en el modal = asignar al nuevo y luego `unassign:true` a cada actual. «Temporal» siempre suma (cubre permiso/vacaciones; el titular se queda).
+- El backend rechaza con mensaje claro asesores desvinculados, de vacaciones o de permiso: el modal muestra `error.response.data.message`, y deshabilita a los que ya salen marcados así en `assignment_details` de la cartera cargada.
+- Las tarjetas muestran a quién está asignado con `AssignedAdvisors` (chips); la barra «Asignación» filtra Sin asesor / Asesor ausente / Temporales / por asesor (sobre la cartera cargada, no el total del servidor).
 
 ## Rutas frontend — la misma página, 4 entradas distintas
 

@@ -1,9 +1,8 @@
-import React, { useState, useEffect } from 'react';
-import { FiPackage, FiLoader, FiUpload, FiAlertTriangle, FiCheck, FiDownload } from 'react-icons/fi';
+import React, { useState } from 'react';
+import { FiPackage, FiLoader, FiUpload, FiAlertTriangle } from 'react-icons/fi';
 import WorkflowStep from '../../components/WorkflowStep';
 import RoleGatedAction from '../../components/RoleGatedAction';
-import TabBadge from '../../components/TabBadge';
-import FileUploadZone from '../../../../../core/ui/components/FileUploadZone';
+import { StageHeader } from '../components/StageKit';
 import {
   registerEquipmentPurchaseSerial,
   requestDeliveryDates,
@@ -12,24 +11,19 @@ import {
   markDispatchReady,
   completeDelivery,
 } from '../../../../../core/api/equipmentPurchasesApi';
-import { getEquipmentPurchaseApiError } from '../../../../../core/api/equipmentPurchasesApi';
+import { getEquipmentPurchaseApiError, updatePublicPurchaseInstallationWorkflow } from '../../../../../core/api/equipmentPurchasesApi';
 import {
   completeDelivery as completePrivateDelivery,
-  assignPrivatePurchaseDeliveryActTechnician,
-  finalizePrivatePurchaseDeliveryAct,
   getPrivatePurchaseById,
   markPrivatePurchaseEquipmentArrived,
   markReadyForDelivery as markPrivateReadyForDelivery,
   registerPrivatePurchaseSerial,
   requestDeliveryDates as requestPrivateDeliveryDates,
   submitDeliveryDates as submitPrivateDeliveryDates,
-  updatePrivatePurchaseDispatchDetails,
-  uploadPrivatePurchaseDeliveryAct,
   uploadPrivatePurchaseDeliveryGuides,
-  getPrivatePurchaseTechnicianSchedule,
   updatePrivatePurchaseInstallationWorkflow,
 } from '../../../../../core/api/privatePurchasesApi';
-import { PURCHASE_ROLE_GROUPS, isChiefTechnical } from '../../purchaseRoleGroups';
+import { PURCHASE_ROLE_GROUPS } from '../../purchaseRoleGroups';
 
 const OPERATIONS_ROLES = [...PURCHASE_ROLE_GROUPS.operaciones, ...PURCHASE_ROLE_GROUPS.gerencia, ...PURCHASE_ROLE_GROUPS.jefe_comercial, ...PURCHASE_ROLE_GROUPS.acp_comercial];
 const LOGISTICS_ROLES = [...PURCHASE_ROLE_GROUPS.logistica, ...PURCHASE_ROLE_GROUPS.gerencia, ...PURCHASE_ROLE_GROUPS.jefe_comercial, ...PURCHASE_ROLE_GROUPS.acp_comercial];
@@ -62,13 +56,6 @@ const EquipmentLogisticsTab = ({ purchase, type, userRoles, hasRole, refresh }) 
   const [deliveryStart, setDeliveryStart] = useState('');
   const [deliveryEnd, setDeliveryEnd] = useState('');
   const [guideFiles, setGuideFiles] = useState([]);
-  const [dispatchNotes, setDispatchNotes] = useState('');
-  const [dispatchDate, setDispatchDate] = useState('');
-  const [dispatchObservations, setDispatchObservations] = useState('');
-  const [deliveryActAssignedName, setDeliveryActAssignedName] = useState(() => purchase?.extra?.inspection_assigned_technician_name || '');
-  const [deliveryActAssignedEmail, setDeliveryActAssignedEmail] = useState(() => purchase?.extra?.inspection_assigned_technician_email || '');
-  const [logisticsSignedActFile, setLogisticsSignedActFile] = useState(null);
-  const [finalActFile, setFinalActFile] = useState(null);
 
   // installation_workflow.dispatch_request / .logistics_validation -- distinto
   // de dispatch_items_json/delivery_act_dispatched_at (paso "Registrar datos de
@@ -94,37 +81,12 @@ const EquipmentLogisticsTab = ({ purchase, type, userRoles, hasRole, refresh }) 
 
   // Paso 7: lista real de tecnicos para asignar al acta (mismo patron que
   // "Planificar visita" en Tecnica, sin la parte de fecha/carga de trabajo).
-  const [actTechnicians, setActTechnicians] = useState([]);
-  const [actTechniciansLoading, setActTechniciansLoading] = useState(false);
-  // Preselecciona al técnico que hizo la inspección de sitio (suele ser quien entrega).
-  const [selectedActTechId, setSelectedActTechId] = useState(
-    () => (purchase?.extra?.inspection_assigned_technician_id != null ? String(purchase.extra.inspection_assigned_technician_id) : ''),
-  );
 
   const isPrivate = type === 'private' || purchase?.purchase_type === 'private';
   const serialStatus = purchase?.serial_status || 'not_applicable_yet';
   const statusInfo = SERIAL_STATUSES[serialStatus] || SERIAL_STATUSES.not_applicable_yet;
   const canRegisterSerial = serialStatus === 'received_pending_serial';
 
-  // Lista real de tecnicos (mismo endpoint que "Planificar visita" en Tecnica);
-  // se usa solo la lista, no la carga de trabajo por dia (aqui no hay fecha).
-  // Solo la jefatura técnica asigna al técnico; para otros roles el endpoint responde 403.
-  const canAssignActTechnician = isChiefTechnical(userRoles);
-  useEffect(() => {
-    if (!isPrivate || !purchase?.id || !canAssignActTechnician) return;
-    let cancelled = false;
-    setActTechniciansLoading(true);
-    const today = new Date().toISOString().slice(0, 10);
-    getPrivatePurchaseTechnicianSchedule(today)
-      .then((data) => {
-        if (cancelled) return;
-        const list = Array.isArray(data?.technicians) ? data.technicians : [];
-        setActTechnicians(list.filter((t) => ['tecnico', 'ing_servicio'].includes(String(t.role || '').toLowerCase())));
-      })
-      .catch(() => { if (!cancelled) setActTechnicians([]); })
-      .finally(() => { if (!cancelled) setActTechniciansLoading(false); });
-    return () => { cancelled = true; };
-  }, [isPrivate, purchase?.id, canAssignActTechnician]);
 
   // Fecha tentativa de entrega registrada por ACP en Disponibilidad — se muestra
   // aqui como referencia para que Operaciones coordine con el cliente.
@@ -156,13 +118,6 @@ const EquipmentLogisticsTab = ({ purchase, type, userRoles, hasRole, refresh }) 
   const siteBlocksDeliveryDates = isPrivate &&
     Boolean(purchase?.inspection_request_id || purchase?.inspection_scheduled_date) &&
     !purchase?.site_inspection_ready_for_installation;
-  const blockedReasons = Array.isArray(purchase?.installation_blocked_reasons) ? purchase.installation_blocked_reasons : [];
-  const finalActPrereqs = [
-    blockedReasons.includes('FST14_PENDING') && 'F.ST-14 recepción visual (Técnica)',
-    blockedReasons.includes('FST14_NOT_APPROVED') && 'F.ST-14 conforme (Técnica)',
-    blockedReasons.includes('VERIFICATION_DECISION_PENDING') && 'Decisión F.ST-09 de la jefatura técnica (Técnica)',
-    blockedReasons.includes('VERIFICATION_PENDING') && 'Verificación F.ST-09 aprobada (Técnica)',
-  ].filter(Boolean);
 
   const handleRequestDeliveryDates = async () => {
     if (isPrivate && !canRequestDeliveryDates) return; // falta inspeccion de ambiente, backend rechaza
@@ -349,7 +304,11 @@ const EquipmentLogisticsTab = ({ purchase, type, userRoles, hasRole, refresh }) 
   };
 
   const refreshPrivatePurchaseDetail = async () => {
-    if (!isPrivate || !purchase?.id) return;
+    if (!purchase?.id) return;
+    if (!isPrivate) {
+      await refresh();
+      return;
+    }
     try {
       await getPrivatePurchaseById(purchase.id);
       await refresh();
@@ -358,31 +317,23 @@ const EquipmentLogisticsTab = ({ purchase, type, userRoles, hasRole, refresh }) 
     }
   };
 
-  const handleSaveDispatchDetails = async () => {
-    if (!isPrivate) return;
-    setLoading(true);
-    setError(null);
-    try {
-      await updatePrivatePurchaseDispatchDetails(purchase.id, {
-        items: Array.isArray(purchase?.dispatch_items_json) ? purchase.dispatch_items_json : [],
-        notes: dispatchNotes,
-        dispatched_at: dispatchDate || null,
-        observations: dispatchObservations,
-      });
-      await refreshPrivatePurchaseDetail();
-    } catch (err) {
-      setError(err?.response?.data?.message || err?.message || 'No se pudieron guardar los datos de despacho');
-    } finally {
-      setLoading(false);
-    }
+
+  // Privada o pública: misma acción del flujo de instalación. En la pública el despacho lleva los equipos
+  // de la compra (el backend exige al menos un ítem; en la privada los toma del despacho registrado).
+  const updateInstallationWorkflow = (body) => {
+    if (isPrivate) return updatePrivatePurchaseInstallationWorkflow(purchase.id, body);
+    const payload = body.action === 'dispatch_request' && !body.payload?.items
+      ? { ...body.payload, items: (Array.isArray(purchase?.equipment) ? purchase.equipment : []).map((eq) => ({ name: eq.name || eq.sku, quantity: eq.quantity || 1 })) }
+      : body.payload;
+    return updatePublicPurchaseInstallationWorkflow(purchase.id, { ...body, payload });
   };
 
   const handleRequestDispatch = async () => {
-    if (!isPrivate || !iwDispatchRequiredDate || !iwDispatchClientAddress.trim()) return;
+    if (!iwDispatchRequiredDate || !iwDispatchClientAddress.trim()) return;
     setLoading(true);
     setError(null);
     try {
-      await updatePrivatePurchaseInstallationWorkflow(purchase.id, {
+      await updateInstallationWorkflow({
         action: 'dispatch_request',
         payload: {
           required_date: iwDispatchRequiredDate,
@@ -401,11 +352,11 @@ const EquipmentLogisticsTab = ({ purchase, type, userRoles, hasRole, refresh }) 
   };
 
   const handleValidateLogistics = async () => {
-    if (!isPrivate || !iwLogisticsGuideRef.trim() || !iwLogisticsProformaRef.trim()) return;
+    if (!iwLogisticsGuideRef.trim() || !iwLogisticsProformaRef.trim()) return;
     setLoading(true);
     setError(null);
     try {
-      await updatePrivatePurchaseInstallationWorkflow(purchase.id, {
+      await updateInstallationWorkflow({
         action: 'logistics_validation',
         payload: {
           status: 'validated',
@@ -423,63 +374,8 @@ const EquipmentLogisticsTab = ({ purchase, type, userRoles, hasRole, refresh }) 
     }
   };
 
-  const handleUploadLogisticsSignedAct = async () => {
-    if (!isPrivate || !logisticsSignedActFile) return;
-    setGuideLoading(true);
-    setError(null);
-    try {
-      const fileBase64 = await fileToBase64Payload(logisticsSignedActFile);
-      await uploadPrivatePurchaseDeliveryAct(purchase.id, {
-        act_base64: fileBase64,
-        file_name: logisticsSignedActFile.name,
-        mime_type: logisticsSignedActFile.type || 'application/pdf',
-      });
-      setLogisticsSignedActFile(null);
-      await refreshPrivatePurchaseDetail();
-    } catch (err) {
-      setError(err?.response?.data?.message || err?.message || 'No se pudo subir el acta firmada por logistica');
-    } finally {
-      setGuideLoading(false);
-    }
-  };
 
-  const handleAssignActTechnician = async () => {
-    if (!isPrivate) return;
-    if (!deliveryActAssignedName.trim() || !deliveryActAssignedEmail.trim()) return;
-    setLoading(true);
-    setError(null);
-    try {
-      await assignPrivatePurchaseDeliveryActTechnician(purchase.id, {
-        assigned_to_name: deliveryActAssignedName.trim(),
-        assigned_to_email: deliveryActAssignedEmail.trim(),
-      });
-      await refreshPrivatePurchaseDetail();
-    } catch (err) {
-      setError(err?.response?.data?.message || err?.message || 'No se pudo asignar tecnico');
-    } finally {
-      setLoading(false);
-    }
-  };
 
-  const handleUploadFinalAct = async () => {
-    if (!isPrivate || !finalActFile) return;
-    setGuideLoading(true);
-    setError(null);
-    try {
-      const fileBase64 = await fileToBase64Payload(finalActFile);
-      await finalizePrivatePurchaseDeliveryAct(purchase.id, {
-        act_base64: fileBase64,
-        file_name: finalActFile.name,
-        mime_type: finalActFile.type || 'application/pdf',
-      });
-      setFinalActFile(null);
-      await refreshPrivatePurchaseDetail();
-    } catch (err) {
-      setError(err?.response?.data?.message || err?.message || 'No se pudo subir el acta final');
-    } finally {
-      setGuideLoading(false);
-    }
-  };
 
   /*
    * roleStepStatus — igual criterio que TechnicalTab: si el usuario tiene el
@@ -553,49 +449,145 @@ const EquipmentLogisticsTab = ({ purchase, type, userRoles, hasRole, refresh }) 
   const step5Done = isPrivate ? hasGuides : publicAtOrPast('delivered_signed') || publicAtOrPast('completed');
   const step5Active = step4Done && !step5Done;
 
-  const hasDispatchDetails = Boolean(purchase?.dispatch_items_json?.length || purchase?.dispatch_notes);
+  // El borrador F.ST-10 (Técnica) registra el despacho aunque no tenga ítems ni notas (opcionales):
+  // antes "Solicitar despacho" quedaba bloqueado para siempre si se dejaban vacíos.
+  const hasDispatchDetails = Boolean(
+    purchase?.dispatch_items_json?.length || purchase?.dispatch_notes
+    || purchase?.delivery_act_draft_document_id || purchase?.delivery_act_dispatched_at,
+  );
   const step6Done = hasDispatchDetails;
-  const step6Active = step5Done && !step6Done;
 
   // Paso 7/8: prerequisitos del cierre de instalacion (installation_workflow) --
   // distintos de dispatch_items_json de arriba. Sin UI hasta ahora, bloqueaban
   // "Subir acta final" con INSTALLATION_CLOSURE_BLOCKED sin forma de resolverse.
   const iw = purchase?.installation_workflow || {};
   const step7Done = Boolean(iw?.dispatch_request?.required_date && iw?.dispatch_request?.items?.length);
-  const step7Active = step6Done && !step7Done;
+  const step7Active = (isPrivate ? step6Done : step4Done) && !step7Done;
 
   const step8Done = iw?.logistics_validation?.status === 'validated';
   const step8Active = step7Done && !step8Done;
 
-  const hasActTechnician = Boolean(purchase?.delivery_act_assigned_to_email);
-  const step9Done = hasActTechnician;
-  const step9Active = step8Done && !step9Done;
-
-  const hasLogisticsSignedAct = Boolean(purchase?.delivery_act_logistics_signed_document_id);
-  const step10Done = hasLogisticsSignedAct;
-  const step10Active = step9Done && !step10Done;
-
+  // El acta F.ST-10 se gestiona en Técnica (es de Servicio); aquí solo condiciona completar la entrega.
   const hasFinalAct = Boolean(purchase?.delivery_act_document_id);
   const step11Done = hasFinalAct;
-  const step11Active = step10Done && !step11Done;
 
   const deliveryCompleteDone = isPrivate ? hasFinalAct && ['delivered', 'delivered_signed', 'completed'].includes(status) : publicAtOrPast('delivered_signed') || publicAtOrPast('completed');
-  const deliveryCompleteActive = isPrivate ? (step11Done && !deliveryCompleteDone) : (step5Done && !deliveryCompleteDone);
+  const deliveryCompleteActive = step11Done && !deliveryCompleteDone;
+
+  // F.ST-10 (acta de entrega): mismos pasos en compras privadas y públicas.
+  // Requisitos del cierre de instalación (installation_workflow): mismos pasos en privada y pública.
+  const renderInstallationPrereqSteps = (firstStep) => (
+    <>
+      {/* Paso 7: Operaciones solicita despacho (installation_workflow.dispatch_request)
+          -- prerequisito para poder cerrar la instalacion (acta final). Antes no
+          tenia UI en ningun lado, aunque el backend ya lo soportaba. */}
+      <WorkflowStep
+        stepNumber={firstStep}
+        title="Solicitar despacho"
+        actor="Operaciones"
+        status={roleStepStatus(step7Done, step7Active, OPERATIONS_ROLES)}
+        pendingHint={isPrivate && !step6Done ? 'Se habilita cuando Logística registre los datos de despacho (borrador F.ST-10) en la pestaña Técnica.' : null}
+      >
+        <RoleGatedAction allowedRoles={OPERATIONS_ROLES} userRoles={userRoles}>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-3">
+            <label className="flex flex-col gap-1.5">
+              <span className="text-xs font-medium text-ink-slate">Fecha requerida de despacho</span>
+              <input
+                type="date"
+                value={iwDispatchRequiredDate}
+                onChange={(event) => setIwDispatchRequiredDate(event.target.value)}
+                className="min-h-10 rounded-xl border border-slate-200 px-3 text-sm"
+              />
+            </label>
+            <label className="flex items-center gap-2 mt-6">
+              <input
+                type="checkbox"
+                checked={iwDispatchRequiresNotice}
+                onChange={(event) => setIwDispatchRequiresNotice(event.target.checked)}
+                className="w-4 h-4 rounded border-slate-300"
+              />
+              <span className="text-xs text-ink-slate">Requiere aviso previo (mín. 15 días)</span>
+            </label>
+          </div>
+          <label className="flex flex-col gap-1.5 mb-3">
+            <span className="text-xs font-medium text-ink-slate">Dirección de instalación</span>
+            <input
+              type="text"
+              value={iwDispatchClientAddress}
+              onChange={(event) => setIwDispatchClientAddress(event.target.value)}
+              placeholder="Dirección donde se instalará el equipo"
+              className="min-h-10 rounded-xl border border-slate-200 px-3 text-sm"
+            />
+          </label>
+          <textarea
+            value={iwDispatchNotes}
+            onChange={(event) => setIwDispatchNotes(event.target.value)}
+            placeholder="Notas de la solicitud de despacho (opcional)"
+            className="w-full min-h-10 rounded-xl border border-slate-200 px-3 py-2 text-sm mb-3"
+          />
+          <button
+            type="button"
+            onClick={handleRequestDispatch}
+            disabled={loading || !iwDispatchRequiredDate || !iwDispatchClientAddress.trim()}
+            className="w-full min-h-11 px-4 py-3 bg-action-blue text-white rounded-xl font-medium transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.97]"
+          >
+            {loading ? <span className="inline-flex items-center gap-2"><FiLoader className="animate-spin" size={16} />Solicitando...</span> : 'Solicitar despacho'}
+          </button>
+        </RoleGatedAction>
+      </WorkflowStep>
+
+      {/* Paso 8: Logística valida guía y proforma (installation_workflow.logistics_validation)
+          -- mismo motivo que el paso anterior: existia en el backend, sin UI. */}
+      <WorkflowStep
+        stepNumber={firstStep + 1}
+        title="Validar logística"
+        actor="Logística"
+        status={roleStepStatus(step8Done, step8Active, LOGISTICS_ROLES)}
+      >
+        <RoleGatedAction allowedRoles={LOGISTICS_ROLES} userRoles={userRoles}>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-3">
+            <input
+              type="text"
+              value={iwLogisticsGuideRef}
+              onChange={(event) => setIwLogisticsGuideRef(event.target.value)}
+              placeholder="Referencia de guía de remisión"
+              className="min-h-10 rounded-xl border border-slate-200 px-3 text-sm"
+            />
+            <input
+              type="text"
+              value={iwLogisticsProformaRef}
+              onChange={(event) => setIwLogisticsProformaRef(event.target.value)}
+              placeholder="Referencia de proforma"
+              className="min-h-10 rounded-xl border border-slate-200 px-3 text-sm"
+            />
+          </div>
+          <textarea
+            value={iwLogisticsNotes}
+            onChange={(event) => setIwLogisticsNotes(event.target.value)}
+            placeholder="Notas de la validación (opcional)"
+            className="w-full min-h-10 rounded-xl border border-slate-200 px-3 py-2 text-sm mb-3"
+          />
+          <button
+            type="button"
+            onClick={handleValidateLogistics}
+            disabled={loading || !iwLogisticsGuideRef.trim() || !iwLogisticsProformaRef.trim()}
+            className="w-full min-h-11 px-4 py-3 bg-action-blue text-white rounded-xl font-medium transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.97]"
+          >
+            {loading ? <span className="inline-flex items-center gap-2"><FiLoader className="animate-spin" size={16} />Validando...</span> : 'Validar logística'}
+          </button>
+        </RoleGatedAction>
+      </WorkflowStep>
+    </>
+  );
 
   return (
-    <div className="flex flex-col min-w-0">
+    <div className="flex min-w-0 flex-col gap-4">
       {/* Header del tab */}
-      <div className="flex items-center justify-between px-6 py-4 bg-white border-b border-slate-200">
-        <div>
-          <h2 className="text-lg font-semibold text-ink-slate">Logística Equipo</h2>
-          <p className="text-xs text-warm-ash mt-0.5">Flujo: Operaciones → Logística → Técnico</p>
-        </div>
-        <TabBadge status={statusInfo.variant === 'green' ? 'completado' : 'pendiente'} />
-      </div>
+      <StageHeader stage="logistica" title="Logística del equipo" subtitle="Operaciones solicita, Logística valida y despacha, y Servicio Técnico recibe el equipo." status={deliveryCompleteDone ? 'completado' : 'pendiente'} />
 
-      <div className="p-6 space-y-3">
+      <div className="space-y-4">
         {error && (
-          <div className="p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-800">{error}</div>
+          <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl text-sm text-red-800">{error}</div>
         )}
 
         {isPrivate ? (
@@ -760,292 +752,24 @@ const EquipmentLogisticsTab = ({ purchase, type, userRoles, hasRole, refresh }) 
               </RoleGatedAction>
             </WorkflowStep>
 
-            {/* Paso 6: Logística guarda datos de despacho */}
-            <WorkflowStep
-              stepNumber={6}
-              title="Registrar datos de despacho"
-              actor="Logística"
-              status={roleStepStatus(step6Done, step6Active, LOGISTICS_ROLES)}
-            >
-              <RoleGatedAction allowedRoles={LOGISTICS_ROLES} userRoles={userRoles}>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-3">
-                  <label className="flex flex-col gap-1.5">
-                    <span className="text-xs font-medium text-ink-slate">Fecha de despacho</span>
-                    <input type="date" value={dispatchDate} onChange={(event) => setDispatchDate(event.target.value)} className="min-h-10 rounded-xl border border-slate-200 px-3 text-sm" />
-                  </label>
-                  <textarea value={dispatchObservations} onChange={(event) => setDispatchObservations(event.target.value)} placeholder="Observaciones del acta (una por linea)" className="min-h-10 rounded-xl border border-slate-200 px-3 py-2 text-sm" />
-                </div>
-                <textarea value={dispatchNotes} onChange={(event) => setDispatchNotes(event.target.value)} placeholder="Notas de despacho" className="w-full min-h-10 rounded-xl border border-slate-200 px-3 py-2 text-sm mb-3" />
-                <button
-                  type="button"
-                  onClick={handleSaveDispatchDetails}
-                  disabled={loading}
-                  className="w-full min-h-11 px-4 py-3 bg-action-blue text-white rounded-xl font-medium transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.97]"
-                >
-                  {loading ? <span className="inline-flex items-center gap-2"><FiLoader className="animate-spin" size={16} />Guardando...</span> : 'Guardar datos de despacho'}
-                </button>
-              </RoleGatedAction>
-            </WorkflowStep>
 
-            {/* Paso 7: Operaciones solicita despacho (installation_workflow.dispatch_request)
-                -- prerequisito para poder cerrar la instalacion (acta final). Antes no
-                tenia UI en ningun lado, aunque el backend ya lo soportaba. */}
-            <WorkflowStep
-              stepNumber={7}
-              title="Solicitar despacho"
-              actor="Operaciones"
-              status={roleStepStatus(step7Done, step7Active, OPERATIONS_ROLES)}
-            >
-              <RoleGatedAction allowedRoles={OPERATIONS_ROLES} userRoles={userRoles}>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-3">
-                  <label className="flex flex-col gap-1.5">
-                    <span className="text-xs font-medium text-ink-slate">Fecha requerida de despacho</span>
-                    <input
-                      type="date"
-                      value={iwDispatchRequiredDate}
-                      onChange={(event) => setIwDispatchRequiredDate(event.target.value)}
-                      className="min-h-10 rounded-xl border border-slate-200 px-3 text-sm"
-                    />
-                  </label>
-                  <label className="flex items-center gap-2 mt-6">
-                    <input
-                      type="checkbox"
-                      checked={iwDispatchRequiresNotice}
-                      onChange={(event) => setIwDispatchRequiresNotice(event.target.checked)}
-                      className="w-4 h-4 rounded border-slate-300"
-                    />
-                    <span className="text-xs text-ink-slate">Requiere aviso previo (mín. 15 días)</span>
-                  </label>
-                </div>
-                <label className="flex flex-col gap-1.5 mb-3">
-                  <span className="text-xs font-medium text-ink-slate">Dirección de instalación</span>
-                  <input
-                    type="text"
-                    value={iwDispatchClientAddress}
-                    onChange={(event) => setIwDispatchClientAddress(event.target.value)}
-                    placeholder="Dirección donde se instalará el equipo"
-                    className="min-h-10 rounded-xl border border-slate-200 px-3 text-sm"
-                  />
-                </label>
-                <textarea
-                  value={iwDispatchNotes}
-                  onChange={(event) => setIwDispatchNotes(event.target.value)}
-                  placeholder="Notas de la solicitud de despacho (opcional)"
-                  className="w-full min-h-10 rounded-xl border border-slate-200 px-3 py-2 text-sm mb-3"
-                />
-                <button
-                  type="button"
-                  onClick={handleRequestDispatch}
-                  disabled={loading || !iwDispatchRequiredDate || !iwDispatchClientAddress.trim()}
-                  className="w-full min-h-11 px-4 py-3 bg-action-blue text-white rounded-xl font-medium transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.97]"
-                >
-                  {loading ? <span className="inline-flex items-center gap-2"><FiLoader className="animate-spin" size={16} />Solicitando...</span> : 'Solicitar despacho'}
-                </button>
-              </RoleGatedAction>
-            </WorkflowStep>
+            {renderInstallationPrereqSteps(6)}
 
-            {/* Paso 8: Logística valida guía y proforma (installation_workflow.logistics_validation)
-                -- mismo motivo que el paso anterior: existia en el backend, sin UI. */}
-            <WorkflowStep
-              stepNumber={8}
-              title="Validar logística"
-              actor="Logística"
-              status={roleStepStatus(step8Done, step8Active, LOGISTICS_ROLES)}
-            >
-              <RoleGatedAction allowedRoles={LOGISTICS_ROLES} userRoles={userRoles}>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-3">
-                  <input
-                    type="text"
-                    value={iwLogisticsGuideRef}
-                    onChange={(event) => setIwLogisticsGuideRef(event.target.value)}
-                    placeholder="Referencia de guía de remisión"
-                    className="min-h-10 rounded-xl border border-slate-200 px-3 text-sm"
-                  />
-                  <input
-                    type="text"
-                    value={iwLogisticsProformaRef}
-                    onChange={(event) => setIwLogisticsProformaRef(event.target.value)}
-                    placeholder="Referencia de proforma"
-                    className="min-h-10 rounded-xl border border-slate-200 px-3 text-sm"
-                  />
-                </div>
-                <textarea
-                  value={iwLogisticsNotes}
-                  onChange={(event) => setIwLogisticsNotes(event.target.value)}
-                  placeholder="Notas de la validación (opcional)"
-                  className="w-full min-h-10 rounded-xl border border-slate-200 px-3 py-2 text-sm mb-3"
-                />
-                <button
-                  type="button"
-                  onClick={handleValidateLogistics}
-                  disabled={loading || !iwLogisticsGuideRef.trim() || !iwLogisticsProformaRef.trim()}
-                  className="w-full min-h-11 px-4 py-3 bg-action-blue text-white rounded-xl font-medium transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.97]"
-                >
-                  {loading ? <span className="inline-flex items-center gap-2"><FiLoader className="animate-spin" size={16} />Validando...</span> : 'Validar logística'}
-                </button>
-              </RoleGatedAction>
-            </WorkflowStep>
-
-            {/* Paso 9: Jefe Técnico asigna técnico para el acta */}
-            <WorkflowStep
-              stepNumber={9}
-              title="Asignar técnico para acta"
-              actor="Jefe Técnico"
-              status={roleStepStatus(step9Done, step9Active, PURCHASE_ROLE_GROUPS.jefe_tecnico)}
-            >
-              <RoleGatedAction allowedRoles={PURCHASE_ROLE_GROUPS.jefe_tecnico} userRoles={userRoles}>
-                {actTechniciansLoading ? (
-                  <div className="flex items-center gap-2 py-4 text-sm text-warm-ash">
-                    <FiLoader className="animate-spin" size={14} />
-                    Cargando técnicos…
-                  </div>
-                ) : actTechnicians.length === 0 ? (
-                  <p className="text-xs text-warm-ash py-2">Sin técnicos disponibles.</p>
-                ) : (
-                  <div className="space-y-1.5 mb-3 max-h-64 overflow-y-auto pr-0.5">
-                    {actTechnicians.map((tech) => {
-                      const isSelected = String(tech.id) === String(selectedActTechId);
-                      return (
-                        <button
-                          key={tech.id}
-                          type="button"
-                          onClick={() => {
-                            setSelectedActTechId(String(tech.id));
-                            setDeliveryActAssignedName(tech.fullname || tech.name || '');
-                            setDeliveryActAssignedEmail(tech.email || '');
-                          }}
-                          className={[
-                            'w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl border transition-all duration-100 text-left',
-                            isSelected
-                              ? 'border-action-blue bg-action-blue/5 shadow-[0_0_0_2px_rgba(59,130,246,0.12)]'
-                              : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50',
-                          ].join(' ')}
-                        >
-                          <div className={[
-                            'w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-xs font-bold',
-                            isSelected ? 'bg-action-blue text-white' : 'bg-slate-100 text-slate-600',
-                          ].join(' ')}>
-                            {isSelected ? <FiCheck size={13} /> : (tech.fullname || tech.name || '?')[0].toUpperCase()}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <p className={`text-sm font-medium truncate leading-tight ${isSelected ? 'text-action-blue' : 'text-ink-slate'}`}>
-                              {tech.fullname || tech.name || tech.email}
-                            </p>
-                            <p className="text-[10px] text-warm-ash truncate">{tech.email}</p>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-                <button
-                  type="button"
-                  onClick={handleAssignActTechnician}
-                  disabled={loading || !deliveryActAssignedName.trim() || !deliveryActAssignedEmail.trim()}
-                  className="w-full min-h-11 px-4 py-3 bg-action-blue text-white rounded-xl font-medium transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.97]"
-                >
-                  {loading ? <span className="inline-flex items-center gap-2"><FiLoader className="animate-spin" size={16} />Asignando...</span> : 'Asignar técnico para el acta'}
-                </button>
-              </RoleGatedAction>
-            </WorkflowStep>
-
-            {/* Paso 10: Logística sube acta firmada (CP-05: solo jefe_logistica + managers, no logistica base) */}
-            <WorkflowStep
-              stepNumber={10}
-              title="Subir acta firmada por logística"
-              actor="Jefe Logística"
-              status={roleStepStatus(step10Done, step10Active, ['jefe_logistica', ...PURCHASE_ROLE_GROUPS.acp_comercial, ...PURCHASE_ROLE_GROUPS.gerencia, ...PURCHASE_ROLE_GROUPS.jefe_comercial])}
-            >
-              <RoleGatedAction
-                allowedRoles={['jefe_logistica', ...PURCHASE_ROLE_GROUPS.acp_comercial, ...PURCHASE_ROLE_GROUPS.gerencia, ...PURCHASE_ROLE_GROUPS.jefe_comercial]}
-                userRoles={userRoles}
-              >
-                {purchase?.delivery_act_draft_document_id && (
-                  <a
-                    href={`https://drive.google.com/file/d/${purchase.delivery_act_draft_document_id}/view`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="mb-3 inline-flex items-center gap-1.5 text-xs font-medium text-action-blue hover:underline"
-                  >
-                    <FiDownload size={13} />
-                    Descargar borrador del acta para firmar
-                  </a>
-                )}
-                <FileUploadZone
-                  id="logistics-signed-act-file"
-                  accept=".pdf,.jpg,.jpeg,.png"
-                  label="Subir acta logística"
-                  description="PDF o imagen"
-                  file={logisticsSignedActFile}
-                  onFileChange={setLogisticsSignedActFile}
-                  onUpload={handleUploadLogisticsSignedAct}
-                  uploading={guideLoading && !!logisticsSignedActFile}
-                  disabled={!step9Done}
-                  uploadedLink={purchase?.delivery_act_logistics_signed_document_id ? `https://drive.google.com/file/d/${purchase.delivery_act_logistics_signed_document_id}/view` : null}
-                  uploadedLabel="Acta firmada por logística"
-                  errorMessage={!hasLogisticsSignedAct && !step9Done ? 'Disponible cuando el técnico ha sido asignado al acta.' : undefined}
-                />
-              </RoleGatedAction>
-            </WorkflowStep>
-
-            {/* Paso 11: Técnico sube acta final. Bug: usaba PURCHASE_ROLE_GROUPS.tecnico
-                (incluye jefe_tecnico/jefe_servicio/etc), pero el backend
-                (uploadDeliveryActFinalSigned) solo acepta tecnico/ing_servicio --
-                jefe_tecnico veia el boton habilitado y el backend lo rechazaba con 403. */}
-            <WorkflowStep
-              stepNumber={11}
-              title="Subir acta final"
-              actor="Técnico"
-              status={roleStepStatus(step11Done, step11Active, ['tecnico', 'ing_servicio', 'jefe_servicio'])}
-            >
-              {(purchase?.delivery_act_assigned_to_name || purchase?.delivery_act_assigned_to_email) && (
-                <div className="mb-3 flex items-center gap-2.5 rounded-xl border border-action-blue/20 bg-action-blue/5 px-3 py-2.5">
-                  <div className="w-8 h-8 rounded-full bg-action-blue text-white flex items-center justify-center shrink-0 text-xs font-bold">
-                    {(purchase.delivery_act_assigned_to_name || purchase.delivery_act_assigned_to_email)[0].toUpperCase()}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-xs text-warm-ash">Técnico asignado — solo esta persona puede subir el acta final</p>
-                    <p className="text-sm font-medium text-ink-slate truncate">
-                      {purchase.delivery_act_assigned_to_name || purchase.delivery_act_assigned_to_email}
-                    </p>
-                    {purchase.delivery_act_assigned_to_name && purchase.delivery_act_assigned_to_email && (
-                      <p className="text-[11px] text-warm-ash truncate">{purchase.delivery_act_assigned_to_email}</p>
-                    )}
-                  </div>
-                </div>
-              )}
-              {finalActPrereqs.length > 0 && !hasFinalAct && (
-                <div className="mb-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                  <FiAlertTriangle size={13} className="mt-0.5 shrink-0" />
-                  <span>Antes del acta final falta: {finalActPrereqs.join(' · ')}.</span>
-                </div>
-              )}
-              <RoleGatedAction allowedRoles={['tecnico', 'ing_servicio', 'jefe_servicio']} userRoles={userRoles}>
-                <FileUploadZone
-                  id="final-act-file"
-                  accept=".pdf,.jpg,.jpeg,.png"
-                  label="Subir acta final"
-                  description="PDF o imagen"
-                  file={finalActFile}
-                  onFileChange={setFinalActFile}
-                  onUpload={handleUploadFinalAct}
-                  uploading={guideLoading && !!finalActFile}
-                  disabled={!step10Done}
-                  uploadedLink={purchase?.delivery_act_document_id ? `https://drive.google.com/file/d/${purchase.delivery_act_document_id}/view` : null}
-                  uploadedLabel="Acta final de entrega"
-                  errorMessage={!hasFinalAct && !step10Done ? 'Disponible cuando el acta de logística ya fue firmada y cargada.' : undefined}
-                />
-              </RoleGatedAction>
-            </WorkflowStep>
 
             {/* Paso 12: Logística completa entrega */}
             <WorkflowStep
-              stepNumber={12}
+              stepNumber={8}
               title="Completar entrega"
               actor="Logística"
               status={roleStepStatus(deliveryCompleteDone, deliveryCompleteActive, LOGISTICS_ROLES)}
             >
               <RoleGatedAction allowedRoles={LOGISTICS_ROLES} userRoles={userRoles}>
+                {!hasFinalAct && (
+                  <div className="mb-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                    <FiAlertTriangle size={13} className="mt-0.5 shrink-0" />
+                    <span>Requiere el F.ST-10 final firmado y el cierre del F.ST-14, que se gestionan en la pestaña Técnica.</span>
+                  </div>
+                )}
                 <button
                   onClick={handleCompleteDelivery}
                   disabled={loading}
@@ -1137,14 +861,23 @@ const EquipmentLogisticsTab = ({ purchase, type, userRoles, hasRole, refresh }) 
               </RoleGatedAction>
             </WorkflowStep>
 
-            {/* Publico — Paso 5: Logística completa entrega */}
+            {/* Publico — Pasos 5-6: solicitud de despacho y validación logística (requisitos del cierre) */}
+            {renderInstallationPrereqSteps(5)}
+
+            {/* Publico — Paso 7: Logística completa entrega (requiere el F.ST-10 final, que se gestiona en Técnica) */}
             <WorkflowStep
-              stepNumber={5}
+              stepNumber={7}
               title="Completar entrega"
               actor="Logística"
               status={roleStepStatus(deliveryCompleteDone, deliveryCompleteActive, LOGISTICS_ROLES)}
             >
               <RoleGatedAction allowedRoles={LOGISTICS_ROLES} userRoles={userRoles}>
+                {!hasFinalAct && (
+                  <div className="mb-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                    <FiAlertTriangle size={13} className="mt-0.5 shrink-0" />
+                    <span>Requiere el F.ST-10 final firmado y el cierre del F.ST-14, que se gestionan en la pestaña Técnica.</span>
+                  </div>
+                )}
                 <button
                   onClick={handleCompleteDelivery}
                   disabled={loading}
@@ -1158,10 +891,10 @@ const EquipmentLogisticsTab = ({ purchase, type, userRoles, hasRole, refresh }) 
         )}
 
         {/* Serial: en paralelo al flujo principal, no bloquea ni bloquea pasos */}
-        <div className="bg-white rounded-xl border border-soft-border p-5 shadow-ambient">
-          <div className="flex items-center gap-2 mb-4">
-            <FiPackage className="text-action-blue" size={18} />
-            <h3 className="text-sm font-semibold text-ink-slate">Número de serie</h3>
+        <div className="rounded-3xl border border-slate-200 bg-white p-5">
+          <div className="flex items-center gap-3 mb-4">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600"><FiPackage size={17} /></span>
+            <h3 className="text-base font-semibold text-slate-900">Número de serie</h3>
           </div>
           <div className="flex items-center gap-3 mb-4">
             <div className={`px-3 py-1 rounded-full text-xs font-medium ${

@@ -3,7 +3,7 @@ const logger = require('../../config/logger');
 const { logAction } = require('../../utils/audit');
 const { HASH_ALGORITHM, computeSha256HexFromBuffer, resolveExternalDriveIntegrity } = require('../../utils/documentHash');
 const { ensureFolder, uploadBase64File, drive } = require('../../utils/drive');
-const { PROFILE_SYNC_KEYS, collectNestedFields, shouldSyncUserActiveStatus } = require('../shared/profileSync');
+const { PROFILE_SYNC_KEYS, collectNestedFields, isPassiveEmploymentStatus } = require('../shared/profileSync');
 const {
   COLLABORATOR_DOCUMENT_CATALOG,
   getCollaboratorDocumentDefinition,

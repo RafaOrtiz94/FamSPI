@@ -44,7 +44,7 @@ export const buildStandaloneFormStateFromFile = (file) => {
   };
 };
 
-const inputClassName = "min-h-11 w-full rounded-xl border border-[#D1D5DB] bg-white px-3 text-sm text-[#1F2937] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#0EA5E9]/20 disabled:bg-[#F9FAFB] disabled:text-[#6B7280]";
+const inputClassName = "min-h-11 w-full rounded-xl border border-fog bg-white px-3 text-sm text-ink-slate focus:border-action-blue focus:outline-none focus:ring-2 focus:ring-[#0EA5E9]/20 disabled:bg-paper-white disabled:text-warm-ash";
 
 // ponytail: GET /clients (listAccessibleClients) devuelve cr.commercial_name AS nombre,
 // no nombre_comercial/razon_social (esos son columnas de la tabla legacy clients).
@@ -97,8 +97,8 @@ const ClientActionButtons = ({ clientId, assignedAdvisor, onRegister, onRequestA
 
 const LockedField = ({ label, value: fieldValue }) => (
   <div className="space-y-2">
-    <span className="text-xs font-medium text-[#1F2937]">{label}</span>
-    <div className="min-h-11 w-full rounded-xl border border-[#BBF7D0] bg-[#F0FDF4] px-3 py-2.5 text-sm text-[#1F2937]">
+    <span className="text-xs font-medium text-ink-slate">{label}</span>
+    <div className="min-h-11 w-full rounded-xl border border-[#BBF7D0] bg-[#F0FDF4] px-3 py-2.5 text-sm text-ink-slate">
       {fieldValue || "Sin dato"}
     </div>
   </div>
@@ -268,7 +268,7 @@ const StandaloneConsumableForm = ({
       {showProcessFields && (
         <div className="grid gap-4 lg:grid-cols-2">
           <label className="space-y-2">
-            <span className="text-xs font-medium text-[#1F2937]">Nombre del proceso *</span>
+            <span className="text-xs font-medium text-ink-slate">Nombre del proceso *</span>
             <input
               value={value?.processName || ""}
               onChange={(event) => setField("processName", event.target.value)}
@@ -280,7 +280,7 @@ const StandaloneConsumableForm = ({
             <LockedField label="Codigo del proceso" value={value?.processCode} />
           ) : (
             <label className="space-y-2">
-              <span className="text-xs font-medium text-[#1F2937]">Codigo del proceso</span>
+              <span className="text-xs font-medium text-ink-slate">Codigo del proceso</span>
               <input
                 value={value?.processCode || ""}
                 onChange={(event) => setField("processCode", event.target.value)}
@@ -309,7 +309,7 @@ const StandaloneConsumableForm = ({
       ) : (
       <div className="grid gap-4 lg:grid-cols-[1.1fr_0.9fr]">
         <label className="space-y-2">
-          <span className="text-xs font-medium text-[#1F2937]">Entidad contratante * <span className="font-normal text-[#6B7280]">(o marca que es el mismo cliente)</span></span>
+          <span className="text-xs font-medium text-ink-slate">Entidad contratante * <span className="font-normal text-warm-ash">(o marca que es el mismo cliente)</span></span>
           <input
             value={value?.sameEntityAsClient && value?.clientLabel ? value.clientLabel : value?.contractingEntity || ""}
             onChange={(event) => setField("contractingEntity", event.target.value)}
@@ -319,7 +319,7 @@ const StandaloneConsumableForm = ({
           />
         </label>
         <div className="space-y-2">
-          <span className="text-xs font-medium text-[#1F2937]">Cliente</span>
+          <span className="text-xs font-medium text-ink-slate">Cliente</span>
           <ClientActionButtons
             clientId={value?.clientId}
             assignedAdvisor={assignedAdvisor}
@@ -328,16 +328,16 @@ const StandaloneConsumableForm = ({
             requesting={assignRequesting}
           />
           {value?.clientId ? (
-            <div className="flex min-h-11 items-center justify-between rounded-xl border border-[#D1D5DB] bg-[#F9FAFB] px-3 text-sm text-[#1F2937]">
+            <div className="flex min-h-11 items-center justify-between rounded-xl border border-fog bg-paper-white px-3 text-sm text-ink-slate">
               <div className="min-w-0">
                 <p className="truncate font-medium">{value.clientLabel || `Cliente #${value.clientId}`}</p>
-                <p className="text-xs text-[#6B7280]">Cliente vinculado al expediente</p>
+                <p className="text-xs text-warm-ash">Cliente vinculado al expediente</p>
               </div>
               {!disabled && (
                 <button
                   type="button"
                   onClick={handleClearClient}
-                  className="inline-flex min-h-9 items-center justify-center rounded-full border border-[#E5E7EB] px-3 text-xs font-medium text-[#475569] hover:bg-white active:scale-[0.97]"
+                  className="inline-flex min-h-9 items-center justify-center rounded-full border border-soft-border px-3 text-xs font-medium text-[#475569] hover:bg-white active:scale-[0.97]"
                 >
                   Limpiar
                 </button>
@@ -356,13 +356,13 @@ const StandaloneConsumableForm = ({
                 />
               </div>
               {clientsLoading ? (
-                <div className="flex items-center gap-2 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-3 py-2 text-xs text-[#6B7280]">
-                  <FiLoader size={14} className="animate-spin text-[#2563EB]" />
+                <div className="flex items-center gap-2 rounded-xl border border-soft-border bg-paper-white px-3 py-2 text-xs text-warm-ash">
+                  <FiLoader size={14} className="animate-spin text-action-blue" />
                   Buscando clientes...
                 </div>
               ) : null}
               {clientResults.length ? (
-                <div className="max-h-44 overflow-y-auto rounded-2xl border border-[#E5E7EB] bg-white">
+                <div className="max-h-44 overflow-y-auto rounded-2xl border border-soft-border bg-white">
                   {clientResults.slice(0, 8).map((client) => (
                     <button
                       key={client.id}
@@ -371,8 +371,8 @@ const StandaloneConsumableForm = ({
                       className="flex w-full cursor-pointer items-start justify-between gap-3 border-b border-[#F1F5F9] px-3 py-3 text-left last:border-b-0 hover:bg-[#F8FAFC] active:scale-[0.99]"
                     >
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-[#1F2937]">{getClientLabel(client)}</p>
-                        <p className="truncate text-xs text-[#6B7280]">
+                        <p className="truncate text-sm font-medium text-ink-slate">{getClientLabel(client)}</p>
+                        <p className="truncate text-xs text-warm-ash">
                           {getActiveAssignment(client)?.assigned_to_name
                             ? `Asignado a ${getActiveAssignment(client).assigned_to_name}`
                             : client?.shipping_city || "Sin ciudad"}
@@ -385,7 +385,7 @@ const StandaloneConsumableForm = ({
               ) : null}
             </div>
           )}
-          <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-3 py-2 text-xs text-[#475569]">
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-soft-border bg-paper-white px-3 py-2 text-xs text-[#475569]">
             <input
               type="checkbox"
               checked={Boolean(value?.sameEntityAsClient)}
@@ -398,7 +398,7 @@ const StandaloneConsumableForm = ({
                 });
               }}
               disabled={disabled || !value?.clientId}
-              className="h-4 w-4 rounded border-[#CBD5E1] text-[#2563EB] focus:ring-[#0EA5E9]/20"
+              className="h-4 w-4 rounded border-[#CBD5E1] text-action-blue focus:ring-[#0EA5E9]/20"
             />
             Cliente y entidad contratante son la misma
           </label>
@@ -410,29 +410,29 @@ const StandaloneConsumableForm = ({
         <LockedField label="Objeto de contratacion" value={value?.contractObject} />
       ) : (
         <label className="space-y-2">
-          <span className="text-xs font-medium text-[#1F2937]">Objeto de contratacion *</span>
+          <span className="text-xs font-medium text-ink-slate">Objeto de contratacion *</span>
           <textarea
             value={value?.contractObject || ""}
             onChange={(event) => setField("contractObject", event.target.value)}
             disabled={disabled}
             rows={3}
             placeholder="Describe el objeto de contratacion en un solo parrafo."
-            className="w-full rounded-xl border border-[#D1D5DB] bg-white px-3 py-3 text-sm text-[#1F2937] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#0EA5E9]/20 disabled:bg-[#F9FAFB] disabled:text-[#6B7280]"
+            className="w-full rounded-xl border border-fog bg-white px-3 py-3 text-sm text-ink-slate focus:border-action-blue focus:outline-none focus:ring-2 focus:ring-[#0EA5E9]/20 disabled:bg-paper-white disabled:text-warm-ash"
           />
         </label>
       )}
 
-      <div className="space-y-3 rounded-2xl border border-[#E5E7EB] bg-[#F9FAFB] p-4">
+      <div className="space-y-3 rounded-2xl border border-soft-border bg-paper-white p-4">
         <button
           type="button"
           onClick={() => setEquipmentPickerOpen((current) => !current)}
           className="flex w-full cursor-pointer items-start justify-between gap-3 text-left"
         >
           <div className="flex flex-col gap-1">
-            <h4 className="text-sm font-semibold text-[#1F2937]">
+            <h4 className="text-sm font-semibold text-ink-slate">
               Equipos vinculados * {selectedEquipmentIds.length ? `(${selectedEquipmentIds.length})` : ""}
             </h4>
-            <p className="text-xs text-[#6B7280]">
+            <p className="text-xs text-warm-ash">
               Selecciona uno o varios equipos. El sistema agrupa automaticamente reactivos, calibradores, controles y materiales por area.
             </p>
           </div>
@@ -453,7 +453,7 @@ const StandaloneConsumableForm = ({
               </span>
             ))}
             {!selectedEquipment.length ? (
-              <span className="text-xs text-[#6B7280]">Aun no has seleccionado equipos.</span>
+              <span className="text-xs text-warm-ash">Aun no has seleccionado equipos.</span>
             ) : null}
           </div>
         )}
@@ -473,10 +473,10 @@ const StandaloneConsumableForm = ({
 
         <div className="grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
           <div className="space-y-3">
-            <div className="max-h-56 overflow-y-auto rounded-2xl border border-[#E5E7EB] bg-white">
+            <div className="max-h-56 overflow-y-auto rounded-2xl border border-soft-border bg-white">
               {equipmentLoading ? (
-                <div className="flex min-h-28 items-center justify-center gap-2 text-sm text-[#6B7280]">
-                  <FiLoader size={14} className="animate-spin text-[#2563EB]" />
+                <div className="flex min-h-28 items-center justify-center gap-2 text-sm text-warm-ash">
+                  <FiLoader size={14} className="animate-spin text-action-blue" />
                   Cargando equipos...
                 </div>
               ) : equipmentOptions.length ? (
@@ -493,8 +493,8 @@ const StandaloneConsumableForm = ({
                       }`}
                     >
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-[#1F2937]">{equipment.label}</p>
-                        <p className="truncate text-xs text-[#6B7280]">{CATEGORY_LABELS[equipment.category] || equipment.category || "Sin categoria"}</p>
+                        <p className="truncate text-sm font-medium text-ink-slate">{equipment.label}</p>
+                        <p className="truncate text-xs text-warm-ash">{CATEGORY_LABELS[equipment.category] || equipment.category || "Sin categoria"}</p>
                       </div>
                       <span className={`inline-flex min-h-8 items-center justify-center rounded-full px-2.5 text-[11px] font-semibold ${
                         selected ? "bg-[#DBEAFE] text-[#1D4ED8]" : "bg-[#F1F5F9] text-[#475569]"
@@ -505,7 +505,7 @@ const StandaloneConsumableForm = ({
                   );
                 })
               ) : (
-                <div className="flex min-h-28 items-center justify-center px-4 text-center text-sm text-[#6B7280]">
+                <div className="flex min-h-28 items-center justify-center px-4 text-center text-sm text-warm-ash">
                   No se encontraron equipos con ese criterio.
                 </div>
               )}
@@ -530,31 +530,31 @@ const StandaloneConsumableForm = ({
                 </span>
               ))}
               {!selectedEquipment.length ? (
-                <span className="text-xs text-[#6B7280]">Aun no has seleccionado equipos.</span>
+                <span className="text-xs text-warm-ash">Aun no has seleccionado equipos.</span>
               ) : null}
             </div>
           </div>
 
-          <div className="rounded-2xl border border-[#E5E7EB] bg-white p-4">
+          <div className="rounded-2xl border border-soft-border bg-white p-4">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <h5 className="text-sm font-semibold text-[#1F2937]">Vista previa de consumibles</h5>
-                <p className="text-xs text-[#6B7280]">Se agrupan por area y tipo de insumo.</p>
+                <h5 className="text-sm font-semibold text-ink-slate">Vista previa de consumibles</h5>
+                <p className="text-xs text-warm-ash">Se agrupan por area y tipo de insumo.</p>
               </div>
-              {previewLoading ? <FiLoader size={15} className="animate-spin text-[#2563EB]" /> : null}
+              {previewLoading ? <FiLoader size={15} className="animate-spin text-action-blue" /> : null}
             </div>
             {!preview?.sections?.length ? (
-              <div className="mt-4 rounded-2xl border border-dashed border-[#D1D5DB] bg-[#F8FAFC] px-4 py-6 text-center">
+              <div className="mt-4 rounded-2xl border border-dashed border-fog bg-[#F8FAFC] px-4 py-6 text-center">
                 <p className="text-sm font-medium text-[#475569]">Selecciona equipos para visualizar la estructura.</p>
               </div>
             ) : (
               <div className="mt-4 space-y-3">
                 {preview.sections.map((section) => (
-                  <div key={section.area_code} className="rounded-2xl border border-[#E5E7EB] bg-[#F8FAFC] p-3">
+                  <div key={section.area_code} className="rounded-2xl border border-soft-border bg-[#F8FAFC] p-3">
                     <div className="flex items-start justify-between gap-3">
                       <div>
-                        <p className="text-sm font-semibold text-[#1F2937]">{section.label}</p>
-                        <p className="text-xs text-[#6B7280]">{section.total_items} insumo(s)</p>
+                        <p className="text-sm font-semibold text-ink-slate">{section.label}</p>
+                        <p className="text-xs text-warm-ash">{section.total_items} insumo(s)</p>
                       </div>
                       <div className="flex flex-wrap justify-end gap-2">
                         {Object.entries(section.items_by_type || {})
@@ -568,7 +568,7 @@ const StandaloneConsumableForm = ({
                     </div>
                     <div className="mt-3 flex flex-wrap gap-2">
                       {(section.equipment || []).map((equipment) => (
-                        <span key={equipment.id} className="rounded-full border border-[#D1D5DB] bg-white px-2.5 py-1 text-[11px] font-medium text-[#334155]">
+                        <span key={equipment.id} className="rounded-full border border-fog bg-white px-2.5 py-1 text-[11px] font-medium text-[#334155]">
                           {equipment.label}
                         </span>
                       ))}

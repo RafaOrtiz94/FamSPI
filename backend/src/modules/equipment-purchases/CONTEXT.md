@@ -114,3 +114,11 @@ Reglas verificadas en `purchaseCompliance.rules.js`:
 ## Hallazgos del recorrido E2E en staging
 
 - **Defectos abiertos (2026-11-24):** `getById` no deja pasar a `jefe_logistica` ni a `logistica`, por lo que no pueden hacer la `logistics_validation` que exige el cierre de instalación. `submit-signed-proforma-with-inspection` responde «inspección creada», pero no la crea (hay que llamar a `request-inspection`). Detalle en `docs/development/COMPRAS_E2E_STAGING_HALLAZGOS_2026-11-24.md` (hallazgos 2 y 3).
+
+## Disponibilidad pasa a Jefe de Operaciones (2026-11-28)
+
+`start-availability`, `provider-response`, `set-availability`, `confirm-acp-availability`, `request-proforma`, `upload-proforma`, `reserve`, `renew-reservation`, `transfer-reservation` y la lectura de reservas: `availabilityRoles` (`jefe_operaciones` + jefaturas). Proforma firmada (`upload-signed-proforma`, `submit-signed-proforma-with-inspection`): gerencia o ACP. Checklist del portal, SOCE, inspección operativa y compromiso de importación siguen con ACP. Al crear la compra se avisa a `jefe_operaciones`. Corregidos títulos de notificaciones con codificación rota ("â€”", "âš ï¸").
+
+## Correos al proveedor solo por el chat del proceso (2026-11-28)
+
+Los correos de disponibilidad, proforma y reserva se envían desde el chat (`process-notes`, `purpose` availability_request / proforma_request / reservation_request): queda la nota inmutable con hash y el hilo de Gmail, y el servicio avanza el paso. Los endpoints fijos (`start-availability`, `request-proforma` y en pública `reserve`) responden 409 `EMAIL_VIA_PROCESS_CHAT`. Se quitó la opción "ya la solicité por Gmail, solo registrar" (si el proveedor escribió, se responde desde el mismo hilo del chat). Los correos automáticos (reserva al subir proforma, llegada del equipo) ya quedaban como nota vía `recordOutboundEmail`.

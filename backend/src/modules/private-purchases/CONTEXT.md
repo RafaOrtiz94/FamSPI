@@ -122,3 +122,33 @@ Módulo de compras privadas (equipos para clientes finales). Cubre el flujo comp
 ## Hallazgos del recorrido E2E en staging
 
 - **Defecto abierto (2026-11-24):** `sendOffer` guarda `offer_document_id` antes de validar la transición a `offer_sent`. Si la transición falla, la oferta queda guardada y los reintentos responden `DOC_ALREADY_EXISTS`. Detalle en `docs/development/COMPRAS_E2E_STAGING_HALLAZGOS_2026-11-24.md` (hallazgo 1).
+
+## E2E multirrol del workspace (2026-11-28, venta privada hasta `delivered_signed`)
+- Proforma bloqueada en venta/alquiler: si backoffice enviaba la oferta antes de que ACP gestionara la proforma, el status salia de `acp_availability_confirmed` y `request-proforma`/`upload-proforma` daban 409 para siempre (el contrato la exige). `_effectiveAvailabilityStage` devuelve `confirmed` entre la oferta y el contrato si hay respuesta del proveedor; el front (`availabilityStatus.js`) usa `availability_stage`.
+- `setDeliveryDates` exige inicio y fin validos (antes un cuerpo sin `delivery_dates` pasaba a `delivery_dates_submitted` con NULL).
+- Front: "Tu proxima accion" pedia al asesor solicitar fechas de entrega y a backoffice confirmarlas; el backend solo deja a operaciones (solicitar/confirmar) y a jefe_operaciones (llegada). Ahora apunta a Operaciones.
+- Front: "Solicitar despacho" quedaba bloqueado si el borrador F.ST-10 se generaba sin items/notas de despacho (opcionales).
+- Tests: `__tests__/privatePurchases.e2eGaps.test.js`.
+
+### Google simulado en staging local (2026-11-28)
+En staging local (NODE_ENV=staging + DB_HOST localhost) `backend/src/config/stagingGoogleSim.js` reemplaza Gmail, Drive, Docs, Calendar y Sheets:
+- Correos → bandeja local (nunca Gmail, SMTP ni Chat). Los pasos de disponibilidad y proforma ya se pueden hacer desde la UI.
+- Eventos de calendario → guardados en local.
+- Plantillas de Docs → PDF "DOCUMENTO SIMULADO" con los campos que escribió el sistema. Las que dependen de la estructura real (F.ST-07) usan su PDF de respaldo.
+- Visor: http://localhost:8090/api/v1/staging-sim/ (enlace en la franja STAGING LOCAL). Datos en %LOCALAPPDATA%/FamSPI-staging/sim. Se apaga con STAGING_SIMULATE_GOOGLE=off.
+
+## Revisión funcional del flujo (2026-11-28)
+
+- `POST /:id/transition` (genérica) ahora solo acepta los cambios que usa la pantalla, cada uno con el rol de su acción (`GENERIC_TRANSITION_ROLES` en las rutas): confirmar/rechazar disponibilidad (asesor, ACP, jefaturas), rechazar oferta (asesor), mejora de precio (jefe comercial), `rejected` (igual que `/cancel`) y `contract_rejected` (igual que gerencia-decision). Antes cualquier rol con acceso de lectura podía saltar a cualquier estado permitido (verificado: logística cancelaba una compra).
+- `uploadContract` valida que el estado permita pasar a `pending_contract_client_signature` antes de guardar el documento. Antes guardaba y luego fallaba la transición (registro de cliente en curso) y el reintento respondía "ya fue subido".
+- Timeline: `OFFER_UPLOADED`, `CONTRACT_DRAFT_UPLOADED` y `DELIVERY_DATES_SET` toman la hora y el actor de la primera transición a `offer_sent` / `pending_contract_client_signature` / `delivery_dates_submitted` (antes `updated_at`). Las transiciones leían `t.next_state` (inexistente) en vez de `to_state`.
+- Validaciones de `create` responden 400 (antes 500).
+- Frontend: el paso "Generar contrato" usa la misma regla que la zona de subida y acepta unidad del stock interno en lugar de proforma; Disponibilidad ya no se marca completada solo por pasar el registro del cliente; el encabezado de Logística refleja la entrega completada (no el número de serie).
+
+## Disponibilidad pasa a Jefe de Operaciones (2026-11-28)
+
+Decisión del usuario: verificar disponibilidad, registrar la respuesta del proveedor, pedir la proforma, subirla/reservar, renovar o transferir reservas y la fecha tentativa del proveedor los hace `jefe_operaciones` (jefaturas comercial/gerencia de respaldo). ACP los pierde y los ve en solo lectura. La proforma firmada la firma gerencia y la suben gerencia o ACP (`signedProformaRoles`). Aplica también a compras públicas (`equipment-purchases`). Avisos de "solicitud de disponibilidad" van a `jefe_operaciones`. La bandeja `by-role/jefe_operaciones` suma la disponibilidad (status comparado como texto: el enum no tiene `acp_availability_cu_pending`).
+
+## Correos al proveedor solo por el chat del proceso (2026-11-28)
+
+Los correos de disponibilidad, proforma y reserva se envían desde el chat (`process-notes`, `purpose` availability_request / proforma_request / reservation_request): queda la nota inmutable con hash y el hilo de Gmail, y el servicio avanza el paso. Los endpoints fijos (`start-availability`, `request-proforma` y en pública `reserve`) responden 409 `EMAIL_VIA_PROCESS_CHAT`. Se quitó la opción "ya la solicité por Gmail, solo registrar" (si el proveedor escribió, se responde desde el mismo hilo del chat). Los correos automáticos (reserva al subir proforma, llegada del equipo) ya quedaban como nota vía `recordOutboundEmail`.

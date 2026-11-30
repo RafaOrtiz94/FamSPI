@@ -7,6 +7,7 @@ const { createEvents } = require("ics");
 const { Readable } = require("stream");
 const { createOrUpdateSharedAllDayEvent } = require("../../utils/calendar");
 const notificationManager = require("../notifications/notificationManager");
+const { SCHEDULE_COVERAGE_LATERAL, coverageRatio } = require("./scheduleCoverage.sql");
 
 const GOOGLE_DIRECTIONS_URL = "https://maps.googleapis.com/maps/api/directions/json";
 const metadataCache = new Map();
@@ -987,10 +988,17 @@ async function upsertCrmFamActivityForScheduledVisit({ schedule, visit, ownerUse
 async function listMySchedules(user) {
   assertCommercial(user);
   const { rows } = await db.query(
-    `SELECT * FROM visit_schedules WHERE user_email = $1 ORDER BY year DESC, month DESC`,
+    // visits_count lo pinta la barra lateral (antes no venia y siempre decia "Sin visitas").
+    `SELECT vs.*,
+            (SELECT COUNT(*)::int FROM scheduled_visits sv WHERE sv.schedule_id = vs.id) AS visits_count,
+            cov.targets_count,
+            cov.targets_visited
+       FROM visit_schedules vs${SCHEDULE_COVERAGE_LATERAL}
+      WHERE vs.user_email = $1
+      ORDER BY vs.year DESC, vs.month DESC`,
     [user.email],
   );
-  return rows;
+  return rows.map((row) => ({ ...row, efficiency_ratio: coverageRatio(row) }));
 }
 
 async function getHolidays(user) {
@@ -1022,11 +1030,13 @@ async function listPendingApproval(user) {
        vs.reviewed_at,
        vs.rejection_reason,
        COUNT(DISTINCT sv.id) AS visits_count,
-       COUNT(vl.id) FILTER (WHERE vl.status = 'visited') AS visits_visited,
-       COUNT(vl.id) FILTER (WHERE vl.status = 'skipped') AS visits_skipped,
-       COUNT(vl.id) FILTER (WHERE vl.status = 'pending') AS visits_pending,
-       COUNT(vl.id) FILTER (WHERE vl.status = 'in_visit') AS visits_in_visit,
-       COUNT(vl.id) FILTER (
+       cov.targets_count,
+       cov.targets_visited,
+       COUNT(DISTINCT vl.id) FILTER (WHERE vl.status = 'visited') AS visits_visited,
+       COUNT(DISTINCT vl.id) FILTER (WHERE vl.status = 'skipped') AS visits_skipped,
+       COUNT(DISTINCT vl.id) FILTER (WHERE vl.status = 'pending') AS visits_pending,
+       COUNT(DISTINCT vl.id) FILTER (WHERE vl.status = 'in_visit') AS visits_in_visit,
+       COUNT(DISTINCT vl.id) FILTER (
          WHERE vl.hora_entrada IS NOT NULL
            AND vl.hora_salida IS NOT NULL
            AND vl.lat_entrada IS NOT NULL
@@ -1058,9 +1068,9 @@ async function listPendingApproval(user) {
       AND vl.user_email = vs.user_email
       AND EXTRACT(MONTH FROM vl.visit_date) = vs.month
       AND EXTRACT(YEAR FROM vl.visit_date) = vs.year
-     LEFT JOIN users u ON u.email = vs.user_email
+     LEFT JOIN users u ON u.email = vs.user_email${SCHEDULE_COVERAGE_LATERAL}
      WHERE vs.status = 'pending_approval'
-     GROUP BY vs.id, u.fullname, u.name
+     GROUP BY vs.id, u.fullname, u.name, cov.targets_count, cov.targets_visited
      ORDER BY vs.submitted_at DESC NULLS LAST`,
   );
   return rows.map((row) => ({
@@ -1072,10 +1082,9 @@ async function listPendingApproval(user) {
     visits_in_visit: Number(row.visits_in_visit || 0),
     visits_with_details: Number(row.visits_with_details || 0),
     avg_duration_minutes: row.avg_duration_minutes !== null ? Number(row.avg_duration_minutes) : null,
-    efficiency_ratio:
-      Number(row.visits_count || 0) > 0
-        ? Number(row.visits_visited || 0) / Number(row.visits_count || 0)
-        : null,
+    targets_count: Number(row.targets_count || 0),
+    targets_visited: Number(row.targets_visited || 0),
+    efficiency_ratio: coverageRatio(row),
     details_completion_ratio:
       Number(row.visits_count || 0) > 0
         ? Number(row.visits_with_details || 0) / Number(row.visits_count || 0)
@@ -1092,11 +1101,13 @@ async function listTeamSchedules(user) {
        vs.*,
        COALESCE(u.fullname, u.name, vs.user_email) AS user_name,
        COUNT(DISTINCT sv.id) AS visits_count,
-       COUNT(vl.id) FILTER (WHERE vl.status = 'visited') AS visits_visited,
-       COUNT(vl.id) FILTER (WHERE vl.status = 'skipped') AS visits_skipped,
-       COUNT(vl.id) FILTER (WHERE vl.status = 'pending') AS visits_pending,
-       COUNT(vl.id) FILTER (WHERE vl.status = 'in_visit') AS visits_in_visit,
-       COUNT(vl.id) FILTER (
+       cov.targets_count,
+       cov.targets_visited,
+       COUNT(DISTINCT vl.id) FILTER (WHERE vl.status = 'visited') AS visits_visited,
+       COUNT(DISTINCT vl.id) FILTER (WHERE vl.status = 'skipped') AS visits_skipped,
+       COUNT(DISTINCT vl.id) FILTER (WHERE vl.status = 'pending') AS visits_pending,
+       COUNT(DISTINCT vl.id) FILTER (WHERE vl.status = 'in_visit') AS visits_in_visit,
+       COUNT(DISTINCT vl.id) FILTER (
          WHERE vl.hora_entrada IS NOT NULL
            AND vl.hora_salida IS NOT NULL
            AND vl.lat_entrada IS NOT NULL
@@ -1126,9 +1137,9 @@ async function listTeamSchedules(user) {
       AND vl.user_email = vs.user_email
       AND EXTRACT(MONTH FROM vl.visit_date) = vs.month
       AND EXTRACT(YEAR FROM vl.visit_date) = vs.year
-     LEFT JOIN users u ON u.email = vs.user_email
+     LEFT JOIN users u ON u.email = vs.user_email${SCHEDULE_COVERAGE_LATERAL}
      WHERE COALESCE(LOWER(u.role), '') IN ('comercial','acp_comercial','backoffice','backoffice_comercial','asesor_comercial')
-     GROUP BY vs.id, u.fullname, u.name
+     GROUP BY vs.id, u.fullname, u.name, cov.targets_count, cov.targets_visited
      ORDER BY vs.user_email ASC, vs.year DESC, vs.month DESC
      LIMIT 500`,
   );
@@ -1142,10 +1153,9 @@ async function listTeamSchedules(user) {
     visits_with_details: Number(row.visits_with_details || 0),
     avg_duration_minutes: row.avg_duration_minutes !== null ? Number(row.avg_duration_minutes) : null,
     unexpected_client_visits: Number(row.unexpected_client_visits || 0),
-    efficiency_ratio:
-      Number(row.visits_count || 0) > 0
-        ? Number(row.visits_visited || 0) / Number(row.visits_count || 0)
-        : null,
+    targets_count: Number(row.targets_count || 0),
+    targets_visited: Number(row.targets_visited || 0),
+    efficiency_ratio: coverageRatio(row),
     details_completion_ratio:
       Number(row.visits_count || 0) > 0
         ? Number(row.visits_with_details || 0) / Number(row.visits_count || 0)
@@ -1154,12 +1164,41 @@ async function listTeamSchedules(user) {
   }));
 }
 
+// Resumen por cliente/prospecto (no por fila): ver scheduleCoverage.sql.js.
+function visitTargetKey(visit) {
+  if (visit.client_request_id) return `C${visit.client_request_id}`;
+  if (visit.lead_id) return `L${visit.lead_id}`;
+  const name = String(visit.prospect_name || "").trim().toLowerCase();
+  return name ? `P${name}` : `V${visit.id}`;
+}
+
+function summarizeVisitCoverage(visits = []) {
+  const targets = new Map();
+  for (const visit of visits) {
+    const key = visitTargetKey(visit);
+    targets.set(key, targets.get(key) || visit.visit_status === "visited");
+  }
+  const values = [...targets.values()];
+  const visited = values.filter(Boolean).length;
+  return {
+    targets: values.length,
+    visited,
+    pending: values.length - visited,
+    planned_rows: visits.length,
+    ratio: values.length ? visited / values.length : null,
+  };
+}
+
 async function getScheduleDetail({ id, user }) {
   assertCommercial(user);
   const schedule = await findScheduleOrThrow(id);
   if (!isManager(user)) {
     ensureOwner(schedule, user);
   }
+  const startDate = new Date(Number(schedule.year), Number(schedule.month) - 1, 1);
+  const endDate = new Date(Number(schedule.year), Number(schedule.month), 1);
+  const monthStart = startDate.toISOString().slice(0, 10);
+  const monthEnd = endDate.toISOString().slice(0, 10);
   const { rows: visits } = await db.query(
     `SELECT
        sv.id,
@@ -1186,26 +1225,36 @@ async function getScheduleDetail({ id, user }) {
        COALESCE(vl.lat_salida, pv.check_out_lat) AS lat_salida,
        COALESCE(vl.lng_salida, pv.check_out_lng) AS lng_salida,
        COALESCE(vl.observaciones, pv.observations) AS observaciones,
-       vl.duracion_minutos
+       vl.duracion_minutos,
+       COALESCE(vl.visit_date, pv.visit_date) AS visit_log_date
      FROM scheduled_visits sv
      LEFT JOIN client_requests cr ON cr.id = sv.client_request_id
-     LEFT JOIN client_visit_logs vl
-       ON vl.client_request_id = sv.client_request_id
-      AND vl.user_email = $2
-      AND EXTRACT(MONTH FROM vl.visit_date) = $3
-      AND EXTRACT(YEAR FROM vl.visit_date) = $4
-     LEFT JOIN prospect_visits pv
-       ON pv.lead_id = sv.lead_id
-      AND sv.lead_id IS NOT NULL
-      AND LOWER(COALESCE(pv.user_email, '')) = LOWER($2)
-      AND EXTRACT(MONTH FROM pv.visit_date) = $3
-      AND EXTRACT(YEAR FROM pv.visit_date) = $4
+     -- Una sola visita real por fila planificada (antes el JOIN por mes multiplicaba filas
+     -- cuando el cliente tenia varias visitas): primero la del dia planificado, luego la
+     -- visitada mas reciente del mes. Un cliente ya visitado en la semana 1 aparece
+     -- visitado tambien en su repeticion de la semana 3.
+     LEFT JOIN LATERAL (
+       SELECT l.* FROM client_visit_logs l
+        WHERE sv.client_request_id IS NOT NULL
+          AND l.client_request_id = sv.client_request_id
+          AND l.user_email = $2
+          AND l.visit_date >= $3::date AND l.visit_date < $4::date
+        ORDER BY (l.visit_date = sv.planned_date) DESC, (l.status = 'visited') DESC, l.visit_date DESC
+        LIMIT 1
+     ) vl ON TRUE
+     LEFT JOIN LATERAL (
+       SELECT p.* FROM prospect_visits p
+        WHERE sv.lead_id IS NOT NULL
+          AND p.lead_id = sv.lead_id
+          AND LOWER(COALESCE(p.user_email, '')) = LOWER($2)
+          AND p.visit_date >= $3::date AND p.visit_date < $4::date
+        ORDER BY (p.visit_date = sv.planned_date) DESC, (p.status = 'visited') DESC, p.visit_date DESC
+        LIMIT 1
+     ) pv ON TRUE
      WHERE sv.schedule_id = $1
      ORDER BY sv.planned_date ASC, sv.priority ASC`,
-    [id, schedule.user_email, Number(schedule.month), Number(schedule.year)],
+    [id, schedule.user_email, monthStart, monthEnd],
   );
-  const startDate = new Date(Number(schedule.year), Number(schedule.month) - 1, 1);
-  const endDate = new Date(Number(schedule.year), Number(schedule.month), 1);
 
   const { rows: unexpectedVisits } = await db.query(
     `SELECT
@@ -1265,6 +1314,7 @@ async function getScheduleDetail({ id, user }) {
   return {
     ...schedule,
     visits,
+    coverage: summarizeVisitCoverage(visits),
     unexpected_visits: unexpectedVisits,
     unexpected_client_visits: unexpectedClientVisits,
   };
@@ -2411,6 +2461,7 @@ module.exports = {
   submitForApproval,
   addVisit,
   syncWeekCity,
+  summarizeVisitCoverage,
   updateVisit,
   deleteVisit,
   approveSchedule,

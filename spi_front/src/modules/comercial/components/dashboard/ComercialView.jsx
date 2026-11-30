@@ -1,384 +1,85 @@
-import React, { useState } from "react";
+import React from "react";
 import { useNavigate } from "react-router-dom";
-import { FiClipboard, FiUsers, FiCheckSquare, FiFileText, FiCalendar, FiRefreshCw, FiShoppingCart, FiBarChart2 } from "react-icons/fi";
-import { Doughnut, Bar } from "react-chartjs-2";
 import {
- Chart as ChartJS,
- ArcElement,
- BarElement,
- CategoryScale,
- LinearScale,
- Tooltip,
- Legend,
- PointElement,
- Filler,
-} from "chart.js";
-import Button from "../../../../core/ui/components/Button";
+  FiBriefcase,
+  FiCalendar,
+  FiCheckCircle,
+  FiClipboard,
+  FiFileText,
+  FiGrid,
+  FiMapPin,
+  FiRefreshCw,
+  FiShoppingCart,
+  FiTarget,
+  FiUserPlus,
+  FiUsers,
+} from "react-icons/fi";
+import { useAuth } from "../../../../core/auth/useAuth";
+import { HeroButton, PageHero } from "../../../../core/ui/components/PageKit";
 import BusinessCasePendingWidget from "../../../../core/ui/widgets/BusinessCasePendingWidget";
+import { AgendaCard, MonthCard, QuickLinks, StatTile, firstName, greeting, todayLabel, useCommercialHome } from "./homeKit";
 
-// Register Chart.js components
-ChartJS.register(
- ArcElement,
- BarElement,
- CategoryScale,
- LinearScale,
- Tooltip,
- Legend,
- PointElement,
- Filler
-);
+// Solo rutas que el rol comercial puede abrir (ver allowedRoles en AppRoutes).
+const LINKS = [
+  { label: "Clientes", description: "Cartera y visitas", icon: FiUsers, path: "/dashboard/comercial/clientes", tone: "bg-emerald-50 text-emerald-600" },
+  { label: "Planificación", description: "Cronograma mensual", icon: FiCalendar, path: "/dashboard/comercial/planificacion", tone: "bg-indigo-50 text-indigo-600" },
+  { label: "Solicitudes", description: "Historial y estado", icon: FiClipboard, path: "/dashboard/comercial/solicitudes", tone: "bg-sky-50 text-sky-600" },
+  { label: "Nuevo cliente", description: "Solicitar alta", icon: FiUserPlus, path: "/dashboard/comercial/new-client-request", tone: "bg-teal-50 text-teal-600" },
+  { label: "Business Case", description: "Seguimiento", icon: FiFileText, path: "/dashboard/business-case", tone: "bg-orange-50 text-orange-600" },
+  { label: "Compras", description: "Públicas y privadas", icon: FiShoppingCart, path: "/dashboard/purchases/workspace", tone: "bg-blue-50 text-blue-600" },
+  { label: "FamSheets", description: "Oportunidades", icon: FiGrid, path: "/dashboard/comercial/famsheets", tone: "bg-violet-50 text-violet-600" },
+  { label: "CRM", description: "Leads y cuentas", icon: FiTarget, path: "/dashboard/crm-fam", tone: "bg-rose-50 text-rose-500" },
+];
 
-// Empty state component
-const EmptyChartState = ({ message = "No hay datos disponibles" }) => (
- <div className="flex items-center justify-center h-full text-gray-500 text-sm">
- {message}
- </div>
-);
+const ComercialView = () => {
+  const navigate = useNavigate();
+  const { user } = useAuth();
+  const { data: home, isLoading, isFetching, refetch, isError } = useCommercialHome();
+  const name = firstName(user);
+  const req = home?.requests || {};
 
-// Loading chart component
-const LoadingChartState = () => (
- <div className="flex items-center justify-center h-full">
- <div className="animate-pulse text-gray-500 text-sm">Cargando gráfico...</div>
- </div>
-);
+  return (
+    <div className="flex flex-col gap-5">
+      <PageHero
+        eyebrow="Comercial"
+        title={`${greeting()}${name ? `, ${name}` : ""}`}
+        subtitle={`Hoy es ${todayLabel()}. Aquí tienes tu agenda, el avance de tu mes y lo que espera tu acción.`}
+        icon={FiBriefcase}
+        accents={[FiMapPin, FiCalendar, FiCheckCircle]}
+        actions={(
+          <>
+            <HeroButton icon={FiRefreshCw} onClick={() => refetch()} disabled={isFetching}>
+              {isFetching ? "Actualizando…" : "Actualizar"}
+            </HeroButton>
+            <HeroButton primary icon={FiCalendar} onClick={() => navigate("/dashboard/comercial/planificacion")}>
+              Mi cronograma
+            </HeroButton>
+          </>
+        )}
+      />
 
-const ComercialView = ({ onRefresh, summaryData, summaryLoading, summaryError }) => {
- const navigate = useNavigate();
- const [, setShowPurchaseTypeModal] = useState(false);
+      {isError && (
+        <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          No se pudo cargar tu resumen. Intenta con “Actualizar”.
+        </div>
+      )}
 
- // Error state component
- const ErrorState = ({ message = "Error cargando datos", onRetry }) => (
- <div className="flex flex-col items-center justify-center h-full text-gray-500 text-sm p-4">
- <div className="text-red-500 mb-2">⚠️</div>
- <p className="text-center mb-3">{message}</p>
- {onRetry && (
- <Button variant="secondary" size="sm" onClick={onRetry}>
- Reintentar
- </Button>
- )}
- </div>
- );
+      <BusinessCasePendingWidget />
 
- // Fallback data for when API is loading or fails
- const fallbackData = {
- kpis: {
- totalBC: 0,
- bcActivos: 0,
- bcCompletados: 0,
- solicitudesPendientes: 0,
- clientesNuevos30d: 0,
- },
- charts: {
- bcStatus: {
- labels: [],
- data: [],
- hasData: false
- },
- requestsMonthly: {
- labels: [],
- data: [],
- hasData: false
- }
- }
- };
+      <div className="grid gap-5 lg:grid-cols-5">
+        <div className="lg:col-span-2"><MonthCard home={home} loading={isLoading} index={0} /></div>
+        <div className="lg:col-span-3"><AgendaCard home={home} loading={isLoading} index={1} /></div>
+      </div>
 
- // Handle error state
- if (summaryError && !summaryLoading) {
- return (
- <ErrorState
- message="No se pudieron cargar los datos del dashboard. Verifica tu conexión."
- onRetry={onRefresh}
- />
- );
- }
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <StatTile index={0} loading={isLoading} icon={FiUsers} tone="bg-emerald-50 text-emerald-600" label="Mis clientes" value={home?.clients?.assigned ?? 0} hint="Asignados a tu cartera" onClick={() => navigate("/dashboard/comercial/clientes")} />
+        <StatTile index={1} loading={isLoading} icon={FiClipboard} tone="bg-amber-50 text-amber-600" label="Solicitudes en curso" value={req.pending ?? 0} hint="Esperando respuesta" onClick={() => navigate("/dashboard/comercial/solicitudes")} />
+        <StatTile index={2} loading={isLoading} icon={FiCheckCircle} tone="bg-sky-50 text-sky-600" label="Solicitudes aprobadas" value={req.approved ?? 0} hint={req.rejected ? `${req.rejected} rechazada(s)` : "Sin rechazos"} onClick={() => navigate("/dashboard/comercial/solicitudes")} />
+      </div>
 
- const data = summaryData?.data || fallbackData;
-
- // Chart configurations
- const bcStatusChartData = {
- labels: data.charts.bcStatus.labels,
- datasets: [{
- label: 'Business Cases',
- data: data.charts.bcStatus.data,
- backgroundColor: [
- '#3b82f6', // blue
- '#10b981', // emerald
- '#f59e0b', // amber
- '#ef4444', // red
- '#8b5cf6', // violet
- ],
- borderWidth: 1,
- }],
- };
-
- const monthlyRequestsChartData = {
- labels: data.charts.requestsMonthly.labels,
- datasets: [{
- label: 'Solicitudes',
- data: data.charts.requestsMonthly.data,
- backgroundColor: '#3b82f6',
- borderRadius: 4,
- }],
- };
-
- const chartOptions = {
- maintainAspectRatio: false,
- plugins: {
- legend: {
- display: false,
- },
- },
- };
-
- return (
- <>
- {/* iOS Style Header */}
- <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between mb-8">
- <div>
- <h1 className="text-3xl font-bold text-gray-900 tracking-tight mb-2">
- Panel Comercial
- </h1>
- <p className="text-gray-600 text-sm">
- Resumen de tu actividad comercial
- </p>
- </div>
- <Button
- variant="ghost"
- icon={FiRefreshCw}
- onClick={onRefresh}
- disabled={summaryLoading}
- className="mt-4 sm:mt-0"
- size="sm"
- >
- {summaryLoading ? 'Actualizando...' : 'Actualizar'}
- </Button>
- </div>
-
- <div className="mb-6">
- <BusinessCasePendingWidget />
- </div>
-
- {/* iOS Style KPIs - Optimized for iPhone 13 */}
- <section className="grid grid-cols-2 gap-3 mb-8">
- <div className="bg-white rounded-2xl p-4 shadow-sm border border-gray-100">
- <div className="flex items-center justify-between mb-2">
- <div className="p-2 bg-blue-50 rounded-xl">
- <FiFileText className="w-4 h-4 text-blue-600" />
- </div>
- <span className="text-xs text-gray-500">Total</span>
- </div>
- <div className="text-2xl font-bold text-gray-900">
- {summaryLoading ? '...' : data.kpis.totalBC}
- </div>
- <div className="text-xs text-gray-600 mt-1">Business Cases</div>
- </div>
-
- <div className="bg-white rounded-2xl p-4 shadow-sm border border-gray-100">
- <div className="flex items-center justify-between mb-2">
- <div className="p-2 bg-emerald-50 rounded-xl">
- <FiCheckSquare className="w-4 h-4 text-emerald-600" />
- </div>
- <span className="text-xs text-gray-500">Activos</span>
- </div>
- <div className="text-2xl font-bold text-gray-900">
- {summaryLoading ? '...' : data.kpis.bcActivos}
- </div>
- <div className="text-xs text-gray-600 mt-1">BC Activos</div>
- </div>
-
- <div className="bg-white rounded-2xl p-4 shadow-sm border border-gray-100">
- <div className="flex items-center justify-between mb-2">
- <div className="p-2 bg-amber-50 rounded-xl">
- <FiClipboard className="w-4 h-4 text-amber-600" />
- </div>
- <span className="text-xs text-gray-500">Pendientes</span>
- </div>
- <div className="text-2xl font-bold text-gray-900">
- {summaryLoading ? '...' : data.kpis.solicitudesPendientes}
- </div>
- <div className="text-xs text-gray-600 mt-1">Solicitudes</div>
- </div>
-
- <div className="bg-white rounded-2xl p-4 shadow-sm border border-gray-100">
- <div className="flex items-center justify-between mb-2">
- <div className="p-2 bg-violet-50 rounded-xl">
- <FiUsers className="w-4 h-4 text-violet-600" />
- </div>
- <span className="text-xs text-gray-500">Nuevos</span>
- </div>
- <div className="text-2xl font-bold text-gray-900">
- {summaryLoading ? '...' : data.kpis.clientesNuevos30d}
- </div>
- <div className="text-xs text-gray-600 mt-1">Clientes (30d)</div>
- </div>
- </section>
-
- {/* iOS Style Charts - Optimized for Mobile */}
- <section className="space-y-6 mb-8">
- <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
- <div className="flex items-center justify-between mb-6">
- <h3 className="text-lg font-semibold text-gray-900">Estado de Business Cases</h3>
- <div className="p-2 bg-blue-50 rounded-xl">
- <FiFileText className="w-4 h-4 text-blue-600" />
- </div>
- </div>
- <div className="h-48">
- {summaryLoading ? (
- <LoadingChartState />
- ) : data.charts.bcStatus.hasData ? (
- <Doughnut
- data={bcStatusChartData}
- options={{
- ...chartOptions,
- plugins: {
- ...chartOptions.plugins,
- legend: {
- position: 'bottom',
- labels: {
- boxWidth: 12,
- font: {
- size: 10
- }
- }
- }
- }
- }}
- aria-label="Gráfico circular mostrando distribución de estados de Business Cases"
- />
- ) : (
- <EmptyChartState message="No hay Business Cases para mostrar" />
- )}
- </div>
- </div>
-
- <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
- <div className="flex items-center justify-between mb-6">
- <h3 className="text-lg font-semibold text-gray-900">Solicitudes por Mes</h3>
- <div className="p-2 bg-indigo-50 rounded-xl">
- <FiClipboard className="w-4 h-4 text-indigo-600" />
- </div>
- </div>
- <div className="h-48">
- {summaryLoading ? (
- <LoadingChartState />
- ) : data.charts.requestsMonthly.hasData ? (
- <Bar
- data={monthlyRequestsChartData}
- options={{
- ...chartOptions,
- scales: {
- x: {
- ticks: {
- maxRotation: 45,
- minRotation: 45,
- font: {
- size: 10
- }
- }
- },
- y: {
- ticks: {
- font: {
- size: 10
- }
- }
- }
- }
- }}
- aria-label="Gráfico de barras mostrando evolución mensual de solicitudes"
- />
- ) : (
- <EmptyChartState message="No hay datos de solicitudes mensuales" />
- )}
- </div>
- </div>
- </section>
-
- {/* iOS Springboard Navigation - Enhanced for iPhone 13 */}
- <section className="mb-8">
- <div className="flex items-center justify-between mb-6">
- <h2 className="text-xl font-bold text-gray-900 tracking-tight">Accesos Rápidos</h2>
- <div className="text-xs text-gray-500 bg-gray-50 px-2 py-1 rounded-full">
- {new Date().toLocaleDateString('es-ES', { 
- day: 'numeric',
- month: 'short'
- })}
- </div>
- </div>
- 
- <div className="grid grid-cols-3 gap-3">
- {/* 🛒 Crear Solicitud */}
- <div className="group cursor-pointer" onClick={() => setShowPurchaseTypeModal(true)}>
- <div className="flex flex-col items-center justify-center p-4 bg-white rounded-2xl shadow-sm border border-gray-100 hover:shadow-lg hover:scale-105 transition-all duration-300 group-hover:shadow-blue-100/50 group-active:scale-95">
- <div className="w-12 h-12 bg-gradient-to-br from-blue-500 to-blue-600 rounded-xl flex items-center justify-center shadow-md mb-2 group-hover:shadow-blue-500/25 transition-shadow">
- <FiShoppingCart className="w-5 h-5 text-white" />
- </div>
- <span className="text-xs font-semibold text-gray-900 text-center leading-tight">Crear</span>
- <span className="text-[10px] text-gray-500 text-center leading-tight">Solicitud</span>
- </div>
- </div>
-
- {/* 👥 Clientes */}
- <div className="group cursor-pointer" onClick={() => navigate("/dashboard/comercial/clientes")}>
- <div className="flex flex-col items-center justify-center p-4 bg-white rounded-2xl shadow-sm border border-gray-100 hover:shadow-lg hover:scale-105 transition-all duration-300 group-hover:shadow-green-100/50 group-active:scale-95">
- <div className="w-12 h-12 bg-gradient-to-br from-green-500 to-green-600 rounded-xl flex items-center justify-center shadow-md mb-2 group-hover:shadow-green-500/25 transition-shadow">
- <FiUsers className="w-5 h-5 text-white" />
- </div>
- <span className="text-xs font-semibold text-gray-900 text-center leading-tight">Clientes</span>
- <span className="text-[10px] text-gray-500 text-center leading-tight">Gestión</span>
- </div>
- </div>
-
- {/* 📋 Solicitudes */}
- <div className="group cursor-pointer" onClick={() => navigate("/dashboard/comercial/solicitudes")}>
- <div className="flex flex-col items-center justify-center p-4 bg-white rounded-2xl shadow-sm border border-gray-100 hover:shadow-lg hover:scale-105 transition-all duration-300 group-hover:shadow-blue-100/50 group-active:scale-95">
- <div className="w-12 h-12 bg-gradient-to-br from-blue-400 to-blue-500 rounded-xl flex items-center justify-center shadow-md mb-2 group-hover:shadow-blue-400/25 transition-shadow">
- <FiClipboard className="w-5 h-5 text-white" />
- </div>
- <span className="text-xs font-semibold text-gray-900 text-center leading-tight">Solicitudes</span>
- <span className="text-[10px] text-gray-500 text-center leading-tight">Historial</span>
- </div>
- </div>
-
- {/* 📊 Business Case */}
- <div className="group cursor-pointer" onClick={() => navigate("/dashboard/business-case")}>
- <div className="flex flex-col items-center justify-center p-4 bg-white rounded-2xl shadow-sm border border-gray-100 hover:shadow-lg hover:scale-105 transition-all duration-300 group-hover:shadow-orange-100/50 group-active:scale-95">
- <div className="w-12 h-12 bg-gradient-to-br from-orange-500 to-orange-600 rounded-xl flex items-center justify-center shadow-md mb-2 group-hover:shadow-orange-500/25 transition-shadow">
- <FiFileText className="w-5 h-5 text-white" />
- </div>
- <span className="text-xs font-semibold text-gray-900 text-center leading-tight">Business</span>
- <span className="text-[10px] text-gray-500 text-center leading-tight">Case</span>
- </div>
- </div>
-
- {/* 📅 Planificación */}
- <div className="group cursor-pointer" onClick={() => navigate("/dashboard/comercial/planificacion")}>
- <div className="flex flex-col items-center justify-center p-4 bg-white rounded-2xl shadow-sm border border-gray-100 hover:shadow-lg hover:scale-105 transition-all duration-300 group-hover:shadow-purple-100/50 group-active:scale-95">
- <div className="w-12 h-12 bg-gradient-to-br from-purple-500 to-purple-600 rounded-xl flex items-center justify-center shadow-md mb-2 group-hover:shadow-purple-500/25 transition-shadow">
- <FiCalendar className="w-5 h-5 text-white" />
- </div>
- <span className="text-xs font-semibold text-gray-900 text-center leading-tight">Planificación</span>
- <span className="text-[10px] text-gray-500 text-center leading-tight">Cronograma</span>
- </div>
- </div>
-
- {/* 📊 Analytics (Additional for better grid layout) */}
- <div className="group cursor-pointer" onClick={() => navigate("/dashboard/comercial/analytics")}>
- <div className="flex flex-col items-center justify-center p-4 bg-white rounded-2xl shadow-sm border border-gray-100 hover:shadow-lg hover:scale-105 transition-all duration-300 group-hover:shadow-indigo-100/50 group-active:scale-95">
- <div className="w-12 h-12 bg-gradient-to-br from-indigo-500 to-indigo-600 rounded-xl flex items-center justify-center shadow-md mb-2 group-hover:shadow-indigo-500/25 transition-shadow">
- <FiBarChart2 className="w-5 h-5 text-white" />
- </div>
- <span className="text-xs font-semibold text-gray-900 text-center leading-tight">Analytics</span>
- <span className="text-[10px] text-gray-500 text-center leading-tight">Métricas</span>
- </div>
- </div>
- </div>
- </section>
-
- {/* COMPONENTE UNIFICADO PARA SELECCIÓN DE TIPO DE COMPRA */}
-
- </>
- );
+      <QuickLinks links={LINKS} />
+    </div>
+  );
 };
 
 export default ComercialView;

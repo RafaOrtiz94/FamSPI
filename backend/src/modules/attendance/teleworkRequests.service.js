@@ -146,7 +146,9 @@ const notifyRequestDecision = async ({ request, status, reviewReason }) => {
       type: approved ? "success" : "warning",
       priority: 1,
       source: TELEWORK_NOTIFICATION_SOURCE,
-      email: true,
+      // Avisos de asistencia: campana del SPI + push, sin correo (requerimiento 2026-11-29).
+      email: false,
+      push: true,
       meta: {
         process_key: `attendance-telework-request:${request.id}`,
         request_id: request.id,

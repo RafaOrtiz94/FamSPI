@@ -1,6 +1,38 @@
 const { getRequestContext } = require("./attendanceRequestContext.service");
+const notificationManager = require("../notifications/notificationManager");
+const logger = require("../../config/logger");
+
+const REGULARIZATION_TYPE_LABEL = {
+  missing_clock_in: "entrada",
+  missing_clock_out: "salida",
+};
+
+// Aviso al colaborador cuando TH decide su regularización (campana + push, sin correo).
+const notifyRegularizationDecision = async (row, comment) => {
+  const userId = Number(row?.affected_user_id || row?.requester_user_id);
+  if (!userId || !["approved", "rejected", "applied"].includes(row?.status)) return;
+  const what = REGULARIZATION_TYPE_LABEL[row.regularization_type] || "marcación";
+  const date = String(row.attendance_date instanceof Date ? row.attendance_date.toISOString() : row.attendance_date || "").slice(0, 10).split("-").reverse().join("/");
+  const rejected = row.status === "rejected";
+  await notificationManager
+    .sendNotification({
+      userId,
+      customTitle: rejected ? `Regularización de ${what} rechazada` : `Regularización de ${what} aprobada`,
+      customMessage: rejected
+        ? `Talento Humano rechazó la regularización de tu ${what} del ${date}.${comment ? ` Motivo: ${comment}.` : ""}`
+        : `Talento Humano aprobó la regularización de tu ${what} del ${date}. Ya quedó registrada en tu asistencia.`,
+      type: rejected ? "warning" : "success",
+      priority: 1,
+      source: "attendance.regularization",
+      email: false,
+      push: true,
+      meta: { regularization_id: row.id, target_path: "/dashboard", cta_label: "Ver asistencia" },
+    })
+    .catch((err) => logger.warn({ err }, "[ATTENDANCE] No se pudo avisar la regularización al colaborador"));
+};
 const { logAttendanceAuditEvent } = require("./attendanceAuditTrail.service");
 const {
+  applyExitRegularization,
   canApproveRegularization,
   createRegularization,
   listRegularizations,
@@ -96,7 +128,7 @@ const transition = async (req, res) => {
     const comment = String(req.body?.comment || "").trim() || null;
     const requestContext = getRequestContext(req, "regularization-transition");
 
-    const updated = await transitionRegularization({
+    let updated = await transitionRegularization({
       regularizationId,
       actorUserId,
       actorRole: req.user?.role || null,
@@ -106,6 +138,10 @@ const transition = async (req, res) => {
     });
 
     if (!updated) return res.status(404).json({ ok: false, message: "Regularizacion no encontrada" });
+
+    if (nextStatus === "approved" && updated.regularization_type === "missing_clock_out" && updated.requested_timestamp) {
+      updated = await applyExitRegularization(updated);
+    }
 
     await logAttendanceAuditEvent({
       actorUserId,
@@ -117,6 +153,8 @@ const transition = async (req, res) => {
       result: "ok",
       requestContext,
     });
+
+    await notifyRegularizationDecision(updated, comment);
 
     return res.status(200).json({ ok: true, data: updated });
   } catch (err) {

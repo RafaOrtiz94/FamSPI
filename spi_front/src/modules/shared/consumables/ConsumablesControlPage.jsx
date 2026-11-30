@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { FiAlertCircle, FiArchive, FiDollarSign, FiEdit3, FiPlus, FiRefreshCw, FiSearch, FiTruck } from "react-icons/fi";
+import { FiAlertCircle, FiArchive, FiCheckCircle, FiDollarSign, FiEdit3, FiFileText, FiPlus, FiRefreshCw, FiRepeat, FiSearch, FiTruck } from "react-icons/fi";
+import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import { useSearchParams } from "react-router-dom";
 
 import { useAuth } from "../../../core/auth/AuthContext";
@@ -8,6 +9,7 @@ import ConsumableKpiStrip from "./ConsumableKpiStrip";
 import ConsumableFilesTab from "../purchases-workspace/expediente/tabs/ConsumableFilesTab";
 import NewConsumableFileModal from "./NewConsumableFileModal";
 import LotTraceView from "./LotTraceView";
+import ConsumableEmptyState from "./ConsumableVisuals";
 import InventoryFreshnessBanner from "../product-inventory/InventoryFreshnessBanner";
 import { getProductInventoryStatus } from "../../../core/api/productInventoryApi";
 
@@ -15,7 +17,8 @@ const INVENTORY_ROLES = ["jefe_logistica", "logistica", "jefe_operaciones", "ope
 
 const normalizeRoles = (user) => {
   const raw = user?.roles ?? user?.role ?? user?.scope ?? [];
-  return (Array.isArray(raw) ? raw : [raw])
+  // Incluye roles extra (ej. backoffice_comercial otorgado a un financiero).
+  return [...(Array.isArray(raw) ? raw : [raw]), ...(Array.isArray(user?.extra_roles) ? user.extra_roles : [])]
     .flatMap((item) => String(item || "").split(/[,\s]+/))
     .map((item) => item.toLowerCase().trim())
     .filter(Boolean);
@@ -25,18 +28,32 @@ const money = (value) => Number(value || 0).toLocaleString("es-EC", { style: "cu
 const fmt = (value) => Number(value || 0).toLocaleString("es-EC", { maximumFractionDigits: 3 });
 
 // Cada rol ve solo las bandejas de su parte del flujo. Admin ve todo.
-const EDITOR_ROLES = ["comercial", "asesor_comercial", "analista_comercial", "backoffice", "backoffice_comercial", "acp_comercial", "jefe_comercial"];
+const EDITOR_ROLES = ["comercial", "asesor_comercial", "analista_comercial", "backoffice", "acp_comercial", "jefe_comercial"];
+// Flujo 2026-11-25: comercial pide -> backoffice_comercial carga inventario y registra egreso + factura -> jefe_logistica despacha.
+// "Por facturar" queda solo para egresos anteriores al cambio que siguen sin factura.
+const toInvoice = (f) => f.dispatches_to_invoice > 0;
 const GERENCIA = ["gerencia", "gerencia_general"];
 const TABS = [
   { id: "drafts", label: "Borradores", icon: FiEdit3, roles: EDITOR_ROLES, match: (f) => f.status === "draft" },
-  { id: "dispatch", label: "Por despachar", icon: FiTruck, roles: ["jefe_logistica", "logistica"], match: (f) => f.status === "registered" && f.orders_ready_dispatch + f.orders_partial > 0,
-    // Cuenta pedidos (igual que el KPI "Pedidos por despachar"), no expedientes.
-    count: (f) => f.orders_ready_dispatch + f.orders_partial },
+  { id: "egress", label: "Por egresar", icon: FiFileText, roles: ["backoffice_comercial"], match: (f) => f.status === "registered" && f.orders_to_egress > 0,
+    count: (f) => f.orders_to_egress },
+  { id: "dispatch", label: "Por despachar", icon: FiTruck, roles: ["jefe_logistica", "logistica"], match: (f) => f.dispatches_to_ship > 0,
+    // Cuenta egresos (igual que el KPI "Egresos por despachar"), no expedientes.
+    count: (f) => f.dispatches_to_ship },
+  { id: "billing", label: "Por facturar", icon: FiFileText, roles: ["backoffice_comercial"], match: toInvoice, count: (f) => f.dispatches_to_invoice, hideEmpty: true },
   { id: "extra", label: "Excedentes y canjes", icon: FiAlertCircle, roles: ["jefe_operaciones"], match: (f) => f.orders_pending_extra > 0 || f.swaps_pending > 0 },
   { id: "files", label: "Expedientes", icon: FiArchive, roles: null, match: (f) => f.status === "registered" },
-  { id: "lots", label: "Trazabilidad de lotes", icon: FiSearch, roles: ["jefe_operaciones", "operaciones", "jefe_logistica", "logistica", "jefe_comercial", ...GERENCIA] },
-  { id: "economics", label: "Resumen economico", icon: FiDollarSign, roles: ["jefe_operaciones", "operaciones", ...GERENCIA] },
+  { id: "lots", label: "Trazabilidad de lotes", icon: FiSearch, roles: ["jefe_operaciones", "operaciones", "jefe_financiero", "jefe_logistica", "logistica", "jefe_comercial", ...GERENCIA] },
+  { id: "economics", label: "Resumen economico", icon: FiDollarSign, roles: ["jefe_operaciones", "operaciones", "jefe_financiero", ...GERENCIA] },
 ];
+const EMPTY_TRAY = {
+  drafts: { variant: "inbox", title: "No tienes borradores", hint: "Usa Nuevo expediente para empezar el control de un contrato." },
+  egress: { variant: "done", title: "Nada por egresar", hint: "Cada pedido aprobado aparecera aqui hasta que subas el inventario del ERP y registres su egreso y factura." },
+  dispatch: { variant: "done", title: "Todo despachado", hint: "No hay egresos registrados por backoffice esperando salida de bodega." },
+  billing: { variant: "done", title: "Nada por facturar", hint: "Egresos anteriores al cambio de flujo que siguen sin factura." },
+  extra: { variant: "done", title: "Sin pendientes de revision", hint: "No hay excedentes ni canjes esperando tu decision." },
+  files: { variant: "inbox", title: "Aun no hay expedientes registrados", hint: "Los expedientes aparecen aqui cuando el asesor los registra." },
+};
 const isAdmin = (roles) => roles.some((r) => r === "admin" || r === "administrador");
 const tabsFor = (roles) => TABS.filter((t) => !t.roles || isAdmin(roles) || t.roles.some((r) => roles.includes(r)));
 
@@ -113,18 +130,19 @@ const ConsumablesControlPage = () => {
   }), { value: 0, units: 0, unpriced: 0 });
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className="mx-auto max-w-[1400px] space-y-5 p-4 sm:p-6">
       <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-ink-slate">Control de Consumibles</h1>
           <p className="text-sm text-warm-ash">Expedientes, pedidos mensuales, despachos con egreso y saldos contra el maximo contratado.</p>
         </div>
-        <div className="flex gap-2 self-start">
+        <div className="flex flex-wrap gap-2 self-start">
         {canCreate && (
           <button
             type="button"
             onClick={() => setCreateOpen(true)}
-            className="inline-flex min-h-10 items-center gap-2 rounded-2xl bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-700"
+            className="inline-flex min-h-10 items-center gap-2 rounded-2xl bg-action-blue px-4 text-sm font-semibold text-white shadow-ambient transition hover:bg-blue-700 active:scale-[0.97]"
           >
             <FiPlus size={14} />
             Nuevo expediente
@@ -133,7 +151,7 @@ const ConsumablesControlPage = () => {
         <button
           type="button"
           onClick={load}
-          className="inline-flex min-h-10 items-center gap-2 rounded-2xl border border-soft-border bg-white px-4 text-sm font-semibold text-ink-slate hover:bg-paper-white"
+          className="inline-flex min-h-10 items-center gap-2 rounded-2xl border border-soft-border bg-white px-4 text-sm font-semibold text-ink-slate transition hover:bg-paper-white active:scale-[0.97]"
         >
           <FiRefreshCw size={14} className={loading ? "animate-spin" : ""} />
           Actualizar
@@ -156,7 +174,7 @@ const ConsumablesControlPage = () => {
       />
 
       <nav className="flex flex-wrap gap-2">
-        {visibleTabs.map((t) => {
+        {visibleTabs.filter((t) => !t.hideEmpty || counts[t.id] > 0 || t.id === activeTab.id).map((t) => {
           const Icon = t.icon;
           const active = t.id === activeTab.id;
           return (
@@ -164,13 +182,17 @@ const ConsumablesControlPage = () => {
               key={t.id}
               type="button"
               onClick={() => setQuery({ tab: t.id, file: null })}
-              className={`inline-flex min-h-10 items-center gap-2 rounded-2xl px-4 text-sm font-semibold transition ${active ? "bg-action-blue text-white" : "bg-white text-ink-slate ring-1 ring-soft-border hover:bg-paper-white"}`}
+              aria-current={active ? "page" : undefined}
+              className={`relative inline-flex min-h-10 items-center gap-2 rounded-2xl px-4 text-sm font-semibold transition-colors ${active ? "text-white" : "bg-white text-ink-slate ring-1 ring-soft-border hover:bg-paper-white"}`}
             >
-              <Icon size={14} />
-              {t.label}
-              {counts[t.id] !== undefined && (
-                <span className={`rounded-full px-2 text-xs ${active ? "bg-white/20" : "bg-slate-100"}`}>{counts[t.id]}</span>
-              )}
+              {active && <motion.span layoutId="consumables-tab-pill" className="absolute inset-0 rounded-2xl bg-action-blue shadow-ambient" transition={{ type: "spring", stiffness: 500, damping: 38 }} />}
+              <span className="relative inline-flex items-center gap-2">
+                <Icon size={14} />
+                {t.label}
+                {counts[t.id] !== undefined && (
+                  <span className={`rounded-full px-2 text-xs tabular-nums ${active ? "bg-white/20" : "bg-slate-100"}`}>{counts[t.id]}</span>
+                )}
+              </span>
             </button>
           );
         })}
@@ -199,7 +221,7 @@ const ConsumablesControlPage = () => {
             </select>
           </div>
           {!ecoRows.length ? (
-            <p className="mt-4 text-sm text-warm-ash">Todavia no hay despachos registrados.</p>
+            <ConsumableEmptyState compact variant="dispatch" title="Todavia no hay despachos registrados" hint="El valor enviado se calcula con cada despacho y el precio del contrato." />
           ) : (
             <ul className="mt-4 divide-y divide-soft-border rounded-2xl border border-soft-border">
               {ecoRows.map((row) => (
@@ -226,19 +248,32 @@ const ConsumablesControlPage = () => {
       ) : (
         <div className="grid gap-5 lg:grid-cols-[340px_minmax(0,1fr)]">
           <aside className="space-y-2">
+            {loading && !listed.length && [0, 1, 2].map((i) => (
+              <div key={i} className="h-[86px] animate-pulse rounded-2xl border border-soft-border bg-white" aria-hidden="true" />
+            ))}
             {!loading && !listed.length && (
-              <p className="rounded-2xl border border-dashed border-soft-border bg-white px-4 py-6 text-center text-sm text-warm-ash">
-                No hay expedientes en esta bandeja.
-              </p>
+              <ConsumableEmptyState
+                {...(EMPTY_TRAY[activeTab.id] || EMPTY_TRAY.files)}
+                action={activeTab.id === "drafts" && canCreate ? (
+                  <button type="button" onClick={() => setCreateOpen(true)} className="inline-flex min-h-9 items-center gap-2 rounded-xl bg-action-blue px-3 text-xs font-semibold text-white transition hover:bg-blue-700 active:scale-[0.97]">
+                    <FiPlus size={13} /> Nuevo expediente
+                  </button>
+                ) : null}
+              />
             )}
-            {listed.map((file) => {
+            {listed.map((file, index) => {
               const active = String(file.id) === String(selectedFileId);
               return (
-                <button
+                <motion.button
                   key={file.id}
                   type="button"
+                  layout="position"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.22, delay: Math.min(index, 8) * 0.03, ease: "easeOut" }}
                   onClick={() => setQuery({ file: file.id })}
-                  className={`w-full rounded-2xl border px-4 py-3 text-left transition ${active ? "border-action-blue bg-blue-50/60" : "border-soft-border bg-white hover:bg-paper-white"}`}
+                  aria-current={active ? "true" : undefined}
+                  className={`w-full rounded-2xl border px-4 py-3 text-left transition-[background-color,border-color,box-shadow,transform] duration-150 ${active ? "border-action-blue bg-blue-50/60 shadow-ambient" : "border-soft-border bg-white hover:-translate-y-0.5 hover:shadow-hover"}`}
                 >
                   <p className="break-words text-sm font-semibold text-ink-slate">{file.process_name}</p>
                   {file.advisor_name && (
@@ -250,27 +285,41 @@ const ConsumablesControlPage = () => {
                     {file.latest_order_period ? `Ultimo pedido ${file.latest_order_period}` : "Sin pedidos"} · {file.total_lines} items
                   </p>
                   <div className="mt-2 flex flex-wrap gap-1 text-[11px] font-semibold">
-                    {file.orders_ready_dispatch > 0 && <span className="rounded-full bg-sky-100 px-2 text-sky-800">{file.orders_ready_dispatch} listo(s)</span>}
-                    {file.orders_partial > 0 && <span className="rounded-full bg-orange-100 px-2 text-orange-800">{file.orders_partial} parcial(es)</span>}
-                    {file.orders_pending_extra > 0 && <span className="rounded-full bg-amber-100 px-2 text-amber-800">{file.orders_pending_extra} excedente(s)</span>}
-                    {file.swaps_pending > 0 && <span className="rounded-full bg-violet-100 px-2 text-violet-800">{file.swaps_pending} canje(s)</span>}
+                    {file.orders_ready_dispatch > 0 && <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 text-sky-800"><FiCheckCircle size={11} aria-hidden="true" />{file.orders_ready_dispatch} listo(s)</span>}
+                    {file.orders_partial > 0 && <span className="inline-flex items-center gap-1 rounded-full bg-orange-100 px-2 py-0.5 text-orange-800"><FiTruck size={11} aria-hidden="true" />{file.orders_partial} parcial(es)</span>}
+                    {file.orders_pending_extra > 0 && <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-amber-800"><FiAlertCircle size={11} aria-hidden="true" />{file.orders_pending_extra} excedente(s)</span>}
+                    {roles.includes("backoffice_comercial") && file.orders_to_egress > 0 && <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-action-blue"><FiFileText size={11} aria-hidden="true" />{file.orders_to_egress} por egresar</span>}
+                    {file.dispatches_to_ship > 0 && <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-amber-800"><FiTruck size={11} aria-hidden="true" />{file.dispatches_to_ship} egreso(s) por despachar</span>}
+                    {roles.includes("backoffice_comercial") && file.dispatches_to_invoice > 0 && <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-action-blue"><FiFileText size={11} aria-hidden="true" />{file.dispatches_to_invoice} por facturar</span>}
+                    {file.swaps_pending > 0 && <span className="inline-flex items-center gap-1 rounded-full bg-violet-100 px-2 py-0.5 text-violet-800"><FiRepeat size={11} aria-hidden="true" />{file.swaps_pending} canje(s)</span>}
                   </div>
-                </button>
+                </motion.button>
               );
             })}
           </aside>
           <main className="min-w-0">
-            {selectedFileId ? (
-              <ConsumableFilesTab key={selectedFileId} fileId={selectedFileId} type="standalone" userRoles={roles} onChanged={load} />
-            ) : (
-              <div className="rounded-2xl border border-dashed border-soft-border bg-white px-6 py-16 text-center text-sm text-warm-ash">
-                Selecciona un expediente para ver su control, pedidos y despachos.
-              </div>
-            )}
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={selectedFileId || "empty"}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.2, ease: "easeOut" }}
+              >
+                {selectedFileId ? (
+                  <ConsumableFilesTab fileId={selectedFileId} type="standalone" userRoles={roles} onChanged={load} />
+                ) : (
+                  <div>
+                    <ConsumableEmptyState variant="select" title="Selecciona un expediente" hint="Elige uno de la lista para ver su control de consumo, pedidos y despachos." />
+                  </div>
+                )}
+              </motion.div>
+            </AnimatePresence>
           </main>
         </div>
       )}
     </div>
+    </MotionConfig>
   );
 };
 

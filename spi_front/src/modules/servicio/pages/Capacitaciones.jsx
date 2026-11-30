@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
-import { FiBookOpen, FiMonitor, FiRefreshCw, FiShield, FiUsers, FiLayers } from "react-icons/fi";
+import { FiBookOpen, FiHelpCircle, FiMonitor, FiRefreshCw, FiShield, FiUsers, FiLayers } from "react-icons/fi";
 import Button from "../../../core/ui/components/Button";
 import api from "../../../core/api";
 import { useAuth } from "../../../core/auth/AuthContext";
 import { DashboardLayout } from "../../../core/ui/layouts/DashboardLayout";
+import Modal from "../../../core/ui/components/Modal";
+import QuestionBankManager from "../components/QuestionBankManager";
 import { ServiceFormModal } from "../workspace/ServiceForms";
 import { TrainingIllustration, ClearDayIllustration } from "../workspace/ServiceIllustrations";
 import { EmptyState, FilterPill, LoadingState, PageHero, Panel, SearchField } from "../workspace/WorkspaceUi";
@@ -38,6 +40,9 @@ const CapacitacionesPage = () => {
   const [query, setQuery] = useState("");
   const [modalidad, setModalidad] = useState("all");
   const [workflowOpen, setWorkflowOpen] = useState(false);
+  const [bankOpen, setBankOpen] = useState(false);
+  // Banco de preguntas del F.ST-08: lo carga el jefe de servicio.
+  const canEditBank = [user?.role, user?.scope].flatMap((v) => String(v || "").toLowerCase().split(",")).some((r) => ["jefe_servicio", "jefe_servicio_tecnico", "admin", "administrador"].includes(r.trim()));
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -81,6 +86,7 @@ const CapacitacionesPage = () => {
           actions={
             <>
               <Button leftIcon={FiShield} onClick={() => setWorkflowOpen(true)}>Entrenamiento guiado ST-01-01</Button>
+              {canEditBank ? <Button variant="secondary" leftIcon={FiHelpCircle} onClick={() => setBankOpen(true)}>Banco de preguntas F.ST-08</Button> : null}
               <button type="button" onClick={load} className="inline-flex items-center gap-2 rounded-full px-3 py-2 text-sm" style={{ color: "var(--st-text-muted)" }}>
                 <FiRefreshCw size={14} className={loading ? "animate-spin" : ""} /> Actualizar
               </button>
@@ -149,6 +155,9 @@ const CapacitacionesPage = () => {
           </Panel>
         )}
 
+        <Modal open={bankOpen} onClose={() => setBankOpen(false)} title="Banco de preguntas F.ST-08" maxWidth="max-w-3xl">
+          <QuestionBankManager canEdit />
+        </Modal>
         <ServiceFormModal formKey={workflowOpen ? "trainingWorkflow" : null} open={workflowOpen} onClose={() => setWorkflowOpen(false)} prefill={{ responsable: user?.fullname || user?.name || "" }} />
       </div>
     </DashboardLayout>

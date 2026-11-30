@@ -162,6 +162,11 @@ async function notify({ userIds, title, message, file, swapId, type = "info" }) 
 }
 
 async function createSwap({ fileId, targetLineId, targetUnits, sources, reason, user }) {
+  // La ruta acepta el grupo comercial completo; aqui manda la regla: solo quienes hacen pedidos (no jefaturas ni backoffice).
+  const filesService = require("./consumableFiles.service");
+  if (!filesService.hasAnyRole(user, filesService.FILE_EDIT_ROLES)) {
+    throw buildError("Tu rol no puede solicitar canjes", { status: 403, code: "FORBIDDEN_SWAP_CREATE" });
+  }
   const client = await db.getClient();
   let created;
   let file;
@@ -210,6 +215,8 @@ async function createSwap({ fileId, targetLineId, targetUnits, sources, reason, 
 
 async function reviewSwap({ swapId, decision, notes, user }) {
   if (!["approved", "rejected"].includes(decision)) throw buildError("Decision invalida", { code: "SWAP_DECISION_INVALID" });
+  // Al rechazar, el asesor necesita saber por que (revision 2026-11-25).
+  if (decision === "rejected" && String(notes || "").trim().length < 5) throw buildError("Indica el motivo del rechazo (minimo 5 caracteres)", { code: "SWAP_REJECT_NOTES_REQUIRED" });
   const client = await db.getClient();
   let swapRow;
   let file;
@@ -272,4 +279,4 @@ async function reviewSwap({ swapId, decision, notes, user }) {
   return { id: swapRow.id, status: decision, detail: await getFileDetail(swapRow.consumable_file_id) };
 }
 
-module.exports = { computeSwap, suggestSources, suggestSwap, listSwaps, createSwap, reviewSwap };
+module.exports = { computeSwap, suggestSources, suggestSwap, listSwaps, createSwap, reviewSwap, loadSwapLines };

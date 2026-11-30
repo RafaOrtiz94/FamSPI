@@ -21,15 +21,6 @@ const withWorkflowContext = (payload = {}, workflowContext = null) => {
 // ======================================================
 export const generateDisinfectionPDF = async (disinfectionData, workflowContext = null) => {
  const payload = withWorkflowContext(disinfectionData, workflowContext);
- console.log("🌐 API: Sending disinfection PDF request", {
- endpoint: "/servicio/desinfeccion/pdf",
- hasData: !!payload,
- dataKeys: Object.keys(payload || {}),
- signaturePresent: !!payload?.firma_ing_SC,
- signatureLength: payload?.firma_ing_SC?.length,
- attachmentsPresent: !!payload?.adjunto_evidencia,
- attachmentCount: payload?.adjunto_evidencia?.length || 0
- });
 
  const response = await api.post("/servicio/desinfeccion/pdf", payload);
 
@@ -134,17 +125,23 @@ export const updateTrainingWorkflowAction = async (payload = {}, workflowContext
  return data?.workflow || null;
 };
 
-export const generateTrainingEvaluationPDF = async (evaluationData, workflowContext = null) => {
- const payload = withWorkflowContext(evaluationData, workflowContext);
- const { data } = await api.post("/servicio/entrenamiento/evaluacion/pdf", payload);
- return data;
+/** F.ST-06 en línea: crea (o devuelve) el enlace público de la encuesta del entrenamiento. */
+export const createTrainingSurveyLink = async (workflowContext) => {
+  const { data } = await api.post("/servicio/entrenamiento/encuesta/enlace", workflowContext);
+  return data?.data;
 };
 
-export const generateTrainingSpecialistEvaluationPDF = async (evaluationData, workflowContext = null) => {
- const payload = withWorkflowContext(evaluationData, workflowContext);
- const { data } = await api.post("/servicio/entrenamiento/evaluacion-especialista/pdf", payload);
- return data;
-};
+// F.ST-08 en línea: banco de preguntas por equipo/nivel, enlace del examen y calificación.
+const unwrap = (res) => res?.data?.data;
+export const listQuestionBankEquipment = () => api.get("/servicio/entrenamiento/banco-preguntas/equipos").then(unwrap);
+export const listQuestionBank = (params) => api.get("/servicio/entrenamiento/banco-preguntas", { params }).then(unwrap);
+export const addQuestionBankQuestions = (body) => api.post("/servicio/entrenamiento/banco-preguntas", body).then(unwrap);
+export const updateQuestionBankQuestion = (id, question) => api.put(`/servicio/entrenamiento/banco-preguntas/${id}`, { question }).then(unwrap);
+export const deleteQuestionBankQuestion = (id) => api.delete(`/servicio/entrenamiento/banco-preguntas/${id}`).then(unwrap);
+export const createTrainingExamLink = (workflowContext, equipment, level) =>
+  api.post("/servicio/entrenamiento/examen/enlace", { ...workflowContext, equipment, level }).then(unwrap);
+export const gradeTrainingExam = (workflowContext, body) =>
+  api.post("/servicio/entrenamiento/examen/calificar", { ...workflowContext, ...body }).then(unwrap);
 
 export const generateTrainingConformityPDF = async (conformityData, workflowContext = null) => {
  const payload = withWorkflowContext(conformityData, workflowContext);

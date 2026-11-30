@@ -9,7 +9,7 @@ import { IncomingRequestsIllustration, ClearDayIllustration } from "../ServiceIl
 import { LoadingState, Panel } from "../WorkspaceUi";
 import { TONE_STYLE } from "../activityModel";
 
-const STAGE_TONE = { decide: "warning", active: "info", reinspection: "danger", closed: "success" };
+const STAGE_TONE = { decide: "warning", active: "info", reinspection: "danger", signature: "accent", closed: "success" };
 const KIND_FILTERS = [
   { key: "all", label: "Todas" },
   { key: "inspection", label: "Inspecciones", Icon: FiClipboard },
@@ -236,7 +236,7 @@ const ServiceRequestsBoard = () => {
 
       {/* Escritorio: tablero completo */}
       <LayoutGroup id="request-board">
-        <div className={`hidden gap-3 lg:grid ${stages.length === 4 ? "lg:grid-cols-4" : "lg:grid-cols-3"}`}>
+        <div className={`hidden gap-3 lg:grid ${stages.length === 5 ? "lg:grid-cols-5" : "lg:grid-cols-4"}`}>
           {stages.map((stage) => (
             <Column key={stage.key} stage={stage} cards={byStage[stage.key] || []} lead={lead} onOpen={(c) => setSelectedId(c.id)} highlight={stage.key === "decide"} />
           ))}

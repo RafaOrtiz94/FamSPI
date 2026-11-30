@@ -1,6 +1,6 @@
 import React from 'react';
 import { FiAlertCircle, FiShield } from 'react-icons/fi';
-import TabBadge from '../../components/TabBadge';
+import { StageHeader } from '../components/StageKit';
 
 const getEvents = (timeline) => {
   if (Array.isArray(timeline)) return timeline;
@@ -29,20 +29,14 @@ const ExpedienteAuditTab = ({ timeline }) => {
   });
 
   return (
-    <div className="flex flex-col min-w-0">
-      <div className="flex items-center justify-between px-6 py-4 bg-white border-b border-slate-200">
-        <div>
-          <h2 className="text-lg font-semibold text-ink-slate">Auditoria</h2>
-          <p className="text-xs text-warm-ash mt-0.5">Registro de control y trazabilidad del expediente</p>
-        </div>
-        <TabBadge status={events.length ? 'completado' : 'pendiente'} />
-      </div>
+    <div className="flex min-w-0 flex-col gap-4">
+      <StageHeader stage="auditoria" title="Auditoría" subtitle="Registro de control y trazabilidad del expediente." status={events.length ? 'completado' : 'pendiente'} />
 
-      <div className="p-6 space-y-6">
-        <div className="bg-white rounded-xl border border-soft-border p-5 shadow-ambient">
-          <div className="flex items-center gap-2 mb-4">
-            <FiShield className="text-action-blue" size={18} />
-            <h3 className="text-sm font-semibold text-ink-slate">Eventos auditables</h3>
+      <div className="space-y-4">
+        <div className="rounded-3xl border border-slate-200 bg-white p-5">
+          <div className="flex items-center gap-3 mb-4">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600"><FiShield size={17} /></span>
+            <h3 className="text-base font-semibold text-slate-900">Eventos auditables</h3>
           </div>
           {!events.length ? (
             <div className="text-xs text-warm-ash">Sin eventos.</div>
@@ -57,10 +51,10 @@ const ExpedienteAuditTab = ({ timeline }) => {
             </div>
           )}
         </div>
-        <div className="bg-white rounded-xl border border-soft-border p-5 shadow-ambient">
-          <div className="flex items-center gap-2 mb-4">
-            <FiAlertCircle className="text-caution-amber" size={18} />
-            <h3 className="text-sm font-semibold text-ink-slate">Bloqueos y rechazos</h3>
+        <div className="rounded-3xl border border-slate-200 bg-white p-5">
+          <div className="flex items-center gap-3 mb-4">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600"><FiAlertCircle size={17} /></span>
+            <h3 className="text-base font-semibold text-slate-900">Bloqueos y rechazos</h3>
           </div>
           {!blockers.length ? (
             <div className="text-xs text-warm-ash">Sin bloqueos activos.</div>

@@ -6,7 +6,7 @@ import { useUI } from "../../../core/ui/UIContext";
 import Modal from "../../../core/ui/components/Modal";
 import Button from "../../../core/ui/components/Button";
 import { createTechnicalActivity } from "../../../core/api/availabilityApi";
-import useServiceWorkspace, { isServiceLead } from "./useServiceWorkspace";
+import useServiceWorkspace, { isServiceChief, isServiceLead } from "./useServiceWorkspace";
 import ActivityModal, { activityFromEvent } from "./ActivityModal";
 import { ClearDayIllustration } from "./ServiceIllustrations";
 import { ActivityCard, EmptyState, Panel, SectionHeader } from "./WorkspaceUi";
@@ -88,6 +88,7 @@ const NewActivityModal = ({ open, onClose, onCreated, team, isLead, defaultDate,
 const ServiceAgenda = () => {
   const { user } = useAuth();
   const isLead = isServiceLead(user);
+  const canEdit = isServiceChief(user);
   const [scope, setScope] = useState(isLead ? "team" : "mine");
   const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [hidden, setHidden] = useState(() => new Set());
@@ -291,7 +292,7 @@ const ServiceAgenda = () => {
         </Panel>
       </div>
 
-      <ActivityModal open={Boolean(selected)} activity={selected} onClose={() => setSelected(null)} onDone={reload} canAct={canActOn(selected)} />
+      <ActivityModal open={Boolean(selected)} activity={selected} onClose={() => setSelected(null)} onDone={reload} canAct={canActOn(selected)} canEdit={canEdit} team={team} />
       {creating ? (
         <NewActivityModal
           open

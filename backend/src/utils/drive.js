@@ -505,21 +505,13 @@ const isLocalStagingDrive = () => String(process.env.NODE_ENV || "").trim().toLo
   && ["localhost", "127.0.0.1"].includes(String(process.env.DB_HOST || "").trim())
   && String(process.env.STAGING_LOCAL_DRIVE || "on").toLowerCase() !== "off";
 
-function storeLocalStagingFile(name, buffer) {
-  const fs = require("fs");
-  const path = require("path");
-  const dir = path.join(process.env.LOCALAPPDATA || require("os").tmpdir(), "FamSPI-staging", "drive");
-  fs.mkdirSync(dir, { recursive: true });
-  const id = `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const file = path.join(dir, `${id}-${String(name || "archivo").replace(/[^a-zA-Z0-9._-]/g, "_")}`);
-  fs.writeFileSync(file, buffer);
-  const url = `file:///${file.split(path.sep).join("/")}`;
-  logger.info({ file }, "[DRIVE] Staging local: archivo guardado en disco (sin Google Drive)");
-  return { id, name, webViewLink: url, webContentLink: url, contentHash: computeSha256HexFromBuffer(buffer) };
+function storeLocalStagingFile(name, buffer, mimeType) {
+  const meta = require("../config/stagingGoogleSim").storeFile(name, buffer, mimeType);
+  return { ...meta, contentHash: computeSha256HexFromBuffer(buffer) };
 }
 
 async function uploadBase64File(name, base64, mimeType = "image/png", parentId, options = {}) {
-  if (isLocalStagingDrive()) return storeLocalStagingFile(name, Buffer.from(base64, "base64"));
+  if (isLocalStagingDrive()) return storeLocalStagingFile(name, Buffer.from(base64, "base64"), mimeType);
   try {
     const buffer = Buffer.from(base64, "base64");
     const contentHash = computeSha256HexFromBuffer(buffer);
@@ -611,6 +603,7 @@ async function exportPdf(docId, targetFolderId, filename) {
 }
 
 module.exports = {
+  isLocalStagingDrive,
   createFolder,
   ensureFolder,
   ensureFolderPath,

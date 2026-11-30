@@ -20,7 +20,7 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { FiCheck, FiCheckCircle, FiChevronDown, FiClock, FiLock, FiMaximize2 } from 'react-icons/fi';
+import { FiCheck, FiCheckCircle, FiChevronDown, FiClock, FiLock, FiMaximize2, FiZap } from 'react-icons/fi';
 import Modal from '../../../../core/ui/components/Modal';
 
 const EASE = [0.23, 1, 0.32, 1];
@@ -45,6 +45,7 @@ const WorkflowStep = ({
   completedAt,
   children,
   defaultExpanded = false,
+  pendingHint = null,    // por qué sigue bloqueado, cuando depende de un paso de otra pestaña
 }) => {
   const [expanded, setExpanded] = useState(defaultExpanded);
   // "Abrir en grande": el contenido del paso (formularios, cargas, documentos) se ve en un modal
@@ -60,20 +61,20 @@ const WorkflowStep = ({
 
   /* ─── contenedor externo ─────────────────────────────────────────── */
   const containerClass = [
-    'rounded-xl border transition-all duration-200 overflow-hidden',
-    isDone    ? 'bg-slate-50 border-slate-200'
-    : isActive  ? 'bg-white border-action-blue shadow-[0_0_0_3px_rgba(59,130,246,0.08)] shadow-ambient'
-    : isWaiting ? 'bg-amber-50/60 border-caution-amber shadow-[0_0_0_2px_rgba(217,119,6,0.06)]'
-    : /* pending */ 'bg-slate-50/70 border-slate-200 opacity-50',
+    'rounded-2xl border transition-all duration-200 overflow-hidden',
+    isDone    ? 'bg-white border-emerald-100'
+    : isActive  ? 'bg-white border-blue-300 ring-4 ring-blue-50 shadow-sm'
+    : isWaiting ? 'bg-amber-50/40 border-amber-200'
+    : /* pending */ 'bg-white/70 border-dashed border-slate-200',
   ].join(' ');
 
   /* ─── burbuja numérica ───────────────────────────────────────────── */
   const bubbleClass = [
-    'w-7 h-7 rounded-full flex items-center justify-center shrink-0 text-xs font-bold transition-colors duration-200',
-    isDone    ? 'bg-operative-green text-white'
-    : isActive  ? 'bg-action-blue text-white'
-    : isWaiting ? 'bg-caution-amber text-white'
-    : /* pending */ 'bg-slate-300 text-slate-500',
+    'w-9 h-9 rounded-xl flex items-center justify-center shrink-0 text-sm font-semibold transition-colors duration-200',
+    isDone    ? 'bg-emerald-50 text-emerald-600'
+    : isActive  ? 'bg-blue-600 text-white shadow-sm shadow-blue-200'
+    : isWaiting ? 'bg-amber-100 text-amber-700'
+    : /* pending */ 'bg-slate-100 text-slate-400',
   ].join(' ');
 
   const isExpandable = isDone || isWaiting;
@@ -95,29 +96,29 @@ const WorkflowStep = ({
           }
         } : undefined}
         className={[
-          'flex items-center gap-3 px-5 py-3.5',
+          'flex items-center gap-3 px-3 py-3 sm:px-5',
           isExpandable ? 'cursor-pointer select-none' : 'cursor-default',
         ].join(' ')}
       >
         {/* Burbuja */}
         <div className={bubbleClass}>
-          {isDone ? <FiCheck size={13} /> : isWaiting ? <FiClock size={12} /> : stepNumber}
+          {isDone ? <FiCheck size={16} /> : isWaiting ? <FiClock size={15} /> : isPending ? <FiLock size={14} /> : stepNumber}
         </div>
 
         {/* Título + actor */}
         <div className="flex-1 min-w-0">
           <p className={[
             'text-sm font-semibold leading-tight',
-            isDone    ? 'text-slate-400'
-            : isActive  ? 'text-ink-slate'
-            : isWaiting ? 'text-amber-800'
-            : 'text-slate-400',
+            isDone    ? 'text-slate-700'
+            : isActive  ? 'text-slate-900'
+            : isWaiting ? 'text-amber-900'
+            : 'text-slate-500',
           ].join(' ')}>
             {title}
           </p>
           {actor && (
-            <p className={`text-xs mt-0.5 ${isDone ? 'text-slate-400' : isWaiting ? 'text-amber-600' : 'text-warm-ash'}`}>
-              {actor}
+            <p className={`text-[11px] mt-0.5 ${isWaiting ? 'text-amber-700' : 'text-slate-500'}`}>
+              Responsable: {actor}
             </p>
           )}
         </div>
@@ -130,7 +131,7 @@ const WorkflowStep = ({
               onClick={(event) => { event.stopPropagation(); setModalOpen(true); }}
               title="Abrir este paso en grande"
               aria-label={`Abrir en grande: ${title}`}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-ink-slate cursor-pointer"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 hover:bg-sky-50 hover:text-blue-600 cursor-pointer"
             >
               <FiMaximize2 size={13} />
             </button>
@@ -138,10 +139,10 @@ const WorkflowStep = ({
           {isDone ? (
             <>
               {ts && (
-                <span className="text-[10px] text-slate-400 font-mono hidden sm:inline">{ts}</span>
+                <span className="text-[11px] text-slate-500 tabular-nums hidden sm:inline">{ts}</span>
               )}
-              <span className="inline-flex items-center gap-1 text-[11px] text-operative-green font-semibold px-2 py-0.5 rounded-full bg-green-50 border border-green-200">
-                <FiCheckCircle size={10} /> Realizado
+              <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-semibold px-2 py-0.5 rounded-full bg-emerald-50">
+                <FiCheckCircle size={10} /> <span className="hidden sm:inline">Realizado</span>
               </span>
               <FiChevronDown
                 size={14}
@@ -149,13 +150,13 @@ const WorkflowStep = ({
               />
             </>
           ) : isActive ? (
-            <span className="inline-flex items-center text-[11px] font-semibold px-2 py-0.5 rounded-full bg-action-blue/10 text-action-blue border border-action-blue/20">
-              En curso
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-blue-600 text-white">
+              <FiZap size={10} /> <span className="hidden sm:inline">Te toca</span>
             </span>
           ) : isWaiting ? (
             <>
-              <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-caution-amber border border-amber-200">
-                <FiClock size={10} /> Esperando
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">
+                <FiClock size={10} /> <span className="hidden sm:inline">Esperando</span>
               </span>
               <FiChevronDown
                 size={14}
@@ -164,7 +165,7 @@ const WorkflowStep = ({
             </>
           ) : (
             /* pending */
-            <FiLock size={12} className="text-slate-400 mr-0.5" />
+            <span className="hidden text-[11px] font-medium text-slate-400 sm:inline">Bloqueado</span>
           )}
         </div>
       </div>
@@ -181,17 +182,17 @@ const WorkflowStep = ({
             className="overflow-hidden"
           >
             <div className={[
-              'px-5 pb-5 border-t',
-              isDone    ? 'border-slate-100 opacity-60'
+              'px-4 pb-5 border-t sm:px-5',
+              isDone    ? 'border-emerald-50'
               : isWaiting ? 'border-amber-100'
               : 'border-slate-100',
             ].join(' ')}>
               {/* Banner "en manos de otro rol" para waiting */}
               {isWaiting && (
-                <div className="mt-3 mb-3 flex items-center gap-2 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                  <FiClock size={12} className="shrink-0 text-caution-amber" />
+                <div className="mt-3 mb-3 flex items-center gap-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                  <FiClock size={12} className="shrink-0 text-amber-600" />
                   <span>
-                    Este paso está en manos de <strong>{actor}</strong>. Podés seguir el avance aquí.
+                    Este paso está en manos de <strong>{actor}</strong>. Puedes seguir el avance aquí.
                   </span>
                 </div>
               )}
@@ -211,7 +212,7 @@ const WorkflowStep = ({
           title={`${typeof stepNumber !== 'undefined' ? `${stepNumber}. ` : ''}${title}`}
           maxWidth="max-w-5xl"
         >
-          {actor && <p className="mb-4 text-xs text-warm-ash">Responsable: {actor}</p>}
+          {actor && <p className="mb-4 text-xs text-slate-500">Responsable: {actor}</p>}
           {children}
         </Modal>,
         document.body,
@@ -219,10 +220,10 @@ const WorkflowStep = ({
 
       {/* ── Mensaje de paso pendiente ─────────────────────────────────── */}
       {isPending && (
-        <div className="px-5 pb-3.5">
-          <p className="text-xs text-slate-400 flex items-center gap-1.5">
+        <div className="px-4 pb-3 sm:px-5">
+          <p className="text-xs text-slate-500 flex items-center gap-1.5">
             <FiLock size={11} />
-            Disponible cuando los pasos anteriores estén completados
+            {pendingHint || 'Disponible cuando los pasos anteriores estén completados'}
           </p>
         </div>
       )}

@@ -6,6 +6,7 @@ import {
  updateClientRequest,
  sendConsentEmailToken,
  verifyConsentEmailToken,
+ checkClientRuc,
 } from "../../../core/api/requestsApi";
 import ProcessingOverlay from "../../../core/ui/components/ProcessingOverlay";
 import { getCountryOptions, getProvinceOptions, getCityOptions } from "../constants/locationOptions";
@@ -294,6 +295,28 @@ const NewClientRequestForm = ({
  if (initialData || isEditing) return;
  saveDraftToStorage(formData);
  }, [formData, initialData, isEditing]);
+
+ // Avisar en cuanto la cédula/RUC esté completa si ese cliente ya está registrado.
+ const [rucDuplicate, setRucDuplicate] = useState(null);
+ const rucToCheck = String(formData.ruc_cedula || "").trim();
+ const editingId = initialData?.id;
+ useEffect(() => {
+ setRucDuplicate(null);
+ if (rucToCheck.length !== 10 && rucToCheck.length !== 13) return undefined;
+ let cancelled = false;
+ const timer = setTimeout(async () => {
+ try {
+ const result = await checkClientRuc(rucToCheck, editingId);
+ if (!cancelled && result?.exists) setRucDuplicate(result);
+ } catch {
+ // Si la verificación falla, el backend vuelve a validar al enviar.
+ }
+ }, 400);
+ return () => {
+ cancelled = true;
+ clearTimeout(timer);
+ };
+ }, [rucToCheck, editingId]);
 
  // Mientras "mismos datos que el establecimiento" esté marcado, cualquier edición
  // posterior en los campos del establecimiento se refleja también en envío.
@@ -649,6 +672,9 @@ const NewClientRequestForm = ({
  validationErrors.ruc_cedula = "La cédula debe tener exactamente 10 dígitos.";
  }
  }
+ if (rucDuplicate?.exists && !validationErrors.ruc_cedula) {
+ validationErrors.ruc_cedula = rucDuplicate.message;
+ }
 
  const missingFiles = requiredFiles.filter((field) => !files[field]);
  if (missingFiles.length) {
@@ -675,7 +701,10 @@ const NewClientRequestForm = ({
  const validationErrors = validateForm();
  if (Object.keys(validationErrors).length) {
  setErrors(validationErrors);
- showToast("Por favor completa la información obligatoria.", "warning");
+ showToast(
+ rucDuplicate?.exists ? rucDuplicate.message : "Por favor completa la información obligatoria.",
+ "warning",
+ );
  return;
  }
 
@@ -721,7 +750,13 @@ const NewClientRequestForm = ({
  } catch (error) {
  console.error("Error al crear solicitud de cliente:", error);
  const message = error.response?.data?.message || error.message || "Error al crear la solicitud";
+ if (error.response?.status === 409) {
+ // RUC/cédula ya registrado: aviso informativo en el campo, no error genérico.
+ setErrors((prev) => ({ ...prev, ruc_cedula: message }));
+ showToast(message, "warning");
+ } else {
  showToast(message, "error");
+ }
  } finally {
  setLoading(false);
  setProgressStep(null);
@@ -997,7 +1032,7 @@ const NewClientRequestForm = ({
  inputMode="numeric"
  maxLength={formData.natural_person_document_type === "ruc" ? 13 : 10}
  required
- error={errors.ruc_cedula}
+ error={rucDuplicate?.message || errors.ruc_cedula}
  />
  <InputField
  name="client_email"
@@ -1027,7 +1062,7 @@ const NewClientRequestForm = ({
  inputMode="numeric"
  maxLength={13}
  required
- error={errors.ruc_cedula}
+ error={rucDuplicate?.message || errors.ruc_cedula}
  />
  <InputField
  name="nationality"

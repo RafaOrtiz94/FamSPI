@@ -9,6 +9,7 @@ import {
   FiUploadCloud,
 } from "react-icons/fi";
 import { checklistSections } from "../collaboratorProfileDefinitions";
+import { resolveTalentWorkspaceAccess } from "./workspaceAccess";
 
 const resolveDocumentType = (document) =>
   document?.canonical_doc_type || document?.doc_type || "";
@@ -51,6 +52,9 @@ const PersonnelChecklist = ({
   const handleChecklistFlagToggle = onChecklistFlagToggle || onToggleFlag;
   const handleDocumentUpload = onDocumentUpload || onUpload;
   const normalizedRole = normalizeRole(userRole);
+  // Talento Humano (acceso completo) marca en nombre del area responsable: TI y Finanzas no pueden
+  // guardar el expediente, asi que la regla "Solo TI" dejaba casillas imposibles de marcar.
+  const canActForAnyArea = resolveTalentWorkspaceAccess(userRole).scope === "full";
 
   const visibleSections = useMemo(() => {
     if (checklistMode === "exit") {
@@ -121,13 +125,13 @@ const PersonnelChecklist = ({
         </div>
         <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-brand-hr-primary-soft">
           <div
-            className="h-full rounded-full bg-brand-hr-primary transition-all"
+            className="h-full rounded-full bg-gradient-to-r from-sky-400 to-blue-600 transition-all"
             style={{ width: `${overall.percent}%` }}
           />
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+      <div className={`grid grid-cols-1 gap-4 ${visibleSections.length > 1 ? "md:grid-cols-2 lg:grid-cols-3" : ""}`}>
         {visibleSections.map((section, sectionIndex) => {
           const { total, done, complete } = getSectionStatus(section);
           const isLocked = lockedSections.includes(section.title);
@@ -163,12 +167,12 @@ const PersonnelChecklist = ({
                 )}
               </div>
 
-              <div className="flex-1 space-y-2">
+              <div className={visibleSections.length > 1 ? "flex-1 space-y-2" : "grid flex-1 gap-x-6 gap-y-1 md:grid-cols-2"}>
                 {section.items.map((item) => {
                   const isDoc = item.type === "doc";
                   const roleRule = !isDoc ? CHECKLIST_ROLE_RULES[item.flagKey] : null;
                   const canToggleByRole =
-                    !roleRule || roleRule.some((role) => normalizeRole(role) === normalizedRole);
+                    !roleRule || canActForAnyArea || roleRule.some((role) => normalizeRole(role) === normalizedRole);
                   const uploadAllowed =
                     typeof canUploadDocument === "function"
                       ? canUploadDocument({ key: item.docType })
@@ -231,38 +235,39 @@ const PersonnelChecklist = ({
                           ) : null}
                         </div>
                       ) : (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              !isLocked &&
-                              !readOnly &&
-                              canToggleByRole &&
-                              handleChecklistFlagToggle?.(item.flagKey)
-                            }
-                            disabled={isLocked || readOnly || !canToggleByRole}
-                            aria-label={`${isChecked ? "Desmarcar" : "Marcar"} item ${item.label}`}
-                            className={`mt-0.5 shrink-0 focus:outline-none ${
-                              isLocked || readOnly || !canToggleByRole
-                                ? "cursor-not-allowed opacity-50"
-                                : "cursor-pointer"
-                            }`}
-                          >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            !isLocked &&
+                            !readOnly &&
+                            canToggleByRole &&
+                            handleChecklistFlagToggle?.(item.flagKey)
+                          }
+                          disabled={isLocked || readOnly || !canToggleByRole}
+                          aria-pressed={isChecked}
+                          aria-label={`${isChecked ? "Desmarcar" : "Marcar"} item ${item.label}`}
+                          className={`-mx-2 flex w-[calc(100%+1rem)] items-start gap-2 rounded-lg px-2 py-1.5 text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 ${
+                            isLocked || readOnly || !canToggleByRole
+                              ? "cursor-not-allowed opacity-60"
+                              : "cursor-pointer hover:bg-sky-50 active:scale-[0.99]"
+                          }`}
+                        >
+                          <span className="mt-0.5 shrink-0">
                             {isChecked ? (
-                              <FiCheckSquare className="text-brand-hr-primary" title="Icono de item marcado" />
+                              <FiCheckSquare size={15} className="text-blue-600" title="Icono de item marcado" />
                             ) : (
-                              <FiSquare className="text-brand-hr-primary-muted/70 hover:text-brand-hr-primary-muted" title="Icono de item pendiente" />
+                              <FiSquare size={15} className="text-slate-400" title="Icono de item pendiente" />
                             )}
-                          </button>
-                          <span className={isChecked ? "font-medium text-brand-hr-primary" : ""}>
+                          </span>
+                          <span className={`flex-1 ${isChecked ? "font-medium text-slate-800" : "text-slate-600"}`}>
                             {item.label}
                           </span>
-                          {!canToggleByRole && roleRule ? (
-                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
-                              Solo {formatRoleRuleLabel(roleRule)}
+                          {roleRule ? (
+                            <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
+                              {canToggleByRole && canActForAnyArea ? "Responsable" : "Solo"} {formatRoleRuleLabel(roleRule)}
                             </span>
                           ) : null}
-                        </>
+                        </button>
                       )}
                     </div>
                   );

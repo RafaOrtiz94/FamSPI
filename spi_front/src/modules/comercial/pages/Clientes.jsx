@@ -13,7 +13,14 @@ import {
  FiFileText,
  FiPhone,
  FiAlertCircle,
+ FiInbox,
+ FiUserPlus,
 } from "react-icons/fi";
+import { useNavigate } from "react-router-dom";
+import { HeroButton, PageHero } from "../../../core/ui/components/PageKit";
+import { useRequestModals } from "../../../core/hooks/useRequestModals";
+import MyNewClientRequestsCard from "../components/MyNewClientRequestsCard";
+import ClientAssignmentModal, { AssignedAdvisors, advisorStatus } from "../components/ClientAssignmentModal";
 
 import Card from "../../../core/ui/components/Card";
 import Button from "../../../core/ui/components/Button";
@@ -21,7 +28,6 @@ import Modal from "../../../core/ui/components/Modal";
 import { useUI } from "../../../core/ui/useUI";
 import { useAuth } from "../../../core/auth/useAuth";
 import {
- assignClient,
  endClientVisit,
  fetchClients,
  getClientDetail,
@@ -34,18 +40,26 @@ import { getUsers } from "../../../core/api/usersApi";
 import ClientApprovalsWidget from "../../backoffice/components/ClientApprovalsWidget";
 import BackofficeClientRequestsKpiWidget from "../components/BackofficeClientRequestsKpiWidget";
 import MyClientRequestsWidget from "../components/MyClientRequestsWidget";
-import { RequestActionButton } from "../../../core/ui/components/RequestActionCards";
 import LocationManager from "../components/LocationManager";
 import { formatDateSafe } from "../../../shared/utils/dateUtils";
 
 const todayStr = new Date().toISOString().slice(0, 10);
 const CLIENTS_PAGE_SIZE = 100;
 
+// Mismos roles que el backend (clients.routes.js EDIT/ASSIGN_CLIENT_ROLES y requests.routes.js
+// /new-client/:id/process). admin/administrador pasan cualquier requireRole del backend.
+// Comercial, jefe comercial y ACP solo consultan y solicitan: aprobar, asignar y editar es de Backoffice.
 const ASSIGN_CLIENT_ROLES = new Set([
  "jefe_operaciones",
  "jefe_de_operaciones",
  "backoffice_comercial",
+ "admin",
+ "administrador",
 ]);
+const EDIT_CLIENT_ROLES = ASSIGN_CLIENT_ROLES;
+const APPROVE_CLIENT_REQUEST_ROLES = new Set(["backoffice_comercial", "admin", "administrador"]);
+const OPERATIONS_ROLES = new Set(["jefe_operaciones", "jefe_de_operaciones"]);
+const REQUEST_CLIENT_ROLES = new Set(["comercial", "asesor_comercial", "analista_comercial", "jefe_comercial", "acp_comercial"]);
 
 const FULL_ACCESS_ROLES = new Set([
  "acp_comercial",
@@ -68,7 +82,6 @@ const ADVISOR_ROLES = new Set([
  "backoffice_comercial",
 ]);
 const VISIT_ALLOWED_ROLES = new Set([...FULL_ACCESS_ROLES, ...ADVISOR_ROLES]);
-const BACKOFFICE_PANEL_ROLES = new Set(["backoffice", "backoffice_comercial"]);
 const ACP_COMMERCIAL_ROLES = new Set(["acp_comercial"]);
 const CHECKIN_CARDS_HIDDEN_ROLES = new Set([
  "acp_comercial",
@@ -86,6 +99,32 @@ const ASSIGNABLE_ADVISOR_ROLES = new Set([
  "backoffice",
  "backoffice_comercial",
 ]);
+const HERO_COPY = {
+  backoffice: {
+    eyebrow: "Backoffice comercial",
+    subtitle: "Te toca aprobar o rechazar las solicitudes de clientes nuevos, asignar cada cliente a su asesor y mantener sus datos al día.",
+  },
+  operaciones: {
+    eyebrow: "Operaciones",
+    subtitle: "Mantén los datos y las sedes de los clientes, y asigna cada cliente a su asesor.",
+  },
+  jefe: {
+    eyebrow: "Jefatura comercial",
+    subtitle: "Consulta la cartera completa y cómo está repartida entre tus asesores. Si falta un cliente, solicítalo: Backoffice comercial lo aprueba y lo asigna.",
+  },
+  acp: {
+    eyebrow: "ACP comercial",
+    subtitle: "Consulta los clientes aprobados y a quién están asignados. Si falta un cliente, solicítalo y sigue su estado aquí.",
+  },
+  lectura: {
+    eyebrow: "Clientes",
+    subtitle: "Consulta la cartera de clientes aprobados. La aprobación, la asignación y la edición las hace Backoffice comercial.",
+  },
+  asesor: {
+    eyebrow: "Comercial",
+    subtitle: "Tu ruta del día, tus clientes asignados y el estado de los clientes que pediste registrar.",
+  },
+};
 const PASSIVE_EMPLOYMENT_STATUSES = new Set(["pasivo", "desvinculado", "inactivo"]);
 
 const normalizeRoleToken = (value) =>
@@ -158,17 +197,34 @@ const ClientesPage = () => {
  const canAssignClients = hasAnyRole(ASSIGN_CLIENT_ROLES);
  const canManageAllClients = hasAnyRole(FULL_ACCESS_ROLES);
  const canVisitClients = hasAnyRole(VISIT_ALLOWED_ROLES);
- const isBackofficeUser = hasAnyRole(BACKOFFICE_PANEL_ROLES);
+ const canEditClients = hasAnyRole(EDIT_CLIENT_ROLES);
+ const canApproveRequests = hasAnyRole(APPROVE_CLIENT_REQUEST_ROLES);
+ const canRequestClient = hasAnyRole(REQUEST_CLIENT_ROLES);
  const isAcpCommercial = hasAnyRole(ACP_COMMERCIAL_ROLES);
  const isJefeComercial = roleTokens.includes("jefe_comercial");
  const isCommercialOnly = roleTokens.includes("comercial") && !canManageAllClients;
  const shouldStartWithScheduleFilter = !(isAcpCommercial || canManageAllClients);
  const currentEmail = user?.email?.toLowerCase?.() || "";
+ const navigate = useNavigate();
+ const { openModal: openRequestModal } = useRequestModals();
+ // Vista por rol (lista explícita, alineada con los permisos del backend).
+ const roleView = canApproveRequests
+   ? "backoffice"
+   : hasAnyRole(OPERATIONS_ROLES)
+     ? "operaciones"
+     : isJefeComercial
+       ? "jefe"
+       : isAcpCommercial
+         ? "acp"
+         : canManageAllClients
+           ? "lectura"
+           : "asesor";
 
  const [clientes, setClientes] = useState([]);
  const [registeredClients, setRegisteredClients] = useState([]);
  const [loading, setLoading] = useState(false);
- const [assignments, setAssignments] = useState({});
+ const [assignTarget, setAssignTarget] = useState(null);
+ const [assignmentFilter, setAssignmentFilter] = useState("all"); // all | unassigned | temporary | alert | <email>
  const [advisors, setAdvisors] = useState([]);
  const [activeClient, setActiveClient] = useState(null);
  const [modalType, setModalType] = useState(null); // start | end | report
@@ -348,17 +404,6 @@ const normalizeAssignmentDetails = (assignmentDetails) => {
 
  return nearest;
  }, []);
-
- const formatAssignment = (assignment) => {
- const email = assignment?.assigned_to_email || assignment?.email || "sin-correo";
- const name = assignment?.assigned_to_name || email;
- const isTemporary = Boolean(assignment?.is_temporary);
- const endsAt = assignment?.ends_at ? new Date(assignment.ends_at) : null;
- if (isTemporary && endsAt && !Number.isNaN(endsAt.getTime())) {
- return `${name} (temporal hasta ${endsAt.toLocaleDateString()})`;
- }
- return name;
- };
 
   const getAssignmentAlerts = useCallback((client) => {
     const details = normalizeAssignmentDetails(client?.assignment_details);
@@ -760,20 +805,49 @@ const normalizeAssignmentDetails = (assignmentDetails) => {
  };
  }, [accessibleAlbumBase]);
 
+ // Filtro por asignación (Backoffice / operaciones / jefatura): sin asesor, temporales, con alerta o por asesor.
+ const matchesAssignmentFilter = useCallback((client) => {
+ if (assignmentFilter === "all") return true;
+ const details = normalizeAssignmentDetails(client?.assignment_details);
+ if (assignmentFilter === "unassigned") return details.length === 0;
+ if (assignmentFilter === "temporary") return details.some((a) => a?.is_temporary);
+ if (assignmentFilter === "alert") return getAssignmentAlerts(client).length > 0;
+ return details.some((a) => String(a?.assigned_to_email || "").toLowerCase() === assignmentFilter);
+ }, [assignmentFilter, getAssignmentAlerts]);
+
+ const assignmentTotals = useMemo(() => {
+ const base = applySourceFilter(Array.isArray(accessibleAlbumBase) ? accessibleAlbumBase : []);
+ const totals = { unassigned: 0, temporary: 0, alert: 0, byAdvisor: {}, flags: {} };
+ base.forEach((client) => {
+ const details = normalizeAssignmentDetails(client?.assignment_details);
+ if (!details.length) totals.unassigned += 1;
+ if (details.some((a) => a?.is_temporary)) totals.temporary += 1;
+ if (getAssignmentAlerts(client).length) totals.alert += 1;
+ details.forEach((a) => {
+ const email = String(a?.assigned_to_email || "").toLowerCase();
+ if (!email) return;
+ totals.byAdvisor[email] = (totals.byAdvisor[email] || 0) + 1;
+ const flag = advisorStatus(a);
+ if (flag) totals.flags[email] = flag;
+ });
+ });
+ return totals;
+ }, [accessibleAlbumBase, applySourceFilter, getAssignmentAlerts]);
+
  const albumClients = useMemo(() => {
  if (albumSearch.trim().length >= 2 && remoteSearchResults !== null) {
- return applySourceFilter(remoteSearchResults);
+ return applySourceFilter(remoteSearchResults).filter(matchesAssignmentFilter);
  }
 
- const base = applySourceFilter(accessibleAlbumBase);
+ const base = applySourceFilter(accessibleAlbumBase).filter(matchesAssignmentFilter);
 
- if (!albumSearch) return base.slice(0, 12);
+ if (!albumSearch) return assignmentFilter === "all" ? base.slice(0, 12) : base;
  const q = albumSearch.toLowerCase();
  return base.filter((c) => {
  const haystack = `${c.nombre || ""} ${c.commercial_name || ""} ${c.identificador || ""} ${c.ruc_cedula || ""} ${c.shipping_contact_name || ""}`.toLowerCase();
  return haystack.includes(q);
  });
- }, [accessibleAlbumBase, applySourceFilter, albumSearch, remoteSearchResults]);
+ }, [accessibleAlbumBase, applySourceFilter, albumSearch, remoteSearchResults, matchesAssignmentFilter, assignmentFilter]);
 
  const allAlbumClients = useMemo(
  () => applySourceFilter(accessibleAlbumBase),
@@ -857,82 +931,11 @@ const normalizeAssignmentDetails = (assignmentDetails) => {
  });
  }, [assignedViewFilter, assignedToMe, createdByMe, allMine, assignedSearch]);
 
- const handleAssign = async (clientId) => {
- const assignment = assignments[clientId] || {};
- const email = assignment.email || "";
- if (!email) {
- showToast("Selecciona un asesor para asignar", "warning");
- return;
- }
- if (assignment.temporary && !assignment.ends_at) {
- showToast("Para asignación temporal debes seleccionar fecha de fin", "warning");
- return;
- }
- try {
- await assignClient(clientId, {
- assignee_email: email,
- temporary: Boolean(assignment.temporary),
- ends_at: assignment.temporary ? assignment.ends_at : undefined,
- reason: assignment.reason || undefined,
- });
- showToast(
- assignment.temporary ? "Cliente reasignado temporalmente" : "Cliente asignado",
- "success",
- );
- setAssignments((prev) => ({ ...prev, [clientId]: {} }));
+ const handleAssignmentChanged = (message) => {
+ setAssignTarget(null);
+ showToast(message || "Asignación actualizada", "success");
  invalidateClientsCache();
  loadClientes({ forceRefresh: true });
- } catch (error) {
- console.error(error);
- showToast("No se pudo asignar el cliente", "error");
- }
- };
-
- const handleUnassign = async (clientId) => {
- const assignment = assignments[clientId] || {};
- const selectedEmail = String(assignment.email || "").trim().toLowerCase();
- const client = Array.isArray(clientes) ? clientes.find((item) => Number(item.id) === Number(clientId)) : null;
- const assignmentDetails = normalizeAssignmentDetails(client?.assignment_details);
- const assignedEmails = assignmentDetails
-   .map((item) => String(item?.assigned_to_email || "").trim().toLowerCase())
-   .filter(Boolean);
-
- const email =
-   selectedEmail ||
-   (assignedEmails.length === 1 ? assignedEmails[0] : "");
-
- if (!email) {
-   showToast(
-     assignedEmails.length > 1
-       ? "Selecciona el asesor específico a desasignar"
-       : "Selecciona un asesor para quitar la asignacion",
-     "warning",
-   );
-   return;
- }
- try {
- await assignClient(clientId, {
- assignee_email: email,
- unassign: true,
- reason: assignment.reason || "Desasignado por jefatura comercial",
- });
- showToast("Asignacion retirada correctamente", "success");
- setAssignments((prev) => ({
- ...prev,
- [clientId]: {
- ...(prev[clientId] || {}),
- email: "",
- temporary: false,
- ends_at: "",
- reason: "",
- },
- }));
- invalidateClientsCache();
- await loadClientes({ forceRefresh: true });
- } catch (error) {
- console.error(error);
- showToast("No se pudo quitar la asignacion", "error");
- }
  };
 
  const openVisitFlow = async (client, mode) => {
@@ -1078,6 +1081,7 @@ const normalizeAssignmentDetails = (assignmentDetails) => {
  shipping_cellphone: editForm.shipping_cellphone,
  };
 
+ if (!canEditClients) return;
  const payload = canManageAllClients ? editForm : limitedPayload;
  const files = canManageAllClients ? editFiles : {};
 
@@ -1191,15 +1195,8 @@ const normalizeAssignmentDetails = (assignmentDetails) => {
  const duration = cliente.duracion_minutos ?? calculateDuration(cliente);
 const temporaryInfo = getTemporaryAssignmentInfo(cliente);
 const assignmentDetails = normalizeAssignmentDetails(cliente.assignment_details);
-const asignadosArray = normalizeAsignados(cliente.asignados);
 const sourceMeta = getClientSourceMeta(cliente);
 const assignmentAlerts = getAssignmentAlerts(cliente);
-const assigned =
-assignmentDetails.length > 0
-? assignmentDetails.map(formatAssignment).join(", ")
- : asignadosArray.length > 0
- ? asignadosArray.join(", ")
- : "Sin asignar";
  const timelineOpen = Boolean(expandedTimeline[cliente.id]);
 const hasEntryCoords = cliente.lat_entrada && cliente.lng_entrada;
 const hasExitCoords = cliente.lat_salida && cliente.lng_salida;
@@ -1269,9 +1266,10 @@ const isPlanned = isCommercialPlanned || isTechnicalPlanned;
           <span>Duración</span>
           <span className="font-mono font-semibold text-[#1F2937]">{formatDuration(duration)}</span>
         </div>
-        <p className="text-xs text-[#6B7280]">
-          <span className="font-medium text-[#1F2937]">Asignado:</span> {assigned}
-        </p>
+        <div className="space-y-1 text-xs text-[#6B7280]">
+          <span className="font-medium text-[#1F2937]">Asignado a</span>
+          <AssignedAdvisors details={assignmentDetails} showAlerts={canAssignClients} />
+        </div>
         {isJefeComercial && assignmentAlerts.length > 0 && (
           <div className="mt-2 space-y-1 rounded-xl border border-[#FEE2E2] bg-[#FEE2E2] p-2.5">
             {assignmentAlerts.map((alert) => (
@@ -1412,60 +1410,13 @@ const isPlanned = isCommercialPlanned || isTechnicalPlanned;
       </div>
 
       {canAssignClients && (
-        <div className="mt-4 flex flex-col gap-2 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3" onClick={(e) => e.stopPropagation()}>
-          <p className="text-xs font-semibold text-[#1F2937]">Reasignar asesor</p>
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <select
-              className="w-full rounded-xl border border-[#D1D5DB] bg-white px-3 py-2 text-sm text-[#1F2937] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#0EA5E9]/20"
-              value={assignments[cliente.id]?.email || ""}
-              onChange={(e) =>
-                setAssignments((prev) => ({
-                  ...prev,
-                  [cliente.id]: { ...(prev[cliente.id] || {}), email: e.target.value },
-                }))
-              }
-            >
-              <option value="">Selecciona asesor</option>
-              {Array.isArray(advisors) && advisors.map((u) => (
-                <option key={u.id} value={u.email}>
-                  {u.fullname || u.name || u.email}
-                </option>
-              ))}
-            </select>
-            <label className="inline-flex items-center gap-2 text-xs text-[#6B7280] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={Boolean(assignments[cliente.id]?.temporary)}
-                onChange={(e) =>
-                  setAssignments((prev) => ({
-                    ...prev,
-                    [cliente.id]: {
-                      ...(prev[cliente.id] || {}),
-                      temporary: e.target.checked,
-                      ends_at: e.target.checked ? prev[cliente.id]?.ends_at : "",
-                    },
-                  }))
-                }
-              />
-              Asignación temporal
-            </label>
-            {Boolean(assignments[cliente.id]?.temporary) && (
-              <input
-                type="date"
-                className="w-full rounded-xl border border-[#D1D5DB] bg-white px-3 py-2 text-sm text-[#1F2937] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#0EA5E9]/20"
-                value={assignments[cliente.id]?.ends_at || ""}
-                onChange={(e) =>
-                  setAssignments((prev) => ({
-                    ...prev,
-                    [cliente.id]: { ...(prev[cliente.id] || {}), ends_at: e.target.value },
-                  }))
-                }
-              />
-            )}
-            <Button onClick={() => handleAssign(cliente.id)}>Asignar</Button>
-            <Button variant="ghost" onClick={() => handleUnassign(cliente.id)}>Quitar</Button>
-          </div>
-        </div>
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); setAssignTarget(cliente); }}
+          className="mt-4 inline-flex items-center justify-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-700 hover:bg-sky-100 active:scale-[0.97]"
+        >
+          <FiUsers size={14} /> {assignmentDetails.length ? "Cambiar asesor" : "Asignar asesor"}
+        </button>
       )}
     </div>
   );
@@ -1478,7 +1429,6 @@ const renderAlbumCard = (cliente) => {
     const contactName = cliente.shipping_contact_name || "Sin contacto";
     const contactPhone = cliente.shipping_phone || cliente.shipping_cellphone || "Sin telefono";
     const assignmentDetails = normalizeAssignmentDetails(cliente.assignment_details);
-    const asignadosArray = normalizeAsignados(cliente.asignados);
     const sourceMeta = getClientSourceMeta(cliente);
     const assignmentAlerts = getAssignmentAlerts(cliente);
     const isCommercialPlanned = Boolean(
@@ -1486,12 +1436,6 @@ const renderAlbumCard = (cliente) => {
     );
     const isTechnicalPlanned = Boolean(cliente.scheduled_info?.is_planned_technical);
     const isPlanned = isCommercialPlanned || isTechnicalPlanned;
-    const assigned =
-      assignmentDetails.length > 0
-        ? assignmentDetails.map(formatAssignment).join(", ")
-        : asignadosArray.length > 0
-          ? asignadosArray.join(", ")
-          : "Sin asignar";
 
     return (
       <div
@@ -1521,9 +1465,10 @@ const renderAlbumCard = (cliente) => {
           <p className="flex items-center gap-1.5">
             <FiPhone size={12} className="shrink-0 text-[#D1D5DB]" /> {contactPhone}
           </p>
-          <p>
-            <span className="font-medium text-[#1F2937]">Asignado:</span> {assigned}
-          </p>
+          <div className="space-y-1 pt-1">
+            <span className="font-medium text-[#1F2937]">Asignado a</span>
+            <AssignedAdvisors details={assignmentDetails} showAlerts={canAssignClients} />
+          </div>
           {isPlanned && (
             <div className="flex flex-wrap gap-1 pt-0.5">
               {isCommercialPlanned && (
@@ -1563,8 +1508,17 @@ const renderAlbumCard = (cliente) => {
 
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <Button variant="secondary" className="px-3 py-1.5 text-xs cursor-pointer" onClick={() => openEditModal(cliente)}>
-            <FiEdit2 className="mr-1" /> Editar
+            {canEditClients ? <><FiEdit2 className="mr-1" /> Editar</> : <><FiFileText className="mr-1" /> Ver ficha</>}
           </Button>
+          {canAssignClients && (
+            <button
+              type="button"
+              onClick={() => setAssignTarget(cliente)}
+              className="inline-flex items-center gap-1 rounded-xl border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-700 hover:bg-sky-100 active:scale-[0.97]"
+            >
+              <FiUsers size={13} /> {assignmentDetails.length ? "Cambiar asesor" : "Asignar asesor"}
+            </button>
+          )}
           {canManageAllClients && (
             <span className="inline-flex items-center gap-1 rounded-full bg-[#DBEAFE] px-2 py-1 text-[10px] font-semibold text-[#1D4ED8]">
               <FiFileText size={10} /> Documentos
@@ -1572,38 +1526,6 @@ const renderAlbumCard = (cliente) => {
           )}
         </div>
 
-        {canAssignClients && (
-          <div className="mt-4 flex flex-col gap-2 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3">
-            <p className="text-xs font-semibold text-[#1F2937]">Asignación comercial</p>
-            <div className="flex flex-col gap-2">
-              <select
-                className="w-full rounded-xl border border-[#D1D5DB] bg-white px-3 py-2 text-sm text-[#1F2937] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#0EA5E9]/20"
-                value={assignments[cliente.id]?.email || ""}
-                onChange={(e) =>
-                  setAssignments((prev) => ({
-                    ...prev,
-                    [cliente.id]: { ...(prev[cliente.id] || {}), email: e.target.value },
-                  }))
-                }
-              >
-                <option value="">Selecciona asesor</option>
-                {Array.isArray(advisors) && advisors.map((u) => (
-                  <option key={u.id} value={u.email}>
-                    {u.fullname || u.name || u.email}
-                  </option>
-                ))}
-              </select>
-              <div className="flex flex-wrap gap-2">
-                <Button className="px-3 py-1.5 text-xs cursor-pointer" onClick={() => handleAssign(cliente.id)}>
-                  Asignar
-                </Button>
-                <Button variant="ghost" className="px-3 py-1.5 text-xs cursor-pointer" onClick={() => handleUnassign(cliente.id)}>
-                  Quitar
-                </Button>
-              </div>
-            </div>
-          </div>
-        )}
       </div>
     );
   };
@@ -1624,29 +1546,43 @@ const renderAlbumCard = (cliente) => {
  return (
  <div className="space-y-4 sm:space-y-6 pb-6 px-3 sm:px-0">
  <header className="space-y-4">
- <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
- <div>
-                <h1 className="flex items-center gap-2 text-xl font-bold tracking-tight text-[#1F2937] sm:text-2xl">
-                  <FiUsers className="text-[#1E293B]" /> Gestión de Clientes
-                </h1>
-                <p className="max-w-xl text-xs text-[#6B7280] sm:text-sm">
-                  Clientes aprobados que puedes gestionar, con enfoque en tu ruta diaria de visitas.
-                </p>
- </div>
- </div>
+ <PageHero
+   eyebrow={HERO_COPY[roleView].eyebrow}
+   title="Gestión de clientes"
+   subtitle={HERO_COPY[roleView].subtitle}
+   icon={FiUsers}
+   accents={roleView === "backoffice" ? [FiInbox, FiCheckCircle, FiUserPlus] : [FiMapPin, FiCalendar, FiUserPlus]}
+   chips={[
+     { icon: FiUsers, label: `${allAlbumClients.length}${clientsPagination.has_more ? "+" : ""} clientes${canManageAllClients || canAssignClients ? " en la cartera" : " asignados"}` },
+     !canEditClients ? { icon: FiInfo, label: "Solo consulta: los cambios los hace Backoffice comercial" } : null,
+   ]}
+   actions={(
+     <>
+       {roleView === "backoffice" && (
+         <HeroButton icon={FiInbox} onClick={() => navigate("/dashboard/backoffice/client-requests")}>Todas las solicitudes</HeroButton>
+       )}
+       {roleView === "asesor" && canVisitClients && (
+         <HeroButton icon={FiNavigation} onClick={() => setModalType("prospect")}>Visita a prospecto</HeroButton>
+       )}
+       {canRequestClient && (
+         <HeroButton primary icon={FiUserPlus} onClick={() => openRequestModal("CLIENT")}>Solicitar cliente nuevo</HeroButton>
+       )}
+     </>
+   )}
+ />
 
- {isBackofficeUser ? (
+ {roleView === "backoffice" ? (
  <>
  <BackofficeClientRequestsKpiWidget />
  <ClientApprovalsWidget />
  </>
- ) : isJefeComercial ? (
+ ) : roleView === "jefe" ? (
  <div className="space-y-3">
  <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
  <div>
-                <h2 className="text-lg font-semibold text-[#1F2937]">Panel de jefatura comercial</h2>
+                <h2 className="text-lg font-semibold text-[#1F2937]">Cartera por asesor</h2>
                 <p className="text-sm text-[#6B7280]">
-                  Gestiona cartera completa, asignaciones por asesor y alertas de continuidad comercial.
+                  Cuántos clientes tiene cada asesor y si alguno está de permiso, de vacaciones o desvinculado. Para reasignar un cliente, pídelo a Backoffice comercial.
                 </p>
                 </div>
                 <div className="rounded-full bg-[#DBEAFE] px-3 py-1 text-[11px] font-semibold text-[#1D4ED8]">
@@ -1698,13 +1634,15 @@ const renderAlbumCard = (cliente) => {
                   No hay asignaciones activas para asesores comerciales.
                 </div>
                 )}
+ <MyNewClientRequestsCard onNew={() => openRequestModal("CLIENT")} />
  </div>
- ) : isAcpCommercial ? (
+ ) : roleView === "acp" ? (
+ <div className="space-y-3">
  <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
  <div>
                 <h2 className="text-lg font-semibold text-[#1F2937]">Vista global de clientes</h2>
                 <p className="text-sm text-[#6B7280]">
-                  Puedes revisar todos los clientes aprobados y sus asignaciones comerciales.
+                  Consulta todos los clientes aprobados y a qué asesor están asignados.
                 </p>
                 </div>
                 <div className="flex items-center gap-3">
@@ -1723,20 +1661,12 @@ const renderAlbumCard = (cliente) => {
                 </div>
                 </div>
                 </div>
- ) : (
+ <MyNewClientRequestsCard onNew={() => openRequestModal("CLIENT")} />
+ </div>
+ ) : roleView === "asesor" ? (
  <>
  <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
  <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
- <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
- <RequestActionButton type="CLIENT" size="xs" className="w-full sm:w-auto" />
- <Button
- variant="secondary"
- onClick={() => setModalType("prospect")}
- className="w-full sm:w-auto text-xs sm:text-sm px-3 py-1.5 sm:px-4 sm:py-2"
- >
- Visita Prospecto
- </Button>
- </div>
                 <div className="flex flex-col gap-1 text-sm sm:flex-row sm:items-center sm:gap-2 sm:min-w-[210px]">
                   <label className="text-xs font-medium text-[#1F2937] sm:text-sm">Fecha</label>
                   <input
@@ -1832,8 +1762,9 @@ const renderAlbumCard = (cliente) => {
                   </div>
                 </Card>
  )}
+ {canRequestClient && <MyNewClientRequestsCard onNew={() => openRequestModal("CLIENT")} />}
  </>
- )}
+ ) : null}
  </header>
 
  {
@@ -1854,7 +1785,7 @@ const renderAlbumCard = (cliente) => {
                         onClick={() => setTemporaryAssignmentsFilter("all")}
                         className={`cursor-pointer rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
                           temporaryAssignmentsFilter === "all"
-                            ? "bg-[#1E293B] text-white"
+                            ? "bg-blue-600 text-white"
                             : "bg-[#F3F4F6] text-[#1F2937]"
                         }`}
                       >
@@ -2040,7 +1971,9 @@ const renderAlbumCard = (cliente) => {
                     <div>
                       <h2 className="text-lg font-semibold text-[#1F2937]">Clientes registrados</h2>
                       <p className="text-sm text-[#6B7280]">
-                        Gestiona clientes aprobados. Edita nombre comercial y contacto; los roles avanzados acceden a documentos.
+                        {canEditClients
+                          ? "Edita datos, documentos y sedes, y asigna cada cliente a su asesor."
+                          : "Consulta la ficha de cada cliente aprobado. Los cambios y las asignaciones los hace Backoffice comercial."}
                       </p>
                     </div>
                     <div className="flex w-full flex-col gap-2 md:w-auto md:flex-row md:items-center">
@@ -2070,7 +2003,7 @@ const renderAlbumCard = (cliente) => {
                         type="button"
                         onClick={() => setClientSourceFilter("all")}
                         className={`cursor-pointer rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
-                          clientSourceFilter === "all" ? "bg-[#1E293B] text-white" : "bg-[#F3F4F6] text-[#1F2937]"
+                          clientSourceFilter === "all" ? "bg-blue-600 text-white" : "bg-[#F3F4F6] text-[#1F2937]"
                         }`}
                       >
                         Todos ({sourceTotals.all})
@@ -2079,7 +2012,7 @@ const renderAlbumCard = (cliente) => {
                         type="button"
                         onClick={() => setClientSourceFilter("spi")}
                         className={`cursor-pointer rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
-                          clientSourceFilter === "spi" ? "bg-[#334155] text-white" : "bg-[#F3F4F6] text-[#1F2937]"
+                          clientSourceFilter === "spi" ? "bg-blue-600 text-white" : "bg-[#F3F4F6] text-[#1F2937]"
                         }`}
                       >
                         SPI ({sourceTotals.spi})
@@ -2096,6 +2029,53 @@ const renderAlbumCard = (cliente) => {
                     </div>
                   )}
 
+                  {(canAssignClients || isJefeComercial || canManageAllClients) && (
+                    <div className="flex flex-col gap-2 rounded-2xl border border-slate-200 bg-slate-50/60 p-3 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-sky-700">Asignación</span>
+                        {[
+                          { key: "all", label: "Todos" },
+                          { key: "unassigned", label: `Sin asesor (${assignmentTotals.unassigned})`, warn: assignmentTotals.unassigned > 0 },
+                          { key: "alert", label: `Asesor ausente (${assignmentTotals.alert})`, warn: assignmentTotals.alert > 0 },
+                          { key: "temporary", label: `Temporales (${assignmentTotals.temporary})` },
+                        ].map((f) => (
+                          <button
+                            key={f.key}
+                            type="button"
+                            onClick={() => setAssignmentFilter(f.key)}
+                            className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+                              assignmentFilter === f.key
+                                ? "bg-blue-600 text-white"
+                                : f.warn
+                                  ? "border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100"
+                                  : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                            }`}
+                          >
+                            {f.label}
+                          </button>
+                        ))}
+                      </div>
+                      <select
+                        value={["all", "unassigned", "alert", "temporary"].includes(assignmentFilter) ? "" : assignmentFilter}
+                        onChange={(e) => setAssignmentFilter(e.target.value || "all")}
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-700 focus:border-blue-400 focus:outline-none sm:w-60"
+                        aria-label="Ver clientes de un asesor"
+                      >
+                        <option value="">Ver clientes de un asesor…</option>
+                        {(Array.isArray(advisors) ? advisors : [])
+                          .filter((u) => u?.email)
+                          .map((u) => {
+                            const email = String(u.email).toLowerCase();
+                            return (
+                              <option key={email} value={email}>
+                                {(u.fullname || u.name || u.email)} ({assignmentTotals.byAdvisor[email] || 0})
+                              </option>
+                            );
+                          })}
+                      </select>
+                    </div>
+                  )}
+
                   {Array.isArray(albumClients) && albumClients.length > 0 ? (
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3">
                       {albumClients.map((cliente) => renderAlbumCard(cliente))}
@@ -2104,12 +2084,23 @@ const renderAlbumCard = (cliente) => {
                     <div className="flex flex-col items-center justify-center gap-2 py-12 text-center">
                       <FiUsers size={32} className="text-[#D1D5DB]" />
                       <p className="text-sm font-medium text-[#1F2937]">
-                        {loading ? "Cargando clientes..." : albumSearch ? "Sin resultados para esa búsqueda." : "Usa el buscador para encontrar clientes."}
+                        {loading ? "Cargando clientes..." : assignmentFilter !== "all" ? "Ningún cliente cumple ese filtro de asignación." : albumSearch ? "Sin resultados para esa búsqueda." : "Usa el buscador para encontrar clientes."}
                       </p>
                     </div>
                   )}
                   {renderLoadMoreClientsButton()}
                 </Card>
+
+ {assignTarget && (
+ <ClientAssignmentModal
+ client={assignTarget}
+ advisors={advisors}
+ advisorLoad={assignmentTotals.byAdvisor}
+ advisorFlags={assignmentTotals.flags}
+ onClose={() => setAssignTarget(null)}
+ onChanged={handleAssignmentChanged}
+ />
+ )}
 
  <Modal
  isOpen={showAllClients}
@@ -2274,13 +2265,19 @@ const renderAlbumCard = (cliente) => {
  <Modal
  isOpen={modalType === "edit" && !!activeClient}
  onClose={editSubmitting ? undefined : closeModal}
- title={`Editar cliente: ${editDetail?.commercial_name || activeClient?.nombre || ""}`}
+ title={`${canEditClients ? "Editar cliente" : "Ficha del cliente"}: ${editDetail?.commercial_name || activeClient?.nombre || ""}`}
  maxWidth="max-w-4xl"
  >
  {editLoading ? (
                 <div className="py-6 text-center text-sm text-[#6B7280]">Cargando detalle...</div>
  ) : (
  <form onSubmit={handleEditSubmit} className="space-y-6">
+ {!canEditClients && (
+   <p className="rounded-2xl border border-sky-100 bg-sky-50 px-4 py-3 text-sm text-sky-800">
+     Solo consulta. Si algún dato está mal, pide el cambio a Backoffice comercial.
+   </p>
+ )}
+ <fieldset disabled={!canEditClients} className="m-0 min-w-0 space-y-6 border-0 p-0">
                 <div className="rounded-2xl border border-[#E5E7EB] bg-[#F9FAFB] p-4">
                   <h4 className="mb-3 text-xs font-semibold uppercase tracking-wide text-[#6B7280]">Datos principales</h4>
  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2327,7 +2324,7 @@ const renderAlbumCard = (cliente) => {
                   <h4 className="mb-3 text-xs font-semibold uppercase tracking-wide text-[#6B7280]">Ubicaciones para visitas y rutas</h4>
  <LocationManager
  clientId={Number(activeClient?.id || editDetail?.id || 0)}
- canEdit
+ canEdit={canEditClients}
  />
  </div>
 
@@ -2594,13 +2591,16 @@ const renderAlbumCard = (cliente) => {
  </>
  )}
 
+ </fieldset>
  <div className="flex justify-end gap-3 pt-2">
  <Button variant="secondary" onClick={closeModal} disabled={editSubmitting}>
- Cancelar
+ {canEditClients ? "Cancelar" : "Cerrar"}
  </Button>
+ {canEditClients && (
  <Button type="submit" isLoading={editSubmitting}>
  Guardar cambios
  </Button>
+ )}
  </div>
  </form>
  )}

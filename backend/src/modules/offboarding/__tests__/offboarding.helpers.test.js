@@ -15,3 +15,24 @@ describe("offboarding – buildOffboardingRequestCode", () => {
     expect(a).not.toBe(b);
   });
 });
+
+describe("offboarding – etapa operativa desde el checklist de salida real", () => {
+  const { getOnboardingFlags } = require("../offboarding.service");
+  const clientWith = (onboarding) => ({ query: jest.fn().mockResolvedValue({ rows: [{ profile: { onboarding } }] }) });
+
+  it("las casillas del checklist 'Salida / Desvinculacion' completan equipos y cuentas", async () => {
+    const flags = await getOnboardingFlags(clientWith({
+      acta_descargo_herramientas: true,
+      acta_entrega_equipos_comunicacion: true,
+      eliminacion_accesos_sistemas: true,
+    }), 1);
+    expect(flags.salida_equipos).toBe(true);
+    expect(flags.salida_cuentas).toBe(true);
+  });
+
+  it("con una sola de las actas de equipos la etapa sigue pendiente", async () => {
+    const flags = await getOnboardingFlags(clientWith({ acta_descargo_herramientas: true }), 1);
+    expect(flags.salida_equipos).toBe(false);
+    expect(flags.salida_cuentas).toBe(false);
+  });
+});

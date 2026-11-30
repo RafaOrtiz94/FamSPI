@@ -314,6 +314,9 @@ const ensureTrainingWorkflowTables = async () => {
   `);
 };
 
+// Nota registrada o null (Number(null) es 0 y contaría como nota reprobada).
+const scoreOrNull = (value) => (value === null || value === undefined || value === "" ? null : safeNumber(value, null));
+
 const computeWorkflowMetrics = ({ event, participants }) => {
   const list = safeJsonArray(participants);
   const attendanceRule = safeNumber(event?.attendance_rule_percent, DEFAULT_ATTENDANCE_RULE_PERCENT);
@@ -323,14 +326,16 @@ const computeWorkflowMetrics = ({ event, participants }) => {
   const attendancePass =
     list.length > 0 &&
     list.every((participant) => safeNumber(participant.attendance_percent, 0) >= attendanceRule);
+  // F.ST-06 (encuesta de satisfacción): obligatoria para cada participante, sin nota mínima.
+  // Aprobación (80 %): evaluación del especialista F.ST-08 (REQ-ST-063).
+  const surveysCompleted = list.filter((participant) => Boolean(safeJsonObject(participant.evaluation_payload, {}).survey?.submitted_at)).length;
+  const surveysComplete = list.length > 0 && surveysCompleted === list.length;
+  const approvalScores = list.map((participant) => scoreOrNull(participant.specialist_evaluation_score));
   const evaluationPass =
-    list.length > 0 &&
-    list.every((participant) => {
-      const score = safeNumber(participant.evaluation_score, null);
-      return Number.isFinite(score) && score >= evaluationRule;
-    });
+    list.length > 0 && approvalScores.every((score) => Number.isFinite(score) && score >= evaluationRule);
+  const evaluationFailed = approvalScores.some((score) => Number.isFinite(score) && score < evaluationRule);
   const specialistScores = list
-    .map((participant) => safeNumber(participant.specialist_evaluation_score, null))
+    .map((participant) => scoreOrNull(participant.specialist_evaluation_score))
     .filter((score) => Number.isFinite(score));
   const specialistScoreAvg = specialistScores.length
     ? roundTwo(specialistScores.reduce((sum, current) => sum + current, 0) / specialistScores.length)
@@ -342,15 +347,16 @@ const computeWorkflowMetrics = ({ event, participants }) => {
     ? roundTwo(Math.min(...list.map((participant) => safeNumber(participant.attendance_percent, 0))))
     : 0;
   const evaluationPercent = list.length
-    ? roundTwo(Math.min(...list.map((participant) => safeNumber(participant.evaluation_score, 0))))
+    ? roundTwo(Math.min(...approvalScores.map((score) => (Number.isFinite(score) ? score : 0))))
     : 0;
 
   const conformityData = safeJsonObject(event?.metadata?.training_conformity, {});
   const hasConformity = Boolean(event?.fst12_document_id) || normalizeBoolean(conformityData?.is_conformant, false);
-  const trainingPassed = attendancePass && evaluationPass;
+  const trainingPassed = attendancePass && evaluationPass && surveysComplete;
   const retrainingReasons = [];
   if (!attendancePass) retrainingReasons.push("ATTENDANCE_BELOW_100");
-  if (!evaluationPass) retrainingReasons.push("EVALUATION_BELOW_80");
+  // Sin F.ST-08 todavía no hay reentrenamiento: solo cuando alguna nota queda bajo el 80 %.
+  if (evaluationFailed) retrainingReasons.push("EVALUATION_BELOW_80");
   const reTrainingRequired = retrainingReasons.length > 0;
 
   let status = String(event?.status || "draft");
@@ -387,6 +393,8 @@ const computeWorkflowMetrics = ({ event, participants }) => {
   return {
     attendance_percent: attendancePercent,
     evaluation_percent: evaluationPercent,
+    surveys_completed: surveysCompleted,
+    surveys_total: list.length,
     specialist_score_avg: specialistScoreAvg,
     specialist_below_threshold: specialistBelowThreshold,
     re_training_required: reTrainingRequired,
@@ -489,12 +497,13 @@ const upsertTrainingEvent = async ({
         COALESCE($11, 'coordination'),
         COALESCE($12::jsonb, '{}'::jsonb),
         COALESCE($13, FALSE),
-        COALESCE($14, 0),
-        COALESCE($15, 0),
+        COALESCE($14::integer, 0),
+        COALESCE($15::numeric, 0),
         COALESCE($16::jsonb, '[]'::jsonb),
-        COALESCE($17, $43),
-        COALESCE($18, $44),
-        COALESCE($19, $45),
+        -- Tipos explícitos: con dos parámetros sin tipo PostgreSQL infiere texto y el INSERT falla.
+        COALESCE($17::numeric, $40::numeric),
+        COALESCE($18::numeric, $41::numeric),
+        COALESCE($19::numeric, $42::numeric),
         COALESCE($20, 'pending'),
         $21,$22,$23,$24,$25,$26,
         $27,$28,$29,$30,$31,$32,$33,$34,$35,$36,
@@ -678,22 +687,41 @@ const upsertTrainingParticipants = async ({
     .map((participant) => safeJsonObject(participant, {}))
     .filter((participant) => normalizeText(participant.full_name || participant.nombre || participant.name));
 
+  // Cada formato (F.ST-05 con correo, F.ST-06/08 a veces solo con nombre) debe actualizar a la MISMA
+  // persona: se reutiliza la clave ya registrada si coincide el correo o el nombre.
+  const { rows: existing } = await db.query(
+    `SELECT participant_key, lower(COALESCE(email, '')) AS email, lower(full_name) AS name
+       FROM servicio.training_event_participants
+      WHERE training_event_id = $1`,
+    [eventId],
+  );
+  const keyByEmail = new Map(existing.filter((r) => r.email).map((r) => [r.email, r.participant_key]));
+  const keyByName = new Map(existing.map((r) => [r.name, r.participant_key]));
+
   for (let index = 0; index < list.length; index += 1) {
     const participant = list[index];
-    const participantKey = deriveParticipantKey(participant, index);
+    const emailLower = String(normalizeText(participant.email) || "").toLowerCase();
+    const nameLower = String(normalizeText(participant.full_name || participant.nombre || participant.name) || "").toLowerCase();
+    const participantKey = (emailLower && keyByEmail.get(emailLower)) || keyByName.get(nameLower) || deriveParticipantKey(participant, index);
     const fullName = normalizeText(participant.full_name || participant.nombre || participant.name) || `Asistente ${index + 1}`;
     const roleTitle = normalizeText(participant.role_title || participant.cargo || participant.role);
     const email = normalizeText(participant.email);
-    const attendanceMarks = normalizeAttendanceMarks(participant.attendance_marks || participant.attendance || participant.asistencia);
-    const attendancePercent = Number.isFinite(Number(participant.attendance_percent))
-      ? roundTwo(participant.attendance_percent)
-      : computeAttendancePercent(attendanceMarks, requiredSessions);
+    // Solo el formato de asistencia trae marcas; las evaluaciones no deben borrar la asistencia registrada.
+    const rawMarks = participant.attendance_marks || participant.attendance || participant.asistencia;
+    const hasAttendance = Boolean(rawMarks && typeof rawMarks === "object") || Number.isFinite(Number(participant.attendance_percent));
+    const attendanceMarks = hasAttendance ? normalizeAttendanceMarks(rawMarks) : null;
+    const attendancePercent = !hasAttendance
+      ? null
+      : Number.isFinite(Number(participant.attendance_percent))
+        ? roundTwo(participant.attendance_percent)
+        : computeAttendancePercent(attendanceMarks, requiredSessions);
     const evaluationScore = Number.isFinite(Number(participant.evaluation_score))
       ? roundTwo(participant.evaluation_score)
       : null;
-    const specialistScore = Number.isFinite(Number(participant.specialist_evaluation_score))
-      ? roundTwo(participant.specialist_evaluation_score)
-      : null;
+    // null/"" = sin nota (Number(null) daría 0 y dispararía el reentrenamiento).
+    const specialistScore = scoreOrNull(participant.specialist_evaluation_score) === null
+      ? null
+      : roundTwo(participant.specialist_evaluation_score);
     const legallySigned = normalizeBoolean(participant.legally_signed, false);
     const signatureEvidence = safeJsonObject(participant.signature_evidence, {});
     const evaluationPayload = safeJsonObject(participant.evaluation_payload, {});
@@ -707,13 +735,17 @@ const upsertTrainingParticipants = async ({
           specialist_evaluation_score, specialist_evaluation_payload,
           legally_signed, signature_evidence, status, created_at, updated_at
        )
-       VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9::jsonb,$10,$11::jsonb,$12,$13::jsonb,$14,now(),now())
+       VALUES ($1,$2,$3,$4,$5,COALESCE($6::jsonb, '{}'::jsonb),COALESCE($7::numeric, 0),$8,$9::jsonb,$10,$11::jsonb,$12,$13::jsonb,$14,now(),now())
        ON CONFLICT (training_event_id, participant_key) DO UPDATE
          SET full_name = COALESCE(EXCLUDED.full_name, servicio.training_event_participants.full_name),
              role_title = COALESCE(EXCLUDED.role_title, servicio.training_event_participants.role_title),
              email = COALESCE(EXCLUDED.email, servicio.training_event_participants.email),
-             attendance_marks = COALESCE(servicio.training_event_participants.attendance_marks, '{}'::jsonb) || COALESCE(EXCLUDED.attendance_marks, '{}'::jsonb),
-             attendance_percent = COALESCE(EXCLUDED.attendance_percent, servicio.training_event_participants.attendance_percent),
+             attendance_marks = CASE WHEN $15::boolean
+               THEN COALESCE(servicio.training_event_participants.attendance_marks, '{}'::jsonb) || COALESCE(EXCLUDED.attendance_marks, '{}'::jsonb)
+               ELSE servicio.training_event_participants.attendance_marks END,
+             attendance_percent = CASE WHEN $15::boolean
+               THEN EXCLUDED.attendance_percent
+               ELSE servicio.training_event_participants.attendance_percent END,
              evaluation_score = COALESCE(EXCLUDED.evaluation_score, servicio.training_event_participants.evaluation_score),
              evaluation_payload = COALESCE(servicio.training_event_participants.evaluation_payload, '{}'::jsonb) || COALESCE(EXCLUDED.evaluation_payload, '{}'::jsonb),
              specialist_evaluation_score = COALESCE(EXCLUDED.specialist_evaluation_score, servicio.training_event_participants.specialist_evaluation_score),
@@ -728,7 +760,7 @@ const upsertTrainingParticipants = async ({
         fullName,
         roleTitle,
         email,
-        JSON.stringify(attendanceMarks),
+        attendanceMarks ? JSON.stringify(attendanceMarks) : null,
         attendancePercent,
         evaluationScore,
         JSON.stringify(evaluationPayload),
@@ -737,8 +769,12 @@ const upsertTrainingParticipants = async ({
         legallySigned,
         JSON.stringify(signatureEvidence),
         normalizeText(participant.status) || "in_progress",
+        hasAttendance,
       ],
     );
+    // Un participante nuevo queda disponible para los siguientes de la misma carga.
+    if (emailLower && !keyByEmail.has(emailLower)) keyByEmail.set(emailLower, participantKey);
+    if (!keyByName.has(nameLower)) keyByName.set(nameLower, participantKey);
   }
 };
 
@@ -844,7 +880,8 @@ const syncWorkflowRegistryForTraining = async (event, user) => {
 
 const appendClientHistory = async ({ event, user, note, type = "training" }) => {
   const clientId = Number(event?.client_id);
-  if (!Number.isFinite(clientId)) return;
+  // Sin cliente vinculado no hay historial (Number(null) daría 0).
+  if (!(clientId > 0)) return;
   const createdBy = normalizeText(user?.email);
   if (!createdBy) return;
   try {
@@ -1200,7 +1237,10 @@ const registerFst06TrainingDocument = async ({
       full_name: normalizeText(participant.full_name || participant.nombre || participant.name),
       role_title: normalizeText(participant.role_title || participant.cargo || participant.role),
       email: normalizeText(participant.email),
-      attendance_marks: normalizeAttendanceMarks(participant.attendance || participant.attendance_marks),
+      // Las evaluaciones no traen asistencia: no se envía para no borrar la registrada en el F.ST-05.
+      attendance_marks: (participant.attendance || participant.attendance_marks)
+        ? normalizeAttendanceMarks(participant.attendance || participant.attendance_marks)
+        : undefined,
       legally_signed: normalizeBoolean(participant.legally_signed, false),
       signature_evidence: safeJsonObject(participant.signature_evidence, {}),
       evaluation_score: safeNumber(participant.evaluation_score ?? participant.score, null),
@@ -1208,6 +1248,8 @@ const registerFst06TrainingDocument = async ({
         max_score: safeNumber(participant.max_score, 100),
         remarks: normalizeText(participant.remarks || participant.observations),
         criteria: safeJsonArray(participant.criteria),
+        // Encuesta de satisfacción F.ST-06 respondida en línea por el participante.
+        ...(participant.survey ? { survey: safeJsonObject(participant.survey, {}) } : {}),
       },
     }))
     .filter((participant) => participant.full_name);
@@ -1284,10 +1326,11 @@ const registerFst08TrainingDocument = async ({
       full_name: normalizeText(participant.full_name || participant.nombre || participant.name),
       role_title: normalizeText(participant.role_title || participant.cargo || participant.role),
       email: normalizeText(participant.email),
-      specialist_evaluation_score: safeNumber(participant.specialist_score ?? participant.score, null),
+      specialist_evaluation_score: scoreOrNull(participant.specialist_score ?? participant.score),
       specialist_evaluation_payload: {
         comments: normalizeText(participant.comments || participant.observations),
         corrective_action: normalizeText(participant.corrective_action),
+        ...(participant.exam ? { exam: participant.exam } : {}),
       },
     }))
     .filter((participant) => participant.full_name);
@@ -1521,7 +1564,8 @@ const issueTrainingCertificateRecord = async ({
       RETURNING *`,
     [
       event.id,
-      Number.isFinite(Number(participant_id)) ? Number(participant_id) : null,
+      // Certificado general: sin participante (Number(null) daría 0 y rompe la clave foránea).
+      Number(participant_id) > 0 ? Number(participant_id) : null,
       normalizeText(certificate_number),
       normalizeText(file_id),
       normalizeText(link),
@@ -1603,7 +1647,8 @@ const markTrainingCertificateDelivered = async ({
     throw error;
   }
   let certificate = null;
-  if (Number.isFinite(Number(certificate_id))) {
+  // Sin id se entrega el último emitido (Number(null) daría 0 y nunca lo encontraría).
+  if (Number(certificate_id) > 0) {
     const { rows } = await db.query(
       `SELECT *
          FROM servicio.training_event_certificates
@@ -1706,6 +1751,7 @@ const markTrainingCertificateDelivered = async ({
 
 module.exports = {
   DEFAULT_CERTIFICATE_DEADLINE_DAYS,
+  computeWorkflowMetrics,
   ensureTrainingWorkflowTables,
   normalizeSourceContext,
   buildParticipantsFromLegacyFst05Payload,

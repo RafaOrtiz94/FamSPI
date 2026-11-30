@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import { FiClock, FiCoffee, FiSun, FiMoon, FiHome, FiTrendingUp, FiCheckCircle, FiMapPin, FiChevronLeft, FiChevronRight, FiUsers } from "react-icons/fi";
+import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
+import { FiClock, FiCoffee, FiSun, FiMoon, FiHome, FiTrendingUp, FiCheckCircle, FiMapPin, FiChevronLeft, FiChevronRight, FiUsers, FiLogIn, FiLogOut } from "react-icons/fi";
 import confetti from "canvas-confetti";
 
 import Button, { actionBtnClass, actionBtnNeutralClass } from "../components/Button";
@@ -38,6 +38,7 @@ import {
   marcarCierreViaje,
   justifyLateArrival,
   requestEntryRegularization,
+  requestExitRegularization,
   registerException,
   startPermissionEntry,
   finishPermissionExit,
@@ -392,6 +393,7 @@ const selectBestTodayAttendance = (rows = []) => {
 };
 
 const AttendanceWidget = () => {
+  const reduceMotion = useReducedMotion();
   const { showToast } = useUI();
   const { user, handleSessionExpired } = useAuth();
 
@@ -419,6 +421,9 @@ const AttendanceWidget = () => {
   const [entryRegularizationReason, setEntryRegularizationReason] = useState("");
   const [entryRegularizationLoading, setEntryRegularizationLoading] = useState(false);
   const [entryRegularizationSent, setEntryRegularizationSent] = useState(false);
+  const [exitRegularization, setExitRegularization] = useState(null); // { date, exitTime, reason }
+  const [exitRegularizationLoading, setExitRegularizationLoading] = useState(false);
+  const [exitRegularizationSentDates, setExitRegularizationSentDates] = useState([]);
   const [fieldVisitType, setFieldVisitType] = useState("cronograma");
   const [selectedFieldAction, setSelectedFieldAction] = useState("office_exit");
   const [fieldClientId, setFieldClientId] = useState("");
@@ -2081,6 +2086,43 @@ const AttendanceWidget = () => {
     }
   };
 
+  const handleExitRegularization = async () => {
+    const reason = String(exitRegularization?.reason || "").trim();
+    if (reason.length < 8) {
+      showToast("Describe la observacion con al menos 8 caracteres.", "warning");
+      return;
+    }
+    if (!exitRegularization?.exitTime) {
+      showToast("Indica la hora de salida.", "warning");
+      return;
+    }
+    setExitRegularizationLoading(true);
+    try {
+      const res = await requestExitRegularization({
+        date: exitRegularization.date,
+        exitTime: exitRegularization.exitTime,
+        reason,
+      });
+      if (res?.ok) {
+        showToast("Solicitud enviada a Talento Humano.", "success");
+        setExitRegularizationSentDates((prev) => [...prev, exitRegularization.date]);
+        setExitRegularization(null);
+      } else {
+        showToast(res?.message || "No se pudo enviar la solicitud.", "error");
+      }
+    } catch (err) {
+      const info = getAttendanceErrorInfo(err, "Error enviando solicitud", "error");
+      showToast(info.message, info.type);
+    } finally {
+      setExitRegularizationLoading(false);
+    }
+  };
+
+  const forgottenExitDays = (Array.isArray(attendance?.pending_exit_regularizations)
+    ? attendance.pending_exit_regularizations
+    : []
+  ).filter((row) => !exitRegularizationSentDates.includes(row.date));
+
   const hasActiveException = Boolean(activeException);
   const isFieldOperationFlow = hasActiveException && isOperationalFlow(activeException);
   const isPermissionFlowActive = hasActiveException && !isFieldOperationFlow && isPermissionLikeException(activeException);
@@ -3313,10 +3355,10 @@ const AttendanceWidget = () => {
     : launcherMode === "return_marked"
       ? "bg-blue-600 hover:bg-blue-700"
       : launcherMode === "exit_marked"
-        ? "bg-slate-700 hover:bg-slate-800"
+        ? "bg-indigo-500 hover:bg-indigo-600"
         : launcherMode === "entry_marked"
           ? "bg-emerald-600 hover:bg-emerald-700"
-          : "bg-primary hover:bg-primary-dark";
+          : "bg-blue-600 hover:bg-blue-700";
   const LauncherIcon = launcherMode === "lunch_marked"
     ? FiCoffee
     : launcherMode === "return_marked"
@@ -3365,10 +3407,32 @@ const AttendanceWidget = () => {
       : isOnLunch
         ? "bg-blue-600 hover:bg-blue-700 text-white"
         : attendance?.lunch_end_time
-          ? "bg-[#1E293B] hover:bg-[#0F172A] text-white"
+          ? "bg-indigo-600 hover:bg-indigo-700 text-white"
           : !hasEntry
             ? "bg-green-600 hover:bg-green-700 text-white"
             : "bg-amber-500 hover:bg-amber-600 text-white";
+
+    const PrimaryIcon = isEntryCutoffPassed
+      ? FiCoffee
+      : isOnLunch
+        ? FiClock
+        : attendance?.lunch_end_time
+          ? FiLogOut
+          : !hasEntry
+            ? FiLogIn
+            : FiCoffee;
+
+    // Línea del día: entrada -> almuerzo -> retorno -> salida (la siguiente sin hora es "ahora").
+    const daySteps = [
+      { key: "entry", label: "Entrada", time: attendance?.entry_time, Icon: FiLogIn },
+      { key: "lunch", label: "Almuerzo", time: attendance?.real_lunch_start_time || attendance?.lunch_start_time, Icon: FiCoffee },
+      { key: "return", label: "Retorno", time: attendance?.real_lunch_end_time || attendance?.lunch_end_time, Icon: FiClock },
+      { key: "exit", label: "Salida", time: attendance?.exit_time, Icon: FiLogOut },
+    ];
+    // Pasadas las 09:20 sin entrada, la entrada queda "sin marcar" y lo siguiente es el almuerzo.
+    const entryMissed = isEntryCutoffPassed && !attendance?.entry_time;
+    const currentStepIndex = daySteps.findIndex((step) => !step.time && !(step.key === "entry" && entryMissed));
+    const todayLabel = currentTime.toLocaleDateString("es-EC", { weekday: "long", day: "numeric", month: "long" });
 
     const primaryBtnLabel = loading
       ? "Registrando..."
@@ -3466,32 +3530,40 @@ const AttendanceWidget = () => {
 
     return (
       <div>
-        {/* HEADER: fecha + estado + reloj */}
-        <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3 sm:px-5">
-          <div className="flex items-center gap-2.5">
-            <div className={`flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg ${statusIconBg}`}>
-              {primaryStepInfo.icon}
+        {/* CABECERA: fecha + estado + reloj (skill diseno-ui-spi) */}
+        <div className="relative overflow-hidden border-b border-sky-100 bg-gradient-to-br from-sky-50 via-white to-indigo-50 px-4 py-4 sm:px-5">
+          <span className="pointer-events-none absolute -right-10 -top-12 h-32 w-32 rounded-full bg-sky-200/50 blur-3xl" aria-hidden="true" />
+          <span className="pointer-events-none absolute -bottom-14 left-6 h-28 w-28 rounded-full bg-indigo-100/60 blur-3xl" aria-hidden="true" />
+          <div className="relative flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <motion.div
+                key={launcherMode}
+                initial={reduceMotion ? false : { scale: 0.7, rotate: -10 }}
+                animate={{ scale: 1, rotate: 0 }}
+                transition={{ type: "spring", stiffness: 320, damping: 16 }}
+                className={`flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-2xl ${statusIconBg}`}
+              >
+                {primaryStepInfo.icon}
+              </motion.div>
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold uppercase leading-snug tracking-[0.18em] text-sky-700">{todayLabel}</p>
+                <span className={`mt-1 inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-semibold ${dayStatusBadge}`}>
+                  {primaryStepInfo.badgeText}
+                </span>
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <span className="font-mono text-xs font-semibold text-slate-600">
-                {formatDateSafe(attendance?.date || new Date(), "dd/MM/yyyy")}
-              </span>
-              <span className="text-slate-200">|</span>
-              <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-semibold ${dayStatusBadge}`}>
-                {primaryStepInfo.badgeText}
-              </span>
+            <div className="shrink-0 text-right">
+              <p className="font-mono text-2xl font-semibold leading-none text-slate-900 tabular-nums">{formatTimeSafe(currentTime, "HH:mm")}</p>
+              <p className="mt-1 font-mono text-[11px] text-slate-500 tabular-nums">{formatTimeSafe(currentTime, "ss")} s</p>
             </div>
           </div>
-          <span className="font-mono text-sm font-bold text-slate-700 tabular-nums">
-            {formatTimeSafe(currentTime, "HH:mm:ss")}
-          </span>
         </div>
 
         {/* ESTADO OPERACIONAL */}
         <div className={`px-4 py-4 sm:px-5 ${hasActiveException ? "bg-amber-50" : isDayComplete ? "bg-slate-50" : isOnLunch ? "bg-amber-50" : hasEntry ? "bg-emerald-50/50" : "bg-white"}`}>
           <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0">
-              <div className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Estado actual</div>
+              <div className="text-[10px] font-semibold uppercase tracking-widest text-slate-500">Estado actual</div>
               <div className="mt-0.5 text-xl font-semibold text-slate-900">{primaryStepInfo.statusText}</div>
               {hasEntry && !isDayComplete && (
                 <div className="mt-0.5 font-mono text-sm text-slate-500">{elapsedDisplay} en jornada</div>
@@ -3508,7 +3580,7 @@ const AttendanceWidget = () => {
               )}
             </div>
             <div className="min-w-0 sm:text-right">
-              <div className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Siguiente acción</div>
+              <div className="text-[10px] font-semibold uppercase tracking-widest text-slate-500">Siguiente acción</div>
               <div className="mt-0.5 text-sm font-bold text-slate-800">{primaryStepInfo.actionLabel}</div>
               {primaryStepInfo.actionDetail && (
                 <p className="mt-0.5 text-xs leading-4 text-slate-500 sm:ml-auto sm:max-w-[200px]">{primaryStepInfo.actionDetail}</p>
@@ -3516,13 +3588,44 @@ const AttendanceWidget = () => {
             </div>
           </div>
 
+          <ol className="mt-4 grid grid-cols-4 gap-1" aria-label="Marcaciones del día">
+            {daySteps.map((step, index) => {
+              const done = Boolean(step.time);
+              const isNow = !isDayComplete && index === currentStepIndex;
+              const missed = step.key === "entry" && entryMissed;
+              const StepIcon = step.Icon;
+              return (
+                <li key={step.key} className="relative flex flex-col items-center text-center">
+                  {index > 0 ? (
+                    <span className={`absolute right-1/2 top-[17px] h-0.5 w-full ${done ? "bg-emerald-300" : "bg-slate-200"}`} aria-hidden="true" />
+                  ) : null}
+                  <span
+                    className={`relative flex h-9 w-9 items-center justify-center rounded-full border-2 transition ${
+                      done
+                        ? "border-emerald-500 bg-emerald-500 text-white"
+                        : missed
+                          ? "border-amber-300 bg-amber-50 text-amber-600"
+                          : isNow
+                          ? "border-blue-500 bg-white text-blue-600 shadow-[0_0_0_4px_rgba(59,130,246,0.15)]"
+                          : "border-slate-200 bg-white text-slate-400"
+                    }`}
+                  >
+                    {done ? <FiCheckCircle size={15} /> : <StepIcon size={15} />}
+                  </span>
+                  <span className={`mt-1 text-[11px] font-semibold ${done ? "text-slate-800" : missed ? "text-amber-700" : isNow ? "text-blue-700" : "text-slate-500"}`}>{step.label}</span>
+                  <span className={`text-[11px] tabular-nums ${missed ? "font-semibold text-amber-700" : "font-mono text-slate-500"}`}>{done ? formatTime(step.time) : missed ? "Sin marcar" : isNow ? "Ahora" : "--:--"}</span>
+                </li>
+              );
+            })}
+          </ol>
+
           {hasEntry && !isDayComplete && (
             <div className="mt-3">
               <div className="mb-1 flex items-center justify-between">
-                <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Progreso de jornada</span>
+                <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-500">Progreso de jornada</span>
                 <span className="font-mono text-xs font-bold text-slate-500">{progress}%</span>
               </div>
-              <div className="h-1 overflow-hidden rounded-full bg-black/8">
+              <div className="h-2 overflow-hidden rounded-full bg-slate-100">
                 <div
                   style={{ width: `${progress}%`, transition: "width 600ms cubic-bezier(0.23,1,0.32,1)" }}
                   className={`h-full rounded-full ${isOnLunch ? "bg-amber-400" : "bg-emerald-500"}`}
@@ -3608,30 +3711,58 @@ const AttendanceWidget = () => {
             </div>
           )}
 
+          {forgottenExitDays.length > 0 && (
+            <div className="mb-3 rounded-xl border border-orange-200 bg-orange-50 px-4 py-3">
+              <div className="text-[10px] font-semibold uppercase tracking-widest text-orange-700">Salida sin marcar</div>
+              <div className="mt-0.5 text-sm text-orange-900">
+                No registraste la salida en {forgottenExitDays.length === 1 ? "este dia" : "estos dias"}.
+                Solicita a Talento Humano que la regularice.
+              </div>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {forgottenExitDays.map((row) => (
+                  <button
+                    key={row.date}
+                    type="button"
+                    onClick={() => setExitRegularization({ date: row.date, exitTime: "", reason: "" })}
+                    className="min-h-[44px] rounded-xl bg-orange-600 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-700 active:scale-[0.98] [touch-action:manipulation]"
+                  >
+                    Regularizar salida del {row.date.split("-").reverse().join("/")}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {isDayComplete ? (
-            <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-4">
-              <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-slate-200 text-slate-600">
-                <FiCheckCircle size={18} />
+            <div className="flex items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-4">
+              <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-white text-emerald-600 shadow-sm">
+                <FiCheckCircle size={20} />
               </div>
               <div>
-                <div className="text-sm font-semibold text-slate-800">Jornada completada</div>
+                <div className="text-sm font-semibold text-emerald-900">Jornada completada. ¡Buen trabajo!</div>
                 <div className="font-mono text-xs text-slate-500">Salida registrada: {formatTime(attendance.exit_time)}</div>
               </div>
             </div>
           ) : !hasActiveException && (
             <div className="space-y-2">
-              <div className="mb-2 text-[10px] font-semibold uppercase tracking-widest text-slate-400">
-                Acción requerida
+              <div className="mb-2 text-[10px] font-semibold uppercase tracking-widest text-slate-500">
+                Te toca
               </div>
-              <button
+              <motion.button
                 type="button"
                 onClick={handlePrimaryAction}
                 disabled={loading || locationLoading}
-                className={`min-h-[52px] w-full rounded-xl px-5 py-3 text-base font-semibold shadow-sm transition-colors active:scale-[0.98] disabled:opacity-60 ${primaryBtnClass}`}
+                whileTap={reduceMotion ? undefined : { scale: 0.97 }}
+                className={`flex min-h-[56px] w-full items-center justify-center gap-2.5 rounded-2xl px-5 py-3 text-base font-semibold shadow-md shadow-slate-200 transition-colors disabled:opacity-60 ${primaryBtnClass}`}
                 style={{ touchAction: "manipulation" }}
               >
+                {loading || locationLoading ? (
+                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden="true" />
+                ) : (
+                  <PrimaryIcon size={18} aria-hidden="true" />
+                )}
                 {primaryBtnLabel}
-              </button>
+              </motion.button>
               {permissionFlowReady && (
                 <button
                   type="button"
@@ -3654,8 +3785,10 @@ const AttendanceWidget = () => {
         {/* SALIDAS OPERACIONALES — siempre visible, no es un accordion generico */}
         <div className="border-t border-slate-100 px-4 py-4 sm:px-5">
           <div className="mb-3 flex items-center gap-2.5">
-            <FiTrendingUp size={14} className="flex-shrink-0 text-slate-400" />
-            <span className="text-xs font-semibold uppercase tracking-wide text-slate-700">Salidas operacionales</span>
+            <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600">
+              <FiTrendingUp size={15} />
+            </span>
+            <span className="text-sm font-semibold text-slate-900">Salidas operacionales</span>
             {isFieldOperationFlow && (
               <span className="inline-flex items-center rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold text-sky-700">
                 Activo
@@ -3903,8 +4036,11 @@ const AttendanceWidget = () => {
               exit={{ scale: 0.5, opacity: 0 }}
               className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center"
             >
-              <div className="rounded-2xl bg-white px-8 py-4 text-3xl font-bold text-[#1E293B] shadow-2xl">
-                Listo
+              <div className="flex items-center gap-3 rounded-3xl border border-emerald-100 bg-white px-7 py-4 shadow-2xl shadow-emerald-100">
+                <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-emerald-500 text-white">
+                  <FiCheckCircle size={22} />
+                </span>
+                <span className="text-2xl font-semibold text-slate-900">¡Listo!</span>
               </div>
             </motion.div>
           )}
@@ -3919,7 +4055,7 @@ const AttendanceWidget = () => {
         <div className="fixed bottom-36 right-4 z-[49] sm:bottom-40 sm:right-6 md:bottom-24">
           <motion.button
             onClick={() => setWidgetModalOpen(true)}
-            className={`relative flex h-12 w-12 items-center justify-center rounded-full text-white shadow-lg shadow-slate-900/20 transition focus-visible:ring-2 focus-visible:ring-accent ${launcherColorClass}`}
+            className={`relative flex h-12 w-12 items-center justify-center rounded-full text-white shadow-lg shadow-blue-600/25 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 ${launcherColorClass}`}
             aria-label={`Abrir asistencia - ${primaryStepInfo.actionLabel}`}
             title={`Asistencia - ${primaryStepInfo.actionLabel}`}
             whileHover={{ y: -1 }}
@@ -3928,7 +4064,10 @@ const AttendanceWidget = () => {
             transition={showCelebration ? { duration: 0.6 } : { duration: 0.7 }}
             style={{ touchAction: "manipulation" }}
           >
-            <LauncherIcon className="text-white" size={20} />
+            {launcherMode === "pending_entry" && !reduceMotion ? (
+              <span className="absolute inset-0 animate-ping rounded-full bg-blue-400/40" aria-hidden="true" />
+            ) : null}
+            <LauncherIcon className="relative text-white" size={20} />
           </motion.button>
         </div>
       )}
@@ -4256,6 +4395,67 @@ const AttendanceWidget = () => {
               className={ACTION_BTN_MODAL_PRIMARY_CLASS}
             >
               {entryRegularizationLoading ? "Enviando..." : "Enviar a Talento Humano"}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+      <Modal
+        isOpen={Boolean(exitRegularization)}
+        onClose={() => {
+          if (exitRegularizationLoading) return;
+          setExitRegularization(null);
+        }}
+        title="Solicitar regularizacion de salida"
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4">
+          <div className="rounded-lg border border-orange-200 bg-orange-50 px-3 py-3">
+            <p className="text-sm text-orange-900">
+              Salida del {exitRegularization?.date?.split("-").reverse().join("/")}. Talento Humano
+              revisara tu solicitud y, al aprobarla, quedara registrada la hora que indiques.
+            </p>
+          </div>
+          <div>
+            <label className="mb-2 block text-sm font-semibold text-gray-800">Hora de salida</label>
+            <input
+              type="time"
+              className="h-11 w-full rounded-xl border border-gray-300 px-3 font-mono text-sm"
+              value={exitRegularization?.exitTime || ""}
+              onChange={(e) => setExitRegularization((prev) => ({ ...prev, exitTime: e.target.value }))}
+              aria-label="Hora de salida a regularizar"
+            />
+          </div>
+          <div>
+            <label className="mb-2 block text-sm font-semibold text-gray-800">Observaciones</label>
+            <textarea
+              className={CONTROL_TEXTAREA_CLASS}
+              rows="3"
+              placeholder="Describe por que no marcaste la salida..."
+              value={exitRegularization?.reason || ""}
+              onChange={(e) => setExitRegularization((prev) => ({ ...prev, reason: e.target.value }))}
+              aria-label="Observaciones de la regularizacion de salida"
+            />
+          </div>
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end sm:gap-3">
+            <button
+              type="button"
+              onClick={() => setExitRegularization(null)}
+              className={ACTION_BTN_MODAL_SECONDARY_CLASS}
+              disabled={exitRegularizationLoading}
+            >
+              Cerrar
+            </button>
+            <Button
+              variant="primary"
+              onClick={handleExitRegularization}
+              disabled={
+                exitRegularizationLoading ||
+                !exitRegularization?.exitTime ||
+                String(exitRegularization?.reason || "").trim().length < 8
+              }
+              className={ACTION_BTN_MODAL_PRIMARY_CLASS}
+            >
+              {exitRegularizationLoading ? "Enviando..." : "Enviar a Talento Humano"}
             </Button>
           </div>
         </div>

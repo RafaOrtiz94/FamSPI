@@ -396,6 +396,12 @@ export const updatePublicPurchaseInstallationWorkflow = async (
  return data.data;
 };
 
+// F.ST-10 de compras públicas. step: draft | assign | logistics-signed | final
+export const runPublicDeliveryActStep = async (id, step, body = {}) => {
+ const { data } = await api.post(`/equipment-purchases/${id}/delivery-act/${step}`, body);
+ return data.data;
+};
+
 export const updateSercop = async (id, fields) => {
  const { data } = await api.patch(`/equipment-purchases/${id}/sercop`, fields);
  return data.data;

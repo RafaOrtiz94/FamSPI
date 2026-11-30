@@ -2,6 +2,9 @@
 const { google } = require("googleapis");
 const logger = require("./logger");
 const { googleDelegatedUser, googleKeyPath } = require("../utils/googleCredentials");
+// Staging local: Gmail/Drive/Docs/Calendar/Sheets simulados en disco (ver stagingGoogleSim.js).
+const stagingSim = require("./stagingGoogleSim");
+const simulated = stagingSim.install(google);
 
 let key = null;
 try {
@@ -67,6 +70,7 @@ if (key && googleDelegatedUser) {
 }
 
 function createDelegatedJwtClient(subject) {
+  if (simulated) return stagingSim.fakeAuth(subject);
   return new google.auth.JWT({
     email: key.client_email,
     key: key.private_key.replace(/\\n/g, "\n"),
@@ -80,6 +84,7 @@ function createDelegatedJwtClient(subject) {
 const gmailReadScopes = ["https://www.googleapis.com/auth/gmail.readonly"];
 
 function createDelegatedGmailReadClient(subject) {
+  if (simulated) return stagingSim.fakeAuth(subject);
   if (!key) throw new Error("Credencial de Service Account no disponible para leer Gmail");
   return new google.auth.JWT({
     email: key.client_email,
@@ -90,6 +95,7 @@ function createDelegatedGmailReadClient(subject) {
 }
 
 function createDelegatedGmailThreadClient(subject) {
+  if (simulated) return stagingSim.fakeAuth(subject);
   return new google.auth.JWT({
     email: key.client_email,
     key: key.private_key.replace(/\\n/g, "\n"),

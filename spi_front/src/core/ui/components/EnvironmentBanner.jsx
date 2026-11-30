@@ -34,6 +34,19 @@ export default function EnvironmentBanner() {
         }}
       >
         {ENV_LABEL} · datos de prueba
+        {ENV_LABEL === "STAGING LOCAL" && (
+          <>
+            {" · "}
+            <a
+              href={`${String(process.env.REACT_APP_API_ABSOLUTE_URL || "http://localhost:8090/api/v1").replace(/\/$/, "")}/staging-sim/`}
+              target="_blank"
+              rel="noreferrer"
+              style={{ color: "inherit", pointerEvents: "auto", textDecoration: "underline" }}
+            >
+              correos y documentos simulados
+            </a>
+          </>
+        )}
       </span>
     </div>
   );

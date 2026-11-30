@@ -33,4 +33,28 @@ router.get(
   asyncHandler(controller.getCommercialSummary)
 );
 
+// Inicio personal (mi mes, mi agenda de hoy, mis clientes; al jefe, su equipo)
+router.get(
+  "/comercial/me",
+  verifyToken,
+  requireRole(COMMERCIAL_DASHBOARD_ROLES),
+  asyncHandler(controller.getCommercialHome)
+);
+
+// Inicio de Gerencia General: "Te toca" (decisiones que solo gerencia toma) + panorama del negocio.
+router.get(
+  "/gerencia/home",
+  verifyToken,
+  requireRole(["gerencia", "admin", "administrador"]),
+  asyncHandler(controller.getGerenciaHome)
+);
+
+// Control gerencial (solo lectura): activos TI, asignaciones, tiempos de Business Case y de consumibles.
+const GERENCIA_ROLES = ["gerencia", "admin", "administrador"];
+router.get("/gerencia/control/ti-assets", verifyToken, requireRole(GERENCIA_ROLES), asyncHandler(controller.getControlTiAssets));
+router.get("/gerencia/control/assignments", verifyToken, requireRole(GERENCIA_ROLES), asyncHandler(controller.getControlAssignments));
+router.get("/gerencia/control/business-case-times", verifyToken, requireRole(GERENCIA_ROLES), asyncHandler(controller.getControlBusinessCaseTimes));
+router.get("/gerencia/control/consumable-times", verifyToken, requireRole(GERENCIA_ROLES), asyncHandler(controller.getControlConsumableTimes));
+router.get("/gerencia/control/crm", verifyToken, requireRole(GERENCIA_ROLES), asyncHandler(controller.getControlCrm));
+
 module.exports = router;

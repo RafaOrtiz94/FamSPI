@@ -9,6 +9,17 @@ const { streamPurchaseUpdates } = require("./purchaseEvents");
 const { requirePurchaseBusinessCaseGate } = require("../business-case/businessCasePurchaseGate.service");
 
 const managerRoles = ["acp_comercial", "gerencia", "gerencia_general", "jefe_comercial"];
+// Disponibilidad, respuesta del proveedor, proforma y reserva: Jefe de Operaciones (antes ACP, cambio
+// 2026-11-28) con las jefaturas de respaldo. La proforma firmada la firma gerencia y la suben gerencia o ACP.
+const availabilityRoles = ["jefe_operaciones", "gerencia", "gerencia_general", "jefe_comercial"];
+const signedProformaRoles = ["acp_comercial", "gerencia", "gerencia_general"];
+// Correos al proveedor (disponibilidad, proforma, reserva): solo desde el chat del proceso (queda la nota
+// con su hash y el hilo de Gmail). El chat llama al servicio directamente con su purpose.
+const emailViaChat = (req, res) => res.status(409).json({
+  ok: false,
+  code: "EMAIL_VIA_PROCESS_CHAT",
+  message: "Este correo se envía desde el chat del proceso para que quede registrado en el expediente.",
+});
 
 // CP-01: Creadores — comercial, asesor_comercial, analista_comercial + managers
 const creatorRoles = ["comercial", "asesor_comercial", "analista_comercial", ...managerRoles];
@@ -53,7 +64,7 @@ const comercialAndBackofficeRoles = Array.from(new Set([
 ]));
 
 // CP-03: solo acp_comercial confirma disponibilidad ACP (jefe_comercial ya NO)
-const acpConfirmRoles = ["acp_comercial"];
+const acpConfirmRoles = ["jefe_operaciones"]; // confirmar disponibilidad: Operaciones (antes solo ACP)
 // Para otras acciones ACP (devolver, portal, etc.) se mantiene el grupo completo
 const acpRoles = ["acp_comercial", "jefe_comercial", "gerencia", "gerencia_general"];
 
@@ -74,10 +85,10 @@ const attachTokenFromQuery = (req, _res, next) => {
 
 router.get("/events", attachTokenFromQuery, verifyToken, requireRole(viewerRoles), streamPurchaseUpdates);
 router.get("/meta", verifyToken, requireRole(viewerRoles), ctrl.getMeta);
-router.get("/provider-contacts", verifyToken, requireRole(managerRoles), ctrl.listProviderContacts);
+router.get("/provider-contacts", verifyToken, requireRole([...managerRoles, ...availabilityRoles]), ctrl.listProviderContacts);
 router.get("/stats", verifyToken, requireRole(managerRoles), ctrl.getStats);
-router.get("/active-reservations", verifyToken, requireRole(["acp_comercial", ...managerRoles]), ctrl.getActiveReservations);
-router.get("/freed-reservations", verifyToken, requireRole(["acp_comercial", ...managerRoles]), ctrl.getFreedReservations);
+router.get("/active-reservations", verifyToken, requireRole(["acp_comercial", ...availabilityRoles]), ctrl.getActiveReservations);
+router.get("/freed-reservations", verifyToken, requireRole(["acp_comercial", ...availabilityRoles]), ctrl.getFreedReservations);
 router.get("/technical-schedule", verifyToken, requireRole(viewerRoles), ctrl.getTechnicalScheduleCalendar);
 router.get("/compliance/shared-documents", verifyToken, requireRole(["acp_comercial"]), complianceCtrl.listSharedDocuments);
 router.post(
@@ -92,7 +103,7 @@ router.get("/:id", verifyToken, requireRole(viewerRoles), ctrl.getOne);
 router.get("/:id/timeline", verifyToken, requireRole(viewerRoles), ctrl.getTimeline);
 
 router.post("/", verifyToken, requireRole(creatorRoles), ctrl.create);
-router.post("/provider-contacts", verifyToken, requireRole(managerRoles), ctrl.saveProviderContact);
+router.post("/provider-contacts", verifyToken, requireRole([...managerRoles, ...availabilityRoles]), ctrl.saveProviderContact);
 router.get("/:id/compliance", verifyToken, requireRole(["acp_comercial"]), complianceCtrl.getCompliance);
 router.patch("/:id/compliance/procedure", verifyToken, requireRole(["acp_comercial"]), complianceCtrl.updateProcedureType);
 router.post(
@@ -109,8 +120,8 @@ router.patch(
   complianceCtrl.updateItemStatus,
 );
 router.use("/:id", verifyToken, requirePurchaseBusinessCaseGate("public"));
-router.post("/:id/start-availability", verifyToken, requireRole(managerRoles), ctrl.startAvailability);
-router.post("/:id/provider-response", verifyToken, requireRole(managerRoles), ctrl.saveProviderResponse);
+router.post("/:id/start-availability", verifyToken, requireRole(availabilityRoles), emailViaChat);
+router.post("/:id/provider-response", verifyToken, requireRole(availabilityRoles), ctrl.saveProviderResponse);
 // CU (condición de uso) approval — comercial + managers aprueban/rechazan en nombre del cliente
 router.post(
   "/:id/confirm-cu-availability",
@@ -132,24 +143,24 @@ router.patch(
   ctrl.registerPublicPortalOutcome,
 );
 router.patch("/:id/checklist", verifyToken, requireRole(creatorRoles), ctrl.updateChecklist);
-router.post("/:id/request-proforma", verifyToken, requireRole(managerRoles), ctrl.requestProforma);
+router.post("/:id/request-proforma", verifyToken, requireRole(availabilityRoles), emailViaChat);
 router.post(
   "/:id/upload-proforma",
   verifyToken,
-  requireRole(managerRoles),
+  requireRole(availabilityRoles),
   ctrl.upload.single("file"),
   ctrl.uploadProforma,
 );
 router.post(
   "/:id/reserve",
   verifyToken,
-  requireRole(managerRoles),
-  ctrl.reserve,
+  requireRole(availabilityRoles),
+  emailViaChat,
 );
 router.post(
   "/:id/upload-signed-proforma",
   verifyToken,
-  requireRole(["acp_comercial"]),
+  requireRole(signedProformaRoles),
   ctrl.upload.single("file"),
   ctrl.uploadSignedProforma,
 );
@@ -194,7 +205,7 @@ router.post(
 router.post(
   "/:id/renew-reservation",
   verifyToken,
-  requireRole(managerRoles),
+  requireRole(availabilityRoles),
   ctrl.renewReservation,
 );
 
@@ -202,7 +213,7 @@ router.post(
 router.post(
   "/:id/transfer-reservation",
   verifyToken,
-  requireRole(["acp_comercial", ...managerRoles]),
+  requireRole(availabilityRoles),
   ctrl.transferReservation,
 );
 
@@ -224,7 +235,7 @@ router.post(
 router.post(
   "/:id/submit-signed-proforma-with-inspection",
   verifyToken,
-  requireRole(["acp_comercial"]),
+  requireRole(signedProformaRoles),
   ctrl.upload.single("file"),
   ctrl.submitSignedProformaWithInspection,
 );
@@ -251,6 +262,21 @@ router.patch(
   verifyToken,
   requireRole(technicalInspectionExecutionRoles),
   ctrl.registerSiteInspection,
+);
+router.post(
+  "/:id/site-inspection/signed",
+  verifyToken,
+  requireRole(technicalInspectionExecutionRoles),
+  ctrl.upload.single("file"),
+  ctrl.uploadSignedSiteInspection,
+);
+// F.ST-10 (acta de entrega) de compras públicas: el servicio valida el rol de cada paso.
+const deliveryActRoles = Array.from(new Set([...deliveryRoles, "logistica", "ing_servicio", "jefe_servicio"]));
+router.post(
+  "/:id/delivery-act/:step",
+  verifyToken,
+  requireRole(deliveryActRoles),
+  ctrl.deliveryActStep,
 );
 router.patch(
   "/:id/installation-workflow",
@@ -301,7 +327,7 @@ router.post(
 router.post(
   "/:id/set-availability",
   verifyToken,
-  requireRole(managerRoles),
+  requireRole(availabilityRoles),
   ctrl.setAvailability,
 );
 
@@ -360,7 +386,7 @@ router.post(
   ctrl.forwardToAcp,
 );
 
-// CP-03: SOLO acp_comercial puede confirmar disponibilidad — jefe_comercial NO puede
+// CP-03: SOLO Jefe de Operaciones confirma disponibilidad (antes acp_comercial) — jefe_comercial NO puede
 router.post(
   "/:id/confirm-acp-availability",
   verifyToken,

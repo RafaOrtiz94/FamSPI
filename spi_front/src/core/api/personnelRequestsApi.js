@@ -42,6 +42,14 @@ export const getPersonnelRequestApplicants = async (id, params = {}) => {
 };
 
 /**
+ * Enlace publico de postulacion de la vacante (se genera la primera vez)
+ */
+export const getPersonnelRequestPublicLink = async (id) => {
+ const response = await api.post(`/personnel-requests/${id}/public-link`);
+ return response.data;
+};
+
+/**
  * Actualizar estado de solicitud
  */
 export const updatePersonnelRequestStatus = async (id, status, notes = null) => {

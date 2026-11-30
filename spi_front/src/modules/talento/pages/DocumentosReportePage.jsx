@@ -1,6 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   FiAlertCircle,
+  FiAward,
+  FiCheckSquare,
+  FiFileText,
+  FiFolder,
   FiArrowDown,
   FiArrowUp,
   FiCheckCircle,
@@ -14,6 +18,8 @@ import {
   FiXCircle,
 } from "react-icons/fi";
 import toast from "react-hot-toast";
+import { motion, useReducedMotion } from "framer-motion";
+import { EmptyIllustrated, HeroButton, PageHero, fadeUp } from "../components/ui/ThKit";
 
 import {
   generateDocumentsConsolidated,
@@ -726,6 +732,7 @@ const ConsolidatedBuilder = ({ rows }) => {
 // ── Componente principal ──────────────────────────────────────────────────────
 
 export default function DocumentosReportePage() {
+  const reduce = useReducedMotion();
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(false);
   const [selectedDocType, setSelectedDocType] = useState("");
@@ -767,19 +774,20 @@ export default function DocumentosReportePage() {
 
   return (
     <div className={`${WORKSPACE_PAGE_CLASS} gap-6`}>
-      {/* Cabecera */}
-      <div className="flex flex-col gap-1">
-        <h1 className="text-[clamp(1.25rem,3vw,1.5rem)] font-bold leading-tight tracking-tight text-[#1F2937]">
-          Reporte de documentacion
-        </h1>
-        <p className="text-[13px] text-[#6B7280]">
-          Consulta que colaboradores tienen o no cada documento del expediente laboral. Filtra por tipo para ver
-          el estado de todos.
-        </p>
-      </div>
+      <PageHero
+        title="Reporte de documentación"
+        subtitle="Qué colaboradores tienen o no cada documento del expediente laboral, con sus títulos y certificaciones."
+        icon={FiFileText}
+        accents={[FiCheckSquare, FiAward, FiFolder]}
+        chips={[
+          rows.length ? { icon: FiUsers, label: `${rows.length} colaborador(es)` } : null,
+          { icon: FiFileText, label: `${MANUAL_DOC_TYPES.length} tipos de documento` },
+        ]}
+        actions={<HeroButton icon={FiRefreshCw} onClick={load} disabled={loading}>{loading ? "Cargando…" : "Actualizar"}</HeroButton>}
+      />
 
       {/* Controles — apilados en mobile, fila en desktop */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+      <div className="flex flex-col gap-3 rounded-3xl border border-slate-200 bg-white p-4 sm:flex-row sm:flex-wrap sm:items-end">
         {/* Filtro por documento */}
         <div className="flex-1 sm:min-w-[220px]">
           <label className="mb-1 block text-[11px] font-medium text-[#6B7280]">
@@ -847,40 +855,34 @@ export default function DocumentosReportePage() {
           </div>
         </form>
 
-        {/* Actualizar */}
-        <button
-          type="button"
-          onClick={load}
-          disabled={loading}
-          className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 self-end rounded-xl border border-[#D1D5DB] bg-white px-3 text-sm text-[#6B7280] transition-transform duration-[120ms] active:scale-[0.97] hover:bg-[#F9FAFB] disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <FiRefreshCw size={14} className={loading ? "animate-spin" : ""} />
-          <span className="hidden sm:inline">{loading ? "Cargando..." : "Actualizar"}</span>
-        </button>
       </div>
 
       {/* Contenido */}
       {loading ? (
-        <div className="flex items-center justify-center py-20 text-[#6B7280]">
-          <FiRefreshCw size={24} className="animate-spin text-[#2563EB]" />
+        <div className="space-y-4">
+          {[1, 2, 3].map((i) => <div key={i} className="h-32 animate-pulse rounded-3xl bg-slate-100" />)}
         </div>
       ) : rows.length === 0 ? (
-        <div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[#D1D5DB] py-20 text-[#6B7280]">
-          <FiSearch size={32} className="text-[#D1D5DB]" />
-          <p className="text-sm font-medium text-[#1F2937]">No se encontraron colaboradores</p>
-          <p className="text-[13px] text-[#6B7280]">Ajusta los filtros o actualiza el reporte.</p>
+        <div className="rounded-3xl border border-slate-200 bg-white">
+          <EmptyIllustrated
+            icon={FiSearch}
+            accents={[FiUsers, FiFilter]}
+            tone="sky"
+            title="No se encontraron colaboradores"
+            description="Ajusta los filtros o actualiza el reporte."
+          />
         </div>
       ) : selectedDef ? (
         <>
-          <ConsolidatedBuilder rows={rows} />
-          <SingleDocView rows={rows} docDef={selectedDef} />
-          <QualificationsView rows={rows} />
+          <motion.div {...fadeUp(reduce, 0)}><ConsolidatedBuilder rows={rows} /></motion.div>
+          <motion.div {...fadeUp(reduce, 1)}><SingleDocView rows={rows} docDef={selectedDef} /></motion.div>
+          <motion.div {...fadeUp(reduce, 2)}><QualificationsView rows={rows} /></motion.div>
         </>
       ) : (
         <>
-          <ConsolidatedBuilder rows={rows} />
-          <AllDocsView rows={rows} />
-          <QualificationsView rows={rows} />
+          <motion.div {...fadeUp(reduce, 0)}><ConsolidatedBuilder rows={rows} /></motion.div>
+          <motion.div {...fadeUp(reduce, 1)}><AllDocsView rows={rows} /></motion.div>
+          <motion.div {...fadeUp(reduce, 2)}><QualificationsView rows={rows} /></motion.div>
         </>
       )}
     </div>

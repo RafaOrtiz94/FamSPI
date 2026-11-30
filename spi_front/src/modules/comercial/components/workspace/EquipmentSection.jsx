@@ -639,17 +639,18 @@ const EquipmentSection = ({
 
  const compatibilityCandidates = compatibilityByPair[pair.id] || [];
  if (compatibilityCandidates.length) {
- return compatibilityCandidates.filter((candidate) => String(candidate.id) !== String(pair.primary.id));
+ // El backup puede ser el mismo modelo que el principal (unidad adicional).
+ return compatibilityCandidates;
  }
 
  const primaryModel = String(pair.primary?.model || "").trim().toLowerCase();
  const primaryCategories = Array.isArray(pair.primary?.categories) ? pair.primary.categories : [];
 
  const ranked = sortedEquipmentItems
- .filter((item) => String(item.id) !== String(pair.primary.id))
  .map((item) => {
  const itemModel = String(item?.model || "").trim().toLowerCase();
- const sameModel = Boolean(primaryModel && itemModel && primaryModel === itemModel);
+ const sameModel = String(item.id) === String(pair.primary.id)
+ || Boolean(primaryModel && itemModel && primaryModel === itemModel);
  const sameCategory = Boolean(
  primaryCategories.length &&
  Array.isArray(item?.categories) &&
@@ -679,9 +680,6 @@ const EquipmentSection = ({
  }
  if (pair.requiresBackup && !pair.backup?.id) {
  issues.push({ pairId: pair.id, message: `${label}: requiere backup pero no tiene equipo de respaldo.` });
- }
- if (pair.requiresBackup && pair.backup?.id && String(pair.primary?.id) === String(pair.backup?.id)) {
- issues.push({ pairId: pair.id, message: `${label}: principal y backup no pueden ser el mismo equipo.` });
  }
  if (pair.requiresBackup && !pair.backup_type) {
  issues.push({ pairId: pair.id, message: `${label}: falta estado del backup.` });

@@ -324,6 +324,13 @@ router.post(
   ctrl.registerEnvironmentInspectionResult,
 );
 router.post(
+  "/:id/inspection-request/signed",
+  verifyToken,
+  requireRole([...businessCaseRoles, "tecnico", "ing_servicio"]),
+  upload.single("file"),
+  ctrl.uploadEnvironmentInspectionSignedReport,
+);
+router.post(
   "/:id/determinations",
   verifyToken,
   requireRole(businessCaseRoles),

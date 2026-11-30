@@ -1,10 +1,16 @@
-import React, { useMemo } from "react";
-import { FiPrinter } from "react-icons/fi";
+import React, { useMemo, useState } from "react";
+import { FiCheck, FiCopy, FiCornerUpLeft, FiFileText, FiLoader, FiPrinter, FiRotateCcw, FiTruck, FiXCircle } from "react-icons/fi";
 import QRCode from "qrcode";
-import { ensureConsumableDispatchReceipt } from "../../../../../core/api/consumableFilesApi";
+import {
+  ensureConsumableDispatchReceipt, invoiceConsumableDispatch, resolveConsumableReceipt, returnConsumableDispatch, shipConsumableDispatch,
+} from "../../../../../core/api/consumableFilesApi";
 
 const fmt = (value) => Number(value || 0).toLocaleString("es-EC", { maximumFractionDigits: 3 });
+const money = (value) => Number(value || 0).toLocaleString("es-EC", { style: "currency", currency: "USD" });
 const fmtDate = (value) => (value ? String(value).slice(0, 10) : "—");
+const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Guayaquil" });
+const receiptUrl = (token) => `${window.location.origin}/recepcion-consumibles/${token}`;
+const INPUT = "min-h-9 rounded-lg border border-fog bg-white px-2 text-xs text-ink-slate focus:border-action-blue focus:outline-none";
 
 const esc = (value) => String(value ?? "").replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
 
@@ -12,12 +18,12 @@ const esc = (value) => String(value ?? "").replace(/[&<>"]/g, (ch) => ({ "&": "&
 async function printDeliveryAct({ batch, file, order }) {
   const win = window.open("", "_blank", "width=900,height=700");
   if (!win) return;
-  // QR de confirmacion de recepcion: solo despachos con lote de registro (los legacy no tienen batch).
+  // QR de confirmacion de recepcion: el enlace se crea al despachar; los despachos antiguos lo crean aqui.
   let receiptBlock = "";
   if (batch.batchId) {
     try {
-      const receipt = await ensureConsumableDispatchReceipt(batch.batchId);
-      const url = `${window.location.origin}/recepcion-consumibles/${receipt.token}`;
+      const token = batch.receipt?.token || (await ensureConsumableDispatchReceipt(batch.batchId)).token;
+      const url = receiptUrl(token);
       const qr = await QRCode.toDataURL(url, { margin: 1, width: 140 });
       receiptBlock = `<div class="qr"><img src="${qr}" alt="QR"/><div><b>Confirmacion de recepcion</b><br/>Escanee el codigo o ingrese a<br/><span>${esc(url)}</span><br/>para confirmar la entrega o reportar una diferencia.</div></div>`;
     } catch {
@@ -33,7 +39,7 @@ th,td{border:1px solid #999;padding:6px;text-align:left}th{background:#eee}.n{te
 <h1>Acta de entrega de consumibles</h1>
 <table class="meta"><tr><td><b>Cliente:</b> ${esc(client)}</td><td><b>Proceso:</b> ${esc(file?.process_name)}</td></tr>
 <tr><td><b>Egreso:</b> ${esc(batch.egreso || "sin registro")}</td><td><b>Fecha de envio:</b> ${esc(fmtDate(batch.date))}</td></tr>
-<tr><td><b>Pedido:</b> #${esc(order?.id)} (${esc(order?.period)})</td><td><b>Despachado por:</b> ${esc(batch.by || "")}</td></tr></table>
+<tr><td><b>Pedido:</b> #${esc(order?.id)} (${esc(order?.period)})</td><td><b>Despachado por:</b> ${esc(batch.shipment?.shipped_by_name || batch.by || "")}</td></tr></table>
 <table><thead><tr><th>#</th><th>Item</th><th>Lote</th><th>Vence</th><th class="n">Unidades</th></tr></thead><tbody>${rows}</tbody></table>
 ${batch.notes ? `<p><b>Notas:</b> ${esc(batch.notes)}</p>` : ""}
 ${receiptBlock}
@@ -44,17 +50,182 @@ ${receiptBlock}
   win.print();
 }
 
+const RESOLUTION_LABEL = { replenish: "Se repone en el siguiente pedido", closed: "Cerrada sin reposicion" };
+
 const ReceiptChip = ({ receipt }) => {
-  if (!receipt) return <span className="text-warm-ash">Recepcion: sin acta emitida</span>;
+  if (!receipt) return <span className="text-warm-ash">Recepcion: sin enlace</span>;
   if (receipt.status === "received") return <span className="rounded-full bg-emerald-100 px-2 font-semibold text-emerald-800">Recibido por {receipt.receiver_name}</span>;
-  if (receipt.status === "discrepancy") return <span className="rounded-full bg-red-100 px-2 font-semibold text-red-700" title={receipt.notes || ""}>Diferencia reportada: {receipt.notes}</span>;
+  if (receipt.status === "discrepancy") {
+    return (
+      <span className="rounded-full bg-red-100 px-2 font-semibold text-red-700" title={receipt.notes || ""}>
+        Diferencia reportada: {receipt.notes}
+        {receipt.resolution && <span className="font-normal"> · {RESOLUTION_LABEL[receipt.resolution]} ({receipt.resolution_notes})</span>}
+      </span>
+    );
+  }
   return <span className="rounded-full bg-amber-100 px-2 font-semibold text-amber-800">Recepcion pendiente</span>;
 };
 
-/** Historial de despachos de un pedido, agrupado por egreso (solo lectura). */
-const ConsumableDispatchHistory = ({ dispatches = [], orderLines = [], linesById, file = null, order = null }) => {
+const InvoiceChip = ({ invoice }) => (invoice
+  ? <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 font-semibold text-action-blue"><FiFileText size={11} aria-hidden="true" />Factura {invoice.number} · {fmtDate(invoice.date)}</span>
+  : <span className="rounded-full bg-slate-100 px-2 font-semibold text-warm-ash">Por facturar</span>);
+
+// Formulario de factura del egreso (backoffice_comercial).
+const InvoiceForm = ({ batch, onDone, onError }) => {
+  const [number, setNumber] = useState("");
+  const [date, setDate] = useState(today());
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    setSaving(true);
+    try {
+      onDone(await invoiceConsumableDispatch(batch.batchId, { invoiceNumber: number.trim(), invoiceDate: date }));
+    } catch (error) {
+      onError(error?.response?.data?.message || "No se pudo registrar la factura");
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="mt-2 flex flex-wrap items-end gap-2 rounded-lg border border-blue-100 bg-white px-3 py-2">
+      <label className="text-xs text-warm-ash">N.º de factura
+        <input value={number} onChange={(e) => setNumber(e.target.value)} placeholder="Ej. 001-002-000004512" className={`${INPUT} mt-1 block w-48`} />
+      </label>
+      <label className="text-xs text-warm-ash">Fecha
+        <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={`${INPUT} mt-1 block`} />
+      </label>
+      <button type="button" disabled={saving || number.trim().length < 3 || !date} onClick={save}
+        className="inline-flex min-h-9 items-center gap-1 rounded-lg bg-action-blue px-3 text-xs font-semibold text-white transition hover:bg-blue-700 active:scale-[0.97] disabled:opacity-50">
+        {saving ? <FiLoader className="animate-spin" size={12} /> : <FiCheck size={12} />} Registrar factura
+      </button>
+    </div>
+  );
+};
+
+// Despacho fisico del egreso (jefe_logistica): confirma fecha de envio o lo devuelve a backoffice con motivo.
+const ShipForm = ({ batch, onDone, onError }) => {
+  const [date, setDate] = useState(today());
+  const [notes, setNotes] = useState("");
+  const [returning, setReturning] = useState(false);
+  const [reason, setReason] = useState("");
+  const [saving, setSaving] = useState(false);
+  const run = async (action, fallback) => {
+    setSaving(true);
+    try {
+      onDone(await action());
+    } catch (error) {
+      onError(error?.response?.data?.message || fallback);
+    } finally {
+      setSaving(false);
+    }
+  };
+  if (returning) {
+    return (
+      <div className="mt-2 space-y-2 rounded-lg border border-red-100 bg-white px-3 py-2 text-xs">
+        <p className="text-warm-ash">El egreso se anula en el sistema y el pedido vuelve a backoffice para registrar uno nuevo. Recuerda que backoffice tambien debe anularlo en el ERP.</p>
+        <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} aria-label="Motivo de la devolucion"
+          placeholder="Ej. el lote L-GLU-2702 no esta en bodega; solo hay 2 cajas de CHOL"
+          className="w-full rounded-lg border border-fog px-2 py-1 text-xs focus:border-action-blue focus:outline-none" />
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={() => setReturning(false)} className="min-h-8 rounded-lg border border-soft-border px-3 font-semibold text-ink-slate">Volver</button>
+          <button type="button" disabled={saving || reason.trim().length < 5}
+            onClick={() => run(() => returnConsumableDispatch(batch.batchId, { reason: reason.trim() }), "No se pudo devolver el egreso")}
+            className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-alert-red px-3 font-semibold text-white transition hover:bg-red-700 disabled:opacity-50">
+            {saving ? <FiLoader className="animate-spin" size={12} /> : <FiCornerUpLeft size={12} />} Devolver a backoffice
+          </button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="mt-2 flex flex-wrap items-end gap-2 rounded-lg border border-teal-100 bg-white px-3 py-2">
+      <label className="text-xs text-warm-ash">Fecha de envio
+        <input type="date" max={today()} value={date} onChange={(e) => setDate(e.target.value)} className={`${INPUT} mt-1 block`} />
+      </label>
+      <label className="min-w-[12rem] flex-1 text-xs text-warm-ash">Notas del envio
+        <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Ej. sale con transporte propio, guia 4581" className={`${INPUT} mt-1 block w-full`} />
+      </label>
+      <button type="button" disabled={saving || !date}
+        onClick={() => run(() => shipConsumableDispatch(batch.batchId, { shipDate: date, notes: notes.trim() }), "No se pudo confirmar el despacho")}
+        className="inline-flex min-h-9 items-center gap-1 rounded-lg bg-action-blue px-3 text-xs font-semibold text-white transition hover:bg-blue-700 active:scale-[0.97] disabled:opacity-50">
+        {saving ? <FiLoader className="animate-spin" size={12} /> : <FiTruck size={12} />} Confirmar despacho
+      </button>
+      <button type="button" disabled={saving} onClick={() => setReturning(true)}
+        className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-red-200 bg-white px-3 text-xs font-semibold text-red-700 transition hover:bg-red-50">
+        <FiCornerUpLeft size={12} /> Devolver
+      </button>
+    </div>
+  );
+};
+
+// Resolucion de una diferencia reportada por el cliente (jefe_logistica).
+const ResolveForm = ({ batch, onDone, onError }) => {
+  const diffs = Array.isArray(batch.receipt?.received_lines) ? batch.receipt.received_lines : [];
+  const [mode, setMode] = useState(null);
+  const [notes, setNotes] = useState("");
+  const [units, setUnits] = useState(() => Object.fromEntries(diffs.map((d) => [d.dispatch_line_id, Math.max(0, d.sent_units - d.received_units)])));
+  const [saving, setSaving] = useState(false);
+  // Despachos antiguos sin detalle estructurado: se repone por item enviado.
+  const rows = diffs.length ? diffs : batch.items.map((item) => ({ dispatch_line_id: item.dispatchLineId, item_name: item.name, sent_units: item.units, received_units: item.units }));
+  const save = async () => {
+    setSaving(true);
+    try {
+      onDone(await resolveConsumableReceipt(batch.batchId, {
+        resolution: mode,
+        notes: notes.trim(),
+        lines: mode === "replenish" ? rows.map((r) => ({ dispatch_line_id: r.dispatch_line_id, units: Number(units[r.dispatch_line_id] || 0) })) : [],
+      }));
+    } catch (error) {
+      onError(error?.response?.data?.message || "No se pudo resolver la diferencia");
+    } finally {
+      setSaving(false);
+    }
+  };
+  if (!mode) {
+    return (
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <span className="text-xs font-semibold text-red-700">Resolver la diferencia:</span>
+        <button type="button" onClick={() => setMode("replenish")} className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-action-blue px-3 text-xs font-semibold text-white transition hover:bg-blue-700"><FiRotateCcw size={12} /> Reponer</button>
+        <button type="button" onClick={() => setMode("closed")} className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-soft-border bg-white px-3 text-xs font-semibold text-ink-slate transition hover:bg-paper-white"><FiXCircle size={12} /> Cerrar con motivo</button>
+      </div>
+    );
+  }
+  return (
+    <div className="mt-2 space-y-2 rounded-lg border border-red-100 bg-white px-3 py-2 text-xs">
+      {mode === "replenish" && (
+        <>
+          <p className="text-warm-ash">Las unidades a reponer entran como pendiente en el siguiente pedido y no consumen el maximo del contrato.</p>
+          {rows.map((r) => (
+            <label key={r.dispatch_line_id} className="flex items-center justify-between gap-2">
+              <span className="text-ink-slate">{r.item_name} <span className="text-warm-ash">(enviado {fmt(r.sent_units)}{diffs.length ? `, llego ${fmt(r.received_units)}` : ""})</span></span>
+              <input type="number" min="0" max={r.sent_units} step="1" value={units[r.dispatch_line_id] ?? 0}
+                onChange={(e) => setUnits((prev) => ({ ...prev, [r.dispatch_line_id]: e.target.value }))} className={`${INPUT} w-20 text-right font-mono`} aria-label={`Unidades a reponer de ${r.item_name}`} />
+            </label>
+          ))}
+        </>
+      )}
+      <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2}
+        placeholder={mode === "replenish" ? "Ej. caja golpeada en el transporte, se repone en el proximo envio" : "Ej. el cliente confirmo que si llego completo; error al contar"}
+        className="w-full rounded-lg border border-fog px-2 py-1 text-xs focus:border-action-blue focus:outline-none" aria-label="Motivo de la resolucion" />
+      <div className="flex justify-end gap-2">
+        <button type="button" onClick={() => setMode(null)} className="min-h-8 rounded-lg border border-soft-border px-3 font-semibold text-ink-slate">Volver</button>
+        <button type="button" disabled={saving || notes.trim().length < 5} onClick={save}
+          className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-action-blue px-3 font-semibold text-white transition hover:bg-blue-700 disabled:opacity-50">
+          {saving ? <FiLoader className="animate-spin" size={12} /> : <FiCheck size={12} />} {mode === "replenish" ? "Confirmar reposicion" : "Cerrar diferencia"}
+        </button>
+      </div>
+    </div>
+  );
+};
+
+/** Historial de despachos de un pedido, agrupado por egreso: factura, recepcion del cliente y diferencias. */
+const ConsumableDispatchHistory = ({
+  dispatches = [], orderLines = [], linesById, file = null, order = null,
+  showMoney = false, canInvoice = false, canResolve = false, canShip = false, onDetail = null, onError = () => {},
+}) => {
+  const [copied, setCopied] = useState(null);
   const batches = useMemo(() => {
     const fileLineByOrderLine = new Map(orderLines.map((line) => [line.id, line.consumable_file_line_id]));
+    const position = new Map(orderLines.map((line, index) => [line.id, index]));
     const groups = new Map();
     dispatches
       .filter((row) => Number(row.sent_units || 0) > 0)
@@ -66,40 +237,81 @@ const ConsumableDispatchHistory = ({ dispatches = [], orderLines = [], linesById
             key,
             batchId: row.dispatch_batch_id || null,
             receipt: row.receipt || null,
+            invoice: row.invoice || null,
+            shipment: row.shipment || { status: "shipped" },
             date: row.dispatch_date || row.dispatched_at,
             egreso: row.egreso_number,
             by: row.dispatched_by_name,
             notes: row.notes,
+            value: 0,
             items: [],
           });
         }
         const source = linesById.get(fileLineByOrderLine.get(row.consumable_order_line_id));
-        groups.get(key).items.push({ name: source?.item_name || `Linea ${row.consumable_order_line_id}`, units: row.sent_units, lot: row.lot, expires: row.lot_expires_at });
+        const group = groups.get(key);
+        if (row.unit_price !== null && row.unit_price !== undefined) group.value += Number(row.sent_units) * Number(row.unit_price);
+        group.items.push({
+          dispatchLineId: row.id,
+          order: position.get(row.consumable_order_line_id) ?? 0,
+          name: source?.item_name || `Linea ${row.consumable_order_line_id}`,
+          units: row.sent_units,
+          lot: row.lot,
+          expires: row.lot_expires_at,
+        });
       });
-    return Array.from(groups.values());
+    // El acta y la lista siguen el orden del pedido (antes salian invertidas).
+    return Array.from(groups.values()).map((group) => ({ ...group, items: group.items.sort((a, b) => a.order - b.order) }));
   }, [dispatches, orderLines, linesById]);
 
   if (!batches.length) return null;
 
+  const copyLink = async (batch) => {
+    try {
+      await navigator.clipboard.writeText(receiptUrl(batch.receipt.token));
+      setCopied(batch.key);
+      setTimeout(() => setCopied(null), 1800);
+    } catch {
+      onError("No se pudo copiar el enlace");
+    }
+  };
+
   return (
     <div className="border-t border-soft-border px-4 py-3">
-      <p className="text-xs font-semibold uppercase tracking-[0.08em] text-warm-ash">Despachos registrados</p>
+      <p className="text-xs font-semibold uppercase tracking-[0.08em] text-warm-ash">Egresos y despachos</p>
       <ul className="mt-2 space-y-2">
         {batches.map((batch) => (
-          <li key={batch.key} className="rounded-xl border border-teal-100 bg-teal-50/50 px-3 py-2 text-sm">
+          <li key={batch.key} className={`rounded-xl border px-3 py-2 text-sm ${batch.shipment.status === "pending" ? "border-amber-200 bg-amber-50/60" : "border-teal-100 bg-teal-50/50"}`}>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-teal-900">
+              {batch.shipment.status === "pending"
+                ? <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 font-semibold text-amber-800"><FiTruck size={11} aria-hidden="true" />Por despachar</span>
+                : <span className="inline-flex items-center gap-1 rounded-full bg-teal-100 px-2 font-semibold text-teal-800"><FiTruck size={11} aria-hidden="true" />Despachado{batch.shipment.shipped_by_name ? ` por ${batch.shipment.shipped_by_name}` : ""}</span>}
               <span className="font-semibold">{fmtDate(batch.date)}</span>
               <span>Egreso: <strong>{batch.egreso || "sin registro"}</strong></span>
-              {batch.by && <span>Por: {batch.by}</span>}
+              {batch.by && <span>Egreso por: {batch.by}</span>}
+              {showMoney && batch.value > 0 && <span>Valor: <strong className="font-mono">{money(batch.value)}</strong></span>}
               {batch.notes && <span className="italic">“{batch.notes}”</span>}
-              <ReceiptChip receipt={batch.receipt} />
-              <button type="button" onClick={() => printDeliveryAct({ batch, file, order })} className="ml-auto inline-flex items-center gap-1 font-semibold text-action-blue hover:underline">
-                <FiPrinter size={12} /> Acta de entrega
-              </button>
+              {batch.batchId && <InvoiceChip invoice={batch.invoice} />}
+              {batch.shipment.status !== "pending" && <ReceiptChip receipt={batch.receipt} />}
+              {batch.shipment.notes && <span className="italic">Envio: “{batch.shipment.notes}”</span>}
+              <span className="ml-auto inline-flex items-center gap-3">
+                {batch.shipment.status !== "pending" && batch.receipt?.token && batch.receipt.status === "pending" && (
+                  <button type="button" onClick={() => copyLink(batch)} className="inline-flex items-center gap-1 font-semibold text-action-blue hover:underline">
+                    {copied === batch.key ? <FiCheck size={12} /> : <FiCopy size={12} />} {copied === batch.key ? "Copiado" : "Enlace de recepcion"}
+                  </button>
+                )}
+                <button type="button" onClick={() => printDeliveryAct({ batch, file, order })} className="inline-flex items-center gap-1 font-semibold text-action-blue hover:underline">
+                  <FiPrinter size={12} /> Acta de entrega
+                </button>
+              </span>
             </div>
             <p className="mt-1 text-ink-slate">
               {batch.items.map((item) => `${item.name}: ${fmt(item.units)}${item.lot ? ` (lote ${item.lot})` : ""}`).join(" · ")}
             </p>
+            {canShip && batch.batchId && batch.shipment.status === "pending" && <ShipForm batch={batch} onDone={(detail) => detail && onDetail?.(detail)} onError={onError} />}
+            {canInvoice && batch.batchId && !batch.invoice && <InvoiceForm batch={batch} onDone={(detail) => detail && onDetail?.(detail)} onError={onError} />}
+            {canResolve && batch.receipt?.status === "discrepancy" && !batch.receipt.resolution && (
+              <ResolveForm batch={batch} onDone={(detail) => detail && onDetail?.(detail)} onError={onError} />
+            )}
           </li>
         ))}
       </ul>

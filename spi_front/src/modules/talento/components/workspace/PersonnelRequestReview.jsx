@@ -95,7 +95,7 @@ const PersonnelRequestReview = ({
  </div>
  </div>
  <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-white">
- <div className="h-full rounded-full bg-slate-900" style={{ width: `${request.workflow.progress_percent || 0}%` }} />
+ <div className="h-full rounded-full bg-blue-600" style={{ width: `${request.workflow.progress_percent || 0}%` }} />
  </div>
  <div className="mt-3 grid gap-3 text-xs text-slate-700 sm:grid-cols-2 xl:grid-cols-4">
  <div className="rounded-xl bg-white px-3 py-3">

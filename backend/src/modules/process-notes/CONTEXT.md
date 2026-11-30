@@ -29,3 +29,7 @@ El control de acceso (lectura y escritura) se resuelve por rol, replicando los m
 ## 5. Correos con propósito de flujo (2026-11-04)
 `POST /:entityType/:entityId/email` acepta `purpose`: `availability_request` (privada y pública), `proforma_request` (privada y pública) y `reservation_request` (pública). Cada servicio de compra expone `validateNotesEmail(purpose, id, user)` (rol ACP/jefatura + las validaciones de siempre vía `dryRun`; si falla, el correo no sale) y `completeNotesEmail(purpose, id, user, sentEmail)` (la acción de siempre con `sentEmail`: mismos cambios de estado, hilo Gmail y nota, sin el correo fijo). Los correos automáticos (reserva privada tras la respuesta del proveedor, proforma firmada pública) siguen saliendo solos y quedan en el hilo vía `recordOutboundEmail`.
 Frontend: `ProcessNotesFab` escucha `window` `process-notes:compose-email` (abre el chat con el correo prellenado) y emite `process-notes:email-sent` al enviarlo.
+
+## Rediseño del chat (2026-11-28)
+
+`ProcessNotesFab.jsx` con la skill de diseño: burbujas (propias a la derecha), separadores por día, filtro Todo/Notas/Correos, tarjeta de correo enviado/recibido, carga con esqueletos, vacío ilustrado, auto-scroll y Ctrl+Enter. La lógica (notas append-only, correos con purpose, respuestas Gmail, privacidad, lecturas) no cambió. Es el único canal para los correos al proveedor de compras.

@@ -8,6 +8,7 @@ import {
   FiPlus,
   FiRefreshCw,
   FiRotateCcw,
+  FiFilter,
   FiSearch,
   FiXCircle,
 } from "react-icons/fi";
@@ -24,6 +25,8 @@ import Card from "../../../core/ui/components/Card";
 import Input from "../../../core/ui/components/Input";
 import Modal from "../../../core/ui/components/Modal";
 import Select from "../../../core/ui/components/Select";
+import { motion, useReducedMotion } from "framer-motion";
+import { EmptyIllustrated, fadeUp } from "../components/ui/ThKit";
 
 const isInactiveDepartment = (department) =>
   String(department?.status || "").toLowerCase() === "inactive" || department?.active === false;
@@ -98,6 +101,7 @@ const ActionConfirmModal = ({ state, onClose, onConfirm, loading }) => {
 };
 
 const Departamentos = () => {
+  const reduce = useReducedMotion();
   const [departamentos, setDepartamentos] = useState([]);
   const [loading, setLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -331,36 +335,28 @@ const Departamentos = () => {
               ))}
             </div>
           ) : errorMessage ? (
-            <div className="rounded-2xl border border-dashed border-red-200 bg-red-50 p-6 text-center">
-              <p className="text-base font-semibold text-red-800">No se pudo cargar la gestión de departamentos</p>
-              <p className="mt-2 text-sm text-red-700">Reintenta la consulta para recuperar el catálogo actual.</p>
-              <div className="mt-4 flex justify-center">
-                <Button variant="secondary" leftIcon={FiRefreshCw} onClick={() => fetchDepartamentos()}>
-                  Reintentar
-                </Button>
-              </div>
-            </div>
+            <EmptyIllustrated
+              icon={FiAlertCircle}
+              accents={[FiRefreshCw]}
+              tone="amber"
+              title="No se pudo cargar la gestión de departamentos"
+              description="Reintenta la consulta para recuperar el catálogo actual."
+              action={<Button variant="secondary" leftIcon={FiRefreshCw} onClick={() => fetchDepartamentos()}>Reintentar</Button>}
+            />
           ) : filteredDepartamentos.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-8 text-center">
-              <p className="text-lg font-semibold text-slate-900">
-                {hasActiveFilters ? "No hay departamentos que coincidan con los filtros actuales" : "Aún no hay departamentos registrados"}
-              </p>
-              <p className="mt-2 text-sm text-slate-500">
-                {hasActiveFilters
-                  ? "Ajusta la búsqueda o limpia filtros para recuperar la estructura completa."
-                  : "Crea el primer departamento para estructurar asignaciones internas."}
-              </p>
-              <div className="mt-5 flex flex-col justify-center gap-2 sm:flex-row">
-                {hasActiveFilters ? (
-                  <Button variant="secondary" onClick={() => { setSearch(""); setStatusFilter("all"); }}>
-                    Limpiar filtros
-                  </Button>
-                ) : null}
-                <Button leftIcon={FiPlus} onClick={() => openModal()}>
-                  Nuevo departamento
-                </Button>
-              </div>
-            </div>
+            <EmptyIllustrated
+              icon={hasActiveFilters ? FiSearch : FiFolder}
+              accents={hasActiveFilters ? [FiFilter] : [FiPlus]}
+              tone="sky"
+              title={hasActiveFilters ? "No hay departamentos que coincidan con los filtros" : "Aún no hay departamentos registrados"}
+              description={hasActiveFilters ? "Ajusta la búsqueda o limpia los filtros para ver la estructura completa." : "Crea el primer departamento para organizar las asignaciones internas."}
+              action={
+                <div className="flex flex-col justify-center gap-2 sm:flex-row">
+                  {hasActiveFilters ? <Button variant="secondary" onClick={() => { setSearch(""); setStatusFilter("all"); }}>Limpiar filtros</Button> : null}
+                  <Button leftIcon={FiPlus} onClick={() => openModal()}>Nuevo departamento</Button>
+                </div>
+              }
+            />
           ) : (
             <>
               <div className="hidden overflow-hidden lg:block">
@@ -376,15 +372,15 @@ const Departamentos = () => {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-sm text-slate-600">
-                      {filteredDepartamentos.map((department) => {
+                      {filteredDepartamentos.map((department, index) => {
                         const active = !isInactiveDepartment(department);
                         return (
-                          <tr key={department.id} className="transition-colors hover:bg-slate-50">
+                          <motion.tr key={department.id} {...fadeUp(reduce, Math.min(index, 10))} className="transition-colors hover:bg-slate-50">
                             <td className="px-4 py-4">
                               <div className="flex items-start gap-3">
-                                <div className="inline-flex rounded-2xl bg-slate-100 p-3 text-slate-700">
-                                  <FiFolder />
-                                </div>
+                                <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${active ? "bg-sky-50 text-sky-600" : "bg-slate-100 text-slate-400"}`}>
+                                  <FiFolder size={17} />
+                                </span>
                                 <div>
                                   <p className="font-semibold text-slate-900">{department.name || department.nombre}</p>
                                   <p className="text-xs text-slate-500">ID interno: {department.id}</p>
@@ -416,7 +412,7 @@ const Departamentos = () => {
                                 </Button>
                               </div>
                             </td>
-                          </tr>
+                          </motion.tr>
                         );
                       })}
                     </tbody>

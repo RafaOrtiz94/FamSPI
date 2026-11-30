@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useSearchParams } from "react-router-dom";
-import { FiCheckCircle, FiUpload, FiPlus, FiTrash2, FiAlertTriangle } from "react-icons/fi";
+import { FiUpload, FiPlus, FiTrash2, FiAlertTriangle } from "react-icons/fi";
 import Button from "../../../core/ui/components/Button";
 import { generateAttendanceListPDF } from "../../../core/api/servicioApi";
 import { useUI } from "../../../core/ui/UIContext";
@@ -24,7 +24,7 @@ const inputStyle = { borderColor: "var(--st-border)", color: "var(--st-text)", b
 const labelClass = "mb-1 block text-sm font-medium";
 const labelStyle = { color: "var(--st-text-muted)" };
 
-const AsistenciaStepper = ({ workflowContext: workflowContextProp = null, onCompleted = null, hideHeader = false }) => {
+const AsistenciaStepper = ({ workflowContext: workflowContextProp = null, prefill = null, onCompleted = null, hideHeader = false }) => {
   const [searchParams] = useSearchParams();
   const queryWorkflowContext = {
     source_type: searchParams.get("source_type") || undefined,
@@ -50,7 +50,15 @@ const AsistenciaStepper = ({ workflowContext: workflowContextProp = null, onComp
     reset,
     formState: { errors },
   } = useForm({
-    defaultValues: { ORDFecha: new Date().toISOString().split("T")[0] },
+    defaultValues: {
+      ORDFecha: new Date().toISOString().split("T")[0],
+      // Precarga desde el expediente (compra) o la actividad que abre el formulario.
+      Num_Orden: prefill?.ORDNumero || "",
+      ORDCliente: prefill?.ORDCliente || prefill?.client_name || "",
+      ORDEquipo: prefill?.ORDEquipo || prefill?.equipment_name || "",
+      ORDSerie: prefill?.ORDSerie || prefill?.equipment_serial || "",
+      ORDResponsable: prefill?.ORDResponsable || prefill?.responsable || "",
+    },
   });
 
   const nextStep = () => {

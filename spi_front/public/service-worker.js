@@ -143,7 +143,16 @@ self.addEventListener("push", (event) => {
     data: payload.data || {},
   };
 
-  event.waitUntil(self.registration.showNotification(title, options));
+  // Además de mostrarla, avisa a las pestañas abiertas para que la campana se actualice al
+  // instante (sin acortar el sondeo de 10 min contra la base).
+  event.waitUntil(
+    Promise.all([
+      self.registration.showNotification(title, options),
+      self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
+        clients.forEach((client) => client.postMessage({ type: "SPI_NOTIFICATION" }));
+      }),
+    ]),
+  );
 });
 
 self.addEventListener("notificationclick", (event) => {

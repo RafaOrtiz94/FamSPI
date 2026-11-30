@@ -7,7 +7,8 @@ import { getTrainingWorkflow } from "../../../core/api/servicioApi";
 import { StatChip } from "../workspace/forms/FormKit";
 import EntrenamientoStepper from "./EntrenamientoStepper";
 import AsistenciaStepper from "./AsistenciaStepper";
-import TrainingEvaluationStepper from "./TrainingEvaluationStepper";
+import Fst08ExamPanel from "./Fst08ExamPanel";
+import TrainingSurveyPanel from "./TrainingSurveyPanel";
 import TrainingConformityStepper from "./TrainingConformityStepper";
 import TrainingCertificatePanel from "./TrainingCertificatePanel";
 import WorkflowTimeline from "./WorkflowTimeline";
@@ -17,8 +18,8 @@ import "../design/tokens.css";
 const STAGES = [
   { key: "coordination", backend: ["coordination"], code: "F.ST-04", label: "Coordinación", Icon: FiCalendar },
   { key: "attendance", backend: ["attendance"], code: "F.ST-05", label: "Asistencia", Icon: FiUsers },
-  { key: "evaluation", backend: ["evaluation"], code: "F.ST-06", label: "Evaluación", Icon: FiClipboard },
-  { key: "specialist", backend: ["specialist_evaluation"], code: "F.ST-08", label: "Especialista", Icon: FiStar },
+  { key: "evaluation", backend: ["evaluation"], code: "F.ST-06", label: "Encuesta", Icon: FiClipboard },
+  { key: "specialist", backend: ["specialist_evaluation"], code: "F.ST-08", label: "Evaluación", Icon: FiStar },
   { key: "conformity", backend: ["conformity", "software_handoff"], code: "F.ST-12", label: "Conformidad", Icon: FiThumbsUp },
   { key: "certificate", backend: ["certificate", "completed"], code: "Cert.", label: "Certificado", Icon: FiAward },
 ];
@@ -80,7 +81,7 @@ const StageRail = ({ active, reachedIndex, onSelect }) => {
  * Entrenamiento guiado ST-01-01: el contexto llega desde la actividad (modal) o desde la URL;
  * si no hay, se vincula a mano. Cada etapa abre su formulario.
  */
-const TrainingWorkflowWorkspace = ({ workflowContext: incomingContext = null }) => {
+const TrainingWorkflowWorkspace = ({ workflowContext: incomingContext = null, prefill = null, onWorkflowChange = null }) => {
   const [searchParams] = useSearchParams();
   const fixed = Boolean(incomingContext?.source_type && incomingContext?.source_id);
   const [sourceType, setSourceType] = useState(incomingContext?.source_type || searchParams.get("source_type") || "manual");
@@ -102,14 +103,16 @@ const TrainingWorkflowWorkspace = ({ workflowContext: incomingContext = null }) 
     setLoading(true);
     setError("");
     try {
-      setWorkflow((await getTrainingWorkflow({ source_type: sourceType, source_id: sourceId })) || null);
+      const detail = (await getTrainingWorkflow({ source_type: sourceType, source_id: sourceId })) || null;
+      setWorkflow(detail);
+      onWorkflowChange?.(detail);
     } catch (err) {
       if (err?.response?.status === 404) setWorkflow(null);
       else setError(err?.response?.data?.error || err?.message || "No se pudo consultar el entrenamiento");
     } finally {
       setLoading(false);
     }
-  }, [sourceType, sourceId]);
+  }, [sourceType, sourceId, onWorkflowChange]);
 
   useEffect(() => {
     refresh();
@@ -118,19 +121,26 @@ const TrainingWorkflowWorkspace = ({ workflowContext: incomingContext = null }) 
   }, []);
 
   const event = workflow?.event || {};
+  const metrics = workflow?.metrics || {};
+  // F.ST-06: la etapa queda hecha cuando todos los participantes respondieron la encuesta.
+  const surveysDone = Number(metrics.surveys_total) > 0 && metrics.surveys_completed === metrics.surveys_total;
   const reachedIndex = useMemo(() => {
-    const i = STAGES.findIndex((s) => s.backend.includes(String(event.stage || "coordination")));
-    return event.stage === "completed" ? STAGES.length : Math.max(i, 0);
-  }, [event.stage]);
+    if (event.stage === "completed") return STAGES.length;
+    const byStage = Math.max(STAGES.findIndex((s) => s.backend.includes(String(event.stage || "coordination"))), 0);
+    // Cada formato registrado cuenta como etapa hecha (el F.ST-04 deja la etapa en "coordination").
+    const docs = [event.fst04_document_id, event.fst05_document_id, surveysDone, event.fst08_document_id, event.fst12_document_id];
+    const byDocuments = docs.findIndex((doc) => !doc);
+    return Math.max(byStage, byDocuments === -1 ? docs.length : byDocuments);
+  }, [event.stage, event.fst04_document_id, event.fst05_document_id, surveysDone, event.fst08_document_id, event.fst12_document_id]);
   const stage = activeStage || STAGES[Math.min(reachedIndex, STAGES.length - 1)].key;
   const pct = (v) => `${Math.round(Number(v) || 0)}%`;
   const done = (v) => (Number(v) || 0) >= 100;
 
   const stageBody = {
-    coordination: <EntrenamientoStepper workflowContext={workflowContext} onCompleted={refresh} hideHeader />,
-    attendance: <AsistenciaStepper workflowContext={workflowContext} onCompleted={refresh} hideHeader />,
-    evaluation: <TrainingEvaluationStepper workflowContext={workflowContext} mode="participant" onCompleted={refresh} />,
-    specialist: <TrainingEvaluationStepper workflowContext={workflowContext} mode="specialist" onCompleted={refresh} />,
+    coordination: <EntrenamientoStepper workflowContext={workflowContext} prefill={prefill} onCompleted={refresh} hideHeader />,
+    attendance: <AsistenciaStepper workflowContext={workflowContext} prefill={prefill} onCompleted={refresh} hideHeader />,
+    evaluation: <TrainingSurveyPanel workflowContext={workflowContext} workflow={workflow} onRefresh={refresh} />,
+    specialist: <Fst08ExamPanel workflowContext={workflowContext} workflow={workflow} onRefresh={refresh} />,
     conformity: <TrainingConformityStepper workflowContext={workflowContext} onCompleted={refresh} />,
     certificate: <TrainingCertificatePanel workflowContext={workflowContext} workflow={workflow} onRefresh={refresh} />,
   };
@@ -164,7 +174,8 @@ const TrainingWorkflowWorkspace = ({ workflowContext: incomingContext = null }) 
 
         <div className="mt-4 flex flex-wrap gap-1.5">
           <StatChip icon={FiUsers} label="Asistencia" value={pct(event.attendance_percent)} tone={done(event.attendance_percent) ? "success" : "neutral"} />
-          <StatChip icon={FiClipboard} label="Evaluación" value={pct(event.evaluation_percent)} tone={(Number(event.evaluation_percent) || 0) >= 80 ? "success" : "neutral"} />
+          <StatChip icon={FiClipboard} label="Encuestas F.ST-06" value={`${metrics.surveys_completed || 0}/${metrics.surveys_total || 0}`} tone={surveysDone ? "success" : "neutral"} />
+          <StatChip icon={FiStar} label="Aprobación F.ST-08" value={pct(event.evaluation_percent)} tone={(Number(event.evaluation_percent) || 0) >= 80 ? "success" : "neutral"} />
           <StatChip icon={FiAward} label="Certificado" value={CERT_LABELS[event.certificate_status] || "Pendiente"} tone={event.certificate_status === "delivered" ? "success" : event.certificate_status === "issued" ? "info" : "neutral"} />
           {!workflow && sourceId && !loading ? <StatChip label="Sin iniciar" value="" tone="warning" /> : null}
         </div>

@@ -361,6 +361,21 @@ exports.registerInspectionResult = asyncHandler(async (req, res) => {
   }
 });
 
+exports.uploadSignedInspectionReport = asyncHandler(async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  try {
+    const result = await service.uploadSignedInspectionReport(id, req.user, req.file);
+    res.json({ ok: true, ...result });
+  } catch (error) {
+    logger.error({ error: error.message }, "❌ Error subiendo F.ST-07 firmado");
+    res.status(error.status || 500).json({
+      ok: false,
+      message: error.message || "No se pudo subir el F.ST-07 firmado",
+      code: error.code || null,
+    });
+  }
+});
+
 // ============================================================
 // ♻️ Reenviar solicitud (tras rechazo)
 // ============================================================
@@ -417,6 +432,12 @@ exports.resubmit = asyncHandler(async (req, res) => {
  * === Flujo de Creación de Nuevos Clientes
  * ============================================================
  */
+
+exports.checkClientRuc = asyncHandler(async (req, res) => {
+  const excludeId = Number(req.query.exclude_id) || null;
+  const result = await service.findExistingClientByRuc(req.query.ruc, excludeId);
+  res.json({ ok: true, data: result });
+});
 
 // ============================================================
 // 🧾 Crear Solicitud de Nuevo Cliente

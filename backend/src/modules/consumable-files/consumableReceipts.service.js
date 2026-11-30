@@ -81,7 +81,7 @@ async function getPublicReceipt(token) {
 // Cantidades recibidas distintas a lo enviado -> texto "Recibido: ITEM 2 de 3" antepuesto a las observaciones
 // (se ve tal cual en el historial interno y en la notificacion, sin columna nueva).
 async function describeReceivedDifferences(batchId, receivedLines) {
-  if (!Array.isArray(receivedLines) || !receivedLines.length) return "";
+  if (!Array.isArray(receivedLines) || !receivedLines.length) return { text: "", lines: [] };
   const { rows } = await db.query(
     `SELECT dl.id, l.item_name || COALESCE(' · ' || vc.supplier_code || COALESCE(' (' || dl.packages::float::text || ' x ' || dl.units_per_box::float::text || ')', ''), '') AS item_name, dl.sent_units::float AS units
        FROM public.consumable_dispatch_lines dl
@@ -92,11 +92,14 @@ async function describeReceivedDifferences(batchId, receivedLines) {
     [batchId],
   );
   const byId = new Map(rows.map((row) => [Number(row.id), row]));
-  return receivedLines
+  const diffs = receivedLines
     .map((entry) => ({ line: byId.get(Number(entry?.id)), received: Number(entry?.received_units) }))
-    .filter(({ line, received }) => line && Number.isFinite(received) && received >= 0 && received !== Number(line.units))
-    .map(({ line, received }) => `${line.item_name}: ${received} de ${line.units}`)
-    .join("; ");
+    .filter(({ line, received }) => line && Number.isFinite(received) && received >= 0 && received !== Number(line.units));
+  return {
+    text: diffs.map(({ line, received }) => `${line.item_name}: ${received} de ${line.units}`).join("; "),
+    // Estructurado para que logistica pueda reponer exactamente la diferencia (migracion 363).
+    lines: diffs.map(({ line, received }) => ({ dispatch_line_id: Number(line.id), item_name: line.item_name, sent_units: Number(line.units), received_units: received })),
+  };
 }
 
 async function respondPublicReceipt({ token, decision, receiverName, receiverIdDoc, notes, receivedLines, ip }) {
@@ -104,21 +107,26 @@ async function respondPublicReceipt({ token, decision, receiverName, receiverIdD
   const name = String(receiverName || "").trim().slice(0, 120);
   if (name.length < 3) throw buildError("Ingresa el nombre de quien recibe", { code: "RECEIVER_REQUIRED" });
   const receipt = await loadByToken(token);
-  const differences = decision === "discrepancy" ? await describeReceivedDifferences(receipt.dispatch_batch_id, receivedLines) : "";
+  const diff = decision === "discrepancy" ? await describeReceivedDifferences(receipt.dispatch_batch_id, receivedLines) : { text: "", lines: [] };
+  const differences = diff.text;
   const freeNotes = String(notes || "").trim();
   const cleanNotes = [differences && `Recibido: ${differences}`, freeNotes].filter(Boolean).join(". ").slice(0, 1000) || null;
   if (decision === "discrepancy" && !cleanNotes) throw buildError("Indica que cantidad llego o describe la diferencia", { code: "NOTES_REQUIRED" });
   const { rowCount } = await db.query(
     `UPDATE public.consumable_dispatch_receipts
-        SET status = $2, receiver_name = $3, receiver_id_doc = $4, notes = $5, responded_at = NOW(), responded_ip = $6
+        SET status = $2, receiver_name = $3, receiver_id_doc = $4, notes = $5, responded_at = NOW(), responded_ip = $6,
+            received_lines = $7
       WHERE id = $1 AND status = 'pending'`,
-    [receipt.id, decision, name, String(receiverIdDoc || "").trim().slice(0, 30) || null, cleanNotes, String(ip || "").slice(0, 60)],
+    [receipt.id, decision, name, String(receiverIdDoc || "").trim().slice(0, 30) || null, cleanNotes, String(ip || "").slice(0, 60),
+      diff.lines.length ? JSON.stringify(diff.lines) : null],
   );
   if (!rowCount) throw buildError("Esta entrega ya fue respondida", { status: 409, code: "RECEIPT_ALREADY_RESPONDED" });
 
   const { rows: users } = await db.query(
-    "SELECT id FROM public.users WHERE active = true AND (LOWER(role) = 'jefe_logistica' OR id = $1)",
-    [receipt.requested_by || 0],
+    `SELECT id FROM public.users
+      WHERE active = true AND (LOWER(role) = 'jefe_logistica' OR id = $1
+        OR ($2 AND (LOWER(role) = ANY($3::text[]) OR COALESCE(extra_roles, '{}'::text[]) && $3::text[])))`,
+    [receipt.requested_by || 0, decision === "discrepancy", ["jefe_operaciones", "backoffice_comercial"]],
   );
   const discrepancy = decision === "discrepancy";
   await Promise.all(users.map((user) => notificationManager.sendNotification({

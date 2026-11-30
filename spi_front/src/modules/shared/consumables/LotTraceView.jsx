@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { FiLoader, FiSearch } from "react-icons/fi";
 import { Link } from "react-router-dom";
 import { searchConsumableDispatchesByLot } from "../../../core/api/consumableFilesApi";
+import ConsumableEmptyState from "./ConsumableVisuals";
 
 const fmt = (value) => Number(value || 0).toLocaleString("es-EC", { maximumFractionDigits: 3 });
 const fmtDay = (value) => (value ? new Date(`${String(value).slice(0, 10)}T00:00:00`).toLocaleDateString("es-EC") : "—");
@@ -48,9 +49,15 @@ const LotTraceView = () => {
         </button>
       </form>
       {error && <p className="mt-3 text-sm text-alert-red">{error}</p>}
+      {!rows && !error && (
+        <ConsumableEmptyState compact variant="search" title="Rastrea un lote" hint="Escribe el numero de lote para ver a que clientes llego, con egreso y fecha. Util ante un retiro de producto." />
+      )}
       {rows && (
         <div className="mt-4">
           <p className="text-sm text-ink-slate"><strong>{rows.length}</strong> despacho(s) · <strong>{clients}</strong> cliente(s)</p>
+          {rows.length === 0 && (
+            <ConsumableEmptyState compact variant="search" title="Ningun despacho con ese lote" hint="Revisa que el lote este bien escrito; se busca tal como se registro al despachar." />
+          )}
           {rows.length > 0 && (
             <div className="mt-2 overflow-x-auto rounded-2xl border border-soft-border">
               <table className="min-w-full text-sm">

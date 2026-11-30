@@ -18,6 +18,7 @@ const C_GREY  = rgb(0.50, 0.50, 0.50);
 const C_LIGHT = rgb(0.78, 0.78, 0.78);
 const C_GREEN = rgb(0.05, 0.43, 0.18);
 const C_AMBER = rgb(0.62, 0.38, 0.04);
+const C_RED   = rgb(0.70, 0.11, 0.11);
 
 const PW = 595.28;
 const PH = 841.89;
@@ -172,9 +173,11 @@ export async function generateSignatureValidationSheet({ workflow, signers = [],
   for (const signer of sorted) {
     if (y < 140) break;
 
-    const isSigned = String(signer.status || "").toLowerCase() === "signed";
-    const badgeText = isSigned ? "[FIRMADO]" : "[PENDIENTE]";
-    const badgeColor = isSigned ? C_GREEN : C_AMBER;
+    const signerStatus = String(signer.status || "").toLowerCase();
+    const isSigned = signerStatus === "signed";
+    const isRejected = signerStatus === "rejected";
+    const badgeText = isSigned ? "[FIRMADO]" : isRejected ? "[RECHAZADO]" : "[PENDIENTE]";
+    const badgeColor = isSigned ? C_GREEN : isRejected ? C_RED : C_AMBER;
 
     // Nombre
     const nameText = `${signer.sequence_order}. ${safe(signer.name_snapshot || "Desconocido")}`;
@@ -192,6 +195,14 @@ export async function generateSignatureValidationSheet({ workflow, signers = [],
     // Fecha de firma
     if (isSigned && signer.signed_at) {
       draw(page, `Firmado el: ${fmt(signer.signed_at)}`, { x: M, y, font: reg, size: 7.5, color: C_GREY, maxWidth: CW });
+      y -= 11;
+    }
+
+    // Rechazo: fecha y motivo
+    if (isRejected) {
+      draw(page, `Rechazado el: ${fmt(signer.rejected_at)}`, { x: M, y, font: reg, size: 7.5, color: C_RED, maxWidth: CW });
+      y -= 11;
+      draw(page, `Motivo: ${safe(signer.rejection_reason || "Sin motivo registrado")}`, { x: M, y, font: bold, size: 7.5, color: C_RED, maxWidth: CW });
       y -= 11;
     }
 

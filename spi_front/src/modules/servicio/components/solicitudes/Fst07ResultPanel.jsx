@@ -38,7 +38,9 @@ const modeClass = (active) =>
 
 // mode "system": checklist llenado en el SPI y el backend genera el PDF.
 // mode "upload": se sube el F.ST-07 firmado (PDF/JPG/PNG) y se registra solo el resultado.
-const Fst07ResultPanel = ({ minDate, onSubmit, saving, allowUpload = true }) => {
+// reinspection: la visita anterior salió no conforme; se conserva lo registrado en la primera
+// inspección y solo se llena el punto 8 (área lista SI/NO, firmante del cliente y nueva fecha si vuelve a fallar).
+const Fst07ResultPanel = ({ minDate, onSubmit, saving, allowUpload = true, reinspection = false }) => {
   const [mode, setMode] = useState("system");
   const [signedFile, setSignedFile] = useState(null);
   const [checklist, setChecklist] = useState(defaultChecklist);
@@ -61,7 +63,7 @@ const Fst07ResultPanel = ({ minDate, onSubmit, saving, allowUpload = true }) => 
 
   const setAnswer = (key, value) => setChecklist((prev) => ({ ...prev, [key]: value }));
 
-  const isUpload = mode === "upload";
+  const isUpload = !reinspection && mode === "upload";
   const followUpOk = result === "compliant" || (result === "non_compliant" && followUpDate);
   const canSubmit = followUpOk && (isUpload ? Boolean(signedFile) : Boolean(clientSignerName.trim()));
   const missing = [
@@ -72,7 +74,7 @@ const Fst07ResultPanel = ({ minDate, onSubmit, saving, allowUpload = true }) => 
 
   return (
     <div className="space-y-4">
-      {allowUpload ? (
+      {allowUpload && !reinspection ? (
         <div className="flex gap-2">
           <button type="button" className={modeClass(!isUpload)} onClick={() => setMode("system")}>
             <FiEdit3 size={14} /> Llenar en el sistema
@@ -91,7 +93,7 @@ const Fst07ResultPanel = ({ minDate, onSubmit, saving, allowUpload = true }) => 
             result === "compliant" ? "border-emerald-400 bg-emerald-50 text-emerald-700" : "border-slate-200 text-slate-500"
           }`}
         >
-          Conforme
+          {reinspection ? "Área lista: SÍ" : "Conforme"}
         </button>
         <button
           type="button"
@@ -100,11 +102,16 @@ const Fst07ResultPanel = ({ minDate, onSubmit, saving, allowUpload = true }) => 
             result === "non_compliant" ? "border-amber-400 bg-amber-50 text-amber-700" : "border-slate-200 text-slate-500"
           }`}
         >
-          No conforme
+          {reinspection ? "Área lista: NO" : "No conforme"}
         </button>
       </div>
 
-      {isUpload ? (
+      {reinspection ? (
+        <p className="rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+          8. Re-inspección: el F.ST-07 conserva todo lo registrado en la primera inspección (puntos 1 a 7) y aquí solo
+          se llena el punto 8. Después descarga el documento, hazlo firmar y súbelo completo.
+        </p>
+      ) : isUpload ? (
         <label className="block rounded-2xl border border-dashed border-slate-300 p-4 text-xs font-medium text-slate-600">
           F.ST-07 firmado (PDF, JPG o PNG)
           <input
@@ -164,7 +171,7 @@ const Fst07ResultPanel = ({ minDate, onSubmit, saving, allowUpload = true }) => 
         placeholder={isUpload ? "Nombre de quien firma por el cliente (opcional)" : "Nombre de quien firma por el cliente"}
         className="w-full rounded-2xl border border-slate-300 px-3 py-2 text-sm text-slate-700 outline-none focus:border-slate-400"
       />
-      {isUpload ? (
+      {reinspection ? null : isUpload ? (
         <textarea
           rows={2}
           value={observations}
@@ -201,7 +208,13 @@ const Fst07ResultPanel = ({ minDate, onSubmit, saving, allowUpload = true }) => 
       <Button
         onClick={() =>
           onSubmit(
-            isUpload
+            reinspection
+              ? {
+                  result,
+                  client_signer_name: clientSignerName,
+                  follow_up_date: result === "non_compliant" ? followUpDate : undefined,
+                }
+              : isUpload
               ? {
                   result,
                   file: signedFile,
@@ -224,7 +237,7 @@ const Fst07ResultPanel = ({ minDate, onSubmit, saving, allowUpload = true }) => 
         loading={saving}
         className="w-full justify-center"
       >
-        {isUpload ? "Subir y registrar resultado" : "Registrar resultado"}
+        {reinspection ? "Registrar re-inspección y generar F.ST-07" : isUpload ? "Subir y registrar resultado" : "Registrar resultado"}
       </Button>
     </div>
   );

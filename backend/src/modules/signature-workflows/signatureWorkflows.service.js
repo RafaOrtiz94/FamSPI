@@ -976,6 +976,109 @@ async function openSignerStep({ workflowId, signerId, user }) {
   }
 }
 
+// Cierra el workflow paralelo cuando todos los firmantes obligatorios respondieron
+// (firmado o rechazado): sella el PDF con la hoja de validacion. Si falta alguno,
+// queda en partially_signed.
+async function closeParallelWorkflowIfResolved(client, { workflowId, data, signers, documentId, userId }) {
+  const workflowResolution = resolveParallelWorkflowState(signers);
+  if (workflowResolution.canComplete) {
+    await client.query(
+      `UPDATE signature_workflows
+          SET status = $2,
+              completed_at = NOW()
+        WHERE id = $1`,
+      [workflowId, WORKFLOW_STATUS.COMPLETED]
+    );
+
+    // Fetch the updated workflow row (now has completed_at set) and all signers
+    const { rows: completedWorkflowRows } = await client.query(
+      `SELECT * FROM signature_workflows WHERE id = $1 LIMIT 1`,
+      [workflowId]
+    );
+    const completedWorkflow = completedWorkflowRows[0] || data.workflow;
+
+    const { rows: allSigners } = await client.query(
+      `SELECT * FROM signature_workflow_signers WHERE workflow_id = $1 ORDER BY sequence_order ASC`,
+      [workflowId]
+    );
+
+    const sourceDoc = data.documents.find((d) => d.is_current);
+
+    // Guard: si el documento ya fue sellado no lo regenerar — el PDF es inmutable
+    const alreadySealed = sourceDoc?.finalized_at != null;
+    if (!alreadySealed) {
+      let finalPdfBase64 = sourceDoc?.source_pdf_base64 || null;
+      try {
+        finalPdfBase64 = await appendSignatureBlock({
+          sourcePdfBase64: sourceDoc?.source_pdf_base64,
+          workflow: completedWorkflow,
+          signers: allSigners,
+          document: sourceDoc,
+          verificationBaseUrl: FRONTEND_BASE_URL,
+        });
+      } catch (pdfErr) {
+        console.error("[signStep] appendSignatureBlock threw, falling back to source PDF:", pdfErr?.message || pdfErr);
+        finalPdfBase64 = sourceDoc?.source_pdf_base64 || null;
+      }
+
+      // SHA-256 del PDF FINAL generado (no del fuente)
+      const finalSha256 = finalPdfBase64
+        ? crypto.createHash("sha256").update(Buffer.from(finalPdfBase64, "base64")).digest("hex")
+        : (sourceDoc?.source_sha256 || null);
+
+      // Subir PDF final sellado al Drive (no el borrador)
+      let finalDriveFileId = null;
+      let finalDriveUrl = null;
+      if (finalPdfBase64 && FAMSIGN_DRIVE_ROOT) {
+        try {
+          const famsignFolder = await ensureFolder("FamSign", FAMSIGN_DRIVE_ROOT);
+          const wfCode = completedWorkflow.workflow_code || `WF-${workflowId}`;
+          const wfFolder = await ensureFolder(wfCode, famsignFolder.id);
+          const filename = sourceDoc?.filename
+            ? sourceDoc.filename.replace(/\.pdf$/i, "") + "_FIRMADO.pdf"
+            : `${wfCode}_FIRMADO.pdf`;
+          const driveResult = await uploadBase64File(filename, finalPdfBase64, "application/pdf", wfFolder.id);
+          finalDriveFileId = driveResult.id || null;
+          finalDriveUrl = driveResult.webViewLink || null;
+          logger.info({ workflowId, finalDriveFileId, finalDriveUrl }, "[signStep] PDF final subido a Drive");
+        } catch (driveErr) {
+          logger.error({ err: driveErr, workflowId }, "[signStep] Error subiendo PDF final a Drive — se guarda solo en DB");
+        }
+      }
+
+      await client.query(
+        `UPDATE signature_workflow_documents
+            SET final_sha256       = $2,
+                final_pdf_base64   = $3,
+                final_drive_file_id = $4,
+                final_drive_url    = $5,
+                finalized_at       = NOW()
+          WHERE workflow_id = $1
+            AND is_current  = true
+            AND finalized_at IS NULL`,
+        [workflowId, finalSha256, finalPdfBase64, finalDriveFileId, finalDriveUrl]
+      );
+    }
+    await appendEvent(client, {
+      workflowId,
+      documentId: documentId,
+      eventType: "workflow_completed",
+      eventDescription: "Workflow completado",
+      eventData: {},
+      createdBy: userId,
+    });
+  } else {
+    await client.query(
+      `UPDATE signature_workflows
+          SET status = $2,
+              current_step = NULL
+        WHERE id = $1`,
+      [workflowId, WORKFLOW_STATUS.PARTIALLY_SIGNED]
+    );
+  }
+  return workflowResolution;
+}
+
 async function signStep({ workflowId, signerId, user, action }) {
   const client = await db.getClient();
   try {
@@ -1094,110 +1197,20 @@ async function signStep({ workflowId, signerId, user, action }) {
     });
 
     // El rechazo es individual: los demas pueden seguir firmando. Para cerrar
-    // y sellar, en cambio, todos los firmantes obligatorios deben estar signed;
-    // un rechazo obligatorio mantiene el workflow en partially_signed.
+    // y sellar, todos los firmantes obligatorios deben haber respondido
+    // (firmado o rechazado).
     const projectedSigners = data.signers.map((item) => (
       Number(item.id) === Number(signerId)
         ? { ...item, status: SIGNER_STATUS.SIGNED }
         : item
     ));
-    const workflowResolution = resolveParallelWorkflowState(projectedSigners);
-
-    if (workflowResolution.canComplete) {
-      await client.query(
-        `UPDATE signature_workflows
-            SET status = $2,
-                completed_at = NOW()
-          WHERE id = $1`,
-        [workflowId, WORKFLOW_STATUS.COMPLETED]
-      );
-
-      // Fetch the updated workflow row (now has completed_at set) and all signers
-      const { rows: completedWorkflowRows } = await client.query(
-        `SELECT * FROM signature_workflows WHERE id = $1 LIMIT 1`,
-        [workflowId]
-      );
-      const completedWorkflow = completedWorkflowRows[0] || data.workflow;
-
-      const { rows: allSigners } = await client.query(
-        `SELECT * FROM signature_workflow_signers WHERE workflow_id = $1 ORDER BY sequence_order ASC`,
-        [workflowId]
-      );
-
-      const sourceDoc = data.documents.find((d) => d.is_current);
-
-      // Guard: si el documento ya fue sellado no lo regenerar — el PDF es inmutable
-      const alreadySealed = sourceDoc?.finalized_at != null;
-      if (!alreadySealed) {
-        let finalPdfBase64 = sourceDoc?.source_pdf_base64 || null;
-        try {
-          finalPdfBase64 = await appendSignatureBlock({
-            sourcePdfBase64: sourceDoc?.source_pdf_base64,
-            workflow: completedWorkflow,
-            signers: allSigners,
-            document: sourceDoc,
-            verificationBaseUrl: FRONTEND_BASE_URL,
-          });
-        } catch (pdfErr) {
-          console.error("[signStep] appendSignatureBlock threw, falling back to source PDF:", pdfErr?.message || pdfErr);
-          finalPdfBase64 = sourceDoc?.source_pdf_base64 || null;
-        }
-
-        // SHA-256 del PDF FINAL generado (no del fuente)
-        const finalSha256 = finalPdfBase64
-          ? crypto.createHash("sha256").update(Buffer.from(finalPdfBase64, "base64")).digest("hex")
-          : (sourceDoc?.source_sha256 || null);
-
-        // Subir PDF final sellado al Drive (no el borrador)
-        let finalDriveFileId = null;
-        let finalDriveUrl = null;
-        if (finalPdfBase64 && FAMSIGN_DRIVE_ROOT) {
-          try {
-            const famsignFolder = await ensureFolder("FamSign", FAMSIGN_DRIVE_ROOT);
-            const wfCode = completedWorkflow.workflow_code || `WF-${workflowId}`;
-            const wfFolder = await ensureFolder(wfCode, famsignFolder.id);
-            const filename = sourceDoc?.filename
-              ? sourceDoc.filename.replace(/\.pdf$/i, "") + "_FIRMADO.pdf"
-              : `${wfCode}_FIRMADO.pdf`;
-            const driveResult = await uploadBase64File(filename, finalPdfBase64, "application/pdf", wfFolder.id);
-            finalDriveFileId = driveResult.id || null;
-            finalDriveUrl = driveResult.webViewLink || null;
-            logger.info({ workflowId, finalDriveFileId, finalDriveUrl }, "[signStep] PDF final subido a Drive");
-          } catch (driveErr) {
-            logger.error({ err: driveErr, workflowId }, "[signStep] Error subiendo PDF final a Drive — se guarda solo en DB");
-          }
-        }
-
-        await client.query(
-          `UPDATE signature_workflow_documents
-              SET final_sha256       = $2,
-                  final_pdf_base64   = $3,
-                  final_drive_file_id = $4,
-                  final_drive_url    = $5,
-                  finalized_at       = NOW()
-            WHERE workflow_id = $1
-              AND is_current  = true
-              AND finalized_at IS NULL`,
-          [workflowId, finalSha256, finalPdfBase64, finalDriveFileId, finalDriveUrl]
-        );
-      }
-      await appendEvent(client, {
-        workflowId,
-        documentId: signer.document_id,
-        eventType: "workflow_completed",
-        eventDescription: "Workflow completado",
-        eventData: {},
-        createdBy: user.id,
-      });
-    } else {
-      await client.query(
-        `UPDATE signature_workflows
-            SET status = $2,
-                current_step = NULL
-          WHERE id = $1`,
-        [workflowId, WORKFLOW_STATUS.PARTIALLY_SIGNED]
-      );
-    }
+    await closeParallelWorkflowIfResolved(client, {
+      workflowId,
+      data,
+      signers: projectedSigners,
+      documentId: signer.document_id,
+      userId: user.id,
+    });
 
     const refreshed = await getWorkflowRowsForClient(client, workflowId);
     await syncSourceRecord(client, refreshed.workflow, refreshed.documents[0] || null, refreshed.signers);
@@ -1405,14 +1418,15 @@ async function rejectStep({ workflowId, signerId, user, action }) {
         WHERE id = $1`,
       [signerId, SIGNER_STATUS.REJECTED, action.reason]
     );
-    await client.query(
-      `UPDATE signature_workflows
-          SET status = $2,
-              rejected_at = NULL,
-              current_step = NULL
-        WHERE id = $1`,
-      [workflowId, WORKFLOW_STATUS.PARTIALLY_SIGNED]
-    );
+    // El rechazo es individual (no rechaza el workflow). Si con esta respuesta
+    // ya respondieron todos los obligatorios, el workflow se cierra y se sella;
+    // la hoja de validacion muestra RECHAZADO con el motivo.
+    const projectedSigners = data.signers.map((item) => (
+      Number(item.id) === Number(signerId)
+        ? { ...item, status: SIGNER_STATUS.REJECTED }
+        : item
+    ));
+    const canComplete = resolveParallelWorkflowState(projectedSigners).canComplete;
 
     await appendEvent(client, {
       workflowId,
@@ -1423,9 +1437,21 @@ async function rejectStep({ workflowId, signerId, user, action }) {
       eventData: {
         reason: action.reason,
         signing_mode: "parallel",
-        workflow_continues: true,
+        workflow_continues: !canComplete,
       },
       createdBy: user.id,
+    });
+
+    await client.query(
+      `UPDATE signature_workflows SET rejected_at = NULL WHERE id = $1`,
+      [workflowId]
+    );
+    await closeParallelWorkflowIfResolved(client, {
+      workflowId,
+      data,
+      signers: projectedSigners,
+      documentId: signer.document_id,
+      userId: user.id,
     });
 
     const refreshed = await getWorkflowRowsForClient(client, workflowId);

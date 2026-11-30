@@ -13,6 +13,7 @@ Prefijo: `/api/v1/servicio`
 **Disponibilidad:**
 - GET/POST `/api/v1/servicio/disponibilidad` — roles técnicos
 - GET/POST `/api/v1/servicio/actividades` — amplio
+- PUT `/api/v1/servicio/actividades/:id` — solo jefatura de servicio (grupo `jefe_servicio`; admin pasa). Corrige fecha, técnico, título y notas, o `status:"cancelado"` para quitarla del cronograma. Solo filas de `servicio.cronograma_actividades_tecnicas` (el feed las marca con `activity_id`); mantenimientos, inspecciones, retiros y correctivos se corrigen en su expediente.
 
 **Equipos:**
 - GET/POST `/api/v1/servicio/equipos` — roles técnicos
@@ -109,3 +110,11 @@ Prefijo: `/api/v1/servicio`
 - `adapters/` directorio para adaptadores de integración
 - FST-06 al FST-17 son formatos de documentos físicos del servicio técnico
 - `documentTemplateRegistry.service.js` (12KB): registro de plantillas de documentos
+
+## Avisos de actividades asignadas (desde 2026-11-29)
+Toda actividad asignada a un técnico avisa por campana del SPI + push, SIN correo (requerimiento 2026-11-29; `serviceNotifications.js#notifyServiceUsers`). Los avisos que ya existían antes (retiros, inspecciones, correo de mantenimiento, escalamientos de correctivos) conservan su correo.
+- Actividad manual: crear, corregir, cambiar de técnico (avisa a ambos) y quitar (`servicio.cronograma.actividad`).
+- Capacitaciones: crear, actualizar, cancelar o eliminar → todo el equipo de servicio (`servicio.cronograma.capacitacion`).
+- Correctivos: especialista al clasificar; especialista + dispatcher al agendar visita y revisita (`corrective_cases.assigned`). Escalamiento y repuesto aprobado usan `SERVICE_TEAM_ROLES` (antes iban a roles sin usuarios).
+- Mantenimiento: al crearlo, campana + push al responsable (el correo ya salía con `sendMail`).
+- Ya tenían los tres canales: retiros (`withdrawalWorkflow`), inspección pública (`coordinateInspectionDate`), inspección privada (`_notifyInspectionStakeholders`) y recordatorio de mantenimiento (scheduler).

@@ -89,3 +89,58 @@ test("recepcion publica: un enlace invalido no expone datos", async ({ page }) =
   await expect(page.locator("main")).toContainText(/no encontr|invalid|no existe/i);
   await expect(page.locator("main")).not.toContainText("$");
 });
+
+// --- Mejoras de flujo 2026-11-25 (migracion 363) ---
+async function apiAs(page, method, path, data) {
+  const token = await page.evaluate(() => localStorage.getItem("accessToken"));
+  return page.request.fetch(`${API}${path}`, {
+    method,
+    data,
+    headers: { Authorization: `Bearer ${token}`, "x-app-path": "/dashboard/purchases/workspace" },
+  });
+}
+
+test("comercial: la API no entrega precios ni valores y el semaforo no expone cantidades", async ({ page }) => {
+  await loginAs(page, "comercial");
+  const own = (await (await api(page, "/consumable-files/overview")).json()).data.items;
+  const file = own.find((item) => item.status === "registered");
+  test.skip(!file, "El comercial de prueba no tiene expedientes registrados");
+  const detail = JSON.stringify((await (await api(page, `/consumable-files/${file.id}`)).json()).data);
+  for (const key of ["unit_price", "dispatched_value", "target_value"]) expect(detail).not.toContain(`"${key}"`);
+  const levels = (await (await api(page, `/consumable-files/${file.id}/stock-status`)).json()).data;
+  for (const row of levels) {
+    expect(Object.keys(row).sort()).toEqual(["file_line_id", "level"]);
+    expect(["ok", "low", "none", "unknown"]).toContain(row.level);
+  }
+});
+
+test("jefe_comercial: solo consulta (no crea pedidos ni canjes)", async ({ page }) => {
+  await loginAs(page, "jefe_comercial");
+  const items = (await (await api(page, "/consumable-files/overview")).json()).data.items;
+  const file = items.find((item) => item.status === "registered");
+  test.skip(!file, "No hay expedientes registrados");
+  expect((await apiAs(page, "POST", `/consumable-files/${file.id}/orders`, { period: "2099-01", lines: [] })).status()).toBe(403);
+  expect((await apiAs(page, "POST", `/consumable-files/${file.id}/swaps`, {})).status()).toBe(403);
+  await page.goto(`${WORKSPACE}?tab=files&file=${file.id}`);
+  await expect(page.getByText("Pedidos y despachos").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Nuevo pedido" })).toHaveCount(0);
+});
+
+test("backoffice_comercial: bandeja Por facturar, ve precios y no hace pedidos", async ({ page }) => {
+  try {
+    await loginAs(page, "backoffice_comercial");
+  } catch {
+    test.skip(true, "Sin cuenta prueba.backoffice_comercial en este staging");
+  }
+  await page.goto(`${WORKSPACE}?tab=billing`);
+  await expect(page.getByRole("button", { name: /Por facturar/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Borradores/ })).toHaveCount(0);
+  await expect(page.locator('section[aria-label="Indicadores"]')).toContainText(/Egresos por facturar/i);
+  const items = (await (await api(page, "/consumable-files/overview")).json()).data.items;
+  expect(items.every((item) => item.status !== "draft")).toBe(true);
+  const file = items.find((item) => item.status === "registered");
+  test.skip(!file, "No hay expedientes registrados");
+  expect((await apiAs(page, "POST", `/consumable-files/${file.id}/orders`, { period: "2099-01", lines: [] })).status()).toBe(403);
+  const detail = (await (await api(page, `/consumable-files/${file.id}`)).json()).data;
+  expect(JSON.stringify(detail.control)).toContain('"unit_price"');
+});

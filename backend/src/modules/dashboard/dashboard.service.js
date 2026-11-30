@@ -8,6 +8,7 @@
  */
 
 const { pool } = require("../../config/db");
+const { SCHEDULE_COVERAGE_LATERAL } = require("../schedules/scheduleCoverage.sql");
 const logger = require("../../config/logger");
 
 /**
@@ -164,24 +165,14 @@ async function getCommercialSummary(options = {}) {
 
             // KPI: Promedio de cumplimiento de cronogramas (mes actual)
             client.query(`
+                -- Por cliente del mes, no por fila planificada ni por fecha exacta (ver schedules/scheduleCoverage.sql.js)
                 SELECT
-                  AVG(CASE WHEN visits_count > 0 THEN (visits_visited::float / visits_count) * 100 ELSE 0 END) as avg_compliance
-                FROM (
-                  SELECT
-                    vs.id,
-                    COUNT(DISTINCT sv.id) AS visits_count,
-                    COUNT(vl.id) FILTER (WHERE vl.status = 'visited') AS visits_visited
-                  FROM visit_schedules vs
-                  LEFT JOIN scheduled_visits sv ON sv.schedule_id = vs.id
-                  LEFT JOIN client_visit_logs vl
-                    ON vl.client_request_id = sv.client_request_id
-                   AND vl.user_email = vs.user_email
-                   AND vl.visit_date = sv.planned_date
-                  WHERE vs.status = 'approved'
-                    AND vs.month = EXTRACT(MONTH FROM NOW())
-                    AND vs.year = EXTRACT(YEAR FROM NOW())
-                  GROUP BY vs.id
-                ) as subquery
+                  AVG(CASE WHEN cov.targets_count > 0 THEN (cov.targets_visited::float / cov.targets_count) * 100 ELSE 0 END) as avg_compliance
+                FROM visit_schedules vs
+                ${SCHEDULE_COVERAGE_LATERAL}
+                WHERE vs.status = 'approved'
+                  AND vs.month = EXTRACT(MONTH FROM NOW())
+                  AND vs.year = EXTRACT(YEAR FROM NOW())
             `),
 
             // ALERTAS: Colaboradores comerciales con novedades de TH

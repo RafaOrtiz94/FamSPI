@@ -10,13 +10,15 @@ const { renderProviderEmail } = require("../../utils/emailTemplate");
 const inventarioService = require("../inventario/inventario.service");
 const notificationManager = require("../notifications/notificationManager");
 const { trackFst07WorkflowDocument } = require("../servicio/fst07.service");
+const { buildFst07Visit, fst07DocumentArgs, pickFst07VisitFields } = require("../servicio/siteInspectionRules.service");
 const { trackFst14WorkflowDocument } = require("../servicio/fst14.service");
-const { generateFst14PdfBuffer, buildFst14FileName } = require("../servicio/fst14Pdf.service");
+const { generateFst14PdfBuffer, buildFst14FileName, uploadFst14Photos } = require("../servicio/fst14Pdf.service");
 const {
   normalizeInstallationWorkflowState,
   buildDispatchRequestPatch,
   buildLogisticsValidationPatch,
   buildVisualReceptionPatch,
+  buildInstallationCompletionPatch,
   buildVerificationDecisionPatch,
   buildVerificationRemediationPatch,
   appendVerificationAttempt,
@@ -50,6 +52,8 @@ const SITE_INSPECTION_STATUS = {
   PENDING: "pending",
   NON_COMPLIANT_REINSPECTION_PENDING: "non_compliant_reinspection_pending",
   READY_FOR_INSTALLATION: "ready_for_installation",
+  // F.ST-07 conforme generado: falta subir el documento firmado por el cliente.
+  PENDING_CLIENT_SIGNATURE: "pending_client_signature",
 };
 
 const FST07_CHECKLIST_QUESTIONS = [
@@ -151,7 +155,7 @@ const STATUS = {
   WAITING_DISPATCH:           "waiting_dispatch",
   DISPATCH_READY:             "dispatch_ready",
   COMPLETED:                  "completed",
-  /* CU: equipo disponible solo en condición de uso â€” pendiente aprobación del comercial */
+  /* CU: equipo disponible solo en condición de uso — pendiente aprobación del comercial */
   WAITING_CLIENT_CU_APPROVAL:        "waiting_client_cu_approval",
   WAITING_ACP_IMPORT_CONFIRMATION:   "waiting_acp_import_confirmation",
 };
@@ -729,6 +733,11 @@ function getInspectionSiteState(extra = {}) {
     updated_by: raw.updated_by || null,
     updated_by_email: raw.updated_by_email || null,
     history: Array.isArray(raw.history) ? raw.history : [],
+    ...pickFst07VisitFields(raw),
+    client_signed_report_file_id: raw.client_signed_report_file_id || null,
+    client_signed_report_link: raw.client_signed_report_link || null,
+    client_signed_at: raw.client_signed_at || null,
+    client_signed_by_email: raw.client_signed_by_email || null,
   };
 }
 
@@ -864,6 +873,7 @@ function mapRequestRow(row = {}) {
     site_inspection_result: row.site_inspection_result || inspectionSite.result,
     site_inspection_follow_up_date: row.site_inspection_follow_up_date || inspectionSite.follow_up_date || null,
     site_inspection_report_link: row.site_inspection_report_link || inspectionSite.report_link,
+    site_inspection_client_signed_report_link: inspectionSite.client_signed_report_link || null,
     site_inspection_report_generated_at: row.site_inspection_report_generated_at || inspectionSite.report_generated_at || null,
     site_inspection_ready_for_installation: row.site_inspection_ready_for_installation || inspectionSite.ready_for_installation,
     site_inspection_requires_reinspection: row.site_inspection_requires_reinspection || inspectionSite.requires_reinspection,
@@ -1170,7 +1180,7 @@ async function buildReport({ subject, html, request, actionLabel, user }) {
               : "Nuevo disponible";
         const name = item.name || item.sku || `Equipo ${idx + 1}`;
         const serial = item.serial ? ` - Serie: ${item.serial}` : "";
-        doc.text(`â€¢ ${name}${serial} (${label})`);
+        doc.text(`• ${name}${serial} (${label})`);
       });
     } else {
       doc.text("Sin equipos aceptados registrados");
@@ -1190,7 +1200,7 @@ async function buildReport({ subject, html, request, actionLabel, user }) {
               : "Nuevo disponible";
         const name = item.name || item.sku || `Equipo ${idx + 1}`;
         const serial = item.serial ? ` - Serie: ${item.serial}` : "";
-        doc.text(`â€¢ ${name}${serial} (${label})`);
+        doc.text(`• ${name}${serial} (${label})`);
       });
     }
 
@@ -1420,7 +1430,7 @@ async function ensureTables() {
        AND reservation_expires_at IS NULL
   `);
 
-  // â”€â”€ Columnas de disponibilidad (availability) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Columnas de disponibilidad (availability) ─────────────────────────────
   await db.query(
     `ALTER TABLE equipment_purchase_requests ADD COLUMN IF NOT EXISTS availability_status TEXT`,
   );
@@ -1432,7 +1442,7 @@ async function ensureTables() {
   await db.query(`
     UPDATE equipment_purchase_requests
        SET availability_status = CASE
-             -- Proveedor respondió y el flujo avanzó â†’ disponibilidad confirmada
+             -- Proveedor respondió y el flujo avanzó → disponibilidad confirmada
              WHEN provider_response_at IS NOT NULL
               AND status NOT IN ('no_stock', 'waiting_client_cu_approval', 'waiting_acp_import_confirmation', 'cancelled', 'rejected')
              THEN 'availability_confirmed'
@@ -1815,19 +1825,8 @@ function buildFst07ChecklistDisplayRows(checklist = {}) {
   }));
 }
 
-async function generateFst07InspectionDocument({
-  request,
-  user,
-  result,
-  checklist,
-  observations,
-  recommendations,
-  responsibleName,
-  clientSignerName,
-  followUpDate,
-  isReinspection,
-  additionalRequirements = [],
-}) {
+// `visit` sale de buildFst07Visit: primera inspección (puntos 1-7) o re-inspección (solo punto 8).
+async function generateFst07InspectionDocument({ request, result, visit }) {
   const folderId = request?.drive_folder_id || null;
   if (!folderId) {
     throw createAppError("La compra no tiene carpeta de Drive configurada para generar F.ST-07", {
@@ -1852,24 +1851,15 @@ async function generateFst07InspectionDocument({
       .join(", ") || "Equipo no especificado";
 
   const clientName = request?.client_name || "Cliente";
-  const responsible = String(responsibleName || user?.fullname || user?.name || user?.email || "").trim() || "N/D";
-  const clientSigner = String(clientSignerName || "").trim() || "N/D";
   // Plantilla oficial F.ST-07 (V04); si Drive/Docs falla, el generador cae a su PDF de respaldo.
-  const { buffer: pdfBuffer } = await require("../servicio/fst07Pdf.service").generateFst07PdfBuffer({
-    clientName,
-    equipmentName,
-    // Re-inspeccion: la visita de hoy es la fecha reagendada tras el "no conforme" anterior.
-    scheduledDate: (isReinspection && request?.site_inspection_follow_up_date) || request?.inspection_scheduled_date,
-    responsibleName: responsible,
-    result,
-    checklist,
-    observations,
-    recommendations,
-    additionalRequirements,
-    followUpDate,
-    isReinspection,
-    clientSignerName: clientSigner === "N/D" ? "" : clientSigner,
-  });
+  const { buffer: pdfBuffer } = await require("../servicio/fst07Pdf.service").generateFst07PdfBuffer(
+    fst07DocumentArgs(visit, {
+      clientName,
+      equipmentName,
+      scheduledDate: request?.inspection_scheduled_date,
+      result,
+    }),
+  );
 
   const safeClient = String(clientName).trim().replace(/[\\/:*?"<>|]+/g, "-").slice(0, 80) || "Cliente";
   const fileName = `F.ST-07 - ${safeClient} - ${now.toISOString().slice(0, 10)}.pdf`;
@@ -2122,6 +2112,14 @@ async function getApprovedClients() {
   return rows;
 }
 
+// Jefe de Operaciones: gestiona disponibilidad, proforma y reserva desde 2026-11-28 (antes ACP).
+async function getOperationsLeadUsers() {
+  const { rows } = await db.query(
+    `SELECT id, email, fullname, name FROM users WHERE lower(role) = 'jefe_operaciones' ORDER BY fullname NULLS LAST, email ASC`,
+  );
+  return rows;
+}
+
 async function getAcpCommercialUsers() {
   const { rows } = await db.query(
     `SELECT id, email, fullname, name
@@ -2300,9 +2298,24 @@ async function listByUser(user) {
     ]);
     params.push(STATUS.WAITING_SIGNED_PROFORMA);
   } else if (!canManageAll(user) && canViewInspectionQueue(user)) {
-    // BUG-05 (CP-04): tecnico (base) SOLO ve los expedientes que tiene asignados
-    query += ` AND assigned_to = $1`;
-    params.push(user.id);
+    // BUG-05 (CP-04): tecnico (base) SOLO ve los expedientes que tiene asignados. `assigned_to` es el
+    // ACP: el técnico está asignado por la inspección (extra) o por el acta F.ST-10 (delivery_act_*).
+    query += ` AND (
+        assigned_to = $1
+        OR delivery_act_assigned_to_user_id = $1
+        OR lower(COALESCE(delivery_act_assigned_to_email, '')) = lower($2)
+        OR extra->>'inspection_assigned_technician_id' = $1::text
+      )`;
+    params.push(user.id, String(user.email || "-"));
+  } else if (!canManageAll(user) && (hasRoleToken(user, "jefe_logistica") || hasRoleToken(user, "logistica"))) {
+    // Logística despacha, firma el F.ST-10 y completa la entrega: ve las compras desde fechas confirmadas.
+    query += ` AND (status = ANY($1::text[]) OR created_by = $2 OR assigned_to = $2)`;
+    params.push([
+      STATUS.DELIVERY_DATES_SUBMITTED,
+      STATUS.WAITING_DISPATCH,
+      STATUS.DISPATCH_READY,
+      STATUS.COMPLETED,
+    ], user.id);
   } else if (!canManageAll(user)) {
     query += ` AND (created_by = $1 OR assigned_to = $1)`;
     params.push(user.id);
@@ -2551,7 +2564,9 @@ async function getById(id, user) {
       row?.inspection_request_id ||
       (row?.inspection_min_date && row?.inspection_max_date),
     );
-  if (!row || (!isCreator && !isAssignee && !canManageAll(user) && !isInspectionViewer)) return null;
+  // Logística y equipo técnico ejecutan despacho, acta F.ST-10 e instalación: deben poder leer la compra.
+  const isDeliveryActor = canManageDelivery(user) || hasRoleToken(user, "logistica");
+  if (!row || (!isCreator && !isAssignee && !canManageAll(user) && !isInspectionViewer && !isDeliveryActor)) return null;
   let mapped = mapRequestRow(await autoResolvePublicClientRegistration(row));
 
   if (!mapped.process_doc_link && PURCHASE_PROCESS_TEMPLATE_ID) {
@@ -2691,6 +2706,17 @@ async function createPurchaseRequest({
         queue_start_event: "business_case_general_saved",
       },
     });
+    // Jefe de Operaciones verifica la disponibilidad con el proveedor (antes ACP).
+    const operationsLeads = await getOperationsLeadUsers();
+    await notifyUsers({
+      userIds: operationsLeads.map((u) => u.id).filter(Boolean),
+      title: "Nueva compra pública: verificar disponibilidad",
+      message: `${created.client_name || "Cliente"} · Verifica la disponibilidad del equipo con el proveedor`,
+      type: "task",
+      source: "equipment_purchases",
+      priority: 1,
+      meta: { request_id: created.id, client_name: created.client_name },
+    });
     await notifyUsers({
       userIds: [created.created_by],
       title: "Solicitud enviada",
@@ -2736,7 +2762,7 @@ async function startAvailabilityRequest({ id, user, providerEmail: providerEmail
   assertRequestExists(request);
   const isAssignee = String(request?.assigned_to || "") === String(user?.id || "");
   if (!canManageAll(user) && !isAssignee) {
-    throw createAppError("Solo el ACP Comercial asignado puede enviar el correo de disponibilidad", {
+    throw createAppError("Solo Jefe de Operaciones o jefatura pueden enviar el correo de disponibilidad", {
       status: 403,
       code: "FORBIDDEN_ROLE_ACTION",
     });
@@ -2776,7 +2802,7 @@ async function startAvailabilityRequest({ id, user, providerEmail: providerEmail
             ? " (Instalado en cliente)"
             : " (Nuevo disponible)";
       const name = item.name || item.sku || "Equipo";
-      return `â€¢ ${name}${typeLabel}`;
+      return `• ${name}${typeLabel}`;
     })
     .join("<br>");
 
@@ -2857,10 +2883,10 @@ async function saveProviderResponse({ id, user, outcome, items = [], notes, expe
 
   /*
    * outcome values:
-   *   'none' | 'unavailable' â†’ sin stock         â†’ NO_STOCK / supplier_rejected
-   *   'cu_only'              â†’ solo en CU         â†’ WAITING_CLIENT_CU_APPROVAL / cu_available_pending_approval
-   *   'import_new'           â†’ solo vía importación â†’ WAITING_ACP_IMPORT_CONFIRMATION / import_pending_acp_confirmation
-   *   anything else ('new')  â†’ stock disponible  â†’ WAITING_PROFORMA / availability_confirmed
+   *   'none' | 'unavailable' → sin stock         → NO_STOCK / supplier_rejected
+   *   'cu_only'              → solo en CU         → WAITING_CLIENT_CU_APPROVAL / cu_available_pending_approval
+   *   'import_new'           → solo vía importación → WAITING_ACP_IMPORT_CONFIRMATION / import_pending_acp_confirmation
+   *   anything else ('new')  → stock disponible  → WAITING_PROFORMA / availability_confirmed
    */
   const isUnavailable = outcome === "none" || outcome === "unavailable";
   const isCuOnly      = outcome === "cu_only";
@@ -2926,8 +2952,8 @@ async function saveProviderResponse({ id, user, outcome, items = [], notes, expe
 
 /**
  * Decisión del cliente (vía comercial) sobre disponibilidad en CU.
- *   decision === 'approve' â†’ availability_confirmed / WAITING_PROFORMA  (flujo continúa)
- *   decision === 'reject'  â†’ supplier_rejected    / rejected            (flujo termina)
+ *   decision === 'approve' → availability_confirmed / WAITING_PROFORMA  (flujo continúa)
+ *   decision === 'reject'  → supplier_rejected    / rejected            (flujo termina)
  */
 async function confirmCuAvailability({ id, user, decision, expected_updated_at }) {
   await ensureTables();
@@ -2970,15 +2996,15 @@ async function confirmCuAvailability({ id, user, decision, expected_updated_at }
     // Notify the purchase creator + assigned user
     const baseUserIds = [updated.created_by, updated.assigned_to].filter(Boolean);
 
-    // On approval, also notify all acp_comercial users so they can re-register the provider response
+    // Al aprobar, avisar a Jefe de Operaciones para que registre la respuesta del proveedor
     if (approved) {
       try {
-        const acpUsers = await getAcpCommercialUsers();
+        const acpUsers = await getOperationsLeadUsers();
         const acpIds = acpUsers.map((u) => u.id).filter(Boolean);
         const allIds = Array.from(new Set([...baseUserIds, ...acpIds]));
         await notifyUsers({
           userIds: allIds,
-          title: "Cliente aceptó CU â€” acción requerida",
+          title: "Cliente aceptó CU — acción requerida",
           message: `El cliente aprobó disponibilidad en condición de uso para ${updated.client_name || "un expediente"}. Registra la respuesta del proveedor para continuar con la proforma.`,
           type: "info",
           source: "equipment_purchases",
@@ -3009,8 +3035,8 @@ async function confirmCuAvailability({ id, user, decision, expected_updated_at }
 /**
  * ACP confirma que es consciente del compromiso de importación y que tiene al cliente
  * suficientemente asegurado para proceder.
- * No hay "rechazo" â€” si ACP no está seguro simplemente no confirma.
- * Al confirmar â†’ WAITING_PROFORMA / availability_confirmed + flag extra.import_is_confirmed_by_acp
+ * No hay "rechazo" — si ACP no está seguro simplemente no confirma.
+ * Al confirmar → WAITING_PROFORMA / availability_confirmed + flag extra.import_is_confirmed_by_acp
  */
 async function confirmAcpImportAwareness({ id, user, expected_updated_at }) {
   await ensureTables();
@@ -3038,15 +3064,15 @@ async function confirmAcpImportAwareness({ id, user, expected_updated_at }) {
   );
   const updated = rows[0];
 
-  // Notify all ACP commercial users of the commitment
+  // Avisar a ACP (compromiso con el cliente) y a Jefe de Operaciones (sigue con la proforma)
   try {
-    const acpUsers = await getAcpCommercialUsers();
+    const acpUsers = [...await getAcpCommercialUsers(), ...await getOperationsLeadUsers()];
     const acpIds   = acpUsers.map((u) => u.id).filter(Boolean);
     const allIds   = Array.from(new Set([updated.created_by, updated.assigned_to, ...acpIds].filter(Boolean)));
     await notifyUsers({
       userIds: allIds,
-      title: "âš ï¸ Importación confirmada â€” compromiso ACP",
-      message: `ACP confirmó proceder con importación para ${updated.client_name || "un expediente"}. Esta acción es irreversible â€” se debe tener al cliente comprometido.`,
+      title: "⚠️ Importación confirmada — compromiso ACP",
+      message: `ACP confirmó proceder con importación para ${updated.client_name || "un expediente"}. Esta acción es irreversible — se debe tener al cliente comprometido.`,
       type: "warning",
       source: "equipment_purchases",
       priority: 3,
@@ -3252,7 +3278,7 @@ async function reserveEquipment({ id, user, expected_updated_at, dryRun = false,
   let calendarEvent = {};
   try {
     calendarEvent = await createAllDayEvent({
-      summary: `âš ï¸ Reserva por vencer â€” ${request.client_name}`,
+      summary: `⚠️ Reserva por vencer — ${request.client_name}`,
       description: `La reserva de equipo vence el ${reservationExpiresAt.toLocaleDateString('es-EC')}. Confirma proforma firmada o renueva la reserva con el proveedor.`,
       date: reminderDate,
       attendees: [user.email].filter(Boolean),
@@ -3987,7 +4013,6 @@ async function registerSiteInspection({
   recommendations,
   client_signer_name,
   follow_up_date,
-  is_reinspection,
   additional_requirements = [],
   expected_updated_at,
 }) {
@@ -4019,7 +4044,8 @@ async function registerSiteInspection({
     });
   }
 
-  const normalizedChecklist = normalizeFst07Checklist(checklist);
+  const prevExtra = request?.extra || {};
+  const prevSite = getInspectionSiteState(prevExtra);
   const clientSignerName = String(client_signer_name || "").trim();
   if (!clientSignerName) {
     throw createAppError("Debes registrar el nombre de quien firma por parte del cliente", {
@@ -4027,7 +4053,10 @@ async function registerSiteInspection({
       code: "CLIENT_SIGNATURE_REQUIRED",
     });
   }
-  const scheduledDate = normalizeDateOnlyInput(request.inspection_scheduled_date);
+  // Re-inspeccion (la visita previa salio no conforme): la visita de hoy es la fecha reagendada.
+  const scheduledDate =
+    (prevSite.result === "non_compliant" && prevSite.follow_up_date) ||
+    normalizeDateOnlyInput(request.inspection_scheduled_date);
   const normalizedFollowUpDate = normalizeDateOnlyInput(follow_up_date);
 
   if (normalizedResult === "non_compliant" && !normalizedFollowUpDate) {
@@ -4066,30 +4095,29 @@ async function registerSiteInspection({
     }
   }
 
-  const report = await generateFst07InspectionDocument({
-    request,
-    user,
+  // Primera inspeccion: puntos 1-7. Re-inspeccion: se conserva la primera y solo se llena el punto 8.
+  const visit = buildFst07Visit({
+    state: prevSite,
     result: normalizedResult,
-    checklist: normalizedChecklist,
+    checklist,
     observations,
     recommendations,
+    additionalRequirements: additional_requirements,
     responsibleName,
     clientSignerName,
     followUpDate: normalizedFollowUpDate,
-    isReinspection: Boolean(is_reinspection) || getInspectionSiteState(request?.extra || {}).result === "non_compliant",
-    additionalRequirements: additional_requirements,
+    normalizeChecklist: normalizeFst07Checklist,
   });
+  const report = await generateFst07InspectionDocument({ request, result: normalizedResult, visit });
 
-  const prevExtra = request?.extra || {};
-  const prevSite = getInspectionSiteState(prevExtra);
   const nowIso = new Date().toISOString();
   const historyEntry = {
     result: normalizedResult,
-    is_reinspection: Boolean(is_reinspection),
+    is_reinspection: visit.isReinspection,
     scheduled_date: scheduledDate || null,
     follow_up_date: normalizedResult === "non_compliant" ? normalizedFollowUpDate || null : null,
-    observations: String(observations || "").trim() || null,
-    recommendations: String(recommendations || "").trim() || null,
+    observations: visit.first.observations,
+    recommendations: visit.first.recommendations,
     responsible_name: responsibleName,
     client_signer_name: clientSignerName,
     updated_at: nowIso,
@@ -4101,22 +4129,24 @@ async function registerSiteInspection({
 
   const nextSiteState = {
     ...prevSite,
+    // Conforme: la instalacion se habilita recien al subir el F.ST-07 firmado por el cliente.
     status:
       normalizedResult === "compliant"
-        ? SITE_INSPECTION_STATUS.READY_FOR_INSTALLATION
+        ? SITE_INSPECTION_STATUS.PENDING_CLIENT_SIGNATURE
         : SITE_INSPECTION_STATUS.NON_COMPLIANT_REINSPECTION_PENDING,
     result: normalizedResult,
     follow_up_date: normalizedResult === "non_compliant" ? normalizedFollowUpDate || null : null,
+    client_signed_report_file_id: null,
+    client_signed_report_link: null,
+    client_signed_at: null,
+    client_signed_by_email: null,
     report_file_id: report?.file_id || prevSite.report_file_id || null,
     report_link: report?.link || prevSite.report_link || null,
     report_generated_at: report?.generated_at || prevSite.report_generated_at || nowIso,
-    ready_for_installation: normalizedResult === "compliant",
+    ready_for_installation: false,
     requires_reinspection: normalizedResult !== "compliant",
-    checklist: normalizedChecklist,
-    observations: String(observations || "").trim() || null,
-    recommendations: String(recommendations || "").trim() || null,
-    responsible_name: responsibleName,
-    client_signer_name: clientSignerName,
+    ...visit.first,
+    reinspection: visit.reinspection,
     updated_at: nowIso,
     updated_by: Number.isFinite(Number(user?.id)) ? Number(user.id) : null,
     updated_by_email: user?.email || null,
@@ -4144,12 +4174,6 @@ async function registerSiteInspection({
     });
   } else if (normalizedResult === "compliant") {
     await closeReinspectionTechnicalActivity(id);
-    if (rows[0]?.inspection_request_id) {
-      markRequestCompleted(rows[0].inspection_request_id, {
-        actorUser: user,
-        resultMeta: { source: "public_purchase_site_inspection", result: normalizedResult },
-      }).catch((err) => logger.warn({ err }, "No se pudo completar la solicitud F.ST-20 (compra publica)"));
-    }
   }
 
   const updated = mapRequestRow(rows[0]);
@@ -4162,7 +4186,8 @@ async function registerSiteInspection({
     driveLink: report?.link || null,
     result: normalizedResult,
     followUpDate: normalizedResult === "non_compliant" ? normalizedFollowUpDate || null : null,
-    isReinspection: Boolean(is_reinspection),
+    isReinspection: visit.isReinspection,
+    clientSignaturePending: normalizedResult === "compliant",
     clientName: updated.client_name || null,
     equipmentName: Array.isArray(updated?.equipment)
       ? updated.equipment.map((item) => item?.name || item?.sku).filter(Boolean).join(", ")
@@ -4182,7 +4207,7 @@ async function registerSiteInspection({
           : "Inspección en sitio con observaciones",
       message:
         normalizedResult === "compliant"
-          ? `Se completó F.ST-07 para ${updated.client_name || "cliente"}.`
+          ? `F.ST-07 conforme para ${updated.client_name || "cliente"}. Falta subir el documento firmado por el cliente.`
           : `F.ST-07 detectó pendientes para ${updated.client_name || "cliente"}. Reinspección requerida.`,
       type: "task",
       source: "equipment_purchases",
@@ -4197,6 +4222,74 @@ async function registerSiteInspection({
     logger.warn({ notifyError, requestId: updated.id }, "No se pudieron enviar notificaciones de F.ST-07");
   }
 
+  return updated;
+}
+
+// Sube el F.ST-07 firmado por el cliente. Si la inspeccion fue conforme, habilita la instalacion y cierra la F.ST-20.
+async function uploadSignedSiteInspection({ id, user, file }) {
+  await ensureTables();
+  if (!canRegisterSiteInspection(user)) {
+    throw createAppError("No autorizado para subir el F.ST-07 firmado", { status: 403, code: "FORBIDDEN_ROLE_ACTION" });
+  }
+  const request = await getById(id, user);
+  assertRequestExists(request);
+  const prevExtra = request?.extra || {};
+  const prevSite = getInspectionSiteState(prevExtra);
+  if (!prevSite.result || !prevSite.report_file_id) {
+    throw createAppError("Primero registra el resultado del F.ST-07", { status: 409, code: "SITE_INSPECTION_RESULT_MISSING" });
+  }
+  const { resolveSignedFst07Upload } = require("../servicio/fst07Pdf.service");
+  const report = await resolveSignedFst07Upload({ signedFile: file, clientName: request.client_name });
+  if (!request.drive_folder_id) {
+    throw createAppError("La compra no tiene carpeta de Drive configurada", { status: 409, code: "SITE_INSPECTION_REPORT_FAILED" });
+  }
+  const stored = await uploadBase64File(report.fileName, report.buffer.toString("base64"), report.mimeType, request.drive_folder_id);
+  if (!stored?.id) {
+    throw createAppError("No se pudo almacenar el F.ST-07 firmado en Drive", { status: 500, code: "SITE_INSPECTION_REPORT_FAILED" });
+  }
+  const link = stored.webViewLink || driveLink(stored.id);
+  if (request.inspection_request_id) {
+    await addDriveAttachment({
+      request_id: request.inspection_request_id,
+      drive_file_id: stored.id,
+      title: "F.ST-07 Inspección de Ambiente (firmado por el cliente)",
+    }).catch((err) => logger.warn({ err }, "No se pudo adjuntar F.ST-07 firmado a la solicitud técnica"));
+  }
+
+  const compliant = prevSite.result === "compliant";
+  const nextSite = {
+    ...prevSite,
+    status: compliant ? SITE_INSPECTION_STATUS.READY_FOR_INSTALLATION : prevSite.status,
+    ready_for_installation: compliant,
+    client_signed_report_file_id: stored.id,
+    client_signed_report_link: link,
+    client_signed_at: new Date().toISOString(),
+    client_signed_by_email: user?.email || null,
+  };
+  const { rows } = await db.query(
+    `UPDATE equipment_purchase_requests SET extra = $1::jsonb, updated_at = now() WHERE id = $2 RETURNING *`,
+    [JSON.stringify(mergeExtra(prevExtra, { inspection_site: nextSite })), id],
+  );
+  if (compliant && rows[0]?.inspection_request_id) {
+    markRequestCompleted(rows[0].inspection_request_id, {
+      actorUser: user,
+      resultMeta: { source: "public_purchase_site_inspection", result: "compliant", client_signed: true },
+    }).catch((err) => logger.warn({ err }, "No se pudo completar la solicitud F.ST-20 (compra publica)"));
+  }
+  const updated = mapRequestRow(rows[0]);
+  await trackFst07WorkflowDocument({
+    sourceType: "public_purchase",
+    sourceId: String(updated.id),
+    requestId: updated.inspection_request_id || null,
+    driveFileId: stored.id,
+    driveFolderId: updated.drive_folder_id || null,
+    driveLink: link,
+    result: prevSite.result,
+    followUpDate: prevSite.follow_up_date || null,
+    clientName: updated.client_name || null,
+    user,
+    metadata: { source_module: "equipment_purchases", public_purchase_id: updated.id, client_signed: true },
+  });
   return updated;
 }
 
@@ -4322,6 +4415,13 @@ async function upsertInstallationWorkflow({
       clientName: request.client_name || "Cliente",
       clientAddress: payload.client_address || "Pendiente",
       equipmentName,
+      equipment: request.equipment || [],
+      serialNumber: request?.extra?.serial_number || null,
+      orderReference:
+        request.orden_compra_number ||
+        request.soce_process_code ||
+        request.pac_code ||
+        null,
       inspectionDate: payload.inspection_date || new Date().toISOString(),
       responsibleName: user?.fullname || user?.name || user?.email || "Tecnico",
       logisticsValidatorName: validatorName,
@@ -4341,6 +4441,7 @@ async function upsertInstallationWorkflow({
       result: payload.result || "pass",
       photos: storedPhotos,
       isPreinstallation: true,
+      isCu: Boolean(currentWorkflow?.cu_flow?.is_cu),
     });
     const fileName = buildFst14FileName({
       clientName: request.client_name || "Cliente",
@@ -4389,6 +4490,119 @@ async function upsertInstallationWorkflow({
         source_module: "equipment_purchases",
         purchase_id: id,
         result: nextWorkflow?.visual_reception?.result || null,
+      },
+    });
+  } else if (normalizedAction === "complete_fst14_installation") {
+    if (!canRegisterSiteInspection(user)) {
+      throw createInstallationWorkflowError("Solo el equipo tecnico puede completar F.ST-14", {
+        status: 403,
+        code: "FORBIDDEN_ROLE_ACTION",
+      });
+    }
+    if (currentWorkflow.visual_reception.status !== "completed") {
+      throw createInstallationWorkflowError(
+        "Debe completar la recepcion visual F.ST-14 antes de cerrar la instalacion",
+        { status: 409, code: "FST14_PHASE1_REQUIRED" },
+      );
+    }
+    const finalDeliveryActId =
+      request.delivery_act_document_id || currentWorkflow.delivery_act?.final_file_id;
+    if (!finalDeliveryActId) {
+      throw createInstallationWorkflowError(
+        "Debe cargar el F.ST-10 final firmado antes de completar F.ST-14",
+        { status: 409, code: "FST10_FINAL_REQUIRED" },
+      );
+    }
+    const folderId = request?.drive_folder_id || null;
+    if (!folderId) {
+      throw createInstallationWorkflowError(
+        "La compra no tiene carpeta de Drive para generar el F.ST-14 final",
+        { status: 409, code: "FST14_DRIVE_FOLDER_MISSING" },
+      );
+    }
+    const installationFolder = await ensureFolder("Instalación y entrega", folderId);
+    const reportFolder = await ensureFolder("F.ST-14", installationFolder?.id || folderId);
+    const technicalName = getInspectionResponsibleName(user);
+    const completedAt = new Date().toISOString();
+    // Fotos subidas desde el formulario → carpeta F.ST-14; el informe las inserta como imagen.
+    const photoFields = await uploadFst14Photos(payload, reportFolder?.id || folderId);
+    const { reception_photo: _rp, equipment_condition_photo: _ec, installed_equipment_photo: _ie, ...payloadFields } = payload;
+    const completionPayload = { ...payloadFields, ...photoFields };
+    const installationCompletion = {
+      ...completionPayload,
+      status: "completed",
+      completed_at: completedAt,
+      completed_by_name: technicalName,
+    };
+    const equipmentName = Array.isArray(request?.equipment)
+      ? request.equipment.map((item) => item?.equipment_name || item?.name || item?.label || item?.sku).filter(Boolean).join(", ")
+      : "Equipo";
+    const { buffer: finalBuffer, generatedAt } = await generateFst14PdfBuffer({
+      clientName: request.client_name || "Cliente",
+      orderReference:
+        request.orden_compra_number || request.soce_process_code || request.pac_code || null,
+      equipmentName,
+      equipment: request.equipment || [],
+      serialNumber: request?.extra?.serial_number || null,
+      inspectionDate: completedAt,
+      responsibleName: technicalName,
+      guideReference: currentWorkflow.logistics_validation?.guide_reference,
+      proformaReference: currentWorkflow.logistics_validation?.proforma_reference,
+      logisticsChainNotes: currentWorkflow.visual_reception?.logistics_chain_notes,
+      checklist: currentWorkflow.visual_reception?.checklist || {},
+      isCu: Boolean(currentWorkflow.cu_flow?.is_cu),
+      installationCompletion,
+    });
+    const baseFileName = buildFst14FileName({
+      clientName: request.client_name || "Cliente",
+      generatedAt: new Date(generatedAt),
+    });
+    const storedFinalReport = await uploadBase64File(
+      baseFileName.replace(/\.pdf$/i, " - FINAL.pdf"),
+      finalBuffer.toString("base64"),
+      "application/pdf",
+      reportFolder?.id || folderId,
+    );
+    const finalReportFileId = storedFinalReport?.id || null;
+    if (!finalReportFileId) {
+      throw createInstallationWorkflowError("No se pudo almacenar el F.ST-14 final en Drive", {
+        status: 500,
+        code: "FST14_FINAL_REPORT_STORE_FAILED",
+      });
+    }
+    const finalReportLink = storedFinalReport?.webViewLink || driveLink(finalReportFileId);
+    nextWorkflow = buildInstallationCompletionPatch({
+      workflow: {
+        ...currentWorkflow,
+        delivery_act: {
+          ...currentWorkflow.delivery_act,
+          final_file_id: finalDeliveryActId,
+          final_link: currentWorkflow.delivery_act?.final_link || driveLink(finalDeliveryActId),
+        },
+      },
+      payload: completionPayload,
+      user,
+      report: {
+        file_id: finalReportFileId,
+        link: finalReportLink,
+        generated_at: generatedAt,
+      },
+    });
+    await trackFst14WorkflowDocument({
+      sourceType: "public_purchase",
+      sourceId: String(id),
+      requestId: request.inspection_request_id || null,
+      driveFileId: finalReportFileId,
+      driveFolderId: reportFolder?.id || folderId || null,
+      driveLink: finalReportLink,
+      clientName: request.client_name || null,
+      equipmentName,
+      user,
+      metadata: {
+        source_module: "equipment_purchases",
+        purchase_id: id,
+        phase: "installation_completion",
+        delivery_act_document_id: finalDeliveryActId,
       },
     });
   } else if (normalizedAction === "verification_decision") {
@@ -4515,6 +4729,7 @@ async function upsertInstallationWorkflow({
     dispatch_request: "Despacho solicitado formalmente",
     logistics_validation: "Validacion logistica completada",
     visual_inspection_fst14: "Recepcion visual F.ST-14 registrada",
+    complete_fst14_installation: "Instalacion F.ST-14 completada",
     verification_decision: nextWorkflow?.verification_decision?.applies
       ? "Verificacion tecnica F.ST-09 requerida"
       : "Verificacion tecnica no requerida",
@@ -5123,7 +5338,7 @@ async function markEquipmentArrived({ id, user, notes, expected_updated_at }) {
   const updated = mapRequestRow(rows[0]);
   await notifyDeliveryStage({
     request: updated,
-    title: "Equipo arribado â€” registrar serial",
+    title: "Equipo arribado — registrar serial",
     message: `Equipo de ${updated.client_name || "cliente"} recibido físicamente. Procede a registrar el número de serie (F.ST-14).`,
     meta: { status: updated.status, equipment_arrived_at: updated.equipment_arrived_at || null, form_reference: "F.ST-14" },
   });
@@ -5348,7 +5563,7 @@ async function renewReservation({ id, user, expected_updated_at }) {
   let calendarEvent = {};
   try {
     calendarEvent = await createAllDayEvent({
-      summary: `âš ï¸ Reserva renovada por vencer â€” ${request.client_name}`,
+      summary: `⚠️ Reserva renovada por vencer — ${request.client_name}`,
       description: `Reserva renovada. Nuevo vencimiento: ${renewedExpiresAt.toLocaleDateString('es-EC')}. Confirma proforma firmada o vuelve a renovar antes de que venza.`,
       date: reminderDate,
       attendees: [user.email].filter(Boolean),
@@ -5843,7 +6058,7 @@ async function getTimeline({ id, user }) {
 }
 
 // ----------------------------------------------------------
-// WORKFLOW ALIGNMENT â€” Parte 1+2
+// WORKFLOW ALIGNMENT — Parte 1+2
 // ----------------------------------------------------------
 
 async function registerParticipationDecision({ id, user, decision, notes, expected_updated_at }) {
@@ -5965,7 +6180,7 @@ async function registerSerialPublic({ id, user, serialNumber, unitId = null }) {
   return updated;
 }
 
-// También actualiza serial_status â†’ received_pending_serial al marcar equipo llegado.
+// También actualiza serial_status → received_pending_serial al marcar equipo llegado.
 // Se inyecta en markEquipmentArrived como post-step sin romper la función existente.
 async function _advanceSerialStatusOnArrival(id) {
   try {
@@ -5982,7 +6197,7 @@ async function _advanceSerialStatusOnArrival(id) {
   }
 }
 
-// WORKFLOW ALIGNMENT â€” Nuevas funciones
+// WORKFLOW ALIGNMENT — Nuevas funciones
 async function setPurchaseType({ id, user, purchaseType, expected_updated_at }) {
   await ensureTables();
   const request = await getById(id, user);
@@ -6193,8 +6408,8 @@ const NOTES_EMAIL_ACTIONS = {
 async function validateNotesEmail(purpose, id, user) {
   const action = NOTES_EMAIL_ACTIONS[purpose];
   if (!action) throw createAppError("Este correo no aplica a una compra publica", { status: 400 });
-  if (!["acp_comercial", "jefe_comercial", "gerencia"].some((token) => hasRoleToken(user, token))) {
-    throw createAppError("Solo ACP Comercial o jefatura pueden enviar este correo al proveedor", { status: 403, code: "FORBIDDEN_ROLE_ACTION" });
+  if (!["jefe_operaciones", "jefe_comercial", "gerencia"].some((token) => hasRoleToken(user, token))) {
+    throw createAppError("Solo Jefe de Operaciones o jefatura pueden enviar este correo al proveedor", { status: 403, code: "FORBIDDEN_ROLE_ACTION" });
   }
   return action({ id, user, dryRun: true });
 }
@@ -6205,6 +6420,11 @@ async function completeNotesEmail(purpose, id, user, sentEmail) {
 }
 
 module.exports = {
+  // Usados por publicDeliveryAct.service.js (F.ST-10 de compras públicas)
+  mapRequestRow,
+  mergeExtra,
+  hasRoleToken,
+  safeJsonParse,
   validateNotesEmail,
   completeNotesEmail,
   canViewInspectionQueue,
@@ -6232,6 +6452,7 @@ module.exports = {
   requestInspectionEnvironment,
   coordinateInspectionDate,
   registerSiteInspection,
+  uploadSignedSiteInspection,
   upsertInstallationWorkflow,
   reviewInspectionDateProposal,
   registerPublicPortalOutcome,

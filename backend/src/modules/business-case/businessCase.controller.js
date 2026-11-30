@@ -48,7 +48,7 @@ const {
   assertFollowUpDateConsistency,
   createSiteInspectionError,
 } = require("../servicio/siteInspectionRules.service");
-const { resolveFst07Report } = require("../servicio/fst07Pdf.service");
+const { resolveFst07Report, resolveSignedFst07Upload } = require("../servicio/fst07Pdf.service");
 const { toRows: toFst07Rows } = require("../servicio/fst07Template.service");
 const { trackFst07WorkflowDocument } = require("../servicio/fst07.service");
 const XLSX = require("xlsx");
@@ -143,9 +143,6 @@ const equipmentDetailsV2Schema = Joi.object({
     }
     if (!requiresBackup && hasBackupType) {
       return helpers.message(`equipment_pairs[${index}]: backup_type debe ser null cuando requires_backup=false`);
-    }
-    if (hasBackupId && Number(pair.primary_id) === Number(pair.backup_id)) {
-      return helpers.message(`equipment_pairs[${index}]: primary_id y backup_id no pueden ser iguales`);
     }
   }
   return value;
@@ -923,9 +920,10 @@ async function resolveBusinessCaseInspectionEquipment(businessCaseId, businessCa
   }
 
   const items = [];
-  const pushEquipment = (equipmentId, displayName, state) => {
+  // keySuffix separa la unidad backup del principal cuando son el mismo modelo.
+  const pushEquipment = (equipmentId, displayName, state, keySuffix = "") => {
     const numericId = Number.parseInt(equipmentId, 10);
-    const key = Number.isFinite(numericId) ? String(numericId) : `${displayName}:${state}`;
+    const key = (Number.isFinite(numericId) ? String(numericId) : `${displayName}:${state}`) + keySuffix;
     if (!displayName) return;
     if (items.some((item) => item.__key === key)) return;
     items.push({
@@ -952,7 +950,7 @@ async function resolveBusinessCaseInspectionEquipment(businessCaseId, businessCa
       pushEquipment(primaryId, namesById[String(primaryId)] || "Equipo principal", pair?.primary_type || "nuevo");
     }
     if (Number.isFinite(backupId)) {
-      pushEquipment(backupId, namesById[String(backupId)] || "Equipo backup", pair?.backup_type || "backup");
+      pushEquipment(backupId, namesById[String(backupId)] || "Equipo backup", pair?.backup_type || "backup", ":backup");
     }
   }
 
@@ -5409,9 +5407,13 @@ async function registerEnvironmentInspectionResult(req, res) {
 
     const nowIso = new Date().toISOString();
     const previousVisits = Array.isArray(inspectionReq.visits) ? inspectionReq.visits : [];
+    // Conforme generado por el sistema: queda abierto hasta subir el F.ST-07 firmado por el cliente.
+    const clientSignaturePending = normalizedResult === "compliant" && !report.signed;
     metadata.environment_inspection_request = {
       ...inspectionReq,
-      status: normalizedResult === "compliant" ? "completed" : "non_compliant_reinspection_pending",
+      status: clientSignaturePending
+        ? "pending_client_signature"
+        : normalizedResult === "compliant" ? "completed" : "non_compliant_reinspection_pending",
       result: normalizedResult,
       follow_up_date: normalizedResult === "non_compliant" ? normalizedFollowUpDate : null,
       // No conforme: la inspeccion se reagenda a la fecha de re-inspeccion (el proximo F.ST-07 sale con esa fecha).
@@ -5457,10 +5459,12 @@ async function registerEnvironmentInspectionResult(req, res) {
             AND COALESCE(lower(status), 'programado') IN ('programado', 'confirmado', 'en_proceso')`,
         [String(id)],
       );
-      markRequestCompleted(inspectionReq.request_id, {
-        actorUser: req.user,
-        resultMeta: { source: "business_case_site_inspection", result: normalizedResult },
-      }).catch((err) => logger.warn({ err }, "No se pudo completar la solicitud F.ST-20 (business case)"));
+      if (!clientSignaturePending) {
+        markRequestCompleted(inspectionReq.request_id, {
+          actorUser: req.user,
+          resultMeta: { source: "business_case_site_inspection", result: normalizedResult },
+        }).catch((err) => logger.warn({ err }, "No se pudo completar la solicitud F.ST-20 (business case)"));
+      }
     }
 
     await trackFst07WorkflowDocument({
@@ -5473,6 +5477,7 @@ async function registerEnvironmentInspectionResult(req, res) {
       result: normalizedResult,
       followUpDate: normalizedFollowUpDate,
       isReinspection: Boolean(req.body?.is_reinspection),
+      clientSignaturePending,
       clientName,
       equipmentName: equipmentNames || null,
       user: req.user,
@@ -5489,6 +5494,76 @@ async function registerEnvironmentInspectionResult(req, res) {
     return res.status(error.status || 500).json({
       ok: false,
       message: error.message || "No se pudo registrar el resultado de la inspeccion",
+      code: error.code || null,
+    });
+  }
+}
+
+// Sube el F.ST-07 firmado por el cliente sobre un resultado ya registrado. Si era conforme, cierra la F.ST-20.
+async function uploadEnvironmentInspectionSignedReport(req, res) {
+  try {
+    const id = await resolveBusinessCaseIdForInspectionReview(req.params.id);
+    const bc = id ? await businessCaseService.getBusinessCaseById(id) : null;
+    if (!bc) return res.status(404).json({ ok: false, message: "Business Case no encontrado." });
+    const metadata = bc?.modern_bc_metadata && typeof bc.modern_bc_metadata === "object" ? { ...bc.modern_bc_metadata } : {};
+    const inspectionReq = metadata?.environment_inspection_request;
+    if (!inspectionReq?.result || !inspectionReq?.report_file_id) {
+      return res.status(409).json({ ok: false, message: "Primero registra el resultado del F.ST-07.", code: "SITE_INSPECTION_RESULT_MISSING" });
+    }
+    const isAssignedTechnician = Number(inspectionReq.assigned_user_id) === Number(req.user?.id);
+    if (!INSPECTION_REVIEW_ROLES.has(resolveRequestRole(req)) && !isAssignedTechnician) {
+      return res.status(403).json({ ok: false, message: "Solo el jefe de servicio o el tecnico asignado pueden subir el F.ST-07 firmado.", code: "BC_INSPECTION_RESULT_FORBIDDEN" });
+    }
+
+    const clientName = bc?.client_name || "Cliente";
+    const report = await resolveSignedFst07Upload({ signedFile: req.file, clientName });
+    const { folderId } = await ensureBusinessCaseDriveFolderById(id);
+    const stored = await uploadBase64File(report.fileName, report.buffer.toString("base64"), report.mimeType, folderId);
+    if (!stored?.id) {
+      throw createSiteInspectionError("No se pudo almacenar el F.ST-07 firmado en Drive", { status: 500, code: "SITE_INSPECTION_REPORT_FAILED" });
+    }
+    await addDriveAttachment({
+      request_id: inspectionReq.request_id,
+      drive_file_id: stored.id,
+      title: "F.ST-07 Inspeccion de Ambiente (firmado por el cliente)",
+    }).catch((err) => logger.warn({ err }, "No se pudo adjuntar F.ST-07 firmado a la solicitud BC"));
+
+    const compliant = inspectionReq.result === "compliant";
+    metadata.environment_inspection_request = {
+      ...inspectionReq,
+      status: compliant ? "completed" : inspectionReq.status,
+      report_signed_upload: true,
+      client_signed_report_file_id: stored.id,
+      client_signed_report_link: stored.webViewLink || null,
+      client_signed_at: new Date().toISOString(),
+      client_signed_by_email: req.user?.email || null,
+    };
+    await businessCaseService.updateBusinessCase(id, { modern_bc_metadata: metadata });
+    if (compliant) {
+      markRequestCompleted(inspectionReq.request_id, {
+        actorUser: req.user,
+        resultMeta: { source: "business_case_site_inspection", result: "compliant", client_signed: true },
+      }).catch((err) => logger.warn({ err }, "No se pudo completar la solicitud F.ST-20 (business case)"));
+    }
+    await trackFst07WorkflowDocument({
+      sourceType: "business_case",
+      sourceId: String(id),
+      requestId: inspectionReq.request_id,
+      driveFileId: stored.id,
+      driveFolderId: folderId,
+      driveLink: stored.webViewLink || null,
+      result: inspectionReq.result,
+      followUpDate: inspectionReq.follow_up_date || null,
+      clientName,
+      user: req.user,
+      metadata: { source_module: "business_case", business_case_id: id, client_signed: true },
+    });
+    return res.json({ ok: true, inspectionRequest: metadata.environment_inspection_request });
+  } catch (error) {
+    logger.error({ error: error.message }, "Error uploading signed BC F.ST-07");
+    return res.status(error.status || 500).json({
+      ok: false,
+      message: error.message || "No se pudo subir el F.ST-07 firmado",
       code: error.code || null,
     });
   }
@@ -7827,6 +7902,7 @@ module.exports = {
   requestEnvironmentInspection,
   reviewEnvironmentInspectionRequest,
   registerEnvironmentInspectionResult,
+  uploadEnvironmentInspectionSignedReport,
   lockDeterminationsSubsection,
   lockAllDeterminationsTechnicalSubsections,
   requestDeterminationsSubsectionUnlock,

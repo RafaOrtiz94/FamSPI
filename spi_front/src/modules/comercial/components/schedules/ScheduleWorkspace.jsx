@@ -1,11 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { GoogleMap, PolylineF } from "@react-google-maps/api";
 import { useGoogleMaps } from "../../../../core/contexts/GoogleMapsContext";
 import {
+  FiActivity,
   FiAlertCircle,
   FiCalendar,
   FiCheck,
+  FiCheckCircle,
+  FiClock,
   FiDownload,
+  FiList,
+  FiRepeat,
+  FiUsers,
   FiEdit2,
   FiMapPin,
   FiNavigation,
@@ -19,6 +26,18 @@ import Button from "../../../../core/ui/components/Button";
 import Modal from "../../../../core/ui/components/Modal";
 import ScheduleMapErrorBoundary from "./ScheduleMapErrorBoundary";
 import ScheduleStatusBadge from "./ScheduleStatusBadge";
+import {
+  CoverageBar,
+  CoverageRing,
+  ScheduleJourney,
+  getVisitDisplayName,
+  groupVisitsByTarget,
+  resolveCoverage,
+  timeRange,
+  visitTargetKey,
+  visitedOnOtherDay,
+} from "./scheduleCoverage";
+import { AnimatedTabs, EmptyIllustrated, fadeUp } from "../../../../core/ui/components/PageKit";
 import {
   WORKSPACE_2COL_CLASS,
   WORKSPACE_SIDEBAR_CLASS,
@@ -73,12 +92,6 @@ const VISIT_STATUS_LABELS = {
 const CURRENT_DATE  = new Date();
 const DEFAULT_MONTH = CURRENT_DATE.getMonth() + 1;
 const DEFAULT_YEAR  = CURRENT_DATE.getFullYear();
-
-const getVisitDisplayName = (visit) => (
-  visit?.client_name
-  || visit?.prospect_name
-  || (visit?.client_request_id ? `Cliente #${visit.client_request_id}` : "Visita sin nombre")
-);
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -261,16 +274,25 @@ const Field = ({ label, children, required }) => (
   </div>
 );
 
-const EmptyPanel = ({ icon: Icon, title, subtitle, action }) => (
-  <div className="flex h-full flex-col items-center justify-center gap-3 p-10 text-center">
-    <Icon size={36} className="text-[#D1D5DB]" />
-    <div>
-      <p className="text-sm font-medium text-[#1F2937]">{title}</p>
-      {subtitle && <p className="mt-0.5 text-xs text-[#6B7280]">{subtitle}</p>}
-    </div>
-    {action}
+const EmptyPanel = ({ icon, title, subtitle, action, accents = [FiMapPin, FiCalendar, FiNavigation], tone = "sky" }) => (
+  <div className="flex h-full items-center justify-center">
+    <EmptyIllustrated icon={icon} accents={accents} tone={tone} title={title} description={subtitle} action={action} />
   </div>
 );
+
+const StatCard = ({ icon: Icon, label, value, hint, tone = "bg-sky-50 text-sky-600", index = 0 }) => {
+  const reduce = useReducedMotion();
+  return (
+    <motion.div {...fadeUp(reduce, index)} className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4">
+      <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${tone}`}><Icon size={18} /></span>
+      <div className="min-w-0">
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</p>
+        <p className="text-2xl font-semibold leading-tight text-slate-800">{value}</p>
+        {hint && <p className="text-[11px] text-slate-500">{hint}</p>}
+      </div>
+    </motion.div>
+  );
+};
 
 // ── Modal: Crear cronograma ────────────────────────────────────────────────────
 
@@ -644,26 +666,50 @@ const DeleteConfirmModal = ({ open, onClose, onConfirm, busy, title, description
 
 const ScheduleSidebarItem = ({ schedule, selected, onClick }) => {
   const visitCount = Number(schedule.visits_count || 0);
+  const coverage = resolveCoverage({ ...schedule, visits: undefined });
+  const showProgress = schedule.status === "approved" && coverage.targets > 0;
   return (
-    <button
+    <motion.button
+      layout
       type="button"
       onClick={onClick}
-      className={`w-full cursor-pointer rounded-xl border px-3 py-3 text-left transition-all active:scale-[0.98] ${
+      whileTap={{ scale: 0.98 }}
+      className={`relative w-full cursor-pointer overflow-hidden rounded-2xl border px-3 py-3 text-left transition-colors ${
         selected
-          ? "border-[#2563EB]/20 bg-[#EFF6FF] shadow-[0_2px_10px_rgba(0,0,0,0.06)]"
-          : "border-[#E5E7EB] bg-white hover:border-[#D1D5DB] hover:shadow-[0_2px_10px_rgba(0,0,0,0.06)]"
+          ? "border-blue-200 bg-gradient-to-br from-sky-50 to-indigo-50 shadow-sm"
+          : "border-slate-200 bg-white hover:border-sky-200 hover:bg-sky-50/40"
       }`}
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-sm font-semibold text-[#1F2937]">
-          {monthLabel(schedule.month, schedule.year)}
+      {selected && <motion.span layoutId="schedule-selected" className="absolute inset-y-2 left-0 w-1 rounded-r-full bg-blue-600" />}
+      <div className="flex items-center gap-3">
+        <span className={`flex h-10 w-10 shrink-0 flex-col items-center justify-center rounded-xl text-[10px] font-semibold leading-none ${selected ? "bg-blue-600 text-white" : "bg-sky-50 text-sky-700"}`}>
+          <span className="text-sm">{String(schedule.month).padStart(2, "0")}</span>
+          <span>{schedule.year}</span>
         </span>
-        <ScheduleStatusBadge status={schedule.status} size="xs" />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-2">
+            <span className="truncate text-sm font-semibold text-slate-800">{MONTHS[(Number(schedule.month) || 1) - 1]}</span>
+            <ScheduleStatusBadge status={schedule.status} size="xs" />
+          </div>
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            {visitCount === 0
+              ? "Sin visitas"
+              : coverage.targets
+                ? `${coverage.targets} cliente${coverage.targets !== 1 ? "s" : ""} · ${visitCount} visita${visitCount !== 1 ? "s" : ""}`
+                : `${visitCount} visita${visitCount !== 1 ? "s" : ""}`}
+          </p>
+        </div>
       </div>
-      <p className="mt-1 text-[11px] text-[#6B7280]">
-        {visitCount === 0 ? "Sin visitas" : `${visitCount} visita${visitCount !== 1 ? "s" : ""}`}
-      </p>
-    </button>
+      {showProgress && (
+        <div className="mt-2.5">
+          <div className="mb-1 flex justify-between text-[10px] text-slate-500">
+            <span>{coverage.visited} de {coverage.targets} visitados</span>
+            <span className="font-semibold text-slate-700">{Math.round((coverage.ratio || 0) * 100)}%</span>
+          </div>
+          <CoverageBar ratio={coverage.ratio} />
+        </div>
+      )}
+    </motion.button>
   );
 };
 
@@ -701,10 +747,23 @@ const TabVisitas = ({
     const plannedCities = new Set(visits.map((visit) => normalizeCityKey(visit?.city)).filter(Boolean));
     return {
       totalVisits: visits.length,
+      totalTargets: new Set(visits.map(visitTargetKey)).size,
       totalCities: plannedCities.size,
       availableCities: cityOptions.length,
     };
   }, [cityOptions.length, visits]);
+  // Semana en la que aparece cada cliente: sirve para avisar de repeticiones entre semanas.
+  const weeksByTarget = useMemo(() => {
+    const map = new Map();
+    visits.forEach((visit) => {
+      const block = weekBlocks.find((b) => b.dates.includes(String(visit?.planned_date || "").slice(0, 10)));
+      if (!block) return;
+      const key = visitTargetKey(visit);
+      map.set(key, new Set([...(map.get(key) || []), block.key]));
+    });
+    return map;
+  }, [visits, weekBlocks]);
+  const reduce = useReducedMotion();
 
   if (!weekBlocks.length) {
     return (
@@ -718,23 +777,15 @@ const TabVisitas = ({
 
   return (
     <div className="flex flex-col gap-4 p-4 lg:p-5">
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-        <div className="rounded-2xl border border-[#E5E7EB] bg-white p-4 shadow-[0_2px_10px_rgba(0,0,0,0.04)]">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">Visitas planificadas</p>
-          <p className="mt-1 text-2xl font-semibold text-[#1F2937]">{summary.totalVisits}</p>
-        </div>
-        <div className="rounded-2xl border border-[#E5E7EB] bg-white p-4 shadow-[0_2px_10px_rgba(0,0,0,0.04)]">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">Ciudades en el plan</p>
-          <p className="mt-1 text-2xl font-semibold text-[#1F2937]">{summary.totalCities}</p>
-        </div>
-        <div className="rounded-2xl border border-[#E5E7EB] bg-white p-4 shadow-[0_2px_10px_rgba(0,0,0,0.04)]">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">Ciudades asignadas</p>
-          <p className="mt-1 text-2xl font-semibold text-[#1F2937]">{summary.availableCities}</p>
-        </div>
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <StatCard index={0} icon={FiUsers} label="Clientes en el plan" value={summary.totalTargets} hint="Cada uno cuenta una vez en el mes" />
+        <StatCard index={1} icon={FiCalendar} tone="bg-indigo-50 text-indigo-600" label="Visitas planificadas" value={summary.totalVisits} />
+        <StatCard index={2} icon={FiMapPin} tone="bg-emerald-50 text-emerald-600" label="Ciudades en el plan" value={summary.totalCities} />
+        <StatCard index={3} icon={FiNavigation} tone="bg-amber-50 text-amber-600" label="Ciudades asignadas" value={summary.availableCities} />
       </div>
 
       <div className="grid gap-4 xl:grid-cols-2">
-        {weekBlocks.map((block) => {
+        {weekBlocks.map((block, blockIndex) => {
           const weekVisits = visits
             .filter((visit) => block.dates.includes(String(visit?.planned_date || "").slice(0, 10)))
             .sort((a, b) => {
@@ -765,14 +816,18 @@ const TabVisitas = ({
           const leadsInCity = selectedCity
             ? leads.filter((lead) => sameCity(lead?.city || "", selectedCity))
             : [];
+          const repeatedCount = new Set(
+            weekVisits.map(visitTargetKey).filter((key) => (weeksByTarget.get(key)?.size || 0) > 1),
+          ).size;
 
           return (
-            <div
+            <motion.div
+              {...fadeUp(reduce, blockIndex)}
               key={block.key}
-              className={`overflow-hidden rounded-2xl border bg-white shadow-[0_2px_10px_rgba(0,0,0,0.06)] transition-colors ${
+              className={`overflow-hidden rounded-3xl border bg-white transition-colors ${
                 draggingWeekKey === block.key
-                  ? "border-[#2563EB]"
-                  : "border-[#E5E7EB]"
+                  ? "border-blue-500 ring-4 ring-blue-100"
+                  : "border-slate-200"
               }`}
               onDragOver={(event) => {
                 if (!moveBetweenWeeksEnabled || !draggingWeekKey) return;
@@ -787,23 +842,34 @@ const TabVisitas = ({
                 onMoveWeek(sourceBlock, block, weekBlocks, visits);
               }}
             >
-              <div className="border-b border-[#E5E7EB] bg-[#F9FAFB] px-4 py-4">
+              <div className="border-b border-slate-100 bg-gradient-to-br from-sky-50/70 via-white to-white px-4 py-4">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                  <div className="min-w-0">
-                    <p className="text-base font-semibold text-[#1F2937]">{block.label}</p>
-                    <p className="text-xs text-[#6B7280]">
-                      {formatDate(block.start)} al {formatDate(block.end)}
-                    </p>
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-sm font-bold text-blue-600 shadow-sm ring-1 ring-sky-100">
+                      S{block.index}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-base font-semibold text-slate-800">{block.label}</p>
+                      <p className="text-xs text-slate-500">
+                        {formatDate(block.start)} al {formatDate(block.end)}
+                      </p>
+                    </div>
                   </div>
-                  <span className="inline-flex rounded-full bg-[#F3F4F6] px-2.5 py-1 text-[11px] font-medium text-[#6B7280]">
-                    {weekVisits.length} visita{weekVisits.length === 1 ? "" : "s"}
+                  <span className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 ring-1 ring-slate-200">
+                    <FiCalendar size={11} /> {weekVisits.length} visita{weekVisits.length === 1 ? "" : "s"}
                   </span>
                 </div>
+                {repeatedCount > 0 && (
+                  <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-2.5 py-1 text-[11px] text-indigo-700">
+                    <FiRepeat size={11} />
+                    {repeatedCount} cliente{repeatedCount === 1 ? "" : "s"} también en otra semana: con una visita en el mes ya cuentan como visitados
+                  </p>
+                )}
 
                 {weekCityLabels.length > 0 && (
-                  <div className="mt-3 rounded-2xl border border-[#C7F9CC] bg-[linear-gradient(135deg,#F4FFF4_0%,#ECFDF3_55%,#E0F2FE_100%)] px-4 py-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.7)]">
+                  <div className="mt-3 rounded-2xl border border-emerald-100 bg-gradient-to-br from-emerald-50 via-white to-sky-50 px-4 py-3">
                     <div className="flex flex-wrap items-start gap-2">
-                      <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#14532D] text-white shadow-[0_6px_14px_rgba(20,83,45,0.18)]">
+                      <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-emerald-600 shadow-sm ring-1 ring-emerald-100">
                         <FiMapPin size={14} />
                       </span>
                       <div className="min-w-0">
@@ -814,7 +880,7 @@ const TabVisitas = ({
                           {weekCityEntries.map((entry) => (
                             <span
                               key={entry.key}
-                              className="inline-flex items-center gap-1.5 rounded-full bg-white/70 py-0.5 pl-2.5 pr-1.5 text-sm font-semibold text-[#14532D]"
+                              className="inline-flex items-center gap-1.5 rounded-full bg-white/70 py-0.5 pl-2.5 pr-1.5 text-sm font-semibold text-emerald-800"
                             >
                               {entry.label}
                               {canEdit && planningByCityEnabled && onRemoveWeekCity && (
@@ -822,7 +888,7 @@ const TabVisitas = ({
                                   type="button"
                                   onClick={() => onRemoveWeekCity(block, entry.label, entry.visits)}
                                   title={`Quitar ${entry.label} de esta semana`}
-                                  className="rounded-full p-0.5 text-[#166534] hover:bg-[#166534]/10 hover:text-[#0F3D1E]"
+                                  className="rounded-full p-0.5 text-[#166534] hover:bg-[#166534]/10 hover:text-emerald-800"
                                 >
                                   <FiX size={12} />
                                 </button>
@@ -924,11 +990,13 @@ const TabVisitas = ({
                 )}
 
                 {!weekVisits.length ? (
-                  <div className="rounded-xl border border-dashed border-[#D1D5DB] bg-[#F9FAFB] px-3 py-6 text-center text-sm text-[#6B7280]">
+                  <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-sky-200 bg-sky-50/40 px-3 py-6 text-center text-sm text-slate-500">
+                    <FiMapPin size={20} className="text-sky-400" />
                     No hay visitas registradas en {block.label.toLowerCase()}.
                   </div>
                 ) : (
                   <div className="flex flex-col gap-2">
+                    <AnimatePresence initial={false}>
                     {weekVisits.map((visit) => (
                       <VisitCard
                         key={visit.id}
@@ -939,10 +1007,11 @@ const TabVisitas = ({
                         onJustify={() => onJustifyVisit(visit)}
                       />
                     ))}
+                    </AnimatePresence>
                   </div>
                 )}
               </div>
-            </div>
+            </motion.div>
           );
         })}
       </div>
@@ -950,13 +1019,21 @@ const TabVisitas = ({
   );
 };
 
-const VisitCard = ({ visit, canEdit, onEdit, onDelete, onJustify }) => {
+const VisitCard = React.forwardRef(({ visit, canEdit, onEdit, onDelete, onJustify }, ref) => {
   const visitStatus = visit.visit_status;
   const hasLog = Boolean(visitStatus);
+  const visitedBefore = visitedOnOtherDay(visit);
 
   return (
-    <div
-      className="flex items-start gap-3 rounded-xl border border-[#E5E7EB] bg-white p-3 shadow-[0_2px_10px_rgba(0,0,0,0.04)]"
+    <motion.div
+      ref={ref}
+      layout
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, x: -12 }}
+      className={`group flex items-start gap-3 rounded-2xl border p-3 transition-colors ${
+        visitStatus === "visited" ? "border-emerald-100 bg-emerald-50/40" : "border-slate-200 bg-white hover:border-sky-200"
+      }`}
     >
       {/* Priority dot */}
       <div className={`mt-1 h-2 w-2 shrink-0 rounded-full ${
@@ -972,9 +1049,15 @@ const VisitCard = ({ visit, canEdit, onEdit, onDelete, onJustify }) => {
           <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-medium ${PRIORITY_CLS[visit.priority || 1]}`}>
             {PRIORITY_LABELS[visit.priority || 1]}
           </span>
-          {hasLog && (
-            <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-medium ${VISIT_STATUS_CLS[visitStatus] || VISIT_STATUS_CLS.pending}`}>
+          {hasLog && !visitedBefore && (
+            <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${VISIT_STATUS_CLS[visitStatus] || VISIT_STATUS_CLS.pending}`}>
+              {visitStatus === "visited" && <FiCheck size={10} />}
               {VISIT_STATUS_LABELS[visitStatus] || visitStatus}
+            </span>
+          )}
+          {visitedBefore && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-medium text-emerald-700" title="Esta repeticion no descuenta el cumplimiento">
+              <FiCheckCircle size={10} /> Ya visitado el {formatDate(visit.visit_log_date)}
             </span>
           )}
         </div>
@@ -987,7 +1070,7 @@ const VisitCard = ({ visit, canEdit, onEdit, onDelete, onJustify }) => {
             </span>
           )}
           {visit.hora_entrada && visit.hora_salida && (
-            <span>{visit.hora_entrada} — {visit.hora_salida}</span>
+            <span className="inline-flex items-center gap-1"><FiClock size={10} />{timeRange(visit.hora_entrada, visit.hora_salida, " – ")}</span>
           )}
           {visit.duracion_minutos && (
             <span>{visit.duracion_minutos} min</span>
@@ -998,7 +1081,7 @@ const VisitCard = ({ visit, canEdit, onEdit, onDelete, onJustify }) => {
           <p className="mt-1 text-[11px] text-[#6B7280]">{visit.notes}</p>
         )}
         {visit.justification && (
-          <p className="mt-1 rounded-lg bg-[#FEF3C7] px-2 py-1 text-[11px] text-[#D97706]">
+          <p className="mt-1 rounded-lg bg-amber-50 px-2 py-1 text-[11px] text-amber-700">
             Justificacion: {visit.justification}
           </p>
         )}
@@ -1032,9 +1115,10 @@ const VisitCard = ({ visit, canEdit, onEdit, onDelete, onJustify }) => {
           </button>
         </div>
       )}
-    </div>
+    </motion.div>
   );
-};
+});
+VisitCard.displayName = "VisitCard";
 
 // ── Tab: Ejecución ─────────────────────────────────────────────────────────────
 
@@ -1043,57 +1127,92 @@ const TabEjecucion = ({ schedule }) => {
   const unexpectedVisits     = useMemo(() => Array.isArray(schedule?.unexpected_visits) ? schedule.unexpected_visits : [], [schedule]);
   const unexpectedClients    = useMemo(() => Array.isArray(schedule?.unexpected_client_visits) ? schedule.unexpected_client_visits : [], [schedule]);
 
-  const visited  = visits.filter((v) => v.visit_status === "visited").length;
-  const skipped  = visits.filter((v) => v.visit_status === "skipped").length;
-  const pending  = visits.filter((v) => !v.visit_status || v.visit_status === "pending").length;
-  const total    = visits.length;
-
-  const statsItems = [
-    { label: "Visitadas", value: visited, cls: "text-[#16A34A]" },
-    { label: "Omitidas", value: skipped, cls: "text-[#DC2626]" },
-    { label: "Pendientes", value: pending, cls: "text-[#6B7280]" },
-    { label: "No planificadas", value: unexpectedVisits.length + unexpectedClients.length, cls: "text-[#D97706]" },
-  ];
+  // Por cliente: un cliente planificado en varias semanas cuenta una sola vez.
+  const coverage = resolveCoverage(schedule);
+  const targets = useMemo(() => groupVisitsByTarget(visits), [visits]);
+  const [filter, setFilter] = useState("pending");
+  const reduce = useReducedMotion();
+  const visitedTargets = targets.filter((t) => t.visited);
+  const pendingTargets = targets.filter((t) => !t.visited);
+  const shown = (filter === "visited" ? visitedTargets : pendingTargets)
+    .sort((a, b) => String(a.visitDate || a.plannedDates[0]).localeCompare(String(b.visitDate || b.plannedDates[0])));
+  const unplanned = unexpectedVisits.length + unexpectedClients.length;
 
   return (
     <div className="flex flex-col gap-5 p-4 lg:p-5">
-      {/* Stats strip */}
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        {statsItems.map((s) => (
-          <div key={s.label} className="rounded-xl border border-[#E5E7EB] bg-white p-3 shadow-[0_2px_10px_rgba(0,0,0,0.04)]">
-            <p className="text-[11px] text-[#6B7280]">{s.label}</p>
-            <p className={`text-2xl font-bold ${s.cls}`}>{s.value}</p>
-            {total > 0 && s.label !== "No planificadas" && (
-              <p className="text-[10px] text-[#9CA3AF]">{Math.round((s.value / total) * 100)}% del total</p>
-            )}
-          </div>
-        ))}
-      </div>
+      <motion.div {...fadeUp(reduce)} className="flex flex-col gap-4 rounded-3xl border border-sky-100 bg-gradient-to-br from-sky-50 via-white to-indigo-50 p-5 sm:flex-row sm:items-center">
+        <CoverageRing ratio={coverage.ratio} size={96} stroke={10} />
+        <div className="min-w-0 flex-1">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-sky-700">Cumplimiento del mes</p>
+          <p className="mt-1 text-lg font-semibold text-slate-800">
+            {coverage.visited} de {coverage.targets} cliente{coverage.targets === 1 ? "" : "s"} visitado{coverage.targets === 1 ? "" : "s"}
+          </p>
+          <p className="mt-1 max-w-xl text-xs text-slate-500">
+            Se mide por cliente: si una ciudad está en varias semanas, basta una visita en el mes. Las repeticiones de un cliente ya visitado no descuentan.
+          </p>
+        </div>
+        <div className="grid grid-cols-3 gap-2 text-center sm:w-72">
+          {[
+            { label: "Visitados", value: coverage.visited, cls: "text-emerald-600" },
+            { label: "Por visitar", value: coverage.pending, cls: "text-blue-600" },
+            { label: "No planificadas", value: unplanned, cls: "text-amber-600" },
+          ].map((s) => (
+            <div key={s.label} className="rounded-2xl bg-white/80 px-2 py-2 ring-1 ring-slate-100">
+              <p className={`text-xl font-bold ${s.cls}`}>{s.value}</p>
+              <p className="text-[10px] text-slate-500">{s.label}</p>
+            </div>
+          ))}
+        </div>
+      </motion.div>
 
-      {/* Visits with logs */}
-      {visits.filter((v) => v.visit_status).length > 0 && (
+      {targets.length > 0 && (
         <div>
-          <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">Visitas ejecutadas</p>
-          <div className="flex flex-col gap-2">
-            {visits
-              .filter((v) => v.visit_status)
-              .sort((a, b) => String(a.planned_date).localeCompare(String(b.planned_date)))
-              .map((v) => (
-                <div key={v.id} className="flex items-center gap-3 rounded-xl border border-[#E5E7EB] bg-white p-3">
-                  <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-medium ${VISIT_STATUS_CLS[v.visit_status] || VISIT_STATUS_CLS.pending}`}>
-                    {VISIT_STATUS_LABELS[v.visit_status] || v.visit_status}
+          <div className="mb-3 inline-flex max-w-full">
+            <AnimatedTabs
+              layoutId="execution-filter"
+              active={filter}
+              onChange={setFilter}
+              tabs={[
+                { key: "pending", label: "Por visitar", icon: FiClock, count: pendingTargets.length },
+                { key: "visited", label: "Visitados", icon: FiCheckCircle, count: visitedTargets.length },
+              ]}
+            />
+          </div>
+          {!shown.length ? (
+            <EmptyPanel
+              icon={filter === "pending" ? FiCheckCircle : FiClock}
+              tone={filter === "pending" ? "emerald" : "slate"}
+              title={filter === "pending" ? "Todos los clientes visitados" : "Aún no hay clientes visitados"}
+              subtitle={filter === "pending" ? "Buen trabajo: cubriste todo el plan del mes." : "Aparecerán aquí cuando registres la primera visita."}
+            />
+          ) : (
+            <div className="grid gap-2 md:grid-cols-2">
+              {shown.map((t, i) => (
+                <motion.div
+                  key={t.key}
+                  {...fadeUp(reduce, Math.min(i, 8))}
+                  className={`flex items-start gap-3 rounded-2xl border p-3 ${t.visited ? "border-emerald-100 bg-white" : "border-slate-200 bg-white"}`}
+                >
+                  <span className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${t.visited ? "bg-emerald-50 text-emerald-600" : "bg-sky-50 text-sky-600"}`}>
+                    {t.visited ? <FiCheck size={15} /> : <FiMapPin size={15} />}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-[#1F2937]">{getVisitDisplayName(v)}</p>
-                    <p className="text-[11px] text-[#6B7280]">
-                      {formatDate(v.planned_date)}
-                      {v.hora_entrada && v.hora_salida ? ` — ${v.hora_entrada} a ${v.hora_salida}` : ""}
-                      {v.duracion_minutos ? ` (${v.duracion_minutos} min)` : ""}
+                    <p className="truncate text-sm font-medium text-slate-800">{t.name}</p>
+                    <p className="text-[11px] text-slate-500">
+                      {t.visited
+                        ? `Visitado el ${formatDate(t.visitDate)}${t.hora_entrada && t.hora_salida ? ` · ${timeRange(t.hora_entrada, t.hora_salida)}` : ""}${t.duracion_minutos ? ` (${t.duracion_minutos} min)` : ""}`
+                        : `Planificado: ${t.plannedDates.map(formatDate).join(", ")}`}
                     </p>
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {t.city && <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] text-slate-600"><FiMapPin size={9} /> {formatCityLabel(t.city)}</span>}
+                      {t.plannedDates.length > 1 && <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] text-indigo-700"><FiRepeat size={9} /> {t.plannedDates.length} fechas en el plan</span>}
+                      {!t.visited && t.status && <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${VISIT_STATUS_CLS[t.status] || VISIT_STATUS_CLS.pending}`}>{VISIT_STATUS_LABELS[t.status] || t.status}</span>}
+                    </div>
                   </div>
-                </div>
+                </motion.div>
               ))}
-          </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -1111,7 +1230,7 @@ const TabEjecucion = ({ schedule }) => {
                   <p className="text-sm font-medium text-[#1F2937]">{getVisitDisplayName(v)}</p>
                   <p className="text-[11px] text-[#6B7280]">
                     {formatDate(v.visit_date)}
-                    {v.hora_entrada && v.hora_salida ? ` — ${v.hora_entrada} a ${v.hora_salida}` : ""}
+                    {v.hora_entrada && v.hora_salida ? ` — ${timeRange(v.hora_entrada, v.hora_salida)}` : ""}
                   </p>
                 </div>
               </div>
@@ -1143,11 +1262,11 @@ const TabEjecucion = ({ schedule }) => {
         </div>
       )}
 
-      {!visits.some((v) => v.visit_status) && !unexpectedClients.length && !unexpectedVisits.length && (
+      {!targets.length && !unexpectedClients.length && !unexpectedVisits.length && (
         <EmptyPanel
-          icon={FiCheck}
-          title="Sin datos de ejecucion aun"
-          subtitle="Los registros de visitas aparecen aqui una vez que el asesor comience las visitas del mes."
+          icon={FiActivity}
+          title="Sin datos de ejecución aún"
+          subtitle="Los registros de visitas aparecen aquí cuando el asesor comience las visitas del mes."
         />
       )}
     </div>
@@ -1212,7 +1331,7 @@ const TabRuta = ({ schedule }) => {
       Object.assign(badge.style, {
         minWidth: "22px", height: "22px", padding: "0 6px",
         borderRadius: "9999px", display: "flex", alignItems: "center",
-        justifyContent: "center", background: "#0F172A", color: "#ffffff",
+        justifyContent: "center", background: "#2563EB", color: "#ffffff",
         fontSize: "11px", fontWeight: "700", border: "2px solid #ffffff",
         boxShadow: "0 2px 6px rgba(0,0,0,0.3)",
       });
@@ -1304,7 +1423,7 @@ const TabRuta = ({ schedule }) => {
               {polylinePath.length >= 2 && (
                 <PolylineF
                   path={polylinePath}
-                  options={{ geodesic: true, strokeColor: "#0F172A", strokeOpacity: 0.8, strokeWeight: 3 }}
+                  options={{ geodesic: true, strokeColor: "#2563EB", strokeOpacity: 0.8, strokeWeight: 3 }}
                 />
               )}
             </GoogleMap>
@@ -1344,7 +1463,7 @@ const TabRuta = ({ schedule }) => {
           </p>
           {routeDay.ordered_visits?.map((v, i) => (
             <div key={v.visit_id} className="flex items-center gap-2 py-1.5 text-sm">
-              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#0F172A] text-[10px] font-bold text-white">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-blue-600 text-[10px] font-bold text-white">
                 {v.route_order}
               </span>
               <span className="text-[#1F2937]">{getVisitDisplayName(v)}</span>
@@ -1364,9 +1483,9 @@ const TabRuta = ({ schedule }) => {
 // ── Panel de detalle del expediente ────────────────────────────────────────────
 
 const TABS = [
-  { key: "visitas",   label: "Visitas" },
-  { key: "ejecucion", label: "Ejecucion" },
-  { key: "ruta",      label: "Ruta" },
+  { key: "visitas",   label: "Visitas",   icon: FiList },
+  { key: "ejecucion", label: "Ejecución", icon: FiActivity },
+  { key: "ruta",      label: "Ruta",      icon: FiNavigation },
 ];
 
 const ScheduleDetail = ({
@@ -1387,6 +1506,9 @@ const ScheduleDetail = ({
   onJustifySchedule,
 }) => {
   const [activeTab, setActiveTab] = useState("visitas");
+  const reduce = useReducedMotion();
+  const coverage = resolveCoverage(schedule);
+  const hasExecution = (schedule.visits || []).some((v) => v.visit_status);
 
   const handleExportIcs = () => {
     const base = process.env.REACT_APP_API_URL || "";
@@ -1403,6 +1525,7 @@ const ScheduleDetail = ({
   const summaryItems = [
     { label: "Estado", value: <ScheduleStatusBadge status={schedule.status} /> },
     { label: "Visitas", value: visitsCount },
+    { label: "Clientes", value: coverage.targets },
     schedule.submitted_at && {
       label: "Enviado",
       value: new Date(schedule.submitted_at).toLocaleDateString("es-EC", { day: "numeric", month: "short" }),
@@ -1416,19 +1539,34 @@ const ScheduleDetail = ({
   return (
     <div className="flex h-full flex-col">
       {/* Header */}
-      <div className="border-b border-[#E5E7EB] bg-white px-4 py-4 lg:px-5">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-          <div className="min-w-0">
-            <h2 className="text-lg font-semibold text-[#1F2937] tracking-tight">
-              {monthLabel(schedule.month, schedule.year)}
-            </h2>
-            <div className="mt-1.5 flex flex-wrap items-center gap-4">
-              {summaryItems.map((item) => (
-                <div key={item.label} className="flex min-w-0 items-center gap-1.5">
-                  <span className="text-[11px] text-[#6B7280]">{item.label}:</span>
-                  <span className="min-w-0 break-all text-[11px] font-medium text-[#1F2937]">{item.value}</span>
-                </div>
-              ))}
+      <motion.div
+        key={schedule.id}
+        {...fadeUp(reduce)}
+        className="relative overflow-hidden border-b border-sky-100 bg-gradient-to-br from-sky-50 via-white to-indigo-50 px-4 py-4 lg:px-5"
+      >
+        <div className="pointer-events-none absolute -right-12 -top-16 h-44 w-44 rounded-full bg-sky-200/40 blur-3xl" aria-hidden="true" />
+        <div className="relative flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+          <div className="flex min-w-0 items-center gap-4">
+            {schedule.status === "approved" && coverage.targets > 0 ? (
+              <CoverageRing ratio={coverage.ratio} />
+            ) : (
+              <span className="flex h-[76px] w-[76px] shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-sky-100 to-blue-200 text-blue-600">
+                <FiCalendar size={30} />
+              </span>
+            )}
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-sky-700">Cronograma de visitas</p>
+              <h2 className="text-xl font-semibold tracking-tight text-slate-900">
+                {monthLabel(schedule.month, schedule.year)}
+              </h2>
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1">
+                {summaryItems.map((item) => (
+                  <div key={item.label} className="flex min-w-0 items-center gap-1.5">
+                    <span className="text-[11px] text-slate-500">{item.label}:</span>
+                    <span className="min-w-0 break-all text-[11px] font-medium text-slate-800">{item.value}</span>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -1476,9 +1614,13 @@ const ScheduleDetail = ({
           </div>
         </div>
 
+        <div className="relative mt-3">
+          <ScheduleJourney status={schedule.status} hasExecution={hasExecution} />
+        </div>
+
         {/* Rejection banner */}
         {isRejected && schedule.rejection_reason && (
-          <div className="mt-3 flex items-start gap-2 rounded-xl bg-[#FEE2E2] px-3 py-2.5">
+          <div className="relative mt-3 flex items-start gap-2 rounded-xl bg-[#FEE2E2] px-3 py-2.5">
             <FiAlertCircle size={14} className="mt-0.5 shrink-0 text-[#DC2626]" />
             <div>
               <p className="text-xs font-semibold text-[#DC2626]">Cronograma rechazado</p>
@@ -1488,28 +1630,28 @@ const ScheduleDetail = ({
         )}
 
         {/* Tabs */}
-        <div className="mt-4 overflow-x-auto pb-1 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
-          <div className="flex min-w-max gap-1">
-            {TABS.map((tab) => (
-              <button
-                key={tab.key}
-                type="button"
-                onClick={() => setActiveTab(tab.key)}
-                className={`min-h-[40px] whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-                  activeTab === tab.key
-                    ? "bg-[#1E293B] text-white"
-                    : "text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#1F2937]"
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
+        <div className="relative mt-4 max-w-md">
+          <AnimatedTabs
+            layoutId="schedule-tabs"
+            active={activeTab}
+            onChange={setActiveTab}
+            tabs={TABS.map((tab) => (tab.key === "ejecucion" && schedule.status === "approved" && coverage.targets
+              ? { ...tab, badge: `${Math.round((coverage.ratio || 0) * 100)}%` }
+              : tab))}
+          />
         </div>
-      </div>
+      </motion.div>
 
       {/* Tab content */}
-      <div className="flex-1 overflow-y-auto bg-[#F9FAFB]">
+      <div className="flex-1 overflow-y-auto bg-slate-50/60">
+        <AnimatePresence mode="wait">
+        <motion.div
+          key={activeTab}
+          initial={reduce ? false : { opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={reduce ? undefined : { opacity: 0, y: -6 }}
+          transition={{ duration: 0.2 }}
+        >
         {activeTab === "visitas" && (
           <TabVisitas
             schedule={schedule}
@@ -1528,6 +1670,8 @@ const ScheduleDetail = ({
         )}
         {activeTab === "ejecucion" && <TabEjecucion schedule={schedule} />}
         {activeTab === "ruta" && <TabRuta schedule={schedule} />}
+        </motion.div>
+        </AnimatePresence>
       </div>
     </div>
   );
@@ -1793,14 +1937,22 @@ const ScheduleWorkspace = ({
         {/* ── Sidebar ── */}
         <aside className={`${WORKSPACE_SIDEBAR_CLASS} col-span-12 lg:col-span-3`}>
           {/* Sidebar header */}
-          <div className="sticky top-0 z-10 border-b border-[#E5E7EB] bg-white px-4 py-3">
+          <div className="sticky top-0 z-10 border-b border-slate-100 bg-gradient-to-b from-sky-50 to-white px-4 py-3">
             <div className="flex items-center justify-between gap-2">
-              <h1 className="text-sm font-semibold text-[#1E293B]">Mis cronogramas</h1>
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white text-blue-600 shadow-sm ring-1 ring-sky-100">
+                  <FiCalendar size={16} />
+                </span>
+                <div>
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-sky-700">Comercial</p>
+                  <h1 className="text-sm font-semibold text-slate-800">Mis cronogramas</h1>
+                </div>
+              </div>
               {canEdit && (
                 <button
                   type="button"
                   onClick={() => setModalCreate(true)}
-                  className="flex items-center gap-1 rounded-xl bg-[#2563EB] px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8] active:scale-[0.97]"
+                  className="flex items-center gap-1 rounded-xl bg-blue-600 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-blue-700 active:scale-[0.97]"
                 >
                   <FiPlus size={12} /> Nuevo
                 </button>
@@ -1816,8 +1968,8 @@ const ScheduleWorkspace = ({
                   onClick={() => setStatusFilter(opt.key)}
                   className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
                     statusFilter === opt.key
-                      ? "bg-[#1E293B] text-white"
-                      : "bg-[#F3F4F6] text-[#6B7280] hover:bg-[#E5E7EB]"
+                      ? "bg-blue-600 text-white"
+                      : "bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-sky-50"
                   }`}
                 >
                   {opt.label}
@@ -1837,14 +1989,13 @@ const ScheduleWorkspace = ({
             )}
 
             {!loading && !filteredSchedules.length && (
-              <div className="py-8 text-center">
-                <FiCalendar size={28} className="mx-auto mb-2 text-[#D1D5DB]" />
-                <p className="text-xs text-[#6B7280]">
-                  {statusFilter === "all"
-                    ? "No tienes cronogramas aun."
-                    : "Sin cronogramas con este estado."}
-                </p>
-              </div>
+              <EmptyIllustrated
+                icon={FiCalendar}
+                accents={[FiMapPin, FiPlus]}
+                tone="sky"
+                title={statusFilter === "all" ? "Aún no tienes cronogramas" : "Sin cronogramas con este estado"}
+                description={statusFilter === "all" ? "Crea el de este mes y carga las ciudades por semana." : undefined}
+              />
             )}
 
             {error && (
@@ -1870,7 +2021,7 @@ const ScheduleWorkspace = ({
             <EmptyPanel
               icon={FiCalendar}
               title="Selecciona un cronograma"
-              subtitle="Elige un mes del panel izquierdo para ver el expediente."
+              subtitle="Elige un mes del panel izquierdo: ahí planificas las ciudades por semana, ves tu ruta y el avance de visitas."
               action={
                 canEdit ? (
                   <Button variant="primary" onClick={() => setModalCreate(true)}>

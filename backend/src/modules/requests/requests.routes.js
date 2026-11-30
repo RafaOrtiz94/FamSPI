@@ -97,6 +97,9 @@ router.get(
   ctrl.getClientRequestSummary
 );
 
+// ¿El RUC/cédula ya está registrado? (cualquier usuario autenticado puede crear solicitudes)
+router.get("/new-client/check-ruc", verifyToken, ctrl.checkClientRuc);
+
 // 🔍 DETALLE DE SOLICITUD DE NUEVO CLIENTE
 router.get(
   "/new-client/:id",
@@ -266,6 +269,14 @@ router.post(
   requireRole(["jefe_tecnico", "jefe_servicio", "jefe_servicio_tecnico", "tecnico", "ing_servicio"]),
   upload.single("file"),
   ctrl.registerInspectionResult
+);
+// F.ST-07 firmado por el cliente: cierra la inspeccion conforme.
+router.post(
+  "/:id/inspection-signed",
+  verifyToken,
+  requireRole(["jefe_tecnico", "jefe_servicio", "jefe_servicio_tecnico", "tecnico", "ing_servicio"]),
+  upload.single("file"),
+  ctrl.uploadSignedInspectionReport
 );
 
 module.exports = router;

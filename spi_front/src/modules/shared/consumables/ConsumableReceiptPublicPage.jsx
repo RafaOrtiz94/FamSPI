@@ -104,7 +104,7 @@ const ConsumableReceiptPublicPage = () => {
           </label>
           {error && <p className="text-sm text-red-700">{error}</p>}
           <div className="grid gap-2 sm:grid-cols-2">
-            <button type="button" disabled={sending || !nameOk || hasQtyDiff} onClick={() => send("received")} className="min-h-12 rounded-2xl bg-emerald-600 px-4 font-semibold text-white disabled:opacity-50">
+            <button type="button" disabled={sending || !nameOk || hasQtyDiff} onClick={() => send("received")} className="min-h-12 rounded-2xl bg-operative-green px-4 font-semibold text-white disabled:opacity-50">
               Recibi todo conforme
             </button>
             <button type="button" disabled={sending || !nameOk || (!form.notes.trim() && !hasQtyDiff)} onClick={() => send("discrepancy")} className="min-h-12 rounded-2xl border border-red-300 px-4 font-semibold text-red-700 disabled:opacity-50">

@@ -34,7 +34,7 @@ const ForecastLine = ({ forecast }) => {
 };
 
 // Plazo del contrato: base de la proyeccion (sin inicio se usa la fecha de registro).
-const ContractTerm = ({ start, end, canEdit, onSave }) => {
+export const ContractTerm = ({ start, end, canEdit, onSave }) => {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ start: start || "", end: end || "" });
   const [saving, setSaving] = useState(false);
@@ -89,7 +89,7 @@ const PriceEditor = ({ row, onSetPrice }) => {
     }
   };
   return (
-    <span className="inline-flex items-center gap-1">
+    <span className="flex w-full max-w-[8rem] items-center gap-1">
       <input
         type="number"
         min="0"
@@ -97,7 +97,7 @@ const PriceEditor = ({ row, onSetPrice }) => {
         value={value}
         placeholder="Sin precio"
         onChange={(e) => setValue(e.target.value)}
-        className="h-7 w-24 rounded-lg border border-slate-300 px-2 text-right font-mono text-xs focus:border-action-blue focus:outline-none"
+        className="h-7 w-full min-w-0 rounded-lg border border-slate-300 px-2 text-right font-mono text-xs focus:border-action-blue focus:outline-none"
       />
       {dirty && (
         <button type="button" onClick={save} disabled={saving} className="rounded-lg bg-action-blue p-1 text-white disabled:opacity-60" aria-label="Guardar precio">
@@ -267,6 +267,13 @@ const ConsumableControlPanel = ({ control = [], onExport, canEditPrice = false, 
                           <button type="button" onClick={() => onVersions(row)} className="text-[11px] font-semibold text-action-blue hover:underline">
                             Versiones
                           </button>
+                        )}
+                        {row.extra_units > 0 && (
+                          // Excedente aprobado acumulado: no descuenta del maximo, pero se vigila contra el contrato.
+                          <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${row.extra_pct > 10 ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-800"}`}
+                            title="Unidades aprobadas como excedente sobre el maximo del contrato">
+                            Excedente +{fmt(row.extra_units)} · {fmt(row.extra_pct)} % del maximo
+                          </span>
                         )}
                         <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${status.chip}`}>
                           {status.label} · {fmt(row.usage_pct)} %

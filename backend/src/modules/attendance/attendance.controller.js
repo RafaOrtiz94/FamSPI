@@ -4060,6 +4060,7 @@ const getToday = async (req, res) => {
             }
           : null,
         late_policy: latePolicy,
+        pending_exit_regularizations: await findForgottenExitDays(userId, today).catch(() => []),
       },
     };
 
@@ -7801,6 +7802,88 @@ const requestEntryRegularization = async (req, res) => {
   }
 };
 
+// Dias en que el colaborador marco entrada pero olvido la salida, y aun no pidio regularizarla.
+const EXIT_REGULARIZATION_LOOKBACK_DAYS = 14;
+const findForgottenExitDays = async (userId, today) => {
+  const { rows } = await db.query(
+    `SELECT to_char(uar.date, 'YYYY-MM-DD') AS date, uar.entry_time
+       FROM user_attendance_records uar
+      WHERE uar.user_id = $1
+        AND uar.date < $2::date
+        AND uar.date >= $2::date - $3::int
+        AND uar.entry_time IS NOT NULL
+        AND uar.exit_time IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM attendance_regularizations r
+           WHERE r.affected_user_id = uar.user_id
+             AND r.attendance_date = uar.date
+             AND r.regularization_type = 'missing_clock_out'
+             AND r.status IN ('pending','approved','applied')
+        )
+      ORDER BY uar.date DESC`,
+    [userId, today, EXIT_REGULARIZATION_LOOKBACK_DAYS]
+  );
+  return rows;
+};
+
+/**
+ * POST /api/attendance/regularize-exit
+ * Colaborador que olvido marcar la salida pide a TH registrarla: fecha, hora de salida y observacion.
+ */
+const requestExitRegularization = async (req, res) => {
+  try {
+    const { id: userId, email } = req.user || {};
+    if (!userId) return res.status(401).json({ ok: false, message: "No autorizado" });
+
+    const date = String(req.body?.date || "").trim();
+    const exitTime = String(req.body?.exitTime || "").trim();
+    const reason = String(req.body?.reason || "").trim();
+    if (reason.length < 8) {
+      return res.status(400).json({ ok: false, message: "La observacion debe tener al menos 8 caracteres." });
+    }
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(exitTime)) {
+      return res.status(400).json({ ok: false, message: "Hora de salida invalida (HH:MM)." });
+    }
+
+    const today = getBusinessDate(new Date());
+    const day = (await findForgottenExitDays(userId, today)).find((row) => row.date === date);
+    if (!day) {
+      return res.status(409).json({
+        ok: false,
+        message: "Ese dia no tiene una salida pendiente de regularizar (o ya fue solicitada).",
+      });
+    }
+
+    const exitAt = buildDateTimeFromBusinessDate(date, exitTime);
+    if (!(exitAt instanceof Date) || Number.isNaN(exitAt.getTime()) || exitAt <= new Date(day.entry_time)) {
+      return res.status(400).json({ ok: false, message: "La hora de salida debe ser posterior a la entrada." });
+    }
+
+    await db.query(
+      `INSERT INTO attendance_regularizations
+          (requester_user_id, affected_user_id, attendance_date, regularization_type, reason,
+           requested_timestamp, status, source_channel)
+        VALUES ($1, $1, $2, 'missing_clock_out', $3, $4, 'pending', 'widget')`,
+      [userId, date, reason, exitAt]
+    );
+
+    await notifyTalentoHumanoAttendanceIrregularity({
+      collaboratorId: userId,
+      collaboratorName: resolveActorDisplayName({ id: userId, email }),
+      collaboratorEmail: email || null,
+      exceptionType: "SOLICITUD_REGULARIZACION_SALIDA",
+      detail: `El colaborador solicita regularizar la salida del ${date} a las ${exitTime}. Observacion: ${reason}`,
+      occurredAt: new Date(),
+      meta: { attendance_date: date, exit_time: exitTime, reason },
+    }).catch((err) => logger.error({ err }, "[ATTENDANCE] Error notificando regularizacion de salida (non-fatal)"));
+
+    return res.status(200).json({ ok: true, message: "Solicitud de regularizacion de salida enviada a Talento Humano." });
+  } catch (err) {
+    logger.error({ err }, "Error en solicitud de regularizacion de salida");
+    return res.status(500).json({ ok: false, message: "Error procesando solicitud de regularizacion" });
+  }
+};
+
 // ── TH: panel de justificaciones y regularizaciones por colaborador ────────────
 
 const getCollaboratorJustificationsPanel = async (req, res) => {
@@ -8265,6 +8348,21 @@ const applyEntryRegularization = async (req, res) => {
       [targetUserId, date]
     ).catch(() => {});
 
+    await notificationManager
+      .sendNotification({
+        userId: targetUserId,
+        customTitle: "Tu entrada fue regularizada",
+        customMessage: `Talento Humano registró tu entrada del ${date.split("-").reverse().join("/")}${entryTime ? ` a las ${entryTime.slice(0, 5)}` : ""}.`,
+        type: "success",
+        priority: 1,
+        source: "attendance.regularization",
+        // Avisos de asistencia: campana del SPI + push, sin correo (requerimiento 2026-11-29).
+        email: false,
+        push: true,
+        meta: { target_path: "/dashboard", cta_label: "Ver asistencia" },
+      })
+      .catch((err) => logger.warn({ err }, "[ATTENDANCE] No se pudo avisar la entrada regularizada"));
+
     return res.status(200).json({ ok: true, message: "Entrada regularizada correctamente." });
   } catch (err) {
     logger.error({ err }, "Error aplicando regularizacion de entrada");
@@ -8317,6 +8415,7 @@ module.exports = {
   markOvertime,
   getOvertimeRecords,
   requestEntryRegularization,
+  requestExitRegularization,
   getCollaboratorJustificationsPanel,
   getGlobalRegularizationsPanel,
   updateLateJustification,

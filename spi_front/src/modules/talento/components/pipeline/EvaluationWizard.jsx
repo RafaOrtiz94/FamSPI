@@ -1,5 +1,6 @@
 import React, { useState, useCallback } from "react";
 import { FiCheck, FiLock, FiChevronRight, FiAlertTriangle, FiRefreshCw, FiX } from "react-icons/fi";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import StageProfileReview from "./stages/StageProfileReview";
 import StageReferenceChecks from "./stages/StageReferenceChecks";
 import StageMeeting from "./stages/StageMeeting";
@@ -128,6 +129,7 @@ function RejectDialog({ onConfirm, onCancel, saving }) {
 }
 
 export default function EvaluationWizard({ entry, requestId, onEntryUpdate, onFinalizeHiring, hideNameHeader = false }) {
+  const reduce = useReducedMotion();
   const [viewStage, setViewStage] = useState(null);
   const [showRejectDialog, setShowRejectDialog] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -263,7 +265,17 @@ export default function EvaluationWizard({ entry, requestId, onEntryUpdate, onFi
 
       {/* Contenido de la etapa */}
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {renderStageContent()}
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={activeStage}
+            initial={reduce ? false : { opacity: 0, x: 12 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={reduce ? undefined : { opacity: 0, x: -12 }}
+            transition={{ duration: 0.2 }}
+          >
+            {renderStageContent()}
+          </motion.div>
+        </AnimatePresence>
       </div>
 
       {showRejectDialog && (

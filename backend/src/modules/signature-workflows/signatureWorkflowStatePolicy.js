@@ -1,21 +1,20 @@
 /**
  * Resuelve el estado agregado de un workflow de firma paralela.
- * Un rechazo individual no bloquea a los demas firmantes, pero un firmante
- * obligatorio rechazado tampoco puede contarse como una firma completada.
+ * Un rechazo individual no bloquea a los demas firmantes. El workflow se cierra
+ * (completed) cuando todos los obligatorios respondieron: firmado o rechazado.
+ * La hoja de validacion muestra cada rechazo con su motivo.
  */
 function resolveParallelWorkflowState(signers = []) {
   const requiredSigners = signers.filter((signer) => signer?.is_required !== false);
-  const unsignedRequired = requiredSigners.filter(
-    (signer) => String(signer?.status || "").toLowerCase() !== "signed",
-  );
+  const statusOf = (signer) => String(signer?.status || "").toLowerCase();
+  const unsignedRequired = requiredSigners.filter((signer) => statusOf(signer) !== "signed");
+  const pendingRequired = unsignedRequired.filter((signer) => statusOf(signer) !== "rejected");
 
   return {
-    status: unsignedRequired.length ? "partially_signed" : "completed",
-    canComplete: unsignedRequired.length === 0,
+    status: pendingRequired.length ? "partially_signed" : "completed",
+    canComplete: pendingRequired.length === 0,
     unsignedRequiredIds: unsignedRequired.map((signer) => Number(signer.id)).filter(Number.isFinite),
-    hasRequiredRejection: unsignedRequired.some(
-      (signer) => String(signer?.status || "").toLowerCase() === "rejected",
-    ),
+    hasRequiredRejection: unsignedRequired.length > pendingRequired.length,
   };
 }
 

@@ -42,6 +42,7 @@ const ConsumablesControlPage = lazy(() => import("../modules/shared/consumables/
 const ProductInventoryPage = lazy(() => import("../modules/shared/product-inventory/ProductInventoryPage"));
 const DashboardGerencia = lazy(() => import("../modules/gerencia/Dashboard"));
 const PurchasesAlbumPage = lazy(() => import("../modules/gerencia/PurchasesAlbumPage"));
+const GerenciaControlPage = lazy(() => import("../modules/gerencia/GerenciaControlPage"));
 const DashboardFinanzas = lazy(() => import("../modules/finanzas/Dashboard"));
 const ViaticosWorkspace = lazy(() => import("../modules/finanzas/pages/ViaticosWorkspace"));
 const DashboardComercial = lazy(() => import("../modules/comercial/pages/Dashboard"));
@@ -88,6 +89,9 @@ const TIAssetsFinancieroPage = lazy(() => import("../modules/ti/pages/TIAssetsFi
 const TIAssetPublicLookupPage = lazy(() => import("../modules/ti/pages/TIAssetPublicLookupPage"));
 const SuggestionBoxPublicPage = lazy(() => import("../modules/suggestion-box/pages/SuggestionBoxPublicPage"));
 const ConsumableReceiptPublicPage = lazy(() => import("../modules/shared/consumables/ConsumableReceiptPublicPage"));
+const TrainingSurveyPublicPage = lazy(() => import("../modules/servicio/pages/TrainingSurveyPublicPage"));
+const ApplicantPublicFormPage = lazy(() => import("../modules/talento/pages/ApplicantPublicFormPage"));
+const TrainingExamPublicPage = lazy(() => import("../modules/servicio/pages/TrainingExamPublicPage"));
 const SuggestionBoxDashboardPage = lazy(() => import("../modules/suggestion-box/pages/SuggestionBoxDashboardPage"));
 const CollabDeliveriesFinancieroPage = lazy(() => import("../modules/collab/pages/CollabDeliveriesFinancieroPage"));
 const CollabDeliveriesGerenciaPage   = lazy(() => import("../modules/collab/pages/CollabDeliveriesGerenciaPage"));
@@ -243,6 +247,10 @@ const AppRoutes = () => {
         {}
         <Route path="/buzon-sugerencias" element={<SuggestionBoxPublicPage />} />
         <Route path="/recepcion-consumibles/:token" element={<ConsumableReceiptPublicPage />} />
+        <Route path="/encuesta-entrenamiento/:token" element={<TrainingSurveyPublicPage />} />
+        <Route path="/postular/:token" element={<ApplicantPublicFormPage />} />
+        <Route path="/evaluacion-entrenamiento/:token" element={<TrainingExamPublicPage />} />
+        <Route path="/evaluacion-entrenamiento/:token/resultado/:resultKey" element={<TrainingExamPublicPage />} />
       </Route>
 
       {/* =======================================
@@ -300,6 +308,9 @@ const AppRoutes = () => {
           <Route path="/dashboard/gerencia" element={<DashboardGerencia />} />
           <Route path="/dashboard/gerencia/aprobaciones-contratos" element={<PurchasesAlbumPage />} />
           <Route path="/dashboard/gerencia/compras-album" element={<PurchasesAlbumPage />} />
+          <Route element={<ProtectedRoute allowedRoles={["gerencia", "gerencia_general", "gerente_general"]} />}>
+            <Route path="/dashboard/gerencia/control" element={<GerenciaControlPage />} />
+          </Route>
           <Route path="/dashboard/finanzas" element={<DashboardFinanzas />} />
           <Route element={<ProtectedRoute allowedRoles={commercialDashboardRoles} />}>
             <Route path="/dashboard/comercial" element={<DashboardComercial />} />
@@ -308,6 +319,10 @@ const AppRoutes = () => {
           {/* Mapa en vivo del equipo (jefes de area); el backend filtra por equipo */}
           <Route element={<ProtectedRoute allowedRoles={["jefe_comercial"]} />}>
             <Route path="/dashboard/comercial/mapa-equipo" element={<TeamLiveMapPage />} />
+          </Route>
+          {/* Gerencia General: el backend le muestra todo el personal en salida operacional */}
+          <Route element={<ProtectedRoute allowedRoles={["gerencia_general", "gerente_general", "gerencia"]} />}>
+            <Route path="/dashboard/gerencia/mapa-equipo" element={<TeamLiveMapPage />} />
           </Route>
           <Route element={<ProtectedRoute allowedRoles={["jefe_servicio", "jefe_servicio_tecnico", "jefe_tecnico"]} />}>
             <Route path="/dashboard/servicio-tecnico/mapa-equipo" element={<TeamLiveMapPage />} />
@@ -340,8 +355,8 @@ const AppRoutes = () => {
             <Route path="/dashboard/comercial/acp-compras" element={<LegacyPublicPurchaseRedirect />} />
           </Route>
 
-          {/* Inventario de producto (CSV del ERP): solo Logistica y Operaciones, igual que el backend. */}
-          <Route element={<ProtectedRoute allowedRoles={["jefe_logistica", "logistica", "jefe_operaciones", "operaciones"]} strictRoles />}>
+          {/* Inventario de producto (CSV del ERP): cargan Logística y Operaciones; Gerencia consulta en solo lectura. */}
+          <Route element={<ProtectedRoute allowedRoles={["jefe_logistica", "logistica", "jefe_operaciones", "operaciones", "gerencia", "gerencia_general", "gerente_general"]} strictRoles />}>
             <Route path="/dashboard/inventario-producto" element={<ProductInventoryPage />} />
           </Route>
 
@@ -891,6 +906,7 @@ const AppRoutes = () => {
                   "ing_servicio",
                   "jefe_operaciones",
                   "operaciones",
+                   "jefe_financiero",
                   "jefe_logistica",
                   "logistica",
                   "backoffice_comercial",

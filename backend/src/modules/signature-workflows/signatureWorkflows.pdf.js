@@ -21,6 +21,7 @@ const C_GREY  = rgb(0.50, 0.50, 0.50);
 const C_LIGHT = rgb(0.78, 0.78, 0.78);
 const C_GREEN = rgb(0.05, 0.43, 0.18);
 const C_AMBER = rgb(0.62, 0.38, 0.04);
+const C_RED   = rgb(0.70, 0.11, 0.11);
 const C_BLUE  = rgb(0.07, 0.40, 0.70);
 
 // Tamaños de fuente (Times New Roman — norma APA)
@@ -232,9 +233,11 @@ async function appendSignatureBlock({
         y = addContinuationPage();
       }
 
-      const isSigned = String(signer.status || "").toLowerCase() === "signed";
-      const badgeText = isSigned ? "[FIRMADO]" : "[PENDIENTE]";
-      const badgeColor = isSigned ? C_GREEN : C_AMBER;
+      const signerStatus = String(signer.status || "").toLowerCase();
+      const isSigned = signerStatus === "signed";
+      const isRejected = signerStatus === "rejected";
+      const badgeText = isSigned ? "[FIRMADO]" : isRejected ? "[RECHAZADO]" : "[PENDIENTE]";
+      const badgeColor = isSigned ? C_GREEN : isRejected ? C_RED : C_AMBER;
 
       // Nombre + badge
       const nameText = `${signer.sequence_order}. ${safe(signer.name_snapshot || "Desconocido")}`;
@@ -252,6 +255,14 @@ async function appendSignatureBlock({
       // Fecha firma
       if (isSigned && signer.signed_at) {
         draw(page, `Firmado el: ${fmt(signer.signed_at)}`, { x: M, y, font: reg, size: FS_MICRO, color: C_GREY, maxWidth: CW });
+        y -= 12;
+      }
+
+      // Rechazo: fecha y motivo
+      if (isRejected) {
+        draw(page, `Rechazado el: ${fmt(signer.rejected_at)}`, { x: M, y, font: reg, size: FS_MICRO, color: C_RED, maxWidth: CW });
+        y -= 12;
+        draw(page, `Motivo: ${safe(signer.rejection_reason || "Sin motivo registrado")}`, { x: M, y, font: bold, size: FS_MICRO, color: C_RED, maxWidth: CW });
         y -= 12;
       }
 

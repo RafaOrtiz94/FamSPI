@@ -144,7 +144,49 @@ const transitionRegularization = async ({ regularizationId, actorUserId, actorRo
   return row;
 };
 
+const STANDARD_WORK_HOURS = Number(process.env.ATTENDANCE_STANDARD_WORK_HOURS || 8) || 8;
+
+// Salida olvidada: al aprobar, la hora pedida por el colaborador pasa a ser su salida de ese dia
+// (mismo calculo de horas que clockOut) y la solicitud queda como aplicada.
+const applyExitRegularization = async (regularization) => {
+  const exitAt = regularization?.requested_timestamp ? new Date(regularization.requested_timestamp) : null;
+  if (!exitAt || Number.isNaN(exitAt.getTime())) throw new Error("EXIT_TIME_MISSING");
+
+  const { rows } = await db.query(
+    `SELECT entry_time, lunch_start_time, lunch_end_time FROM user_attendance_records
+      WHERE user_id = $1 AND date = $2 LIMIT 1`,
+    [regularization.affected_user_id, regularization.attendance_date],
+  );
+  const record = rows[0];
+  let workedHours = 0;
+  if (record?.entry_time) {
+    let workedMs = exitAt - new Date(record.entry_time);
+    if (record.lunch_start_time && record.lunch_end_time) {
+      workedMs -= new Date(record.lunch_end_time) - new Date(record.lunch_start_time);
+    }
+    workedHours = Math.max(0, workedMs / 3600000);
+  }
+  const overtimeHours = workedHours > STANDARD_WORK_HOURS ? workedHours - STANDARD_WORK_HOURS : 0;
+
+  await db.query(
+    `UPDATE user_attendance_records
+        SET exit_time = $3,
+            exit_location = COALESCE(NULLIF(exit_location, ''), 'Regularizacion TH'),
+            is_overtime = $4, overtime_hours = $5, total_hours = $6, updated_at = NOW()
+      WHERE user_id = $1 AND date = $2`,
+    [regularization.affected_user_id, regularization.attendance_date, exitAt, overtimeHours > 0, overtimeHours, workedHours],
+  );
+
+  const updated = await db.query(
+    `UPDATE attendance_regularizations SET status = 'applied', applied_at = NOW(), updated_at = NOW()
+      WHERE id = $1 RETURNING *`,
+    [regularization.id],
+  );
+  return updated.rows[0];
+};
+
 module.exports = {
+  applyExitRegularization,
   canApproveRegularization,
   createRegularization,
   listRegularizations,

@@ -1,4 +1,5 @@
 const db = require("../../config/db");
+const { getActiveUserIdsByRoles, notifyServiceUsers, humanDate } = require("./serviceNotifications");
 const logger = require("../../config/logger");
 const { google } = require("googleapis");
 const { Readable } = require("stream");
@@ -353,6 +354,22 @@ const getCapacitaciones = async (req, res) => {
   }
 };
 
+const notifyTrainingToTeam = async (req, { title, message, trainingId }) => {
+  try {
+    const userIds = await getActiveUserIdsByRoles();
+    await notifyServiceUsers({
+      userIds,
+      skipUserId: req.user?.id,
+      title,
+      message,
+      source: "servicio.cronograma.capacitacion",
+      meta: { capacitacion_id: trainingId },
+    });
+  } catch (err) {
+    logger.warn({ err }, "No se pudo avisar la capacitación al equipo de servicio");
+  }
+};
+
 const createCapacitacion = async (req, res) => {
   try {
     const {
@@ -372,6 +389,11 @@ const createCapacitacion = async (req, res) => {
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *;`,
       [titulo, descripcion, instructor, modalidad, fecha, hora_inicio, hora_fin, ubicacion]
     );
+    await notifyTrainingToTeam(req, {
+      title: "Nueva capacitación programada",
+      message: `«${titulo || "Capacitación"}» el ${humanDate(fecha)}${hora_inicio ? ` a las ${String(hora_inicio).slice(0, 5)}` : ""}${ubicacion ? ` · ${ubicacion}` : ""}.`,
+      trainingId: rows[0]?.id_capacitacion,
+    });
     res.status(201).json(rows[0]);
   } catch (err) {
     console.error("❌ Error creando capacitación:", err);
@@ -402,6 +424,14 @@ const updateCapacitacion = async (req, res) => {
       [titulo, descripcion, instructor, modalidad, fecha, hora_inicio, hora_fin, ubicacion, estado, id]
     );
     if (!rows.length) return res.status(404).json({ error: "Capacitación no encontrada" });
+    const cancelled = ["cancelada", "cancelado"].includes(String(estado || "").toLowerCase());
+    await notifyTrainingToTeam(req, {
+      title: cancelled ? "Capacitación cancelada" : "Capacitación actualizada",
+      message: cancelled
+        ? `«${titulo || "Capacitación"}» del ${humanDate(fecha)} se canceló.`
+        : `«${titulo || "Capacitación"}» queda el ${humanDate(fecha)}${hora_inicio ? ` a las ${String(hora_inicio).slice(0, 5)}` : ""}.`,
+      trainingId: Number(id),
+    });
     res.json(rows[0]);
   } catch (err) {
     console.error("❌ Error actualizando capacitación:", err);
@@ -412,7 +442,17 @@ const updateCapacitacion = async (req, res) => {
 const deleteCapacitacion = async (req, res) => {
   try {
     const { id } = req.params;
-    await db.query(`DELETE FROM servicio.cronograma_capacitacion WHERE id_capacitacion=$1;`, [id]);
+    const { rows: deleted } = await db.query(
+      `DELETE FROM servicio.cronograma_capacitacion WHERE id_capacitacion=$1 RETURNING titulo, fecha;`,
+      [id],
+    );
+    if (deleted[0]) {
+      await notifyTrainingToTeam(req, {
+        title: "Capacitación cancelada",
+        message: `«${deleted[0].titulo || "Capacitación"}» del ${humanDate(deleted[0].fecha)} se canceló.`,
+        trainingId: Number(id),
+      });
+    }
     res.json({ message: "Capacitación eliminada correctamente" });
   } catch (err) {
     console.error("❌ Error eliminando capacitación:", err);
@@ -603,10 +643,119 @@ const createActividadTecnica = async (req, res) => {
         RETURNING *`,
       [userId, activityDate, title, notes, status, req.user?.id || null, req.user?.email || null],
     );
+    await notifyServiceUsers({
+      userIds: [userId],
+      skipUserId: req.user?.id,
+      title: "Nueva actividad en tu cronograma",
+      message: `${req.user?.fullname || "La jefatura"} te agendó «${title}» para el ${humanDate(activityDate)}.`,
+      source: "servicio.cronograma.actividad",
+      meta: { activity_id: rows[0]?.id },
+    });
     res.status(201).json({ ok: true, row: rows[0] });
   } catch (err) {
     console.error("❌ Error creando actividad técnica:", err);
     res.status(500).json({ ok: false, error: "Error al crear actividad técnica" });
+  }
+};
+
+// Corrección de una actividad agendada en el cronograma (solo jefatura de servicio, ver la ruta).
+// Solo filas de servicio.cronograma_actividades_tecnicas: mantenimientos, inspecciones, retiros y
+// correctivos se corrigen en su propio expediente. status 'cancelado' la quita del cronograma.
+const updateActividadTecnica = async (req, res) => {
+  try {
+    await ensureTechnicalActivitiesTable();
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ ok: false, error: "Actividad inválida" });
+
+    const body = req.body || {};
+    const sets = [];
+    const params = [];
+    const add = (column, value) => {
+      params.push(value);
+      sets.push(`${column} = $${params.length}`);
+    };
+
+    if (body.activity_date !== undefined) {
+      const d = String(body.activity_date || "").slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return res.status(400).json({ ok: false, error: "La fecha no es válida" });
+      add("activity_date", d);
+    }
+    if (body.title !== undefined) {
+      const t = String(body.title || "").trim();
+      if (!t) return res.status(400).json({ ok: false, error: "El título es obligatorio" });
+      add("title", t.slice(0, 200));
+    }
+    if (body.notes !== undefined) add("notes", String(body.notes || "").trim() || null);
+    if (body.user_id !== undefined) {
+      const uid = body.user_id === null || body.user_id === "" ? null : Number(body.user_id);
+      if (uid !== null) {
+        if (!Number.isInteger(uid)) return res.status(400).json({ ok: false, error: "Técnico inválido" });
+        const { rows: found } = await db.query(`SELECT id FROM public.users WHERE id = $1`, [uid]);
+        if (!found.length) return res.status(400).json({ ok: false, error: "El técnico no existe" });
+      }
+      add("user_id", uid);
+    }
+    if (body.status !== undefined) {
+      const st = String(body.status || "").toLowerCase();
+      if (!["programado", "confirmado", "en_proceso", "cancelado"].includes(st)) {
+        return res.status(400).json({ ok: false, error: "Estado no permitido" });
+      }
+      add("status", st);
+    }
+    if (!sets.length) return res.status(400).json({ ok: false, error: "No hay cambios" });
+
+    const { rows: before } = await db.query(
+      `SELECT user_id, activity_date, title FROM servicio.cronograma_actividades_tecnicas WHERE id = $1`,
+      [id],
+    );
+    params.push(id);
+    const { rows } = await db.query(
+      `UPDATE servicio.cronograma_actividades_tecnicas
+          SET ${sets.join(", ")}, updated_at = now()
+        WHERE id = $${params.length}
+        RETURNING *`,
+      params,
+    );
+    if (!rows.length) return res.status(404).json({ ok: false, error: "La actividad no existe" });
+
+    // Aviso (campana + push + correo) a quien tenía la actividad y a quien la recibe.
+    const prev = before[0] || {};
+    const next = rows[0];
+    const common = { source: "servicio.cronograma.actividad", skipUserId: req.user?.id, meta: { activity_id: id } };
+    const prevUser = prev.user_id ? Number(prev.user_id) : null;
+    const nextUser = next.user_id ? Number(next.user_id) : null;
+    if (String(next.status).toLowerCase() === "cancelado") {
+      await notifyServiceUsers({
+        ...common,
+        userIds: [prevUser],
+        title: "Se quitó una actividad de tu cronograma",
+        message: `«${prev.title || next.title}» del ${humanDate(prev.activity_date || next.activity_date)} ya no está en tu cronograma.`,
+      });
+    } else if (prevUser !== nextUser) {
+      await notifyServiceUsers({
+        ...common,
+        userIds: [prevUser],
+        title: "Una actividad pasó a otro técnico",
+        message: `«${prev.title || next.title}» del ${humanDate(prev.activity_date)} ya no está asignada a ti.`,
+      });
+      await notifyServiceUsers({
+        ...common,
+        userIds: [nextUser],
+        title: "Nueva actividad en tu cronograma",
+        message: `Te asignaron «${next.title}» para el ${humanDate(next.activity_date)}.`,
+      });
+    } else {
+      await notifyServiceUsers({
+        ...common,
+        userIds: [nextUser],
+        title: "Se corrigió una actividad de tu cronograma",
+        message: `«${next.title}» queda para el ${humanDate(next.activity_date)}.`,
+      });
+    }
+    res.json({ ok: true, row: rows[0] });
+  } catch (err) {
+    console.error("❌ Error actualizando actividad técnica:", err);
+    res.status(500).json({ ok: false, error: "Error al actualizar la actividad" });
   }
 };
 
@@ -801,24 +950,11 @@ const generateDisinfectionPDF = withWorkflowTracking(async (req, res) => {
   try {
     const gate = await runTemplateCompatibilityGate(req, res, "F.ST-02");
     if (!gate.ok) return;
-
-    console.log("🎯 Controller: Received disinfection PDF request", {
-      user: req.user?.email || req.user?.name || 'Unknown',
-      hasBody: !!req.body,
-      bodyKeys: Object.keys(req.body || {}),
-      signaturePresent: !!req.body?.firma_ing_SC,
-      signatureLength: req.body?.firma_ing_SC?.length,
-      attachmentsPresent: !!req.body?.adjunto_evidencia,
-      attachmentCount: req.body?.adjunto_evidencia?.length || 0
-    });
-
-    // Pass user info to the PDF generation function
-    req.userInfo = req.user; // Make user info available to the service
-    console.log("🎯 Controller: User info attached", { userInfo: req.userInfo });
+    req.userInfo = req.user;
     await generatePDF(req, res);
   } catch (err) {
-    console.error("❌ Error generando PDF de desinfección:", err);
-    res.status(500).json({ error: "Error generando PDF de desinfección" });
+    logger.error({ err }, "Error generando F.ST-02");
+    res.status(500).json({ ok: false, message: "Error generando el F.ST-02" });
   }
 }, { document_code: "F.ST-02", stage_key: "desinfeccion" });
 
@@ -1779,6 +1915,7 @@ module.exports = {
   updateDisponibilidadTecnico,
   listActividadesTecnicas,
   createActividadTecnica,
+  updateActividadTecnica,
   getTechnicalScheduleFeed: getTechnicalScheduleFeedController,
   getActionQueue: getActionQueueController,
   getEquipos,

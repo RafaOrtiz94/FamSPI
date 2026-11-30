@@ -1,11 +1,12 @@
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { FiArrowUpRight, FiCalendar, FiUser, FiFileText, FiClipboard, FiChevronLeft } from "react-icons/fi";
+import { FiArrowUpRight, FiCalendar, FiUser, FiFileText, FiClipboard, FiChevronLeft, FiEdit2, FiTrash2 } from "react-icons/fi";
 import Modal from "../../../core/ui/components/Modal";
 import Button from "../../../core/ui/components/Button";
 import { useUI } from "../../../core/ui/UIContext";
 import Fst07ResultPanel from "../components/solicitudes/Fst07ResultPanel";
+import { updateTechnicalActivity } from "../../../core/api/availabilityApi";
 import { ServiceFormBody, FormTile } from "./ServiceForms";
 import { SERVICE_FORMS, formsForCategory, formContextFor, formPrefillFor } from "./formRegistry";
 import {
@@ -43,6 +44,7 @@ export const activityFromEvent = (event) => {
     sourceId: event.source_id,
     sourceType: event.source_type,
     category: event.category,
+    activityId: event.activity_id || null,
   };
 };
 
@@ -76,11 +78,104 @@ const Detail = ({ icon: Icon, label, value }) =>
     </div>
   ) : null;
 
+const inputClass = "mt-1 w-full rounded-xl border px-3 py-2 text-sm outline-none focus:ring-2";
+const inputStyle = { borderColor: "var(--st-border)", color: "var(--st-text)", background: "var(--st-surface)" };
+
+/** Corrección de una actividad agendada (solo jefatura de servicio). */
+const EditActivityForm = ({ activity, team = [], onSaved, onBack, saving, setSaving }) => {
+  const { showToast } = useUI();
+  const [form, setForm] = useState({
+    activity_date: activity.date || "",
+    title: activity.title || "",
+    notes: activity.notes || "",
+    user_id: activity.ownerId ? String(activity.ownerId) : "",
+  });
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const set = (key) => (event) => setForm((prev) => ({ ...prev, [key]: event.target.value }));
+  const ownerMissing = form.user_id && !team.some((row) => String(row.user_id) === form.user_id);
+
+  const save = async (payload, message) => {
+    setSaving(true);
+    try {
+      await updateTechnicalActivity(activity.activityId, payload);
+      showToast(message, "success");
+      onSaved?.();
+    } catch (err) {
+      showToast(err?.response?.data?.error || err?.response?.data?.message || "No se pudo guardar la corrección", "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const submit = (event) => {
+    event.preventDefault();
+    save(
+      {
+        activity_date: form.activity_date,
+        title: form.title.trim(),
+        notes: form.notes.trim(),
+        user_id: form.user_id ? Number(form.user_id) : null,
+      },
+      "Actividad corregida",
+    );
+  };
+
+  return (
+    <form onSubmit={submit} className="space-y-3">
+      <p className="rounded-[var(--st-radius-md)] px-3 py-2 text-xs" style={{ background: "var(--st-surface-sunken)", color: "var(--st-text-muted)" }}>
+        Corrige la fecha, el técnico o el detalle si se agendó con un error. El cambio queda en la auditoría.
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="block text-xs font-medium" style={{ color: "var(--st-text-muted)" }}>
+          Fecha
+          <input type="date" required value={form.activity_date} onChange={set("activity_date")} className={inputClass} style={inputStyle} />
+        </label>
+        <label className="block text-xs font-medium" style={{ color: "var(--st-text-muted)" }}>
+          Técnico
+          <select value={form.user_id} onChange={set("user_id")} className={inputClass} style={inputStyle}>
+            <option value="">Sin técnico</option>
+            {ownerMissing ? <option value={form.user_id}>{activity.owner || "Técnico actual"}</option> : null}
+            {team.map((row) => (
+              <option key={row.user_id} value={String(row.user_id)}>{row.fullname || row.name || row.email}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <label className="block text-xs font-medium" style={{ color: "var(--st-text-muted)" }}>
+        Título
+        <input required maxLength={120} value={form.title} onChange={set("title")} className={inputClass} style={inputStyle} />
+      </label>
+      <label className="block text-xs font-medium" style={{ color: "var(--st-text-muted)" }}>
+        Notas
+        <textarea rows={3} value={form.notes} onChange={set("notes")} className={inputClass} style={inputStyle} />
+      </label>
+
+      <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:items-center sm:justify-between">
+        {confirmCancel ? (
+          <div className="flex flex-wrap items-center gap-2 text-xs" style={{ color: "var(--st-text-muted)" }}>
+            ¿Quitarla del cronograma?
+            <Button type="button" variant="danger" loading={saving} onClick={() => save({ status: "cancelado" }, "Actividad quitada del cronograma")}>Sí, quitar</Button>
+            <Button type="button" variant="secondary" disabled={saving} onClick={() => setConfirmCancel(false)}>No</Button>
+          </div>
+        ) : (
+          <Button type="button" variant="ghost" leftIcon={FiTrash2} disabled={saving} onClick={() => setConfirmCancel(true)} className="whitespace-nowrap">
+            Quitar del cronograma
+          </Button>
+        )}
+        <div className="flex flex-col-reverse gap-2 sm:flex-row">
+          <Button type="button" variant="secondary" disabled={saving} onClick={onBack} className="whitespace-nowrap">Cancelar</Button>
+          <Button type="submit" loading={saving} disabled={!form.title.trim() || !form.activity_date} className="whitespace-nowrap">Guardar corrección</Button>
+        </div>
+      </div>
+    </form>
+  );
+};
+
 /**
  * Modal de una actividad del área. canAct: quien puede ejecutar la acción
  * (el técnico asignado o la jefatura); el resto solo consulta.
  */
-const ActivityModal = ({ activity, open, onClose, onDone, canAct = false }) => {
+const ActivityModal = ({ activity, open, onClose, onDone, canAct = false, canEdit = false, team = [] }) => {
   const navigate = useNavigate();
   const { showToast } = useUI();
   const [step, setStep] = useState("detail");
@@ -119,6 +214,7 @@ const ActivityModal = ({ activity, open, onClose, onDone, canAct = false }) => {
   const form = formKey ? SERVICE_FORMS[formKey] : null;
   const forms = canAct ? formsForCategory(activity.category) : [];
   const modalWidth = form ? form.maxWidth : step === "result" ? "max-w-2xl" : "max-w-lg";
+  const editable = canEdit && Boolean(activity.activityId);
 
   const backButton = (
     <button
@@ -137,7 +233,7 @@ const ActivityModal = ({ activity, open, onClose, onDone, canAct = false }) => {
       open={open}
       onClose={close}
       disableClose={saving}
-      title={form ? `${form.code} · ${form.label}` : activity.kindLabel}
+      title={form ? `${form.code} · ${form.label}` : step === "edit" ? "Corregir actividad" : activity.kindLabel}
       maxWidth={modalWidth}
     >
       <AnimatePresence mode="wait">
@@ -183,6 +279,11 @@ const ActivityModal = ({ activity, open, onClose, onDone, canAct = false }) => {
             ) : null}
 
             <div className="flex flex-col gap-2 pt-1 sm:flex-row-reverse">
+              {editable ? (
+                <Button variant="secondary" leftIcon={FiEdit2} onClick={() => setStep("edit")} className="w-full justify-center sm:w-auto">
+                  Corregir actividad
+                </Button>
+              ) : null}
               {activity.registrar && canAct ? (
                 <Button leftIcon={FiClipboard} onClick={() => setStep("result")} className="w-full justify-center sm:w-auto">
                   Registrar resultado F.ST-07
@@ -202,11 +303,32 @@ const ActivityModal = ({ activity, open, onClose, onDone, canAct = false }) => {
                 </Button>
               ) : null}
             </div>
+            {canEdit && !activity.activityId && activity.sourcePath ? (
+              <p className="text-xs" style={{ color: "var(--st-text-faint)" }}>
+                Esta actividad viene de su propio proceso: si tiene un error, corrígela en su expediente.
+              </p>
+            ) : null}
             {activity.registrar && !canAct ? (
               <p className="text-xs" style={{ color: "var(--st-text-faint)" }}>
                 Solo el técnico asignado o la jefatura de servicio registran el resultado.
               </p>
             ) : null}
+          </motion.div>
+        ) : step === "edit" ? (
+          <motion.div key="edit" initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 12 }} className="space-y-3">
+            {backButton}
+            <EditActivityForm
+              activity={activity}
+              team={team}
+              saving={saving}
+              setSaving={setSaving}
+              onBack={() => setStep("detail")}
+              onSaved={() => {
+                setStep("detail");
+                onDone?.();
+                onClose?.();
+              }}
+            />
           </motion.div>
         ) : form ? (
           <motion.div key={step} initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 12 }} className="space-y-3">

@@ -55,3 +55,7 @@ Prefijo `/api/v1/product-inventory`. Roles: `jefe_logistica`, `logistica`, `jefe
 - `GET /product-inventory/export?report=stock|planning|alerts` (`productInventoryExport.service.js`), mismos roles que el modulo. Boton "Exportar Excel" en la cabecera exporta la pestana abierta (no en Cargas).
 - stock: hojas Existencias (por producto) y Por lote. planning: Cobertura, Lotes en riesgo, Conciliacion y "Como se calcula" (`PLANNING_METHOD`, mantener sincronizado con `productInventoryPlanning.service.js`). alerts: Por vencer (dias de la UI), Agotado o bajo minimo, No alcanza para despachos, Cambios vs carga anterior.
 - Demanda planificada: maximo / meses del contrato (`contract_start`/`contract_end` del expediente; 12 si no hay plazo).
+
+## Gerencia en solo lectura (2026-11-28)
+
+Decisión del usuario: Gerencia General consulta existencias, alertas, planificación, historial de cargas, grupos y el reporte (`readOnlyRoles = ["gerencia"]`, grupo que incluye gerencia_general). La carga de CSV y los PATCH (ajustes, vínculo al catálogo, grupos excluidos) siguen solo para Logística y Operaciones. La pantalla oculta esas acciones (`readOnly`), abre en Existencias y el aviso de inventario viejo no le pide subirlo.

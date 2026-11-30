@@ -50,3 +50,9 @@ export const createTechnicalActivity = async ({ activity_date, title, notes = ""
  });
  return data?.row || data;
 };
+
+// Corregir una actividad del cronograma (solo jefatura de servicio; el backend lo valida).
+export const updateTechnicalActivity = async (id, payload = {}) => {
+ const { data } = await api.put(`/servicio/actividades/${id}`, payload);
+ return data?.row || data;
+};

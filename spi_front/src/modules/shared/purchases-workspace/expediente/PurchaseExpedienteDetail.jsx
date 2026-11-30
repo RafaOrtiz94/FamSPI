@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
@@ -32,6 +32,8 @@ import PublicPurchaseComplianceTab from './tabs/PublicPurchaseComplianceTab';
 import { hasRole, hasAnyRole, isManager as isManagerRole } from '../purchaseRoleGroups';
 import ProcessNotesFab from '../../../../core/ui/components/ProcessNotesFab';
 import { getAvailabilityStatus } from './availabilityStatus';
+import { getPurchaseStatusLabel } from '../purchaseStatusLabels';
+import { StageProvider } from './components/StageKit';
 
 const EASE_OUT = [0.23, 1, 0.32, 1];
 
@@ -79,6 +81,10 @@ function computePendingTabs(purchase, type, userRoles = []) {
   const isComercialOrMgr = isComercial || isMgr;
   const isBkOrMgr = isBackoffice || isMgr;
   const isAcpOrMgr = isAcp || isMgr;
+  // Disponibilidad, proforma y reserva: Jefe de Operaciones (antes ACP). Proforma firmada: gerencia o ACP.
+  const isOpsLead = hasRole(userRoles, 'jefe_operaciones');
+  const isAvailOrMgr = isOpsLead || isMgr;
+  const canUploadSignedProforma = isAcp || hasRole(userRoles, 'gerencia');
   const isComBkOrMgr = isComercial || isBackoffice || isMgr;
   const isDelivery = isLogistica || isOps || isTecnico || isMgr;
 
@@ -121,9 +127,9 @@ function computePendingTabs(purchase, type, userRoles = []) {
 
     // ── Tab: DISPONIBILIDAD ─────────────────────────────────────────────
     // ACP must send availability email to provider (purchase just arrived to ACP)
-    mark('disponibilidad', status === 'sent_to_acp'                     && isAcpOrMgr);
+    mark('disponibilidad', status === 'sent_to_acp'                     && isAvailOrMgr);
     // ACP must register the provider's response — until response is registered
-    mark('disponibilidad', availStatus === 'acp_availability_requested' && !purchase?.provider_response_at && isAcpOrMgr);
+    mark('disponibilidad', availStatus === 'acp_availability_requested' && !purchase?.provider_response_at && isAvailOrMgr);
     // Once provider response is registered, asesor comercial must confirm with client
     mark('disponibilidad', availStatus === 'acp_availability_requested' && Boolean(purchase?.provider_response_at) && isComercialOrMgr);
     // Comercial must register the client's CU decision
@@ -131,15 +137,15 @@ function computePendingTabs(purchase, type, userRoles = []) {
     // Comercial must obtain client's binding import approval
     mark('disponibilidad', availStatus === 'acp_availability_import_pending'  && isComercialOrMgr);
     // After availability confirmed, ACP must request the proforma from provider
-    mark('disponibilidad', availStatus === 'acp_availability_confirmed' && !hasInternalReservation(purchase) && !purchase?.extra?.proforma_request_sent_at && isAcpOrMgr);
+    mark('disponibilidad', availStatus === 'acp_availability_confirmed' && !hasInternalReservation(purchase) && !purchase?.extra?.proforma_request_sent_at && isAvailOrMgr);
     // After proforma requested, ACP must upload the unsigned proforma (activates reservation)
-    mark('disponibilidad', availStatus === 'acp_availability_confirmed' && !hasInternalReservation(purchase) && Boolean(purchase?.extra?.proforma_request_sent_at) && !purchase?.extra?.proforma_file_id && isAcpOrMgr);
+    mark('disponibilidad', availStatus === 'acp_availability_confirmed' && !hasInternalReservation(purchase) && Boolean(purchase?.extra?.proforma_request_sent_at) && !purchase?.extra?.proforma_file_id && isAvailOrMgr);
     // After unsigned proforma uploaded, ACP must upload the signed proforma (enables contract)
-    mark('disponibilidad', availStatus === 'acp_availability_confirmed' && !hasInternalReservation(purchase) && Boolean(purchase?.extra?.proforma_file_id) && !purchase?.extra?.proforma_signed_file_id && isAcpOrMgr);
+    mark('disponibilidad', availStatus === 'acp_availability_confirmed' && !hasInternalReservation(purchase) && Boolean(purchase?.extra?.proforma_file_id) && !purchase?.extra?.proforma_signed_file_id && canUploadSignedProforma);
 
     // ── Tab: CONTRATO ───────────────────────────────────────────────────
     // Backoffice draft (after signed proforma is uploaded by ACP)
-    mark('contrato', Boolean(purchase?.extra?.proforma_signed_file_id) &&
+    mark('contrato', (Boolean(purchase?.extra?.proforma_signed_file_id) || hasInternalReservation(purchase)) &&
                       ((status === 'client_registered' && inspectionHandledByBc) || (status === 'inspection_requested' && (purchase?.site_inspection_ready_for_installation || purchase?.inspection_site_ready_for_installation))) &&
                       !purchase?.contract_document_id && isBkOrMgr);
     // Comercial uploads client-signed
@@ -149,12 +155,12 @@ function computePendingTabs(purchase, type, userRoles = []) {
     mark('contrato', status === 'contract_available'                 && isComBkOrMgr);
 
     // ── Tab: LOGISTICA ──────────────────────────────────────────────────
-    // comercial must request delivery dates once the contract is signed/available
-    mark('logistica', status === 'contract_available'                && isComercialOrMgr);
+    // Operaciones solicita las fechas de entrega con el contrato firmado (backend: solo operaciones).
+    mark('logistica', status === 'contract_available'                && (isOps || isMgr));
     // logistics/ops/tecnico respond to the date request
     mark('logistica', status === 'delivery_dates_requested'          && isDelivery);
-    // backoffice/manager confirm the submitted dates
-    mark('logistica', status === 'delivery_dates_submitted'          && isBkOrMgr);
+    // Con fechas definidas, Operaciones registra la llegada del equipo (backend: jefe_operaciones).
+    mark('logistica', status === 'delivery_dates_submitted'          && (isOps || isMgr));
     mark('logistica', (status === 'waiting_dispatch' || status === 'dispatch_ready') && isDelivery);
     mark('logistica', ['pending_reception','received_pending_serial'].includes(serialSt) && isDelivery);
 
@@ -178,9 +184,9 @@ function computePendingTabs(purchase, type, userRoles = []) {
 
     // ── Tab: DISPONIBILIDAD ─────────────────────────────────────────────
     // ACP must start the availability request to provider
-    mark('disponibilidad', status === 'pending_provider_assignment'        && isAcpOrMgr);
+    mark('disponibilidad', status === 'pending_provider_assignment'        && isAvailOrMgr);
     // ACP must register the provider's response
-    mark('disponibilidad', status === 'waiting_provider_response'          && isAcpOrMgr);
+    mark('disponibilidad', status === 'waiting_provider_response'          && isAvailOrMgr);
     // Comercial must register the client's CU decision
     mark('disponibilidad', status === 'waiting_client_cu_approval'         && isComercialOrMgr);
     // ACP must confirm import awareness
@@ -190,11 +196,11 @@ function computePendingTabs(purchase, type, userRoles = []) {
 
     // ── Tab: ACP ────────────────────────────────────────────────────────
     // ACP requests or uploads proforma
-    mark('acp', status === 'waiting_proforma'              && isAcpOrMgr);
+    mark('acp', status === 'waiting_proforma'              && isAvailOrMgr);
     // ACP or manager confirms reservation
-    mark('acp', status === 'proforma_received'             && isAcpOrMgr);
+    mark('acp', status === 'proforma_received'             && isAvailOrMgr);
     // Only acp_comercial submits signed proforma
-    mark('acp', status === 'waiting_signed_proforma'       && isAcp);
+    mark('acp', status === 'waiting_signed_proforma'       && canUploadSignedProforma);
     // Portal checklist / portal submission
     mark('acp', (status === 'portal_checklist_pending' ||
                  status === 'pending_portal_submission')   && isAcpOrMgr);
@@ -229,7 +235,7 @@ function computePendingTabs(purchase, type, userRoles = []) {
    locked → workflow hasn't reached this tab's stage yet (not clickable)
    done   → workflow has moved past this tab's stage (green check, still clickable)
 ───────────────────────────────────────────────────────────────────────── */
-function computeTabStates(purchase, type) {
+export function computeTabStates(purchase, type) {
   if (!purchase) return { locked: new Set(), done: new Set() };
 
   const status = purchase?.status || '';
@@ -286,8 +292,11 @@ function computeTabStates(purchase, type) {
     } else if (!atOrPast('sent_to_acp')) locked.add('disponibilidad');
     else if (
       Boolean(purchase?.extra?.proforma_signed_file_id) ||   // proforma firmada = todos los pasos del tab completos
-      atOrPast('client_registration_requested')              // fallback: status avanzó más allá de disponibilidad
+      hasInternalReservation(purchase) ||                    // stock interno: no hay proforma del proveedor
+      atOrPast('pending_contract_client_signature')          // el contrato ya se generó
     ) done.add('disponibilidad');
+    // Antes bastaba con pasar el registro del cliente: el Resumen daba Disponibilidad por completada
+    // mientras la proforma firmada (que el contrato exige) seguía pendiente.
 
     // contrato: unlock from client_registration_requested; contract_available ES el
     // paso final del tab (contrato ya disponible/firmado), no algo que deba superarse.
@@ -309,7 +318,8 @@ function computeTabStates(purchase, type) {
 
     // entrenamiento: unlock once la entrega fue completada (mismo motivo que arriba,
     // 'installation_pending' no es un status real de compra privada).
-    if (!atOrPast('delivered_signed')) locked.add('entrenamiento');
+    // Entrenamiento: se abre al cerrar la instalación (F.ST-14 fase 2) o al entregar.
+    if (!atOrPast('delivered_signed') && purchase?.installation_workflow?.visual_reception?.installation_completion?.status === 'completed' !== true) locked.add('entrenamiento');
 
     // insumos: unlock from contract_available (supply control can start then)
     if (!atOrPast('contract_available')) locked.add('insumos');
@@ -361,16 +371,24 @@ function computeTabStates(purchase, type) {
     if (!atOrPast('pending_contract') && purchase?.client_registered_at) locked.add('contrato');
     else if (atOrPast('contract_available')) done.add('contrato');
 
-    // logistica: unlock from contract_available; done when inspection starts
+    // logistica: unlock from contract_available; done when the delivery is completed
     if (!atOrPast('contract_available'))       locked.add('logistica');
-    else if (atOrPast('inspection_requested')) done.add('logistica');
+    else if (atOrPast('delivered_signed'))     done.add('logistica');
 
-    // tecnica: unlock from inspection_requested
-    if (!atOrPast('inspection_requested'))       locked.add('tecnica');
-    else if (atOrPast('delivery_act_generated')) done.add('tecnica');
+    // tecnica: en la compra pública la inspección no es un estado sino un dato que se registra
+    // al subir la proforma firmada; Técnica (inspección, F.ST-14, acta F.ST-10 y cierre) se abre desde
+    // ahí. Antes quedaba bloqueada hasta 'completed' y el F.ST-10 no se podía cargar.
+    const publicInspectionRequested = Boolean(
+      purchase?.inspection_request_id || (purchase?.inspection_min_date && purchase?.inspection_max_date),
+    );
+    const publicInstallationClosed =
+      purchase?.installation_workflow?.visual_reception?.installation_completion?.status === 'completed';
+    if (!publicInspectionRequested && !atOrPast('pending_contract')) locked.add('tecnica');
+    else if (publicInstallationClosed) done.add('tecnica');
 
     // entrenamiento: unlock from installation_pending
-    if (!atOrPast('installation_pending')) locked.add('entrenamiento');
+    // Entrenamiento: se abre al cerrar la instalación (F.ST-14 fase 2) o al completar la compra.
+    if (!atOrPast('installation_pending') && purchase?.installation_workflow?.visual_reception?.installation_completion?.status === 'completed' !== true) locked.add('entrenamiento');
 
     // insumos: unlock from contract_available
     if (!atOrPast('contract_available')) locked.add('insumos');
@@ -385,7 +403,7 @@ function computeTabStates(purchase, type) {
    or null if the purchase is complete / no action needed.
    { tabId, tabLabel, description, actor, urgent }
 ───────────────────────────────────────────────────────────────────────── */
-function computeNextAction(purchase, type, userRoles = []) {
+export function computeNextAction(purchase, type, userRoles = []) {
   if (!purchase) return null;
 
   const status   = purchase?.status || '';
@@ -400,6 +418,8 @@ function computeNextAction(purchase, type, userRoles = []) {
   const isLogistica  = hasRole(userRoles, 'logistica');
   const isOps        = hasRole(userRoles, 'operaciones');
   const isDelivery   = isLogistica || isOps || isTecnico || isManager;
+  const isOpsLead    = hasRole(userRoles, 'jefe_operaciones');
+  const canUploadSignedProforma = isAcp || hasRole(userRoles, 'gerencia');
 
   // Terminal states — no action needed
   if (['completed','rejected','cancelled','delivered_signed'].includes(status)) return null;
@@ -416,27 +436,27 @@ function computeNextAction(purchase, type, userRoles = []) {
 
     // ── Comercial → enviar a ACP (fallback: normalmente se envia solo al crear) ──
     { tabId: 'flujo_comercial',
-      description: 'Solicita disponibilidad a ACP Comercial para preparar la oferta.',
+      description: 'Solicita la disponibilidad a Operaciones para preparar la oferta.',
       actor: 'Asesor Comercial',
       when: status === 'pending_backoffice' && !purchase?.business_case_id && (isComercial || isManager) },
 
     // ── ACP → verificar disponibilidad ─────────────────────────────
     { tabId: 'disponibilidad',
       description: 'Verifica disponibilidad en inventario interno o solicita al proveedor.',
-      actor: 'ACP Comercial',
-      when: status === 'sent_to_acp' && (isAcp || isManager) },
+      actor: 'Jefe de Operaciones',
+      when: status === 'sent_to_acp' && (isOpsLead || isManager) },
 
     // ── ACP → enviar el correo de disponibilidad al proveedor (antes de registrar respuesta) ──
     { tabId: 'disponibilidad',
       description: 'Envía el correo de disponibilidad al proveedor desde el chat del proceso.',
-      actor: 'ACP Comercial',
-      when: availStatus === 'acp_availability_requested' && !purchase?.availability_email_sent_at && !purchase?.provider_response_at && (isAcp || isManager) },
+      actor: 'Jefe de Operaciones',
+      when: availStatus === 'acp_availability_requested' && !purchase?.availability_email_sent_at && !purchase?.provider_response_at && (isOpsLead || isManager) },
 
     // ── ACP → registrar respuesta del proveedor ────────────────────
     { tabId: 'disponibilidad',
       description: 'Registra la respuesta del proveedor sobre disponibilidad del equipo.',
-      actor: 'ACP Comercial',
-      when: availStatus === 'acp_availability_requested' && !purchase?.provider_response_at && (isAcp || isManager) },
+      actor: 'Jefe de Operaciones',
+      when: availStatus === 'acp_availability_requested' && !purchase?.provider_response_at && (isOpsLead || isManager) },
 
     // ── Asesor Comercial → confirmar respuesta del proveedor con el cliente ───
     { tabId: 'disponibilidad',
@@ -499,20 +519,20 @@ function computeNextAction(purchase, type, userRoles = []) {
     // ── ACP → solicitar proforma al proveedor ─────────────────────
     { tabId: 'disponibilidad',
       description: 'Envía email al proveedor solicitando la proforma para los equipos confirmados.',
-      actor: 'ACP Comercial',
-      when: availStatus === 'acp_availability_confirmed' && !hasInternalReservation(purchase) && !purchase?.extra?.proforma_request_sent_at && (isAcp || isManager) },
+      actor: 'Jefe de Operaciones',
+      when: availStatus === 'acp_availability_confirmed' && !hasInternalReservation(purchase) && !purchase?.extra?.proforma_request_sent_at && (isOpsLead || isManager) },
 
     // ── ACP → subir proforma sin firmar + reserva ─────────────────
     { tabId: 'disponibilidad',
       description: 'Sube la proforma sin firmar enviada por el proveedor; se activa la reserva del equipo.',
-      actor: 'ACP Comercial',
-      when: availStatus === 'acp_availability_confirmed' && !hasInternalReservation(purchase) && Boolean(purchase?.extra?.proforma_request_sent_at) && !purchase?.extra?.proforma_file_id && (isAcp || isManager) },
+      actor: 'Jefe de Operaciones',
+      when: availStatus === 'acp_availability_confirmed' && !hasInternalReservation(purchase) && Boolean(purchase?.extra?.proforma_request_sent_at) && !purchase?.extra?.proforma_file_id && (isOpsLead || isManager) },
 
     // ── ACP → subir proforma firmada (habilita contrato) ──────────
     { tabId: 'disponibilidad',
-      description: 'Firma y sube la proforma del proveedor para habilitar la gestión del contrato.',
+      description: 'Sube la proforma firmada por Gerencia para habilitar la gestión del contrato.',
       actor: 'Gerencia General / ACP Comercial',
-      when: availStatus === 'acp_availability_confirmed' && !hasInternalReservation(purchase) && Boolean(purchase?.extra?.proforma_file_id) && !purchase?.extra?.proforma_signed_file_id && (isAcp || isManager) },
+      when: availStatus === 'acp_availability_confirmed' && !hasInternalReservation(purchase) && Boolean(purchase?.extra?.proforma_file_id) && !purchase?.extra?.proforma_signed_file_id && canUploadSignedProforma },
 
     // ── Backoffice → generar contrato borrador (después de proforma firmada) ─
     { tabId: 'contrato',
@@ -537,9 +557,9 @@ function computeNextAction(purchase, type, userRoles = []) {
 
     // ── Comercial → solicitar fechas de entrega ────────────────────
     { tabId: 'logistica',
-      description: 'Solicita las fechas de entrega del equipo al equipo de logística.',
-      actor: 'Asesor Comercial',
-      when: status === 'contract_available' && (isComercial || isManager) },
+      description: 'Solicita y registra las fechas de entrega del equipo (el contrato ya está firmado).',
+      actor: 'Operaciones',
+      when: status === 'contract_available' && (isOps || isManager) },
 
     // ── Logística/Ops → registrar fechas ──────────────────────────
     { tabId: 'logistica',
@@ -549,9 +569,9 @@ function computeNextAction(purchase, type, userRoles = []) {
 
     // ── Backoffice → confirmar fechas ──────────────────────────────
     { tabId: 'logistica',
-      description: 'Revisa y confirma las fechas de entrega registradas por logística.',
-      actor: 'Backoffice Comercial',
-      when: status === 'delivery_dates_submitted' && (isBackoffice || isManager) },
+      description: 'Registra la llegada del equipo para pasar a despacho.',
+      actor: 'Jefe de Operaciones',
+      when: status === 'delivery_dates_submitted' && (isOps || isManager) },
 
     // ── Logística → despacho ───────────────────────────────────────
     { tabId: 'logistica',
@@ -588,13 +608,13 @@ function computeNextAction(purchase, type, userRoles = []) {
 
     { tabId: 'disponibilidad',
       description: 'Asigna el proveedor e inicia la consulta de disponibilidad.',
-      actor: 'ACP Comercial',
-      when: status === 'pending_provider_assignment' && (isAcp || isManager) },
+      actor: 'Jefe de Operaciones',
+      when: status === 'pending_provider_assignment' && (isOpsLead || isManager) },
 
     { tabId: 'disponibilidad',
       description: 'Registra la respuesta del proveedor sobre disponibilidad del equipo.',
-      actor: 'ACP Comercial',
-      when: status === 'waiting_provider_response' && (isAcp || isManager) },
+      actor: 'Jefe de Operaciones',
+      when: status === 'waiting_provider_response' && (isOpsLead || isManager) },
 
     { tabId: 'disponibilidad',
       description: 'Registra si el cliente acepta la disponibilidad en condición de uso.',
@@ -609,9 +629,14 @@ function computeNextAction(purchase, type, userRoles = []) {
       when: status === 'waiting_acp_import_confirmation' && (isAcp || isManager) },
 
     { tabId: 'acp',
-      description: 'Gestiona la proforma: solicita, confirma reserva y sube la versión firmada.',
-      actor: 'ACP Comercial',
-      when: ['waiting_proforma','proforma_received','waiting_signed_proforma'].includes(status) && (isAcp || isManager) },
+      description: 'Gestiona la proforma: solicítala al proveedor y confirma la reserva.',
+      actor: 'Jefe de Operaciones',
+      when: ['waiting_proforma','proforma_received'].includes(status) && (isOpsLead || isManager) },
+
+    { tabId: 'acp',
+      description: 'Sube la proforma firmada por Gerencia.',
+      actor: 'Gerencia General / ACP Comercial',
+      when: status === 'waiting_signed_proforma' && canUploadSignedProforma },
 
     { tabId: 'acp',
       description: 'Completa el checklist del portal e ingresa la oferta al sistema.',
@@ -680,13 +705,13 @@ function computeWaitingState(purchase, type, userRoles = []) {
       description: 'Debe enviar la solicitud a ACP para verificar disponibilidad.',
       when: status === 'pending_backoffice' && isAcp },
 
-    { waitingFor: 'ACP Comercial',
+    { waitingFor: 'Jefe de Operaciones',
       description: 'Está verificando disponibilidad del equipo en inventario interno o con el proveedor.',
-      when: status === 'sent_to_acp' && (isComercial || isBackoffice) },
+      when: status === 'sent_to_acp' && (isComercial || isBackoffice || isAcp) },
 
-    { waitingFor: 'ACP Comercial',
+    { waitingFor: 'Jefe de Operaciones',
       description: 'Está registrando la respuesta del proveedor sobre disponibilidad del equipo.',
-      when: availStatus === 'acp_availability_requested' && !purchase?.provider_response_at && (isComercial || isBackoffice) },
+      when: availStatus === 'acp_availability_requested' && !purchase?.provider_response_at && (isComercial || isBackoffice || isAcp) },
 
     { waitingFor: 'Asesor Comercial',
       description: 'Debe confirmar con el cliente la respuesta del proveedor y autorizar continuar o cancelar el proceso.',
@@ -696,16 +721,16 @@ function computeWaitingState(purchase, type, userRoles = []) {
       description: 'Está preparando la oferta para enviar al cliente.',
       when: status === 'price_improvement_requested' && (isComercial || isAcp) },
 
-    { waitingFor: 'ACP Comercial',
+    { waitingFor: 'Jefe de Operaciones',
       description: 'Debe solicitar la proforma al proveedor para los equipos confirmados.',
-      when: availStatus === 'acp_availability_confirmed' && !hasInternalReservation(purchase) && !purchase?.extra?.proforma_request_sent_at && (isComercial || isBackoffice) },
+      when: availStatus === 'acp_availability_confirmed' && !hasInternalReservation(purchase) && !purchase?.extra?.proforma_request_sent_at && (isComercial || isBackoffice || isAcp) },
 
-    { waitingFor: 'ACP Comercial',
+    { waitingFor: 'Jefe de Operaciones',
       description: 'Está esperando la proforma del proveedor para activar la reserva del equipo.',
-      when: availStatus === 'acp_availability_confirmed' && !hasInternalReservation(purchase) && Boolean(purchase?.extra?.proforma_request_sent_at) && !purchase?.extra?.proforma_file_id && (isComercial || isBackoffice) },
+      when: availStatus === 'acp_availability_confirmed' && !hasInternalReservation(purchase) && Boolean(purchase?.extra?.proforma_request_sent_at) && !purchase?.extra?.proforma_file_id && (isComercial || isBackoffice || isAcp) },
 
     { waitingFor: 'Gerencia General / ACP Comercial',
-      description: 'Debe firmar y aprobar la proforma del proveedor para habilitar la gestión del contrato.',
+      description: 'Gerencia debe firmar la proforma del proveedor y subirla (o ACP) para habilitar el contrato.',
       when: availStatus === 'acp_availability_confirmed' && !hasInternalReservation(purchase) && Boolean(purchase?.extra?.proforma_file_id) && !purchase?.extra?.proforma_signed_file_id && (isComercial || isBackoffice) },
 
     { waitingFor: 'Asesor Comercial',
@@ -731,17 +756,17 @@ function computeWaitingState(purchase, type, userRoles = []) {
         (status === 'inspection_requested' && (purchase?.site_inspection_ready_for_installation || purchase?.inspection_site_ready_for_installation))
       ) && !purchase?.contract_document_id && (isComercial || isAcp) },
 
-    { waitingFor: 'Asesor Comercial',
-      description: 'Debe solicitar las fechas de entrega del equipo al equipo de logística.',
-      when: status === 'contract_available' && (isBackoffice || isAcp) },
+    { waitingFor: 'Operaciones',
+      description: 'Debe solicitar y registrar las fechas de entrega del equipo.',
+      when: status === 'contract_available' && (isComercial || isBackoffice || isAcp || isLogistica || isTecnico) },
 
     { waitingFor: 'Logística / Operaciones',
       description: 'Está registrando las fechas de entrega propuestas para el despacho del equipo.',
       when: status === 'delivery_dates_requested' && (isComercial || isBackoffice) },
 
-    { waitingFor: 'Backoffice Comercial',
-      description: 'Debe revisar y confirmar las fechas de entrega registradas por logística.',
-      when: status === 'delivery_dates_submitted' && (isComercial || isDelivery) },
+    { waitingFor: 'Jefe de Operaciones',
+      description: 'Debe registrar la llegada del equipo para pasar a despacho.',
+      when: status === 'delivery_dates_submitted' && (isComercial || isBackoffice || isAcp || isLogistica || isTecnico) },
 
     { waitingFor: 'Logística / Técnico',
       description: 'El equipo de despacho está coordinando la entrega del equipo.',
@@ -757,13 +782,13 @@ function computeWaitingState(purchase, type, userRoles = []) {
 
   ] : [
 
-    { waitingFor: 'ACP Comercial',
+    { waitingFor: 'Jefe de Operaciones',
       description: 'Está asignando el proveedor e iniciando la consulta de disponibilidad.',
-      when: status === 'pending_provider_assignment' && (isComercial || isBackoffice) },
+      when: status === 'pending_provider_assignment' && (isComercial || isBackoffice || isAcp) },
 
-    { waitingFor: 'ACP Comercial',
+    { waitingFor: 'Jefe de Operaciones',
       description: 'Está esperando y registrando la respuesta del proveedor sobre disponibilidad.',
-      when: status === 'waiting_provider_response' && (isComercial || isBackoffice) },
+      when: status === 'waiting_provider_response' && (isComercial || isBackoffice || isAcp) },
 
     { waitingFor: 'Asesor Comercial',
       description: 'Debe registrar si el cliente acepta la disponibilidad en condición de uso.',
@@ -773,9 +798,13 @@ function computeWaitingState(purchase, type, userRoles = []) {
       description: 'Debe confirmar que el cliente está asegurado para proceder con la importación.',
       when: status === 'waiting_acp_import_confirmation' && (isComercial || isBackoffice) },
 
-    { waitingFor: 'ACP Comercial',
-      description: 'Está gestionando la proforma: confirmación de reserva y versión firmada.',
-      when: ['waiting_proforma','proforma_received','waiting_signed_proforma'].includes(status) && (isComercial || isBackoffice) },
+    { waitingFor: 'Jefe de Operaciones',
+      description: 'Está gestionando la proforma con el proveedor y la reserva del equipo.',
+      when: ['waiting_proforma','proforma_received'].includes(status) && (isComercial || isBackoffice || isAcp) },
+
+    { waitingFor: 'Gerencia General / ACP Comercial',
+      description: 'Gerencia debe firmar la proforma y subirla (o ACP).',
+      when: status === 'waiting_signed_proforma' && (isComercial || isBackoffice) },
 
     { waitingFor: 'ACP Comercial',
       description: 'Está completando el checklist del portal e ingresando la oferta al sistema.',
@@ -838,32 +867,32 @@ const AVAIL_STATUS_LABELS = {
   cu_available_pending_approval: 'CU — pendiente cliente',
 };
 
-const TABS_PUBLIC = [
+export const TABS_PUBLIC = [
   { id: 'resumen',        label: 'Resumen',            icon: FiActivity    },
   { id: 'cumplimiento',   label: 'Cumplimiento',       icon: FiClipboard   },
   { id: 'disponibilidad', label: 'Disponibilidad',     icon: FiCheckCircle },
   { id: 'acp',            label: 'ACP / Portal',        icon: FiGlobe       },
   { id: 'contrato',       label: 'Contrato',            icon: FiFileText    },
-  { id: 'logistica',      label: 'Logística Equipo',    icon: FiPackage     },
+  { id: 'logistica',      label: 'Logística',           icon: FiPackage     },
   { id: 'tecnica',        label: 'Técnica',             icon: FiTool        },
   { id: 'entrenamiento',  label: 'Entrenamiento',       icon: FiBookOpen    },
-  { id: 'insumos',        label: 'Control de Insumos',  icon: FiGrid        },
-  { id: 'timeline',       label: 'Timeline',            icon: FiClock       },
-  { id: 'auditoria',      label: 'Auditoria',           icon: FiShield      },
+  { id: 'insumos',        label: 'Control de insumos',  icon: FiGrid        },
+  { id: 'timeline',       label: 'Línea de tiempo',     icon: FiClock       },
+  { id: 'auditoria',      label: 'Auditoría',           icon: FiShield      },
 ];
 
 /* Compra privada: Flujo Comercial en lugar de ACP/Portal (no aplica en privadas) */
-const TABS_PRIVATE = [
+export const TABS_PRIVATE = [
   { id: 'resumen',        label: 'Resumen',            icon: FiActivity    },
-  { id: 'flujo_comercial',label: 'Flujo Comercial',    icon: FiTrendingUp  },
+  { id: 'flujo_comercial',label: 'Flujo comercial',    icon: FiTrendingUp  },
   { id: 'disponibilidad', label: 'Disponibilidad',     icon: FiCheckCircle },
   { id: 'contrato',       label: 'Contrato',            icon: FiFileText    },
-  { id: 'logistica',      label: 'Logística Equipo',    icon: FiPackage     },
+  { id: 'logistica',      label: 'Logística',           icon: FiPackage     },
   { id: 'tecnica',        label: 'Técnica',             icon: FiTool        },
   { id: 'entrenamiento',  label: 'Entrenamiento',       icon: FiBookOpen    },
-  { id: 'insumos',        label: 'Control de Insumos',  icon: FiGrid        },
-  { id: 'timeline',       label: 'Timeline',            icon: FiClock       },
-  { id: 'auditoria',      label: 'Auditoria',           icon: FiShield      },
+  { id: 'insumos',        label: 'Control de insumos',  icon: FiGrid        },
+  { id: 'timeline',       label: 'Línea de tiempo',     icon: FiClock       },
+  { id: 'auditoria',      label: 'Auditoría',           icon: FiShield      },
 ];
 
 /* Etiqueta de responsable por tab, usada en el listado de Resumen.
@@ -872,8 +901,8 @@ const TABS_PRIVATE = [
 const TAB_ROLE_LABELS = {
   comercial:       'Asesor / Backoffice Comercial',
   flujo_comercial: 'Asesor / Backoffice Comercial',
-  disponibilidad:  'ACP Comercial',
-  acp:             'ACP Comercial',
+  disponibilidad:  'Jefe de Operaciones',
+  acp:             'ACP Comercial / Jefe de Operaciones',
   contrato:        'Backoffice / ACP Comercial',
   logistica:       'Logística / Operaciones',
   tecnica:         'Servicio Técnico',
@@ -979,7 +1008,7 @@ export const PurchaseAvailabilityPanel = ({ id, type }) => {
             type="button"
             onClick={handleForward}
             disabled={forwarding}
-            className="inline-flex items-center gap-2 rounded-lg bg-ink-slate px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
           >
             {forwarding ? 'Enviando...' : 'Solicitar disponibilidad a ACP'}
           </button>
@@ -991,7 +1020,7 @@ export const PurchaseAvailabilityPanel = ({ id, type }) => {
   return <AvailabilityTab purchase={purchase} type={type} userRoles={userRoles} hasRole={hasRole} refresh={refresh} />;
 };
 
-const PurchaseExpedienteDetail = ({ id, type, expanded = false, onToggleExpand = null }) => {
+const PurchaseExpedienteDetail = ({ id, type, expanded = false, onToggleExpand = null, onUpdated = null }) => {
   const navigate       = useNavigate();
   const { user }     = useAuth();
   const userRoles    = useMemo(() => normalizeRoles(user), [user]);
@@ -999,6 +1028,15 @@ const PurchaseExpedienteDetail = ({ id, type, expanded = false, onToggleExpand =
 
   const { purchase, timeline, loading, error, refresh } = usePurchaseExpediente(id, type);
   const prefersReducedMotion = useReducedMotion();
+
+  // Cuando una accion cambia el expediente, la lista del workspace se recarga (estado, avance, Te toca).
+  const lastUpdatedRef = useRef(null);
+  useEffect(() => {
+    const stamp = purchase ? `${purchase.status}|${purchase.updated_at}` : null;
+    if (!stamp) return;
+    if (lastUpdatedRef.current && lastUpdatedRef.current !== stamp) onUpdated?.();
+    lastUpdatedRef.current = stamp;
+  }, [purchase, onUpdated]);
 
   // Un correo al proveedor enviado desde el chat (disponibilidad, proforma, reserva) avanza el
   // paso en el backend: recargar el expediente para reflejarlo.
@@ -1057,6 +1095,10 @@ const PurchaseExpedienteDetail = ({ id, type, expanded = false, onToggleExpand =
     });
     return next;
   }, [stageLockedTabs, businessCaseBlocked, contractBlockedByBc, tabs, type]);
+  const stageTabs = useMemo(
+    () => tabs.filter((tab) => !['resumen', 'timeline', 'auditoria', 'cumplimiento'].includes(tab.id)),
+    [tabs],
+  );
   const nextAction = useMemo(
     () => businessCaseBlocked ? null : computeNextAction(purchase, type, userRoles),
     [businessCaseBlocked, purchase, type, userRoles],
@@ -1094,49 +1136,51 @@ const PurchaseExpedienteDetail = ({ id, type, expanded = false, onToggleExpand =
   return (
     <div className="flex flex-col h-full min-h-0">
       {/* Expediente header */}
-      <div className="flex-shrink-0 px-6 py-4 bg-white border-b border-slate-200">
+      <div className="flex-shrink-0 border-b border-slate-100 bg-gradient-to-r from-sky-50 via-white to-indigo-50/60 px-5 py-4 sm:px-6">
         <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[10px] font-medium uppercase tracking-wider text-warm-ash">
-                {type === 'public' ? 'Compra Pública' : 'Compra Privada'}
-              </span>
-              <span className="text-[10px] text-slate-300">·</span>
-              <span className="text-[10px] font-medium text-warm-ash">{offerLabel}</span>
+          <div className="flex min-w-0 items-start gap-3">
+            <motion.span
+              initial={prefersReducedMotion ? false : { scale: 0.8, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ type: 'spring', stiffness: 320, damping: 22 }}
+              className={`hidden h-12 w-12 shrink-0 items-center justify-center rounded-2xl shadow-sm sm:flex ${type === 'public' ? 'bg-sky-100 text-sky-600' : 'bg-emerald-100 text-emerald-600'}`}
+            >
+              {type === 'public' ? <FiBriefcase size={22} aria-hidden="true" /> : <FiPackage size={22} aria-hidden="true" />}
+            </motion.span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-sky-700">
+                  {type === 'public' ? 'Compra pública' : 'Compra privada'}
+                </span>
+                {type !== 'public' && <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 ring-1 ring-slate-200">{offerLabel}</span>}
+                <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-medium text-slate-500 ring-1 ring-slate-200">N.º {String(purchase.id).length > 10 ? String(purchase.id).slice(0, 8).toUpperCase() : purchase.id}</span>
+              </div>
+              <h2 className="mt-0.5 truncate text-lg font-semibold tracking-tight text-slate-900">{clientName}</h2>
+              {purchase.equipment && (
+                <p className="mt-0.5 truncate text-xs text-slate-500">
+                  {Array.isArray(purchase.equipment)
+                    ? purchase.equipment.map((e) => e.model || e.name || e.equipment_name).filter(Boolean).join(', ')
+                    : '—'}
+                </p>
+              )}
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${['rejected', 'cancelled', 'business_case_rejected'].includes(purchase.status) ? 'bg-rose-50 text-rose-700' : ['completed', 'delivered_signed'].includes(purchase.status) ? 'bg-emerald-50 text-emerald-700' : 'bg-blue-50 text-blue-700'}`}>
+                  {getPurchaseStatusLabel(purchase.status)}
+                </span>
+                {purchase.availability_status && purchase.availability_status !== 'not_checked' && AVAIL_STATUS_LABELS[purchase.availability_status] && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 ring-1 ring-slate-200">
+                    <FiCheckCircle size={10} aria-hidden="true" /> {AVAIL_STATUS_LABELS[purchase.availability_status]}
+                  </span>
+                )}
+                {purchase.serial_status && purchase.serial_status !== 'not_applicable_yet' && SERIAL_STATUS_LABELS[purchase.serial_status] && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 ring-1 ring-slate-200">
+                    <FiPackage size={10} aria-hidden="true" /> {SERIAL_STATUS_LABELS[purchase.serial_status]}
+                  </span>
+                )}
+              </div>
             </div>
-            <h2 className="text-base font-semibold text-ink-slate tracking-tight mt-0.5 truncate">
-              {clientName}
-            </h2>
-            {purchase.equipment && (
-              <p className="text-xs text-warm-ash mt-0.5 truncate">
-                {Array.isArray(purchase.equipment)
-                  ? purchase.equipment.map((e) => e.model || e.name || e.equipment_name).filter(Boolean).join(', ')
-                  : '—'}
-              </p>
-            )}
           </div>
-          <div className="flex-shrink-0 flex items-center gap-2">
-            {purchase.serial_status && purchase.serial_status !== 'not_applicable_yet' && (
-              <span className="text-[10px] font-medium text-slate-500 hidden sm:block">
-                {SERIAL_STATUS_LABELS[purchase.serial_status]}
-              </span>
-            )}
-            {purchase.availability_status && purchase.availability_status !== 'not_checked' && (
-              <span className="text-[10px] font-medium text-slate-500 hidden sm:block">
-                {AVAIL_STATUS_LABELS[purchase.availability_status]}
-              </span>
-            )}
-            {onToggleExpand && (
-              <button
-                type="button"
-                onClick={onToggleExpand}
-                title={expanded ? 'Salir de pantalla completa (Esc)' : 'Pantalla completa'}
-                aria-label={expanded ? 'Salir de pantalla completa' : 'Pantalla completa'}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-ink-slate transition-colors duration-150 hover:bg-slate-100 cursor-pointer"
-              >
-                {expanded ? <FiMinimize2 size={14} aria-hidden="true" /> : <FiMaximize2 size={14} aria-hidden="true" />}
-              </button>
-            )}
+          <div className="flex flex-shrink-0 items-center gap-1.5">
             {/* BC como herramienta del expediente: acceso permanente, no solo mientras bloquea. */}
             {(businessCaseGate?.business_case_id || purchase.business_case_id) && (
               <button
@@ -1144,21 +1188,57 @@ const PurchaseExpedienteDetail = ({ id, type, expanded = false, onToggleExpand =
                 onClick={() => navigate(`/dashboard/business-case/workspace/${businessCaseGate?.business_case_id || purchase.business_case_id}`)}
                 title="Abrir Business Case"
                 aria-label="Abrir Business Case"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-ink-slate transition-colors duration-150 hover:bg-slate-100 cursor-pointer"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:border-blue-200 hover:text-blue-700 active:scale-95"
               >
-                <FiBriefcase size={14} aria-hidden="true" />
+                <FiBriefcase size={15} aria-hidden="true" />
+              </button>
+            )}
+            {onToggleExpand && (
+              <button
+                type="button"
+                onClick={onToggleExpand}
+                title={expanded ? 'Salir de pantalla completa (Esc)' : 'Pantalla completa'}
+                aria-label={expanded ? 'Salir de pantalla completa' : 'Pantalla completa'}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:border-blue-200 hover:text-blue-700 active:scale-95"
+              >
+                {expanded ? <FiMinimize2 size={15} aria-hidden="true" /> : <FiMaximize2 size={15} aria-hidden="true" />}
               </button>
             )}
             <button
+              type="button"
               onClick={refresh}
               aria-label="Actualizar expediente"
               title="Actualizar expediente"
               disabled={loading}
-              className={`p-1.5 rounded-lg text-warm-ash hover:bg-slate-100 transition-colors duration-150 cursor-pointer ${loading ? 'opacity-40' : ''}`}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:border-blue-200 hover:text-blue-700 active:scale-95 disabled:opacity-50"
             >
-              <FiRefreshCw size={13} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
+              <FiRefreshCw size={14} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
             </button>
           </div>
+        </div>
+        {/* Avance por etapas: cada punto es una pestaña operativa (verde = completada, azul = en curso). */}
+        <div className="mt-3 flex items-center gap-3">
+          <div className="flex flex-1 items-center gap-1">
+            {stageTabs.map((tab, index) => {
+              const state = lockedTabs.has(tab.id) ? 'locked' : doneTabs.has(tab.id) ? 'done' : 'current';
+              return (
+                <motion.button
+                  key={tab.id}
+                  type="button"
+                  title={`${tab.label} — ${state === 'done' ? 'completada' : state === 'locked' ? 'aún no comienza' : 'en curso'}`}
+                  onClick={() => state !== 'locked' && setActiveTab(tab.id)}
+                  initial={prefersReducedMotion ? false : { scaleX: 0 }}
+                  animate={{ scaleX: 1 }}
+                  transition={{ delay: index * 0.04, duration: 0.25, ease: EASE_OUT }}
+                  style={{ originX: 0 }}
+                  className={`h-1.5 flex-1 rounded-full transition ${state === 'done' ? 'bg-emerald-400' : state === 'current' ? 'bg-blue-400' : 'bg-slate-200'} ${state === 'locked' ? 'cursor-default' : 'cursor-pointer hover:opacity-80'}`}
+                />
+              );
+            })}
+          </div>
+          <span className="shrink-0 text-[11px] font-semibold tabular-nums text-slate-500">
+            {stageTabs.filter((tab) => doneTabs.has(tab.id) && !lockedTabs.has(tab.id)).length}/{stageTabs.length} etapas
+          </span>
         </div>
       </div>
 
@@ -1195,7 +1275,7 @@ const PurchaseExpedienteDetail = ({ id, type, expanded = false, onToggleExpand =
               <button
                 type="button"
                 onClick={() => navigate(`/dashboard/business-case/workspace/${businessCaseGate.business_case_id}`)}
-                className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-ink-slate px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-action-blue/40"
+                className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-action-blue/40"
               >
                 Abrir Business Case
                 <FiArrowRight size={13} aria-hidden="true" />
@@ -1207,7 +1287,7 @@ const PurchaseExpedienteDetail = ({ id, type, expanded = false, onToggleExpand =
 
       <AnimatePresence>
         {/* ── Acción disponible para el usuario ────────────────────── */}
-        {nextAction && activeTab !== nextAction.tabId && (
+        {nextAction && activeTab !== nextAction.tabId && activeTab !== 'resumen' && (
           <motion.div
             key="next-action"
             initial={{ opacity: 0, height: 0 }}
@@ -1269,7 +1349,7 @@ const PurchaseExpedienteDetail = ({ id, type, expanded = false, onToggleExpand =
         )}
 
         {/* ── En espera: otro rol está actuando ────────────────────── */}
-        {!businessCaseBlocked && !nextAction && waitingState && (
+        {!businessCaseBlocked && !nextAction && waitingState && activeTab !== 'resumen' && (
           <motion.div
             key="waiting"
             initial={{ opacity: 0, height: 0 }}
@@ -1317,7 +1397,7 @@ const PurchaseExpedienteDetail = ({ id, type, expanded = false, onToggleExpand =
       {/* Horizontal tab bar */}
       <div className="flex-shrink-0 bg-white border-b border-slate-200 overflow-x-auto" style={{ scrollbarWidth: 'none' }}>
         <div
-          className="flex items-center gap-0 px-4 h-10 min-w-max"
+          className="flex items-center gap-0 px-4 h-11 min-w-max"
           role="tablist"
           aria-label="Secciones del expediente"
         >
@@ -1350,13 +1430,13 @@ const PurchaseExpedienteDetail = ({ id, type, expanded = false, onToggleExpand =
                 transition={prefersReducedMotion ? { duration: 0 } : { delay: index * 0.03, duration: 0.14, ease: EASE_OUT }}
                 onClick={() => !isLocked && setActiveTab(tab.id)}
                 className={`
-                  relative inline-flex items-center gap-1.5 px-3 h-full text-[11px] font-medium
+                  relative inline-flex items-center gap-1.5 px-3 h-full text-xs font-medium
                   whitespace-nowrap flex-shrink-0 border-b-2 -mb-px
                   transition-colors duration-150
                   ${isLocked
                     ? 'border-transparent text-slate-300 cursor-not-allowed select-none'
                     : isActive
-                    ? 'border-action-blue text-ink-slate cursor-pointer'
+                    ? 'border-blue-600 text-blue-700 cursor-pointer bg-blue-50/40'
                     : isDone
                     ? 'border-transparent text-operative-green/70 hover:text-operative-green hover:border-green-200 cursor-pointer'
                     : isInProgress
@@ -1401,8 +1481,9 @@ const PurchaseExpedienteDetail = ({ id, type, expanded = false, onToggleExpand =
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -6 }}
             transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.16, ease: EASE_OUT }}
-            className="p-5"
+            className="mx-auto w-full max-w-6xl p-3 sm:p-5"
           >
+            <StageProvider value={{ nextAction, waitingState }}>
             {activeTab === 'resumen'        && <ExpedienteSummaryTab  {...summaryProps} {...tabProps} />}
             {activeTab === 'cumplimiento'   && <PublicPurchaseComplianceTab purchase={purchase} />}
             {activeTab === 'flujo_comercial'&& <PrivateFlowTab        {...tabProps} />}
@@ -1415,6 +1496,7 @@ const PurchaseExpedienteDetail = ({ id, type, expanded = false, onToggleExpand =
             {activeTab === 'insumos'       && <ConsumableFilesTab     {...tabProps} />}
             {activeTab === 'timeline'      && <ExpedienteTimelineTab  {...tabProps} timeline={timeline} />}
             {activeTab === 'auditoria'     && canViewAudit && <ExpedienteAuditTab {...tabProps} timeline={timeline} />}
+            </StageProvider>
           </motion.div>
         </AnimatePresence>
       </div>

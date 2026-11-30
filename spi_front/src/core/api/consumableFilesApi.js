@@ -155,6 +155,23 @@ export const reviewConsumableOrderExtra = async (orderId, payload) => {
   return data.data;
 };
 
+// Inventario del ERP para el egreso: { ready, uploaded_at, required_after }.
+export const getConsumableEgresoCheck = async (orderId) => {
+  const { data } = await api.get(`/consumable-files/orders/${orderId}/egreso-check`);
+  return data?.data || null;
+};
+
+// Despacho fisico de un egreso (jefe_logistica) o devolucion a backoffice con motivo.
+export const shipConsumableDispatch = async (batchId, { shipDate, notes }) => {
+  const { data } = await api.post(`/consumable-files/dispatches/${batchId}/ship`, { ship_date: shipDate, notes });
+  return data?.data || null;
+};
+export const returnConsumableDispatch = async (batchId, { reason }) => {
+  const { data } = await api.post(`/consumable-files/dispatches/${batchId}/return`, { reason });
+  return data?.data || null;
+};
+
+// Egreso + factura (backoffice_comercial): { egreso_number, invoice_number, invoice_date, notes, lines }.
 export const dispatchConsumableOrder = async (orderId, payload) => {
   const { data } = await api.post(`/consumable-files/orders/${orderId}/dispatch`, payload);
   return data.data;
@@ -264,4 +281,29 @@ export const createCatalogVersion = async (catalogId, payload) => {
 export const retireCatalogVersion = async (catalogId, versionId) => {
   const { data } = await api.patch(`/consumable-files/catalog/${catalogId}/versions/${versionId}/retire`);
   return data.data || [];
+};
+
+// Mejoras de flujo (migracion 363).
+// Factura de un egreso despachado (backoffice_comercial).
+export const invoiceConsumableDispatch = async (batchId, { invoiceNumber, invoiceDate, notes }) => {
+  const { data } = await api.post(`/consumable-files/dispatches/${batchId}/invoice`, { invoice_number: invoiceNumber, invoice_date: invoiceDate, notes });
+  return data?.data || null;
+};
+
+// Resolucion de una diferencia reportada por el cliente (jefe_logistica): replenish | closed.
+export const resolveConsumableReceipt = async (batchId, { resolution, notes, lines = [] }) => {
+  const { data } = await api.post(`/consumable-files/dispatches/${batchId}/receipt/resolve`, { resolution, notes, lines });
+  return data?.data || null;
+};
+
+// Semaforo de stock por linea (ok | low | none | unknown), sin cantidades.
+export const getConsumableStockStatus = async (fileId) => {
+  const { data } = await api.get(`/consumable-files/${fileId}/stock-status`);
+  return data?.data || [];
+};
+
+// Cobertura del canje en % (sin montos).
+export const previewConsumableSwap = async (fileId, { targetLineId, targetUnits, sources }) => {
+  const { data } = await api.post(`/consumable-files/${fileId}/swaps/preview`, { target_line_id: targetLineId, target_units: targetUnits, sources });
+  return data?.data || { coverage_pct: 0 };
 };

@@ -6,7 +6,8 @@ import {
   FiLoader, FiChevronDown, FiChevronUp, FiArrowRight, FiMail,
 } from 'react-icons/fi';
 import RoleGatedAction from '../../components/RoleGatedAction';
-import TabBadge from '../../components/TabBadge';
+import { StageHeader } from '../components/StageKit';
+import { EmptyIllustrated } from '../../../../../core/ui/components/PageKit';
 import FileUploadZone from '../../../../../core/ui/components/FileUploadZone';
 import {
   getEquipmentPurchaseApiError,
@@ -21,6 +22,9 @@ import {
   uploadProforma,
 } from '../../../../../core/api/equipmentPurchasesApi';
 import { openProcessEmail, providerEmailBody } from '../processEmail';
+
+// Proforma y reserva: Jefe de Operaciones (antes ACP, 2026-11-28) con las jefaturas de respaldo.
+const AVAILABILITY_ROLES = ['jefe_operaciones', 'gerencia', 'gerencia_general', 'jefe_comercial'];
 
 /* ─── helpers ─── */
 function daysUntil(dateStr) {
@@ -60,7 +64,7 @@ function ReservationPanel({ purchase, userRoles, refresh }) {
   const [freedExpanded,    setFreedExpanded]    = useState(false);
   const [error,            setError]            = useState(null);
 
-  const canManage = userRoles.some((r) => ['acp_comercial', 'gerencia', 'gerencia_general', 'jefe_comercial'].includes(r));
+  const canManage = userRoles.some((r) => AVAILABILITY_ROLES.includes(r));
 
   const hasReservation       = Boolean(purchase?.reservation_email_sent_at);
   const reservationExpiresAt = purchase?.reservation_expires_at;
@@ -142,7 +146,7 @@ function ReservationPanel({ purchase, userRoles, refresh }) {
             <FiCalendar size={18} />
           </div>
           <div>
-            <h3 className="text-sm font-semibold text-ink-slate">Reserva de equipos</h3>
+            <h3 className="text-base font-semibold text-slate-900">Reserva de equipos</h3>
             <p className="text-xs text-warm-ash">Válida por {15} días desde la fecha de solicitud</p>
           </div>
         </div>
@@ -342,20 +346,10 @@ const PublicAcpTab = ({ purchase, type, userRoles, refresh }) => {
 
   if (!isPurchasePublic) {
     return (
-      <div className="flex flex-col min-w-0">
-        <div className="flex items-center justify-between px-6 py-4 bg-white border-b border-slate-200">
-          <div>
-            <h2 className="text-lg font-semibold text-ink-slate">ACP / Portal Público</h2>
-            <p className="text-xs text-warm-ash mt-0.5">Solo para compras públicas</p>
-          </div>
-          <TabBadge status="n/a" />
-        </div>
-        <div className="flex flex-col items-center justify-center py-16 px-6">
-          <div className="p-5 bg-fog rounded-2xl w-fit mb-4">
-            <FiGlobe className="text-warm-ash" size={32} />
-          </div>
-          <h3 className="text-sm font-semibold text-ink-slate mb-1">No aplica</h3>
-          <p className="text-xs text-warm-ash text-center max-w-sm">Esta sección solo está disponible para compras públicas.</p>
+      <div className="flex min-w-0 flex-col gap-4">
+        <StageHeader stage="acp" title="ACP / Portal Público" subtitle="Esta etapa solo aplica a compras públicas." status="n/a" />
+        <div className="rounded-3xl border border-slate-200 bg-white">
+          <EmptyIllustrated icon={FiGlobe} tone="slate" title="Esta etapa no aplica" description="Solo se usa en compras públicas. No necesitas hacer nada aquí." />
         </div>
       </div>
     );
@@ -487,24 +481,18 @@ const PublicAcpTab = ({ purchase, type, userRoles, refresh }) => {
   };
 
   return (
-    <div className="flex flex-col min-w-0">
-      <div className="flex items-center justify-between px-6 py-4 bg-white border-b border-slate-200">
-        <div>
-          <h2 className="text-lg font-semibold text-ink-slate">ACP / Portal Público</h2>
-          <p className="text-xs text-warm-ash mt-0.5">Proformas, reserva, SOCE e inspección</p>
-        </div>
-        <TabBadge status={selectedResult ? 'completado' : 'pendiente'} />
-      </div>
+    <div className="flex min-w-0 flex-col gap-4">
+      <StageHeader stage="acp" title="ACP / Portal Público" subtitle="Proformas, reserva, portal SOCE e inspección." status={selectedResult ? 'completado' : 'pendiente'} />
 
-      <div className="p-6 space-y-6">
+      <div className="space-y-4">
         {error && (
-          <div className="p-4 bg-red-50 border border-red-200 rounded-xl">
+          <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl">
             <p className="text-xs text-red-700">{error}</p>
           </div>
         )}
 
         {/* Estado ACP — visible para todos los roles con acceso al workspace */}
-        <div className="bg-white rounded-xl border border-soft-border p-5 shadow-ambient">
+        <div className="rounded-3xl border border-slate-200 bg-white p-5">
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
             <p className="text-xs text-warm-ash">Estado ACP</p>
             <p className="text-sm font-medium text-ink-slate">
@@ -516,14 +504,16 @@ const PublicAcpTab = ({ purchase, type, userRoles, refresh }) => {
         {/* ══════════ PANEL DE RESERVA ══════════ */}
         <ReservationPanel purchase={purchase} userRoles={userRoles} refresh={refresh} />
 
-        {/* Proformas, Checklist y SOCE — solo acp_comercial, gerencia, jefe_comercial */}
-        <RoleGatedAction allowedRoles={['acp_comercial', 'gerencia', 'gerencia_general', 'jefe_comercial']} userRoles={userRoles}>
-          <div className="bg-white rounded-xl border border-soft-border p-5 shadow-ambient">
-            <div className="flex items-center gap-2 mb-4">
-              <FiGlobe className="text-action-blue" size={18} />
-              <h3 className="text-sm font-semibold text-ink-slate">Checklist del portal externo</h3>
+        {/* Proforma y reserva: Jefe de Operaciones (antes ACP, 2026-11-28). Proforma firmada: gerencia o ACP.
+            Checklist del portal y SOCE: ACP. */}
+        <RoleGatedAction allowedRoles={['acp_comercial', 'jefe_operaciones', 'gerencia', 'gerencia_general', 'jefe_comercial']} userRoles={userRoles}>
+          <div className="rounded-3xl border border-slate-200 bg-white p-5">
+            <div className="flex items-center gap-3 mb-4">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600"><FiGlobe size={17} /></span>
+              <h3 className="text-base font-semibold text-slate-900">Proforma, reserva y portal externo</h3>
             </div>
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+              <RoleGatedAction allowedRoles={AVAILABILITY_ROLES} userRoles={userRoles}>
               <div className="rounded-xl border border-slate-200 p-4">
                 <div className="flex items-center gap-2 mb-3">
                   <FiFileText className="text-action-blue" size={16} />
@@ -557,6 +547,7 @@ const PublicAcpTab = ({ purchase, type, userRoles, refresh }) => {
                   uploadedLabel="Proforma del proveedor"
                 />
               </div>
+              </RoleGatedAction>
 
               <div className="rounded-xl border border-slate-200 p-4">
                 <div className="flex items-center gap-2 mb-3">
@@ -564,7 +555,7 @@ const PublicAcpTab = ({ purchase, type, userRoles, refresh }) => {
                   <h4 className="text-sm font-medium text-ink-slate">Proforma firmada + inspección operativa</h4>
                 </div>
                 <div className="space-y-3">
-                  <RoleGatedAction allowedRoles={['acp_comercial']} userRoles={userRoles}>
+                  <RoleGatedAction allowedRoles={['acp_comercial', 'gerencia', 'gerencia_general']} userRoles={userRoles}>
                     <FileUploadZone
                       id="signed-proforma-file"
                       accept=".pdf,.doc,.docx"
@@ -700,6 +691,7 @@ const PublicAcpTab = ({ purchase, type, userRoles, refresh }) => {
                   className="min-h-10 rounded-xl border border-slate-200 px-3 text-xs"
                 />
               </div>
+<RoleGatedAction allowedRoles={['acp_comercial', 'gerencia', 'gerencia_general', 'jefe_comercial']} userRoles={userRoles}>
               <button
                 type="button"
                 onClick={handleUpdatePortalChecklist}
@@ -708,12 +700,14 @@ const PublicAcpTab = ({ purchase, type, userRoles, refresh }) => {
               >
                 Sincronizar checklist portal
               </button>
+              </RoleGatedAction>
             </div>
           </div>
 
-          {/* Declarar resultado SOCE */}
-          <div className="bg-white rounded-xl border border-soft-border p-5 shadow-ambient">
-            <h3 className="text-sm font-semibold text-ink-slate mb-4">Declarar resultado SOCE</h3>
+          {/* Declarar resultado SOCE — ACP */}
+          <RoleGatedAction allowedRoles={['acp_comercial', 'gerencia', 'gerencia_general', 'jefe_comercial']} userRoles={userRoles}>
+          <div className="rounded-3xl border border-slate-200 bg-white p-5">
+            <h3 className="text-base font-semibold text-slate-900 mb-4">Declarar resultado SOCE</h3>
             <textarea
               value={portalNotes}
               onChange={(e) => setPortalNotes(e.target.value)}
@@ -741,6 +735,7 @@ const PublicAcpTab = ({ purchase, type, userRoles, refresh }) => {
               ))}
             </div>
           </div>
+          </RoleGatedAction>
         </RoleGatedAction>
       </div>
     </div>

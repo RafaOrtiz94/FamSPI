@@ -95,6 +95,7 @@ const LIVE_MAP_ROLES = new Set([
   "rrhh",
   "gerencia_general",
   "gerente_general",
+  "gerencia", // mismo nivel que gerencia_general en el resto del sistema
 ]);
 
 const SERVICE_TEAM = ["ing_servicio", "esp_app", "tecnico"];
@@ -212,6 +213,7 @@ router.post("/clock-in-lunch", verifyToken, attendanceMarkLimiter, controller.cl
 router.post("/clock-out", verifyToken, attendanceMarkLimiter, controller.clockOut);
 router.post("/late-justification", verifyToken, controller.justifyLateArrival);
 router.post("/regularize-entry", verifyToken, controller.requestEntryRegularization);
+router.post("/regularize-exit", verifyToken, controller.requestExitRegularization);
 
 // Spanish aliases for iPhone shortcuts
 router.post("/marcar/entrada", verifyToken, attendanceMarkLimiter, controller.clockIn);

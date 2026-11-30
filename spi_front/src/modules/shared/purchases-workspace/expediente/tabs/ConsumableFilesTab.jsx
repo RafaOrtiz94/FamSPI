@@ -3,18 +3,14 @@ import {
   FiActivity,
   FiAlertCircle,
   FiArchive,
-  FiBox,
   FiCheckCircle,
   FiClock,
-  FiLayers,
   FiLoader,
   FiPackage,
   FiPlus,
   FiRefreshCw,
-  FiSearch,
   FiSend,
   FiShield,
-  FiTrash2,
   FiTruck,
   FiUpload,
 } from "react-icons/fi";
@@ -22,13 +18,11 @@ import {
 import { Link } from "react-router-dom";
 import { useUI } from "../../../../../core/ui/UIContext";
 import {
-  addConsumableFileLine,
   cancelConsumableFile,
   cancelConsumableOrder,
   createConsumableFileFromPurchase,
   createConsumableFileSection,
   createConsumableOrder,
-  deleteConsumableFileLine,
   dispatchConsumableOrder,
   downloadConsumableFileExport,
   setConsumableLinePrice,
@@ -37,16 +31,15 @@ import {
   getConsumableFile,
   getConsumableFileByPurchase,
   importConsumableFileBusinessCase,
-  importConsumableFileEquipment,
   registerConsumableFile,
   reviewConsumableOrderExtra,
-  searchConsumableCatalog,
   updateConsumableFile,
-  updateConsumableFileLine,
   uploadStandaloneConsumableDocument,
 } from "../../../../../core/api/consumableFilesApi";
 import { buildStandaloneFormStateFromFile } from "../../components/StandaloneConsumableForm";
 import TabBadge from "../../components/TabBadge";
+import { StageHeader } from "../components/StageKit";
+import { EmptyIllustrated } from "../../../../../core/ui/components/PageKit";
 import Modal from "../../../../../core/ui/components/Modal";
 import ConfirmDialog from "../../../../../core/ui/components/ConfirmDialog";
 import ConsumableDispatchModal from "../components/ConsumableDispatchModal";
@@ -55,8 +48,13 @@ import ConsumableDispatchHistory from "../components/ConsumableDispatchHistory";
 import ConsumableControlPanel from "../components/ConsumableControlPanel";
 import ConsumableSwapsPanel from "../components/ConsumableSwapsPanel";
 import ConsumableTimeline from "../components/ConsumableTimeline";
+import { getStockByCatalog } from "../../../../../core/api/productInventoryApi";
+import { getConsumableStockStatus } from "../../../../../core/api/consumableFilesApi";
+import { useAuth } from "../../../../../core/auth/AuthContext";
+import { ContractTerm } from "../components/ConsumableControlPanel";
+import ConsumableEmptyState from "../../../consumables/ConsumableVisuals";
 
-const ELEVATED_CARD = "rounded-2xl border border-soft-border bg-white shadow-ambient";
+const ELEVATED_CARD = "rounded-3xl border border-slate-200 bg-white";
 
 // Documentos previos al Control de Consumibles: el proceso (oferta, contrato, inspeccion,
 // entrega) ya ocurrio fuera del sistema. Aqui solo se sube evidencia; debe reflejar
@@ -76,16 +74,6 @@ const readFileAsBase64 = (file) => new Promise((resolve, reject) => {
   reader.readAsDataURL(file);
 });
 
-const STATUS_STYLES = {
-  draft: "bg-amber-soft text-caution-amber",
-  registered: "bg-green-soft text-operative-green",
-  cancelled: "bg-red-soft text-alert-red",
-  extra_pending: "bg-amber-soft text-caution-amber",
-  approved: "bg-blue-100 text-blue-700",
-  partially_dispatched: "bg-amber-soft text-caution-amber",
-  dispatched: "bg-green-soft text-operative-green",
-};
-
 const FILE_STATUS_BADGE = {
   draft: 'pending',
   registered: 'done',
@@ -102,6 +90,7 @@ const ORDER_STATUS_BADGE = {
   cancelled: 'blocked',
 };
 
+const formatMoney = (value) => Number(value || 0).toLocaleString("es-EC", { style: "currency", currency: "USD" });
 const formatNumber = (value) => {
   const number = Number(value || 0);
   if (!Number.isFinite(number)) return "0";
@@ -136,31 +125,11 @@ const currentPeriod = () => {
   return `${now.getFullYear()}-${month}`;
 };
 
-const extractEquipmentOptions = (purchase) => {
-  const seen = new Set();
-  return (Array.isArray(purchase?.equipment) ? purchase.equipment : [])
-    .map((item) => {
-      const equipmentId = item?.equipment_model_id || item?.model_id || item?.id || null;
-      if (!equipmentId || seen.has(String(equipmentId))) return null;
-      seen.add(String(equipmentId));
-      return {
-        id: Number(equipmentId),
-        label: item?.model || item?.name || item?.equipment_name || `Equipo ${equipmentId}`,
-      };
-    })
-    .filter(Boolean);
-};
+const CREATE_FILE_ROLES = new Set(["comercial", "asesor_comercial", "analista_comercial", "acp_comercial", "backoffice", "admin", "administrador"]);
 
-const EmptyBlock = ({ title, detail, action = null }) => (
-  <div className={`${ELEVATED_CARD} flex min-h-[220px] flex-col items-center justify-center gap-3 px-6 py-10 text-center`}>
-    <div className="rounded-full bg-slate-100 p-3 text-warm-ash">
-      <FiArchive size={22} />
-    </div>
-    <div className="space-y-1">
-      <p className="text-sm font-semibold text-ink-slate">{title}</p>
-      <p className="max-w-md text-xs leading-relaxed text-warm-ash">{detail}</p>
-    </div>
-    {action}
+const EmptyBlock = ({ title, detail, action = null, icon = FiArchive, tone = "sky" }) => (
+  <div className={ELEVATED_CARD}>
+    <EmptyIllustrated icon={icon} accents={[FiPackage, FiTruck]} tone={tone} title={title} description={detail} action={action} />
   </div>
 );
 
@@ -201,15 +170,14 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
   const [activeSectionId, setActiveSectionId] = useState(null);
   const [processNameDraft, setProcessNameDraft] = useState("");
   const [processCodeDraft, setProcessCodeDraft] = useState("");
-  const [catalogQuery, setCatalogQuery] = useState("");
-  const [catalogResults, setCatalogResults] = useState([]);
-  const [catalogLoading, setCatalogLoading] = useState(false);
-  const [boxQtyDraft, setBoxQtyDraft] = useState("1");
-  const [equipmentBoxQtyDraft, setEquipmentBoxQtyDraft] = useState("1");
-  const [selectedEquipmentId, setSelectedEquipmentId] = useState("");
   const [orderPeriod, setOrderPeriod] = useState(currentPeriod);
   const [orderNotes, setOrderNotes] = useState("");
   const [orderDrafts, setOrderDrafts] = useState({});
+  // Excedente: solo por la ventana "Solicitar excedente", con motivo; lo aprueba operaciones.
+  const [extraDrafts, setExtraDrafts] = useState({});
+  const [extraReason, setExtraReason] = useState("");
+  const [excessLine, setExcessLine] = useState(null);
+  const [excessUnits, setExcessUnits] = useState("");
   const [dispatchModalOrder, setDispatchModalOrder] = useState(null);
   const [versionsItem, setVersionsItem] = useState(null);
   const [sectionLabelDraft, setSectionLabelDraft] = useState("");
@@ -217,19 +185,25 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
   const [standaloneDraft, setStandaloneDraft] = useState(() => buildStandaloneFormStateFromFile(null));
   const [sectionModalOpen, setSectionModalOpen] = useState(false);
   const [orderModalOpen, setOrderModalOpen] = useState(false);
+  const { user: authUser } = useAuth();
+  const [extraReviewNotes, setExtraReviewNotes] = useState({});
+  const [orderConfirmOpen, setOrderConfirmOpen] = useState(false);
+  const [stockLevels, setStockLevels] = useState(null);
   // Vistas del expediente registrado: una tarea por pantalla en lugar de un scroll largo.
   const [detailView, setDetailView] = useState(null);
   const [expandedOrders, setExpandedOrders] = useState({});
   const [docsOpen, setDocsOpen] = useState(false);
 
-  const equipmentOptions = useMemo(() => extractEquipmentOptions(purchase), [purchase]);
   // Mismo criterio que el backend: excedentes/cancelacion = jefe_operaciones, despacho = jefe_logistica.
   const isOpsReviewer = userRoles.includes("jefe_operaciones");
   const isLogisticsReviewer = userRoles.includes("jefe_logistica");
+  // jefe_financiero ve el expediente como jefe_operaciones (consulta, sin aprobar ni cancelar).
+  const isFinanceViewer = userRoles.includes("jefe_financiero");
   // Existencia en bodega (inventario del ERP): mismos roles que el modulo de inventario.
-  const canSeeStock = userRoles.some((role) => ["jefe_operaciones", "operaciones", "jefe_logistica", "logistica", "admin", "administrador"].includes(role));
-  // Valores y precios: solo operaciones y gerencia.
-  const canSeeMoney = userRoles.some((role) => ["jefe_operaciones", "operaciones", "gerencia", "gerencia_general", "admin", "administrador"].includes(role));
+  const canSeeStock = userRoles.some((role) => ["jefe_operaciones", "operaciones", "jefe_financiero", "jefe_logistica", "logistica", "backoffice_comercial", "admin", "administrador"].includes(role));
+  // Valores y precios: operaciones, gerencia y backoffice_comercial (factura en el ERP).
+  const canSeeMoney = userRoles.some((role) => ["jefe_operaciones", "operaciones", "jefe_financiero", "gerencia", "gerencia_general", "backoffice_comercial", "admin", "administrador"].includes(role));
+  const isBilling = userRoles.includes("backoffice_comercial");
   const canManageLifecycle = isOpsReviewer;
 
   const purchaseLink = useMemo(() => ({
@@ -250,9 +224,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
     [activeSection?.lines],
   );
   // En borrador el comercial puede desplegar los sugeridos en 0 para cargarles cajas directamente.
-  const [showZeroLines, setShowZeroLines] = useState(false);
-  const zeroLinesCount = (activeSection?.lines?.length || 0) - linesWithMaxQuantity.length;
-  const visibleLines = showZeroLines ? (activeSection?.lines || []) : linesWithMaxQuantity;
+  const visibleLines = linesWithMaxQuantity;
   const linesWithMaxQuantityTotal = (detail?.sections || [])
     .reduce((total, section) => total + (section.lines || []).filter((line) => Number(line.max_units) > 0).length, 0);
 
@@ -302,31 +274,6 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
   useEffect(() => {
     loadDetail();
   }, [loadDetail]);
-
-  useEffect(() => {
-    let cancelled = false;
-    if (!catalogQuery || catalogQuery.trim().length < 2) {
-      setCatalogResults([]);
-      return () => {};
-    }
-    const timer = setTimeout(async () => {
-      setCatalogLoading(true);
-      try {
-        const rows = await searchConsumableCatalog({ q: catalogQuery, limit: 12 });
-        if (!cancelled) setCatalogResults(rows);
-      } catch (catalogError) {
-        if (!cancelled) {
-          showToast(catalogError?.response?.data?.message || catalogError?.message || "No se pudo buscar en el catalogo", "error");
-        }
-      } finally {
-        if (!cancelled) setCatalogLoading(false);
-      }
-    }, 250);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [catalogQuery, showToast]);
 
   const handleCreate = async () => {
     if (isStandaloneMode) return;
@@ -402,6 +349,16 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
   };
 
   const [registerConfirmOpen, setRegisterConfirmOpen] = useState(false);
+  const handleSaveTerm = async (term) => {
+    try {
+      await setConsumableContractTerm(detail.file.id, { contractStart: term.start, contractEnd: term.end });
+      refreshDetailState(await getConsumableFile(detail.file.id));
+      showToast("Plazo del contrato actualizado", "success");
+    } catch (termError) {
+      showToast(termError?.response?.data?.message || "No se pudo guardar el plazo", "error");
+      throw termError;
+    }
+  };
   const handleRegister = async () => {
     setRegisterConfirmOpen(false);
     if (!detail?.file?.id) return;
@@ -412,40 +369,6 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
       showToast("Expediente registrado. Ahora queda congelado.", "success");
     } catch (registerError) {
       showToast(registerError?.response?.data?.message || registerError?.message || "No se pudo registrar el expediente", "error");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleQuickAdd = async (item) => {
-    if (!activeSection?.id) return;
-    setSubmitting(true);
-    try {
-      await addConsumableFileLine(activeSection.id, {
-        catalog_consumable_id: item.id,
-        box_qty: Number(boxQtyDraft || 1),
-      });
-      await loadDetail();
-      showToast("Cantidad guardada en el subexpediente", "success");
-    } catch (addError) {
-      showToast(addError?.response?.data?.message || addError?.message || "No se pudo agregar la linea", "error");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleImportEquipment = async () => {
-    if (!activeSection?.id || !selectedEquipmentId) return;
-    setSubmitting(true);
-    try {
-      const nextDetail = await importConsumableFileEquipment(activeSection.id, {
-        equipment_id: Number(selectedEquipmentId),
-        box_qty: Number(equipmentBoxQtyDraft || 1),
-      });
-      refreshDetailState(nextDetail);
-      showToast("Consumibles importados desde el equipo", "success");
-    } catch (importError) {
-      showToast(importError?.response?.data?.message || importError?.message || "No se pudo importar desde el equipo", "error");
     } finally {
       setSubmitting(false);
     }
@@ -490,39 +413,16 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
     }
   };
 
-  const handleUpdateLine = async (line, patch) => {
-    setSubmitting(true);
-    try {
-      await updateConsumableFileLine(line.id, patch);
-      await loadDetail();
-      showToast("Linea actualizada", "success");
-    } catch (lineError) {
-      showToast(lineError?.response?.data?.message || lineError?.message || "No se pudo actualizar la linea", "error");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleDeleteLine = async (lineId) => {
-    setSubmitting(true);
-    try {
-      await deleteConsumableFileLine(lineId);
-      await loadDetail();
-      showToast("Linea eliminada", "success");
-    } catch (deleteError) {
-      showToast(deleteError?.response?.data?.message || deleteError?.message || "No se pudo eliminar la linea", "error");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   const handleCreateOrder = async () => {
     if (!detail?.file?.id) return;
     const payloadLines = (detail.sections || [])
       .flatMap((section) => section.lines || [])
       .map((line) => ({
         consumable_file_line_id: line.id,
-        requested_new_units: Number(orderDrafts[line.id] || 0),
+        // Con excedente se pide todo el disponible mas el extra; sin el, nunca mas que el disponible.
+        requested_new_units: Number(extraDrafts[line.id] || 0) > 0
+          ? Number(line.available_units || 0) + Number(extraDrafts[line.id])
+          : Math.min(Number(orderDrafts[line.id] || 0), Number(line.available_units || 0)),
       }))
       .filter((line) => line.requested_new_units > 0 || Number((detail.sections || []).flatMap((section) => section.lines || []).find((row) => row.id === line.consumable_file_line_id)?.carryover_units || 0) > 0);
 
@@ -536,10 +436,13 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
       const nextDetail = await createConsumableOrder(detail.file.id, {
         period: orderPeriod,
         notes: orderNotes,
+        extra_reason: Object.values(extraDrafts).some((units) => Number(units) > 0) ? extraReason.trim() : undefined,
         lines: payloadLines,
       });
       refreshDetailState(nextDetail);
       setOrderDrafts({});
+      setExtraDrafts({});
+      setExtraReason("");
       setOrderNotes("");
       setOrderModalOpen(false);
       showToast("Pedido mensual enviado", "success");
@@ -551,6 +454,11 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
   };
 
   const handleReviewExtra = async (orderId, decision) => {
+    const notes = String(extraReviewNotes[orderId] || "").trim();
+    if (notes.length < 5) {
+      showToast("Escribe el motivo de la decision: el asesor lo vera en el pedido", "error");
+      return;
+    }
     setSubmitting(true);
     try {
       const order = detail?.orders?.find((row) => row.id === orderId);
@@ -564,7 +472,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
             ?? 0,
           ),
         }));
-      const nextDetail = await reviewConsumableOrderExtra(orderId, { decision, lines });
+      const nextDetail = await reviewConsumableOrderExtra(orderId, { decision, lines, notes });
       refreshDetailState(nextDetail);
       showToast(
         decision === "approved" ? "Excedente aprobado" : "Excedente rechazado",
@@ -584,9 +492,9 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
       const nextDetail = await dispatchConsumableOrder(dispatchModalOrder.id, payload);
       refreshDetailState(nextDetail);
       setDispatchModalOrder(null);
-      showToast("Despacho registrado", "success");
+      showToast("Egreso registrado: logistica ya puede despacharlo", "success");
     } catch (dispatchError) {
-      showToast(dispatchError?.response?.data?.message || dispatchError?.message || "No se pudo registrar el despacho", "error");
+      showToast(dispatchError?.response?.data?.message || dispatchError?.message || "No se pudo registrar el egreso", "error");
     } finally {
       setSubmitting(false);
     }
@@ -652,7 +560,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
     { id: "pedidos", label: "Pedidos y despachos", badge: actionableOrders },
     { id: "consumo", label: "Consumo y saldos", badge: (detail?.control || []).filter((row) => row.forecast?.projection === "quiebre").length },
     { id: "historial", label: "Historial" },
-    ...(isOpsReviewer || isLogisticsReviewer ? [{ id: "operativo", label: "Tablero operativo" }] : []),
+    ...(isOpsReviewer || isLogisticsReviewer || isFinanceViewer ? [{ id: "operativo", label: "Tablero operativo" }] : []),
   ];
   // Cada rol abre en su tarea: operaciones revisa consumo; comercial y logistica, pedidos.
   // Si hay excedentes por aprobar, operaciones abre directo en pedidos.
@@ -665,8 +573,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
   // siempre los rechaza con 403.
   const isFileEditor = userRoles.some((role) => [
     "comercial", "asesor_comercial", "analista_comercial",
-    "backoffice", "backoffice_comercial", "acp_comercial",
-    "jefe_comercial", "gerencia", "gerencia_general",
+    "backoffice", "acp_comercial",
   ].includes(role));
   const canEditFile = fileStatus === "draft" && isFileEditor;
   // Migrados del Sheets: registrados con documentos previos pendientes que el asesor completa despues.
@@ -674,9 +581,29 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
   const canUploadDocs = canEditFile || (fileStatus === "registered" && Boolean(legacyImport) && isFileEditor);
   const allLines = (detail?.sections || []).flatMap((section) => (section.lines || []).map((line) => ({ ...line, section_label: section.label })));
   const linesById = new Map(allLines.map((line) => [line.id, line]));
+  // Facturacion: existencia en bodega (ultimo inventario del ERP) de los items del expediente.
+  const [billingStock, setBillingStock] = useState(null);
+  const billingCatalogKey = isBilling ? [...new Set(allLines.map((line) => line.catalog_consumable_id).filter(Boolean))].sort().join(",") : "";
+  useEffect(() => {
+    if (!billingCatalogKey) return undefined;
+    let alive = true;
+    getStockByCatalog(billingCatalogKey.split(",").map(Number)).then((data) => alive && setBillingStock(data)).catch(() => alive && setBillingStock({}));
+    return () => { alive = false; };
+  }, [billingCatalogKey]);
   // Solo se piden lineas con maximo o con pendiente arrastrado (los sugeridos en 0 no aplican).
   const orderableLines = allLines.filter((line) => Number(line.max_units || 0) > 0 || Number(line.carryover_units || 0) > 0);
   const controlByLine = new Map((detail?.control || []).map((row) => [row.file_line_id, row]));
+  // Semaforo de stock al abrir el pedido (se consulta cada vez: el inventario cambia durante el dia).
+  const stockFileId = orderModalOpen ? detail?.file?.id : null;
+  useEffect(() => {
+    if (!stockFileId) return undefined;
+    let alive = true;
+    setStockLevels(null);
+    getConsumableStockStatus(stockFileId)
+      .then((rows) => alive && setStockLevels(Object.fromEntries(rows.map((row) => [row.file_line_id, row.level]))))
+      .catch(() => alive && setStockLevels({}));
+    return () => { alive = false; };
+  }, [stockFileId]);
   const operationalInsights = useMemo(() => {
     const sectionById = new Map((detail?.sections || []).map((section) => [section.id, section.label]));
     const maxedLines = allLines
@@ -719,25 +646,21 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
   const standaloneDocuments = detail?.file?.metadata?.standalone?.documents || {};
   const missingRequiredDocs = STANDALONE_DOC_SLOTS.filter((slot) => slot.required && !standaloneDocuments[slot.docType]?.file_id);
 
-  const TabHeader = () => (
-    <div className="flex items-center justify-between px-6 py-4 bg-white border-b border-slate-200 -mx-6 -mt-6 mb-6 rounded-t-2xl">
-      <div>
-        <h2 className="text-lg font-semibold text-ink-slate">Control de Insumos</h2>
-        <p className="text-xs text-warm-ash mt-0.5">Consumibles, pedidos mensuales y despacho</p>
-      </div>
-      {detail?.file && <TabBadge variant={FILE_STATUS_BADGE[fileStatus] || 'na'} label={formatStatus(fileStatus)} />}
-    </div>
+  // Mismos roles que POST /consumable-files/from-purchase (editRoles del backend); admin pasa siempre.
+  const canCreateFile = userRoles.some((r) => CREATE_FILE_ROLES.has(String(r).toLowerCase()));
+  const STAGE_WRAP = isStandaloneMode ? "" : "flex min-w-0 flex-col gap-4";
+  const tabHeader = (
+    <StageHeader stage="insumos" title="Control de insumos" subtitle="Consumibles del contrato, pedidos mensuales y despachos." badgeVariant={detail?.file ? FILE_STATUS_BADGE[fileStatus] || 'na' : undefined} badgeLabel={detail?.file ? formatStatus(fileStatus) : undefined} />
   );
 
   if (loading) {
     return (
-      <div className="p-6">
-        <TabHeader />
-        <div className={`${ELEVATED_CARD} flex min-h-[320px] items-center justify-center`}>
-          <div className="flex items-center gap-2 text-sm text-warm-ash">
-            <FiLoader className="animate-spin text-action-blue" />
-            Cargando expediente de consumibles...
-          </div>
+      <div className={STAGE_WRAP}>
+        {!isStandaloneMode && tabHeader}
+        <div className={`${ELEVATED_CARD} space-y-3 p-5`} aria-label="Cargando expediente de consumibles">
+          <div className="h-5 w-1/3 animate-pulse rounded-xl bg-slate-100" />
+          <div className="h-16 animate-pulse rounded-2xl bg-slate-100" />
+          <div className="h-16 animate-pulse rounded-2xl bg-slate-100" />
         </div>
       </div>
     );
@@ -745,16 +668,11 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
 
   if (error) {
     return (
-      <div className="p-6">
-        <TabHeader />
-        <div className={`${ELEVATED_CARD} flex min-h-[260px] flex-col items-center justify-center gap-4 px-6 text-center`}>
-          <div className="rounded-full bg-red-soft p-3 text-alert-red">
-            <FiAlertCircle size={24} />
-          </div>
-          <div className="space-y-1">
-            <p className="text-sm font-semibold text-ink-slate">No se pudo cargar el expediente</p>
-            <p className="text-xs text-warm-ash">{error}</p>
-          </div>
+      <div className={STAGE_WRAP}>
+        {!isStandaloneMode && tabHeader}
+        <div className="flex flex-col items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700 sm:flex-row sm:items-center">
+          <FiAlertCircle size={18} className="shrink-0" />
+          <p className="flex-1">No se pudo cargar el expediente de consumibles. Intenta con «Reintentar».</p>
           <button
             type="button"
             onClick={loadDetail}
@@ -770,15 +688,17 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
 
   if (!detail?.file) {
     return (
-      <div className="p-6">
-        <TabHeader />
+      <div className={STAGE_WRAP}>
+        {!isStandaloneMode && tabHeader}
         <EmptyBlock
-          title="Aun no existe un expediente de consumibles"
+          title="Aún no hay expediente de consumibles"
           detail={isStandaloneMode
-            ? "No se encontro el expediente de Control de Consumibles solicitado."
-            : "Desde este mismo tab puedes crear el expediente ligado a esta compra, estructurar subexpedientes por area y congelar la base para los pedidos mensuales."}
+            ? "No se encontró el expediente de Control de Consumibles solicitado."
+            : canCreateFile
+              ? "Créalo aquí para ligarlo a esta compra; después se arman las áreas y se congela la base de los pedidos mensuales."
+              : "Lo crea el equipo comercial (asesor, ACP o backoffice). Cuando exista, aquí verás su estado."}
           action={(
-            !isStandaloneMode && (
+            !isStandaloneMode && canCreateFile && (
             <button
               type="button"
               onClick={handleCreate}
@@ -798,11 +718,13 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
   // Lugar unico: el expediente ligado a una compra se gestiona en Control de Consumibles.
   if (!isStandaloneMode) {
     return (
-      <div className="p-6">
-        <TabHeader />
+      <div className={STAGE_WRAP}>
+        {tabHeader}
         <EmptyBlock
-          title={`Expediente de consumibles: ${formatStatus(fileStatus)}`}
-          detail="Cantidades, pedidos mensuales, despachos y control de consumo se gestionan en Control de Consumibles."
+          icon={FiCheckCircle}
+          tone="emerald"
+          title={detail.file.process_name || `Expediente de consumibles: ${formatStatus(fileStatus)}`}
+          detail={`Estado: ${formatStatus(fileStatus)}. Cantidades, pedidos mensuales, despachos y control de consumo se gestionan en Control de Consumibles.`}
           action={(
             <Link
               to={`/dashboard/purchases/workspace/consumibles?tab=${fileStatus === "draft" ? "drafts" : "files"}&file=${detail.file.id}`}
@@ -817,8 +739,8 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
   }
 
   return (
-    <div className="p-6">
-      {!isStandaloneMode && <TabHeader />}
+    <div className={STAGE_WRAP}>
+      {!isStandaloneMode && tabHeader}
       <div className="space-y-6">
       <section className={`${ELEVATED_CARD} overflow-hidden`}>
         <div className="border-b border-soft-border bg-paper-white px-5 py-4">
@@ -1128,123 +1050,9 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
       {detail?.file && (
         <TabBadge variant={FILE_STATUS_BADGE[fileStatus] || 'na'} label={formatStatus(fileStatus)} />
       )}
-      {canEditFile && activeSection && (
-        <section className={`grid gap-5 ${detail.file.business_case_id && equipmentOptions.length
-          ? "xl:grid-cols-3"
-          : equipmentOptions.length
-          ? "xl:grid-cols-[minmax(0,1.15fr)_minmax(320px,0.85fr)]"
-          : "xl:grid-cols-2"}`}>
-          <div className={`${ELEVATED_CARD} p-5`}>
-            <div className="mb-4 flex items-center gap-2">
-              <FiSearch className="text-action-blue" size={16} />
-              <h4 className="text-base font-semibold text-ink-slate">Agregar desde catalogo</h4>
-            </div>
-            <div className="grid gap-3 lg:grid-cols-[1fr_120px]">
-              <label className="space-y-2">
-                <span className="text-xs font-medium text-ink-slate">Buscar consumible, calibrador o control</span>
-                <input
-                  value={catalogQuery}
-                  onChange={(event) => setCatalogQuery(event.target.value)}
-                  placeholder="Nombre o codigo del proveedor"
-                  className="min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-ink-slate focus:border-action-blue focus:outline-none focus:ring-2 focus:ring-sky-signal/20"
-                />
-              </label>
-              <label className="space-y-2">
-                <span className="text-xs font-medium text-ink-slate">Cajas</span>
-                <input
-                  value={boxQtyDraft}
-                  onChange={(event) => setBoxQtyDraft(event.target.value)}
-                  type="number"
-                  min="1"
-                  step="0.001"
-                  className="min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-ink-slate focus:border-action-blue focus:outline-none focus:ring-2 focus:ring-sky-signal/20"
-                />
-              </label>
-            </div>
-            <div className="mt-4 space-y-2">
-              {catalogLoading ? (
-                <div className="flex min-h-[120px] items-center justify-center text-sm text-warm-ash">
-                  <FiLoader className="mr-2 animate-spin text-action-blue" />
-                  Buscando en el catalogo...
-                </div>
-              ) : catalogResults.length ? (
-                catalogResults.map((item) => (
-                  <div key={item.id} className="flex flex-col gap-3 rounded-2xl border border-soft-border px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold text-ink-slate">{item.name}</span>
-                        <span className={`inline-flex rounded-full px-2 py-1 text-[10px] font-semibold ${STATUS_STYLES.approved}`}>
-                          {item.type}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-xs text-warm-ash">
-                        Presentacion base: {formatNumber(item.units_per_kit || 1)} · Codigo proveedor: {item.supplier_code || "N/D"}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleQuickAdd(item)}
-                      disabled={submitting}
-                      className="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl bg-action-blue px-4 text-sm font-semibold text-white hover:bg-blue-700 active:scale-[0.97] disabled:cursor-wait disabled:opacity-60"
-                    >
-                      <FiPlus size={14} />
-                      Agregar
-                    </button>
-                  </div>
-                ))
-              ) : (
-                <p className="rounded-2xl border border-dashed border-slate-300 px-4 py-8 text-center text-sm text-warm-ash">
-                  Escribe al menos 2 caracteres para buscar en el catalogo.
-                </p>
-              )}
-            </div>
-          </div>
-
-          {equipmentOptions.length > 0 && (
-            <div className={`${ELEVATED_CARD} p-5`}>
-              <div className="mb-4 flex items-center gap-2">
-                <FiLayers className="text-action-blue" size={16} />
-                <h4 className="text-base font-semibold text-ink-slate">Importar desde equipo</h4>
-              </div>
-              <div className="space-y-3">
-                <label className="space-y-2">
-                  <span className="text-xs font-medium text-ink-slate">Equipo de la compra</span>
-                  <select
-                    value={selectedEquipmentId}
-                    onChange={(event) => setSelectedEquipmentId(event.target.value)}
-                    className="min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-ink-slate focus:border-action-blue focus:outline-none focus:ring-2 focus:ring-sky-signal/20"
-                  >
-                    <option value="">Selecciona un equipo</option>
-                    {equipmentOptions.map((option) => (
-                      <option key={option.id} value={option.id}>{option.label}</option>
-                    ))}
-                  </select>
-                </label>
-                <label className="space-y-2">
-                  <span className="text-xs font-medium text-ink-slate">Cantidad de cajas</span>
-                  <input
-                    value={equipmentBoxQtyDraft}
-                    onChange={(event) => setEquipmentBoxQtyDraft(event.target.value)}
-                    type="number"
-                    min="1"
-                    step="0.001"
-                    className="min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-ink-slate focus:border-action-blue focus:outline-none focus:ring-2 focus:ring-sky-signal/20"
-                  />
-                </label>
-                <button
-                  type="button"
-                  onClick={handleImportEquipment}
-                  disabled={!selectedEquipmentId || submitting}
-                  className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl bg-action-blue px-4 text-sm font-semibold text-white hover:bg-blue-700 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  <FiBox size={14} />
-                  Importar consumibles vinculados
-                </button>
-              </div>
-            </div>
-          )}
-
-          {detail.file.business_case_id && (
+      {/* Las cantidades maximas solo vienen del business case: no hay carga ni edicion manual. */}
+      {canEditFile && activeSection && detail.file.business_case_id && (
+        <section className="grid gap-5">
             <div className={`${ELEVATED_CARD} p-5`}>
               <div className="mb-4 flex items-center gap-2">
                 <FiRefreshCw className="text-action-blue" size={16} />
@@ -1268,8 +1076,6 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                 </button>
               </div>
             </div>
-          )}
-
         </section>
       )}
 
@@ -1278,15 +1084,6 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
           <div className="flex items-center gap-2">
             <FiPackage className="text-action-blue" size={16} />
             <h4 className="text-base font-semibold text-ink-slate">Lineas base</h4>
-            {canEditFile && zeroLinesCount > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowZeroLines((value) => !value)}
-                className="ml-auto text-xs font-semibold text-action-blue hover:underline"
-              >
-                {showZeroLines ? "Ocultar sugeridos sin cantidad" : `Mostrar sugeridos sin cantidad (${zeroLinesCount})`}
-              </button>
-            )}
           </div>
         </div>
 
@@ -1294,9 +1091,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
           <div className="px-5 py-10">
             <EmptyBlock
               title="Este subexpediente aun no tiene lineas con cantidad maxima"
-              detail={canEditFile && zeroLinesCount > 0
-                ? `Hay ${zeroLinesCount} insumos sugeridos por los equipos sin cantidad. Usa "Mostrar sugeridos sin cantidad" para cargar las cajas, sube el business case o agrega desde el catalogo.`
-                : "Los insumos aparecen aqui cuando tienen una cantidad maxima confirmada (desde el business case o cargada manualmente)."}
+              detail="Las cantidades maximas se cargan solo desde el business case: importa los consumos del BC vinculado o lee el business case resuelto."
             />
           </div>
         ) : (
@@ -1308,7 +1103,6 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                   <th className="px-4 py-3 text-right font-semibold">DET/KIT</th>
                   <th className="px-4 py-3 text-right font-semibold">Cantidades maximas / caja</th>
                   <th className="px-4 py-3 text-right font-semibold">Cantidades maximas / unidades</th>
-                  {canEditFile && <th className="px-4 py-3 text-right font-semibold">Acciones</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-soft-border">
@@ -1320,40 +1114,9 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                     </td>
                     <td className="px-4 py-3 text-right font-mono text-ink-slate">{formatNumber(line.units_per_box)}</td>
                     <td className="px-4 py-3 text-right font-mono text-ink-slate">
-                      {canEditFile ? (
-                        <input
-                          key={`${line.id}-${line.box_qty}`}
-                          type="number"
-                          min="0"
-                          step="1"
-                          defaultValue={Number(line.box_qty || 0)}
-                          disabled={submitting}
-                          aria-label={`Cajas maximas de ${line.item_name}`}
-                          onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
-                          onBlur={(event) => {
-                            const next = Number(event.target.value);
-                            if (!Number.isFinite(next) || next < 0) { event.target.value = Number(line.box_qty || 0); return; }
-                            if (next !== Number(line.box_qty || 0)) handleUpdateLine(line, { box_qty: next });
-                          }}
-                          className="min-h-10 w-24 rounded-xl border border-slate-300 px-2 text-right font-mono text-sm focus:border-action-blue focus:outline-none focus:ring-2 focus:ring-sky-signal/20"
-                        />
-                      ) : formatNumber(line.box_qty)}
+                      {formatNumber(line.box_qty)}
                     </td>
                     <td className="px-4 py-3 text-right font-mono text-ink-slate">{formatNumber(line.max_units)}</td>
-                    {canEditFile && (
-                      <td className="px-4 py-3">
-                        <div className="flex justify-end gap-2">
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteLine(line.id)}
-                            disabled={submitting}
-                            className="inline-flex min-h-10 items-center justify-center rounded-xl border border-red-soft px-3 text-xs font-medium text-alert-red hover:bg-red-soft active:scale-[0.97]"
-                          >
-                            <FiTrash2 size={13} />
-                          </button>
-                        </div>
-                      </td>
-                    )}
                   </tr>
                 ))}
               </tbody>
@@ -1363,6 +1126,27 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
       </section>
       </div>
       </Modal>
+
+      <ConfirmDialog
+        open={orderConfirmOpen}
+        title="Enviar pedido mensual"
+        message={(() => {
+          const units = (line) => (Number(extraDrafts[line.id] || 0) > 0 ? Number(line.available_units || 0) + Number(extraDrafts[line.id]) : Number(orderDrafts[line.id] || 0));
+          const asked = orderableLines.filter((line) => units(line) > 0);
+          const extra = asked.filter((line) => Number(extraDrafts[line.id] || 0) > 0).length;
+          return `Periodo ${orderPeriod}: ${asked.length} item(s), ${formatNumber(asked.reduce((sum, line) => sum + units(line), 0))} unidades nuevas${extra ? `; ${extra} con excedente (espera la aprobacion de operaciones)` : ""}. El pedido no se puede editar; podras cancelarlo mientras no tenga despachos.`;
+        })()}
+        onConfirm={() => { setOrderConfirmOpen(false); handleCreateOrder(); }}
+        onCancel={() => setOrderConfirmOpen(false)}
+      />
+
+      {fileStatus === "draft" && canEditFile && (
+        <section className={`${ELEVATED_CARD} p-5`}>
+          <h4 className="text-sm font-semibold text-ink-slate">Plazo del contrato <span className="font-normal text-warm-ash">(obligatorio para registrar)</span></h4>
+          <p className="text-xs text-warm-ash">Con el inicio y el fin, el sistema calcula el ritmo de consumo y avisa si el saldo se acabara antes de tiempo.</p>
+          <ContractTerm start={detail?.file?.contract_start} end={detail?.file?.contract_end} canEdit onSave={handleSaveTerm} />
+        </section>
+      )}
 
       <ConfirmDialog
         open={registerConfirmOpen}
@@ -1396,16 +1180,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
           contractStart={detail.file.contract_start}
           contractEnd={detail.file.contract_end}
           canEditTerm={isFileEditor || isOpsReviewer}
-          onSaveTerm={async (term) => {
-            try {
-              await setConsumableContractTerm(detail.file.id, { contractStart: term.start, contractEnd: term.end });
-              refreshDetailState(await getConsumableFile(detail.file.id));
-              showToast("Plazo del contrato actualizado", "success");
-            } catch (termError) {
-              showToast(termError?.response?.data?.message || "No se pudo guardar el plazo", "error");
-              throw termError;
-            }
-          }}
+          onSaveTerm={handleSaveTerm}
           onApplyBcPrices={detail.file.business_case_id ? async () => {
             try {
               const next = await applyConsumableBusinessCasePrices(detail.file.id);
@@ -1442,7 +1217,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
 
       {detail?.file?.id && fileStatus !== "draft" && showView("historial") && <ConsumableTimeline key={detail.file.id} fileId={detail.file.id} />}
 
-      {(isOpsReviewer || isLogisticsReviewer) && showView("operativo") && (
+      {(isOpsReviewer || isLogisticsReviewer || isFinanceViewer) && showView("operativo") && (
         <section className={`${ELEVATED_CARD} p-5`}>
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div>
@@ -1587,7 +1362,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
             <button
               type="button"
               onClick={() => setOrderDrafts(Object.fromEntries(orderableLines
-                .map((line) => [line.id, controlByLine.get(line.id)?.suggestion?.suggested_units || 0])
+                .map((line) => [line.id, Math.min(controlByLine.get(line.id)?.suggestion?.suggested_units || 0, Number(line.available_units || 0))])
                 .filter(([, units]) => units > 0)
                 .map(([id, units]) => [id, String(units)])))}
               className="font-semibold text-action-blue hover:underline"
@@ -1603,6 +1378,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                   <th className="px-4 py-3 text-right font-semibold">Disponible</th>
                   <th className="px-4 py-3 text-right font-semibold">Pendiente</th>
                   <th className="px-4 py-3 text-right font-semibold">Sugerido</th>
+                  <th className="px-4 py-3 text-center font-semibold" title="Existencia en bodega segun el ultimo inventario del ERP">Bodega</th>
                   <th className="px-4 py-3 text-right font-semibold">Solicitar</th>
                 </tr>
               </thead>
@@ -1618,20 +1394,46 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                     <td className="px-4 py-3 text-right font-mono text-ink-slate" title={controlByLine.get(line.id)?.suggestion?.basis === "historico" ? "Segun historial de pedidos" : "Segun plan del contrato"}>
                       {controlByLine.get(line.id)?.suggestion ? formatNumber(controlByLine.get(line.id).suggestion.suggested_units) : "—"}
                     </td>
+                    <td className="px-4 py-3 text-center">
+                      {(() => {
+                        const level = stockLevels?.[line.id];
+                        const chip = { ok: ["Disponible", "bg-emerald-100 text-emerald-800"], low: ["Parcial", "bg-amber-100 text-amber-800"], none: ["Sin stock", "bg-red-100 text-red-700"] }[level];
+                        return chip ? <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${chip[1]}`}>{chip[0]}</span> : <span className="text-xs text-warm-ash">{stockLevels ? "—" : "…"}</span>;
+                      })()}
+                    </td>
                     <td className="px-4 py-3 text-right">
                       <input
                         type="number"
                         min="0"
+                        max={Number(line.available_units || 0)}
                         step="0.001"
-                        value={orderDrafts[line.id] || ""}
-                        onChange={(event) => setOrderDrafts((prev) => ({ ...prev, [line.id]: event.target.value }))}
+                        value={Number(extraDrafts[line.id] || 0) > 0 ? String(line.available_units) : (orderDrafts[line.id] || "")}
+                        disabled={Number(line.available_units || 0) <= 0 || Number(extraDrafts[line.id] || 0) > 0}
+                        placeholder={Number(line.available_units || 0) <= 0 ? "Maximo" : ""}
+                        onChange={(event) => {
+                          const max = Number(line.available_units || 0);
+                          const value = event.target.value;
+                          setOrderDrafts((prev) => ({ ...prev, [line.id]: Number(value) > max ? String(max) : value }));
+                        }}
                         aria-label={`Solicitar ${line.item_name}`}
                         className="min-h-11 w-28 rounded-xl border border-slate-300 px-3 text-right font-mono text-sm text-ink-slate focus:border-action-blue focus:outline-none focus:ring-2 focus:ring-sky-signal/20"
                       />
-                      {Number(orderDrafts[line.id] || 0) > Number(line.available_units || 0) && (
+                      {Number(line.available_units || 0) <= 0 && !Number(extraDrafts[line.id] || 0) && (
+                        <div className="mt-1 text-[11px] font-semibold text-alert-red">Maximo del contrato alcanzado</div>
+                      )}
+                      {Number(extraDrafts[line.id] || 0) > 0 ? (
                         <div className="mt-1 text-[11px] font-semibold text-alert-red">
-                          {formatNumber(Number(orderDrafts[line.id]) - Number(line.available_units || 0))} excedente: requiere aprobacion de operaciones
+                          +{formatNumber(extraDrafts[line.id])} excedente por aprobar ·{" "}
+                          <button type="button" className="underline" onClick={() => setExtraDrafts((prev) => ({ ...prev, [line.id]: 0 }))}>Quitar</button>
                         </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => { setExcessLine(line); setExcessUnits(""); }}
+                          className="mt-1 block w-full text-right text-[11px] font-semibold text-action-blue hover:underline"
+                        >
+                          Solicitar excedente
+                        </button>
                       )}
                       {(() => {
                         const ref = controlByLine.get(line.id)?.suggestion;
@@ -1647,13 +1449,13 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
             </table>
           </div>
           <div className="mt-4 flex flex-wrap items-center justify-end gap-3">
-            {orderableLines.some((line) => Number(orderDrafts[line.id] || 0) > Number(line.available_units || 0)) && (
-              <p className="text-xs text-alert-red">El pedido supera el saldo en algunos items: quedara en "excedente por aprobar" hasta que operaciones lo revise.</p>
+            {orderableLines.some((line) => Number(extraDrafts[line.id] || 0) > 0) && (
+              <p className="text-xs text-alert-red">El pedido lleva excedente: quedara en "excedente por aprobar" hasta que operaciones lo revise.</p>
             )}
             <button
               type="button"
-              onClick={handleCreateOrder}
-              disabled={submitting}
+              onClick={() => setOrderConfirmOpen(true)}
+              disabled={submitting || !orderableLines.some((line) => Number(orderDrafts[line.id] || 0) > 0 || Number(extraDrafts[line.id] || 0) > 0 || Number(line.carryover_units || 0) > 0)}
               className="inline-flex min-h-11 items-center gap-2 rounded-2xl bg-action-blue px-4 text-sm font-semibold text-white hover:bg-blue-700 active:scale-[0.97] disabled:cursor-wait disabled:opacity-60"
             >
               {submitting ? <FiLoader className="animate-spin" size={14} /> : <FiSend size={14} />}
@@ -1661,6 +1463,47 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
             </button>
           </div>
         </div>
+      </Modal>
+
+      <Modal
+        open={!!excessLine}
+        onClose={() => setExcessLine(null)}
+        title={excessLine ? `Solicitar excedente · ${excessLine.item_name}` : ""}
+        maxWidth="max-w-lg"
+      >
+        {excessLine && (
+          <div className="space-y-4">
+            <p className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+              Disponible del contrato: <strong>{formatNumber(excessLine.available_units)}</strong>. El pedido llevara todo el disponible mas el excedente,
+              y quedara en espera hasta que operaciones lo apruebe o lo rechace.
+            </p>
+            <label className="block space-y-2">
+              <span className="text-xs font-medium text-ink-slate">Unidades por encima del maximo *</span>
+              <input type="number" min="0" step="0.001" value={excessUnits} onChange={(event) => setExcessUnits(event.target.value)}
+                className="min-h-11 w-full rounded-xl border border-slate-300 px-3 text-right font-mono text-sm focus:border-action-blue focus:outline-none focus:ring-2 focus:ring-sky-signal/20" />
+            </label>
+            <label className="block space-y-2">
+              <span className="text-xs font-medium text-ink-slate">Motivo del excedente * <span className="font-normal text-warm-ash">(minimo 10 caracteres; lo ve operaciones)</span></span>
+              <textarea rows={3} value={extraReason} onChange={(event) => setExtraReason(event.target.value)}
+                placeholder="Ej. El hospital abrio una campana de diabetes y duplico las pruebas de HbA1c."
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-action-blue focus:outline-none focus:ring-2 focus:ring-sky-signal/20" />
+            </label>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setExcessLine(null)} className="min-h-11 rounded-2xl border border-slate-300 px-4 text-sm font-semibold text-ink-slate">Cancelar</button>
+              <button
+                type="button"
+                disabled={!(Number(excessUnits) > 0) || extraReason.trim().length < 10}
+                onClick={() => {
+                  setExtraDrafts((prev) => ({ ...prev, [excessLine.id]: Number(excessUnits) }));
+                  setExcessLine(null);
+                }}
+                className="min-h-11 rounded-2xl bg-action-blue px-4 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                Agregar excedente
+              </button>
+            </div>
+          </div>
+        )}
       </Modal>
 
       <ProductVersionsModal item={versionsItem} onClose={() => setVersionsItem(null)} showToast={showToast} />
@@ -1679,7 +1522,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
           <h4 className="text-base font-semibold text-ink-slate">Historial de pedidos</h4>
         </div>
         {!detail.orders?.length ? (
-          <p className="text-sm text-warm-ash">Todavia no existen pedidos mensuales para este expediente.</p>
+          <ConsumableEmptyState compact variant="orders" title="Todavia no hay pedidos" hint="El primer pedido mensual aparecera aqui con su aprobacion y sus despachos." />
         ) : (
           <div className="space-y-4">
             {detail.orders.map((order, orderIndex) => {
@@ -1694,6 +1537,19 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                       <TabBadge variant={ORDER_STATUS_BADGE[order.status] || 'na'} label={formatStatus(order.status)} />
                     </div>
                     <p className="mt-1 text-xs text-warm-ash">Periodo {order.period}</p>
+                    {order.extra_review_notes && (
+                      <p className="mt-1 max-w-xl text-xs text-ink-slate">Revision de operaciones: <span className="italic">“{order.extra_review_notes}”</span></p>
+                    )}
+                    {isOpsReviewer && order.status === "extra_pending" && (
+                      <textarea
+                        rows={2}
+                        value={extraReviewNotes[order.id] || ""}
+                        onChange={(event) => setExtraReviewNotes((prev) => ({ ...prev, [order.id]: event.target.value }))}
+                        placeholder="Motivo de la decision (obligatorio). Ej. campana de salud confirmada por el cliente"
+                        aria-label={`Motivo de la revision del pedido ${order.id}`}
+                        className="mt-2 w-full min-w-[18rem] rounded-xl border border-fog px-3 py-2 text-xs text-ink-slate focus:border-action-blue focus:outline-none"
+                      />
+                    )}
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {collapsible && (
@@ -1709,7 +1565,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                           type="button"
                           onClick={() => handleReviewExtra(order.id, "approved")}
                           disabled={submitting}
-                          className="inline-flex min-h-10 items-center gap-2 rounded-2xl bg-green-600 px-4 text-xs font-semibold text-white hover:bg-green-700 active:scale-[0.97] disabled:opacity-60"
+                          className="inline-flex min-h-10 items-center gap-2 rounded-2xl bg-operative-green px-4 text-xs font-semibold text-white hover:bg-green-700 active:scale-[0.97] disabled:opacity-60"
                         >
                           <FiCheckCircle size={13} />
                           Aprobar excedente
@@ -1725,7 +1581,8 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                         </button>
                       </>
                     )}
-                    {isLogisticsReviewer && ["approved", "partially_dispatched"].includes(order.status) && (
+                    {isBilling && ["approved", "partially_dispatched"].includes(order.status)
+                      && !(order.dispatches || []).some((row) => row.shipment?.status === "pending") && (
                       <button
                         type="button"
                         onClick={() => setDispatchModalOrder(order)}
@@ -1733,10 +1590,12 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                         className="inline-flex min-h-10 items-center gap-2 rounded-2xl bg-action-blue px-4 text-xs font-semibold text-white hover:bg-blue-700 active:scale-[0.97] disabled:opacity-60"
                       >
                         <FiTruck size={13} />
-                        {order.status === "partially_dispatched" ? "Continuar despacho" : "Registrar despacho"}
+                        {order.status === "partially_dispatched" ? "Registrar otro egreso" : "Registrar egreso"}
                       </button>
                     )}
-                    {canManageLifecycle && ["draft", "submitted", "extra_pending", "approved"].includes(order.status) && (
+                    {(canManageLifecycle || (isFileEditor && Number(order.requested_by) === Number(authUser?.id)))
+                      && ["draft", "submitted", "extra_pending", "approved"].includes(order.status)
+                      && !(order.dispatches || []).some((row) => Number(row.sent_units || 0) > 0) && (
                       <button
                         type="button"
                         onClick={() => handleCancelOrder(order.id)}
@@ -1761,6 +1620,11 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                         <th className="px-4 py-3 text-right font-semibold">Aprobado</th>
                         <th className="px-4 py-3 text-right font-semibold">Enviado</th>
                         <th className="px-4 py-3 text-right font-semibold">Restante</th>
+                        {isBilling && <>
+                          <th className="px-4 py-3 text-right font-semibold">Precio unit.</th>
+                          <th className="px-4 py-3 text-right font-semibold" title="Enviado x precio unitario">Valor enviado</th>
+                          <th className="px-4 py-3 text-right font-semibold" title="Existencia del ultimo inventario del ERP, en empaques">Bodega</th>
+                        </>}
                         {isOpsReviewer && order.status === "extra_pending" && <th className="px-4 py-3 text-right font-semibold">Aprobar extra</th>}
                       </tr>
                     </thead>
@@ -1791,6 +1655,20 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                                 <div className="text-[11px] font-sans text-warm-ash">{formatNumber(line.carried_forward_units)} trasladado</div>
                               )}
                             </td>
+                            {isBilling && (() => {
+                              const price = sourceLine?.unit_price;
+                              const catalogId = sourceLine?.catalog_consumable_id;
+                              const stockRow = catalogId && billingStock ? billingStock[catalogId] : null;
+                              // Falta stock si lo que queda por enviar supera la existencia (empaques x unidades por caja).
+                              const short = stockRow ? stockRow.stock * (sourceLine?.units_per_box || 1) < Number(line.remaining_dispatch_units || 0) : Boolean(billingStock && catalogId);
+                              return <>
+                                <td className="px-4 py-3 text-right font-mono text-ink-slate">{price !== null && price !== undefined ? formatMoney(price) : <span className="font-sans text-xs text-caution-amber">Sin precio</span>}</td>
+                                <td className="px-4 py-3 text-right font-mono text-ink-slate">{price !== null && price !== undefined ? formatMoney(line.dispatched_value) : "—"}</td>
+                                <td className={`px-4 py-3 text-right font-mono ${short ? "text-alert-red" : "text-ink-slate"}`}>
+                                  {!catalogId ? <span className="font-sans text-xs text-warm-ash">sin enlace</span> : !billingStock ? "…" : `${formatNumber(stockRow?.stock || 0)} emp.`}
+                                </td>
+                              </>;
+                            })()}
                             {isOpsReviewer && order.status === "extra_pending" && (
                               <td className="px-4 py-3 text-right">
                                 {Number(line.extra_requested_units || 0) > 0 ? (
@@ -1817,7 +1695,11 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                     </tbody>
                   </table>
                 </div>
-                <ConsumableDispatchHistory dispatches={order.dispatches} orderLines={order.lines} linesById={linesById} file={detail?.file} order={order} />
+                <ConsumableDispatchHistory
+                  dispatches={order.dispatches} orderLines={order.lines} linesById={linesById} file={detail?.file} order={order}
+                  showMoney={canSeeMoney} canInvoice={isBilling} canResolve={isLogisticsReviewer} canShip={isLogisticsReviewer}
+                  onDetail={refreshDetailState} onError={(message) => showToast(message, "error")}
+                />
                 </>)}
               </div>
               );

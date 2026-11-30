@@ -3,20 +3,23 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   FiAlertCircle,
-  FiArchive,
+  FiArrowRight,
   FiBriefcase,
   FiCalendar,
   FiCheckCircle,
-  FiChevronDown,
-  FiChevronRight,
   FiClock,
   FiFileText,
-  FiGrid,
+  FiFolder,
+  FiLayers,
   FiPackage,
   FiPlus,
   FiRefreshCw,
   FiSearch,
   FiShield,
+  FiShoppingCart,
+  FiTruck,
+  FiX,
+  FiZap,
 } from 'react-icons/fi';
 
 import { useAuth } from '../../../core/auth/AuthContext';
@@ -25,46 +28,27 @@ import { listEquipmentPurchases } from '../../../core/api/equipmentPurchasesApi'
 import { listPrivatePurchases } from '../../../core/api/privatePurchasesApi';
 import { PrivatePurchaseRequestModal } from '../../../core/ui/components/RequestModals';
 import { useUI } from '../../../core/ui/UIContext';
+import { AnimatedTabs, EmptyIllustrated, HeroButton, KpiTile, PageHero } from '../../../core/ui/components/PageKit';
 import PurchaseTypeSelector from '../../../shared/purchases/PurchaseTypeSelector';
 import { usePreflowPurchaseStart } from '../../../shared/purchases/usePreflowPurchaseStart';
 import { PURCHASE_START_MODE } from '../../../shared/purchases/purchaseTypes';
 import { WORKSPACE_PAGE_CLASS } from '../../../core/ui/workspaceLayout';
-import TabBadge from './components/TabBadge';
-import PurchaseExpedienteDetail from './expediente/PurchaseExpedienteDetail';
+import PurchaseExpedienteDetail, {
+  TABS_PRIVATE,
+  TABS_PUBLIC,
+  computeNextAction,
+  computeTabStates,
+} from './expediente/PurchaseExpedienteDetail';
 import { normalizePreparingBusinessCase } from './preparingBusinessCase';
+import { getPurchaseStatusLabel } from './purchaseStatusLabels';
 import { normalizeRoles, hasAnyRole } from './purchaseRoleGroups';
 
 const EASE_OUT = [0.23, 1, 0.32, 1];
-
-
-const TYPE_FILTERS = [
-  { value: 'all', label: 'Todos', Icon: FiGrid },
-  { value: 'public', label: 'Públicas', Icon: FiBriefcase },
-  { value: 'private', label: 'Privadas', Icon: FiPackage },
-];
-
-const WORKSPACE_SECTIONS = [
-  {
-    key: 'public',
-    label: 'Compras publicas',
-    helper: 'Procesos de contratacion publica y sus expedientes operativos.',
-    icon: FiBriefcase,
-    iconClassName: 'text-sky-700',
-    toneClassName: 'border-sky-200 bg-sky-50',
-    badgeVariant: 'active',
-  },
-  {
-    key: 'private',
-    label: 'Compras privadas',
-    helper: 'Solicitudes privadas, oferta, contrato, logistica y tecnica.',
-    icon: FiPackage,
-    iconClassName: 'text-emerald-700',
-    toneClassName: 'border-emerald-200 bg-emerald-50',
-    badgeVariant: 'control',
-  },
-];
-
 const ALL_WORKFLOW_ROLES = ['comercial', 'tecnico', 'logistica', 'operaciones', 'gerencia', 'admin'];
+const CLOSED_STATUSES = new Set(['completed', 'delivered_signed', 'rejected', 'cancelled', 'business_case_rejected']);
+const FAILED_STATUSES = new Set(['rejected', 'cancelled', 'business_case_rejected']);
+// Etapas operativas que cuentan para la barra de avance (sin vistas de consulta).
+const NON_STAGE_TABS = new Set(['resumen', 'timeline', 'auditoria', 'cumplimiento']);
 
 const getPublicClientName = (item) => (
   item?.client_name ||
@@ -91,14 +75,20 @@ const getEquipmentLabel = (item) => {
   return label || item?.equipment_model || item?.equipment_name || 'Equipo por definir';
 };
 
+const MODALITY_LABELS = {
+  venta: 'Venta',
+  alquiler: 'Alquiler',
+  alquiler_transferencia_dominio: 'Alquiler con transferencia',
+  comodato: 'Comodato',
+};
+
 const normalizePublicPurchase = (item) => ({
   id: item.id,
   type: 'public',
   title: getPublicClientName(item),
   subtitle: getEquipmentLabel(item),
   status: item.status || 'request_created',
-  modality: 'Compra publica',
-  purchase_type: item.purchase_type || 'public',
+  modality: 'Compra pública',
   created_at: item.created_at,
   updated_at: item.updated_at || item.created_at,
   raw: item,
@@ -110,54 +100,136 @@ const normalizePrivatePurchase = (item) => ({
   title: getPrivateClientName(item),
   subtitle: getEquipmentLabel(item),
   status: item.status || 'request_created',
-  modality: item.offer_kind || item.private_modality || 'Compra privada',
-  purchase_type: 'private',
+  modality: MODALITY_LABELS[item.offer_kind] || 'Compra privada',
   created_at: item.created_at,
   updated_at: item.updated_at || item.created_at,
   raw: item,
 });
 
-const STATUS_LABELS = { draft: 'borrador', registered: 'registrado', cancelled: 'cancelado' };
-
-const statusVariant = (status) => {
-  const normalized = String(status || '').toLowerCase();
-  if (normalized.includes('blocked') || normalized.includes('rejected') || normalized.includes('cancel')) return 'blocked';
-  if (normalized.includes('completed') || normalized.includes('delivered') || normalized.includes('signed')) return 'done';
-  if (normalized.includes('pending') || normalized.includes('waiting') || normalized.includes('requested')) return 'pending';
-  return 'active';
+// Avance del expediente y si le toca al usuario: mismos calculos que usa el expediente abierto.
+const enrichItem = (item, roles) => {
+  if (item.preparing) return { ...item, progress: 0, myTurn: null, closed: false, failed: false };
+  const stages = (item.type === 'public' ? TABS_PUBLIC : TABS_PRIVATE).filter((tab) => !NON_STAGE_TABS.has(tab.id));
+  const closed = CLOSED_STATUSES.has(item.status);
+  const failed = FAILED_STATUSES.has(item.status);
+  let progress = 0;
+  let myTurn = null;
+  try {
+    const { done } = computeTabStates(item.raw, item.type);
+    progress = closed && !failed ? 1 : stages.filter((tab) => done.has(tab.id)).length / (stages.length || 1);
+    myTurn = closed ? null : computeNextAction(item.raw, item.type, roles);
+  } catch {
+    // Fila con datos incompletos: se lista sin avance ni accion.
+  }
+  return { ...item, progress, myTurn, closed, failed };
 };
 
 const formatDateShort = (value) => {
   if (!value) return null;
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return null;
-  return new Intl.DateTimeFormat('es-EC', { day: 'numeric', month: 'short', year: 'numeric' }).format(date);
+  return new Intl.DateTimeFormat('es-EC', { day: 'numeric', month: 'short' }).format(date);
 };
 
-const EmptyState = ({ message }) => (
-  <div className="flex min-h-64 flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white px-6 py-10 text-center">
-    <FiFileText size={28} className="text-slate-400" aria-hidden="true" />
-    <p className="mt-3 text-sm font-medium text-slate-900">{message}</p>
-    <p className="mt-1 max-w-sm text-xs text-slate-500">
-      Ajusta filtros o recarga el workspace para consultar expedientes disponibles.
-    </p>
+const roleSubtitle = (roles) => {
+  if (hasAnyRole(roles, ['acp_comercial'])) return 'Disponibilidad, portal de compras públicas, contratos y control de insumos de cada expediente.';
+  if (hasAnyRole(roles, ['logistica', 'operaciones'])) return 'Llegada de equipos, despachos, entregas y control de insumos.';
+  if (hasAnyRole(roles, ['tecnico'])) return 'Inspecciones, instalación, actas y entrenamiento de cada equipo.';
+  if (hasAnyRole(roles, ['gerencia'])) return 'Supervisa el avance y firma ofertas y contratos de cada expediente.';
+  return 'Tu expediente reúne la compra pública o privada desde la oferta hasta la entrega, el entrenamiento y los insumos.';
+};
+
+const STATUS_FILTERS = [
+  { key: 'mine', label: 'Te toca', icon: FiZap },
+  { key: 'active', label: 'En curso', icon: FiClock },
+  { key: 'closed', label: 'Cerrados', icon: FiCheckCircle },
+  { key: 'all', label: 'Todos', icon: FiLayers },
+];
+
+const ProgressBar = ({ value, failed }) => (
+  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+    <motion.div
+      className={`h-full rounded-full ${failed ? 'bg-rose-300' : value >= 1 ? 'bg-emerald-500' : 'bg-blue-500'}`}
+      initial={{ width: 0 }}
+      animate={{ width: `${Math.round(value * 100)}%` }}
+      transition={{ duration: 0.6, ease: EASE_OUT }}
+    />
   </div>
 );
 
-const EmptySectionState = ({ message }) => (
-  <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 px-4 py-5 text-center">
-    <p className="text-sm font-medium text-slate-700">{message}</p>
-    <p className="mt-1 text-xs text-slate-500">Ajusta los filtros o recarga el workspace para ver nuevos expedientes.</p>
-  </div>
-);
-
-// Las secciones siempre inician cerradas -- el usuario las expande a demanda.
-// El badge de conteo (ej. "3 expedientes") ya es visible con la sección cerrada,
-// así que un conteo en 0 sigue indicando "no hay expedientes", no una sección oculta.
-const buildInitialCollapsedSections = () => ({
-  public: true,
-  private: true,
+const ExpedienteCard = React.forwardRef(({ item, active, onOpen }, ref) => {
+  const TypeIcon = item.preparing ? FiFolder : item.type === 'public' ? FiBriefcase : FiPackage;
+  const typeTone = item.preparing
+    ? 'bg-amber-50 text-amber-600'
+    : item.type === 'public' ? 'bg-sky-50 text-sky-600' : 'bg-emerald-50 text-emerald-600';
+  const statusTone = item.failed
+    ? 'bg-rose-50 text-rose-700'
+    : item.closed ? 'bg-emerald-50 text-emerald-700'
+    : item.preparing ? 'bg-amber-50 text-amber-700' : 'bg-slate-100 text-slate-600';
+  return (
+    <motion.button
+      ref={ref}
+      layout
+      type="button"
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, scale: 0.97 }}
+      transition={{ duration: 0.2, ease: EASE_OUT }}
+      onClick={onOpen}
+      aria-pressed={active}
+      className={`group relative w-full overflow-hidden rounded-2xl border p-3 text-left transition-colors duration-150 ${
+        active
+          ? 'border-blue-300 bg-blue-50/60 shadow-[0_0_0_3px_rgba(59,130,246,0.10)]'
+          : 'border-slate-200 bg-white hover:border-blue-200 hover:bg-sky-50/40'
+      }`}
+    >
+      {item.myTurn && <span className="absolute inset-y-0 left-0 w-1 bg-blue-500" aria-hidden="true" />}
+      <div className="flex items-start gap-3">
+        <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${typeTone}`}>
+          <TypeIcon size={17} aria-hidden="true" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <span className="truncate text-sm font-semibold text-slate-900">{item.title}</span>
+            {active && <FiCheckCircle size={14} className="shrink-0 text-blue-600" aria-hidden="true" />}
+          </div>
+          <p className="mt-0.5 truncate text-xs text-slate-500">{item.subtitle}</p>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-medium text-slate-500 ring-1 ring-slate-200">
+              {item.type === 'public' ? 'Pública' : 'Privada'} · {item.modality}
+            </span>
+            <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${statusTone}`}>
+              {item.preparing ? 'Business Case en preparación' : getPurchaseStatusLabel(item.status)}
+            </span>
+          </div>
+        </div>
+      </div>
+      {item.myTurn && (
+        <div className="mt-2 flex items-center gap-2 rounded-xl bg-blue-50 px-2.5 py-1.5 text-[11px] text-blue-800">
+          <FiZap size={12} className="shrink-0" aria-hidden="true" />
+          <span className="truncate"><span className="font-semibold">Te toca:</span> {item.myTurn.description}</span>
+        </div>
+      )}
+      <div className="mt-2.5 flex items-center gap-3">
+        {item.preparing ? (
+          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-700">
+            Abrir Business Case <FiArrowRight size={11} aria-hidden="true" />
+          </span>
+        ) : (
+          <>
+            <div className="flex-1"><ProgressBar value={item.progress} failed={item.failed} /></div>
+            <span className="w-9 text-right text-[11px] font-semibold tabular-nums text-slate-500">{Math.round(item.progress * 100)}%</span>
+          </>
+        )}
+        <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-slate-400" title="Última modificación">
+          <FiCalendar size={11} aria-hidden="true" />
+          {formatDateShort(item.updated_at)}
+        </span>
+      </div>
+    </motion.button>
+  );
 });
+ExpedienteCard.displayName = 'ExpedienteCard';
 
 const PurchasesWorkspace = () => {
   const location = useLocation();
@@ -171,15 +243,16 @@ const PurchasesWorkspace = () => {
   const prefersReducedMotion = useReducedMotion();
   const userRoles = useMemo(() => normalizeRoles(user), [user]);
   const canAccessWorkspace = hasAnyRole(userRoles, ALL_WORKFLOW_ROLES);
+  const canCreate = hasAnyRole(userRoles, ['comercial']);
 
   const [items, setItems] = useState([]);
   const [preparingItems, setPreparingItems] = useState([]);
   const [selected, setSelected] = useState(null);
   const [typeFilter, setTypeFilter] = useState(() => new URLSearchParams(location.search).get('tab') || 'all');
+  const [statusFilter, setStatusFilter] = useState('all');
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [collapsedSections, setCollapsedSections] = useState(buildInitialCollapsedSections);
   // Pantalla completa: oculta la lista y el expediente usa todo el ancho (Esc para salir).
   const [expanded, setExpanded] = useState(false);
   useEffect(() => {
@@ -208,10 +281,7 @@ const PurchasesWorkspace = () => {
         ? (Array.isArray(privateResult.value) ? privateResult.value : []).map(normalizePrivatePurchase)
         : [];
 
-      const nextItems = [...publicItems, ...privateItems].sort((a, b) => (
-        new Date(b.updated_at || 0).getTime() - new Date(a.updated_at || 0).getTime()
-      ));
-
+      const nextItems = [...publicItems, ...privateItems];
       setItems(nextItems);
 
       // El enlace canonico (columna business_case_id) manda sobre los metadatos del BC.
@@ -244,8 +314,8 @@ const PurchasesWorkspace = () => {
     const requestType = params.get('requestType') || 'public';
     const match = items.find((item) => String(item.id) === String(requestId) && item.type === requestType);
     if (match) {
+      setStatusFilter('all');
       setSelected(match);
-      setCollapsedSections((prev) => ({ ...prev, [match.type]: false }));
     }
     params.delete('requestId');
     params.delete('requestType');
@@ -260,68 +330,69 @@ const PurchasesWorkspace = () => {
     navigate(`${location.pathname}${params.toString() ? `?${params.toString()}` : ''}`, { replace: true });
   }, [typeFilter, location.pathname, location.search, navigate]);
 
-  useEffect(() => {
-    setCollapsedSections(buildInitialCollapsedSections());
-  }, [typeFilter]);
+  // Lo que le toca al usuario primero; despues lo mas reciente.
+  const allItems = useMemo(() => (
+    [...preparingItems, ...items]
+      .map((item) => enrichItem(item, userRoles))
+      .sort((a, b) => (
+        (b.myTurn ? 1 : 0) - (a.myTurn ? 1 : 0)
+        || (a.closed ? 1 : 0) - (b.closed ? 1 : 0)
+        || new Date(b.updated_at || 0).getTime() - new Date(a.updated_at || 0).getTime()
+      ))
+  ), [items, preparingItems, userRoles]);
 
-  const combinedItems = useMemo(() => (
-    [...items].sort((a, b) => (
-      new Date(b.updated_at || 0).getTime() - new Date(a.updated_at || 0).getTime()
-    ))
-  ), [items]);
+  const typeScoped = useMemo(
+    () => allItems.filter((item) => typeFilter === 'all' || item.type === typeFilter),
+    [allItems, typeFilter],
+  );
+
+  const counts = useMemo(() => ({
+    mine: typeScoped.filter((item) => item.myTurn).length,
+    active: typeScoped.filter((item) => !item.closed).length,
+    closed: typeScoped.filter((item) => item.closed).length,
+    all: typeScoped.length,
+    preparing: typeScoped.filter((item) => item.preparing).length,
+  }), [typeScoped]);
+
   const filteredItems = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
-    // Las filas en preparacion solo se listan: nunca entran a combinedItems, asi no se
-    // autoseleccionan ni se abren como expediente.
-    return [...preparingItems, ...combinedItems].filter((item) => {
-      if (typeFilter !== 'all' && item.type !== typeFilter) return false;
+    return typeScoped.filter((item) => {
+      if (statusFilter === 'mine' && !item.myTurn) return false;
+      if (statusFilter === 'active' && item.closed) return false;
+      if (statusFilter === 'closed' && !item.closed) return false;
       if (!normalizedQuery) return true;
-      return [item.title, item.subtitle, item.status, item.modality, item.id]
+      return [item.title, item.subtitle, item.status, getPurchaseStatusLabel(item.status), item.modality, item.id]
         .some((value) => String(value || '').toLowerCase().includes(normalizedQuery));
     });
-  }, [combinedItems, preparingItems, query, typeFilter]);
-  const groupedItems = useMemo(() => {
-    const groupedMap = new Map(
-      WORKSPACE_SECTIONS.map((section) => [section.key, []]),
-    );
-
-    filteredItems.forEach((item) => {
-      if (!groupedMap.has(item.type)) groupedMap.set(item.type, []);
-      groupedMap.get(item.type).push(item);
-    });
-
-    return WORKSPACE_SECTIONS
-      .filter((section) => typeFilter === 'all' || section.key === typeFilter)
-      .map((section) => ({
-        ...section,
-        items: groupedMap.get(section.key) || [],
-      }));
-  }, [filteredItems, typeFilter]);
+  }, [typeScoped, query, statusFilter]);
 
   // La selección sigue a la lista visible: si el filtro o la búsqueda ocultan el expediente abierto,
-  // se abre el primero visible (antes el panel derecho seguía mostrando el anterior).
+  // se abre el primero visible. Las filas "en preparación" no son expedientes: nunca se autoseleccionan.
   useEffect(() => {
-    const selectable = filteredItems.filter((item) => combinedItems.includes(item));
+    const selectable = filteredItems.filter((item) => !item.preparing);
     setSelected((current) => {
       if (current && selectable.some((item) => item.id === current.id && item.type === current.type)) return current;
       return selectable[0] || null;
     });
-  }, [filteredItems, combinedItems]);
+  }, [filteredItems]);
 
-  const toggleSection = useCallback((sectionKey) => {
-    setCollapsedSections((current) => ({
-      ...current,
-      [sectionKey]: !current?.[sectionKey],
-    }));
-  }, []);
+  const typeTabs = useMemo(() => ([
+    { key: 'all', label: 'Todas', count: allItems.length },
+    { key: 'public', label: 'Públicas', count: allItems.filter((i) => i.type === 'public').length },
+    { key: 'private', label: 'Privadas', count: allItems.filter((i) => i.type === 'private').length },
+  ]), [allItems]);
 
   if (!canAccessWorkspace) {
     return (
-      <div className="flex min-h-[60vh] items-center justify-center bg-slate-50 p-8">
-        <div className="w-full max-w-sm rounded-lg border border-slate-200 bg-white p-6 text-center shadow-sm">
-          <FiShield size={28} className="mx-auto text-red-600" aria-hidden="true" />
-          <h2 className="mt-3 text-base font-semibold text-slate-900">Acceso restringido</h2>
-          <p className="mt-1 text-sm text-slate-500">Tu rol no tiene permiso para consultar el workspace de compras.</p>
+      <div className="flex min-h-[60vh] items-center justify-center p-8">
+        <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white shadow-sm">
+          <EmptyIllustrated
+            icon={FiShield}
+            accents={[FiShoppingCart, FiFileText]}
+            tone="rose"
+            title="Acceso restringido"
+            description="Tu rol no tiene permiso para consultar el workspace de compras."
+          />
         </div>
       </div>
     );
@@ -329,251 +400,171 @@ const PurchasesWorkspace = () => {
 
   return (
     <main className={`${WORKSPACE_PAGE_CLASS} bg-slate-50`}>
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-4 sm:px-6 lg:px-8">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <div>
-              <h1 className="text-xl font-semibold tracking-tight text-slate-900">Workspace de Compras</h1>
-              <p className="mt-1 text-sm text-slate-500">
-                Expediente unico para compra publica, compra privada, logistica, tecnica, entrenamiento y control de insumos.
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {hasAnyRole(userRoles, ['comercial']) && (
-                <button
-                  type="button"
-                  onClick={() => setPurchaseTypeSelectorOpen(true)}
-                  title="Nuevo expediente"
-                  aria-label="Nuevo expediente"
-                  className="inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-slate-900 text-white shadow-sm transition-colors duration-150 hover:bg-slate-800 active:scale-[0.97]"
-                >
-                  <FiPlus size={18} aria-hidden="true" />
-                </button>
+      <div className={`mx-auto flex w-full flex-col gap-4 px-4 py-4 sm:px-6 lg:px-8 ${expanded ? '' : 'max-w-7xl'}`}>
+        {!expanded && (
+          <>
+            <PageHero
+              eyebrow="Compras de equipos"
+              title="Workspace de Compras"
+              subtitle={roleSubtitle(userRoles)}
+              icon={FiShoppingCart}
+              accents={[FiTruck, FiFileText, FiPackage]}
+              chips={[
+                counts.mine ? { label: `${counts.mine} esperan tu acción`, icon: FiZap } : null,
+                counts.preparing ? { label: `${counts.preparing} Business Case en preparación`, icon: FiFolder } : null,
+              ]}
+              actions={(
+                <>
+                  <HeroButton icon={FiRefreshCw} onClick={loadPurchases} disabled={loading}>
+                    {loading ? 'Actualizando…' : 'Actualizar'}
+                  </HeroButton>
+                  {canCreate && (
+                    <HeroButton primary icon={FiPlus} onClick={() => setPurchaseTypeSelectorOpen(true)}>
+                      Nuevo expediente
+                    </HeroButton>
+                  )}
+                </>
               )}
-              <button
-                type="button"
-                onClick={loadPurchases}
-                disabled={loading}
-                title="Actualizar"
-                aria-label="Actualizar"
-                className="inline-flex h-11 w-11 items-center justify-center rounded-2xl border border-slate-200 bg-white text-slate-700 shadow-sm transition-colors duration-150 hover:bg-slate-50 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                <FiRefreshCw size={17} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
-              </button>
-            </div>
-          </div>
+            />
 
-          <div className="grid gap-3 lg:grid-cols-[1fr_auto] lg:items-center">
-            <div className="relative">
-              <FiSearch size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden="true" />
-              <input
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="Buscar por cliente, equipo, estado o ID"
-                className="h-11 w-full rounded-2xl border border-slate-300 bg-white pl-10 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-action-blue focus:outline-none focus:ring-2 focus:ring-action-blue/20"
-              />
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <KpiTile index={0} icon={FiZap} tone="bg-blue-50 text-blue-600" label="Te toca" value={counts.mine} hint="Acción tuya pendiente" active={statusFilter === 'mine'} onClick={() => setStatusFilter(statusFilter === 'mine' ? 'all' : 'mine')} />
+              <KpiTile index={1} icon={FiClock} tone="bg-amber-50 text-amber-600" label="En curso" value={counts.active} hint="Expedientes abiertos" active={statusFilter === 'active'} onClick={() => setStatusFilter(statusFilter === 'active' ? 'all' : 'active')} />
+              <KpiTile index={2} icon={FiCheckCircle} tone="bg-emerald-50 text-emerald-600" label="Cerrados" value={counts.closed} hint="Entregados o descartados" active={statusFilter === 'closed'} onClick={() => setStatusFilter(statusFilter === 'closed' ? 'all' : 'closed')} />
+              <KpiTile index={3} icon={FiLayers} tone="bg-sky-50 text-sky-600" label="Total" value={counts.all} hint={typeFilter === 'all' ? 'Públicas y privadas' : typeFilter === 'public' ? 'Solo públicas' : 'Solo privadas'} active={statusFilter === 'all'} onClick={() => setStatusFilter('all')} />
             </div>
-            <div className="flex flex-wrap gap-2">
-              {TYPE_FILTERS.map((filter) => (
-                <button
-                  key={filter.value}
-                  type="button"
-                  onClick={() => setTypeFilter(filter.value)}
-                  title={filter.label}
-                  aria-label={filter.label}
-                  aria-pressed={typeFilter === filter.value}
-                  className={`inline-flex min-h-11 items-center gap-2 rounded-2xl px-3 text-sm font-medium transition-colors duration-150 active:scale-[0.97] ${
-                    typeFilter === filter.value
-                      ? 'bg-action-blue text-white'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                  }`}
-                >
-                  <filter.Icon size={16} aria-hidden="true" />
-                  <span className="hidden xl:inline">{filter.label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      </header>
+          </>
+        )}
 
-      <section className={expanded
-        ? 'mx-auto grid w-full flex-1 gap-4 px-4 py-4 sm:px-6 lg:px-8'
-        : 'mx-auto grid w-full max-w-7xl flex-1 gap-4 px-4 py-4 sm:px-6 lg:grid-cols-[360px_minmax(0,1fr)] lg:px-8'}>
-        <aside className={expanded ? 'hidden' : 'min-w-0'}>
-          <div className="rounded-lg border border-slate-200 bg-white shadow-sm">
-            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
-              <div>
-                <h2 className="text-sm font-semibold text-slate-900">Expedientes</h2>
-                <p className="text-xs text-slate-500">
-                  <span className="font-mono-data tabular-nums">{filteredItems.length}</span> visibles
-                </p>
-              </div>
-              {loading && <FiRefreshCw size={15} className="animate-spin text-slate-400" aria-hidden="true" />}
-            </div>
-
-            {error && (
-              <div className="m-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
-                <FiAlertCircle size={15} className="mt-0.5 flex-shrink-0" aria-hidden="true" />
-                {error}
-              </div>
-            )}
-
-            <div className="max-h-[calc(100vh-260px)] overflow-y-auto p-2">
-              {loading && !items.length ? (
-                <div className="space-y-2">
-                  {[0, 1, 2, 3].map((index) => (
-                    <div key={index} className="h-24 animate-pulse rounded-lg bg-slate-100" />
-                  ))}
+        <section className={expanded ? 'grid gap-4' : 'grid gap-4 lg:grid-cols-[380px_minmax(0,1fr)]'}>
+          <aside className={expanded ? 'hidden' : 'min-w-0'}>
+            <div className="flex flex-col rounded-3xl border border-slate-200 bg-white shadow-sm lg:sticky lg:top-4">
+              <div className="space-y-3 border-b border-slate-100 p-3">
+                <AnimatedTabs tabs={typeTabs} active={typeFilter} onChange={setTypeFilter} layoutId="purchases-type-tabs" />
+                <div className="relative">
+                  <FiSearch size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+                  <input
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    placeholder="Buscar cliente, equipo, estado o N.º"
+                    className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-8 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-100"
+                  />
+                  {query && (
+                    <button type="button" onClick={() => setQuery('')} aria-label="Limpiar búsqueda" className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:bg-slate-100">
+                      <FiX size={13} />
+                    </button>
+                  )}
                 </div>
-              ) : filteredItems.length ? (
-                <div className="space-y-3">
-                  {groupedItems.map((section) => {
-                    const SectionIcon = section.icon;
-                    const isCollapsed = Boolean(collapsedSections?.[section.key]);
+                <div className="flex flex-wrap gap-1.5">
+                  {STATUS_FILTERS.map((filter) => {
+                    const on = statusFilter === filter.key;
                     return (
-                      <div key={section.key} className="rounded-2xl border border-slate-200 bg-slate-50/70 p-2">
-                        <button
-                          type="button"
-                          onClick={() => toggleSection(section.key)}
-                          aria-expanded={!isCollapsed}
-                          className={`w-full rounded-2xl border px-3 py-3 text-left transition-colors duration-150 hover:brightness-[0.99] active:scale-[0.99] ${section.toneClassName}`}
-                        >
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2">
-                                <SectionIcon size={15} className={section.iconClassName} aria-hidden="true" />
-                                <h3 className="text-sm font-semibold text-slate-900">{section.label}</h3>
-                              </div>
-                              <p className="mt-1 text-xs leading-relaxed text-slate-600">{section.helper}</p>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <TabBadge
-                                variant={section.badgeVariant}
-                                label={`${section.items.length} expediente${section.items.length === 1 ? '' : 's'}`}
-                              />
-                              {isCollapsed ? (
-                                <FiChevronRight size={16} className="text-slate-500" aria-hidden="true" />
-                              ) : (
-                                <FiChevronDown size={16} className="text-slate-500" aria-hidden="true" />
-                              )}
-                            </div>
-                          </div>
-                        </button>
-
-                        {!isCollapsed ? (
-                          <div className="mt-2 space-y-2">
-                          {section.items.length ? section.items.map((item) => {
-                            const active = !item.preparing && selected?.id === item.id && selected?.type === item.type;
-                            return (
-                              <button
-                                key={`${item.type}:${item.id}`}
-                                type="button"
-                                onClick={() => (item.preparing
-                                  ? navigate(`/dashboard/business-case/workspace/${item.id}`)
-                                  : setSelected(item))}
-                                aria-pressed={active}
-                                className={`w-full rounded-2xl border-2 p-3 text-left transition-colors duration-150 active:scale-[0.99] ${
-                                  active
-                                    ? 'border-action-blue bg-action-blue/5 shadow-[0_0_0_3px_rgba(59,130,246,0.08)]'
-                                    : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
-                                }`}
-                              >
-                                <div className="flex items-start justify-between gap-2">
-                                  <div className="min-w-0">
-                                    <div className="flex items-center gap-2">
-                                      {item.type === 'public'
-                                        ? <FiBriefcase size={14} className="text-sky-700 shrink-0" aria-hidden="true" />
-                                        : item.type === 'standalone'
-                                        ? <FiArchive size={14} className="text-amber-700 shrink-0" aria-hidden="true" />
-                                        : <FiPackage size={14} className="text-emerald-700 shrink-0" aria-hidden="true" />}
-                                      <span className="truncate text-sm font-semibold text-slate-900">{item.title}</span>
-                                      {active && (
-                                        <FiCheckCircle size={14} className="text-action-blue shrink-0" aria-hidden="true" />
-                                      )}
-                                    </div>
-                                    <p className="mt-1 truncate text-xs text-slate-500">{item.subtitle}</p>
-                                  </div>
-                                  <TabBadge
-                                    variant={item.type === 'public' ? 'active' : item.type === 'private' ? 'control' : 'pending'}
-                                    label={
-                                      item.type === 'public'
-                                        ? 'publica'
-                                        : item.type === 'private'
-                                        ? 'privada'
-                                        : 'standalone'
-                                    }
-                                  />
-                                </div>
-                                <div className="mt-3 flex flex-wrap items-center gap-2">
-                                  <TabBadge variant={statusVariant(item.status)} label={STATUS_LABELS[item.status] || String(item.status).replace(/_/g, ' ')} />
-                                </div>
-                                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-slate-100 pt-2">
-                                  {item.created_at && (
-                                    <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
-                                      <FiCalendar size={11} aria-hidden="true" />
-                                      Creado <span className="font-mono-data">{formatDateShort(item.created_at)}</span>
-                                    </span>
-                                  )}
-                                  <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
-                                    <FiClock size={11} aria-hidden="true" />
-                                    Modificado <span className="font-mono-data">{formatDateShort(item.updated_at)}</span>
-                                  </span>
-                                </div>
-                              </button>
-                            );
-                          }) : (
-                            <EmptySectionState
-                              message={`No hay expedientes en ${section.label.toLowerCase()} para los filtros actuales.`}
-                            />
-                          )}
-                          </div>
-                        ) : null}
-                      </div>
+                      <button
+                        key={filter.key}
+                        type="button"
+                        onClick={() => setStatusFilter(filter.key)}
+                        aria-pressed={on}
+                        className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition active:scale-[0.97] ${
+                          on ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                        }`}
+                      >
+                        <filter.icon size={12} aria-hidden="true" />
+                        {filter.label}
+                        <span className={`rounded-full px-1.5 text-[10px] tabular-nums ${on ? 'bg-white/25' : 'bg-white text-slate-500'}`}>{counts[filter.key]}</span>
+                      </button>
                     );
                   })}
                 </div>
-              ) : (
-                <div className="p-3">
-                  <EmptyState message="No hay expedientes para los filtros actuales" />
+              </div>
+
+              {error && (
+                <div className="m-3 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">
+                  <FiAlertCircle size={15} className="mt-0.5 flex-shrink-0" aria-hidden="true" />
+                  {error}
                 </div>
               )}
-            </div>
-          </div>
-        </aside>
 
-        <section className="min-w-0 rounded-lg border border-slate-200 bg-white shadow-sm">
-          <AnimatePresence mode="wait">
-            {selected ? (
-              <motion.div
-                key={`${selected.type}:${selected.id}`}
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.18, ease: EASE_OUT }}
-                className="min-h-[calc(100vh-220px)]"
-              >
+              <div className="max-h-[calc(100vh-240px)] min-h-[240px] overflow-y-auto p-3">
+                {loading && !items.length ? (
+                  <div className="space-y-2">
+                    {[0, 1, 2, 3].map((index) => (
+                      <div key={index} className="h-28 animate-pulse rounded-2xl bg-slate-100" />
+                    ))}
+                  </div>
+                ) : filteredItems.length ? (
+                  <div className="space-y-2">
+                    <AnimatePresence initial={false}>
+                      {filteredItems.map((item) => (
+                        <ExpedienteCard
+                          key={`${item.preparing ? 'bc' : item.type}:${item.id}`}
+                          item={item}
+                          active={!item.preparing && selected?.id === item.id && selected?.type === item.type}
+                          onOpen={() => (item.preparing
+                            ? navigate(`/dashboard/business-case/workspace/${item.id}`)
+                            : setSelected(item))}
+                        />
+                      ))}
+                    </AnimatePresence>
+                  </div>
+                ) : (
+                  <EmptyIllustrated
+                    icon={statusFilter === 'mine' ? FiCheckCircle : FiSearch}
+                    accents={[FiFileText, FiPackage]}
+                    tone={statusFilter === 'mine' ? 'emerald' : 'sky'}
+                    title={statusFilter === 'mine' ? 'Nada pendiente de tu parte' : 'Sin expedientes para este filtro'}
+                    description={statusFilter === 'mine'
+                      ? 'Los expedientes avanzan con otras áreas. Te avisaremos cuando vuelva a ser tu turno.'
+                      : 'Cambia el filtro o la búsqueda para ver más expedientes.'}
+                    action={statusFilter !== 'all' || query ? (
+                      <button type="button" onClick={() => { setStatusFilter('all'); setQuery(''); }} className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50">
+                        Ver todos
+                      </button>
+                    ) : null}
+                  />
+                )}
+              </div>
+            </div>
+          </aside>
+
+          <section className="min-w-0 overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
+            <AnimatePresence mode="wait">
+              {selected ? (
+                <motion.div
+                  key={`${selected.type}:${selected.id}`}
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.18, ease: EASE_OUT }}
+                  className="min-h-[calc(100vh-220px)]"
+                >
                   <PurchaseExpedienteDetail
                     id={selected.id}
                     type={selected.type}
                     expanded={expanded}
                     onToggleExpand={() => setExpanded((value) => !value)}
+                    onUpdated={loadPurchases}
                   />
-              </motion.div>
-            ) : (
-              <motion.div
-                key="empty-detail"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                className="p-5"
-              >
-                <EmptyState message="Selecciona un expediente para abrir el workspace operativo" />
-              </motion.div>
-            )}
-          </AnimatePresence>
+                </motion.div>
+              ) : (
+                <motion.div key="empty-detail" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex min-h-[420px] items-center justify-center">
+                  <EmptyIllustrated
+                    icon={FiFileText}
+                    accents={[FiTruck, FiPackage, FiCheckCircle]}
+                    tone="sky"
+                    title="Elige un expediente"
+                    description="Selecciónalo en la lista para ver su avance, la próxima acción y cada etapa del proceso."
+                    action={canCreate ? (
+                      <button type="button" onClick={() => setPurchaseTypeSelectorOpen(true)} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700">
+                        <FiPlus size={13} /> Nuevo expediente
+                      </button>
+                    ) : null}
+                  />
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </section>
         </section>
-      </section>
+      </div>
 
       <PurchaseTypeSelector
         isOpen={purchaseTypeSelectorOpen}
@@ -595,7 +586,6 @@ const PurchasesWorkspace = () => {
         onClose={() => setPrivatePurchaseKind(null)}
         onSuccess={loadPurchases}
       />
-
     </main>
   );
 };

@@ -13,14 +13,14 @@ describe("resolveParallelWorkflowState", () => {
     });
   });
 
-  test("un rechazo obligatorio mantiene el workflow parcial aunque los demas firmaron", () => {
+  test("un rechazo obligatorio cuenta como respuesta: si todos respondieron se cierra", () => {
     const result = resolveParallelWorkflowState([
       { id: 1, is_required: true, status: "signed" },
       { id: 2, is_required: true, status: "rejected" },
       { id: 3, is_required: true, status: "signed" },
     ]);
-    expect(result.status).toBe("partially_signed");
-    expect(result.canComplete).toBe(false);
+    expect(result.status).toBe("completed");
+    expect(result.canComplete).toBe(true);
     expect(result.unsignedRequiredIds).toEqual([2]);
     expect(result.hasRequiredRejection).toBe(true);
   });
@@ -32,6 +32,16 @@ describe("resolveParallelWorkflowState", () => {
     ]);
     expect(result.status).toBe("completed");
     expect(result.canComplete).toBe(true);
+  });
+
+  test("rechazo con otro obligatorio aun sin responder sigue parcial", () => {
+    const result = resolveParallelWorkflowState([
+      { id: 1, is_required: true, status: "rejected" },
+      { id: 2, is_required: true, status: "available" },
+    ]);
+    expect(result.status).toBe("partially_signed");
+    expect(result.canComplete).toBe(false);
+    expect(result.hasRequiredRejection).toBe(true);
   });
 
   test("un firmante obligatorio disponible mantiene el workflow parcial", () => {

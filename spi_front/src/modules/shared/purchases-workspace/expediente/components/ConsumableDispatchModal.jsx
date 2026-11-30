@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { FiLoader, FiTruck } from "react-icons/fi";
+import { FiCheckCircle, FiFileText, FiLoader, FiUpload } from "react-icons/fi";
 import Modal from "../../../../../core/ui/components/Modal";
-import { getProductInventoryStatus, getStockByCatalog } from "../../../../../core/api/productInventoryApi";
-import { getCatalogFamilies } from "../../../../../core/api/consumableFilesApi";
+import { getStockByCatalog } from "../../../../../core/api/productInventoryApi";
+import { getCatalogFamilies, getConsumableEgresoCheck } from "../../../../../core/api/consumableFilesApi";
+import { InventoryUploadCard } from "../../../product-inventory/ProductInventoryPage";
 import ScanButton from "./ScanButton";
 import { parseGs1 } from "./gs1";
 
@@ -36,12 +37,15 @@ const fmt = (value) => Number(value || 0).toLocaleString("es-EC", { maximumFract
 const INPUT = "min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-ink-slate focus:border-action-blue focus:outline-none focus:ring-2 focus:ring-sky-signal/20";
 
 /**
- * Registro de despacho: fecha y numero de egreso obligatorios, cantidades parten en 0
- * y se exige confirmacion explicita porque el despacho no se puede modificar despues.
+ * Egreso (backoffice_comercial); la factura es opcional y, si falta, se registra despues en "Por facturar". Antes hay que cargar el inventario del ERP: el egreso solo se habilita
+ * si la carga vigente es posterior al pedido y al ultimo egreso. Logistica despacha despues el egreso registrado.
  */
 const ConsumableDispatchModal = ({ order, linesById, submitting, onClose, onSubmit }) => {
   const [dispatchDate, setDispatchDate] = useState(today);
   const [egresoNumber, setEgresoNumber] = useState("");
+  const [invoiceNumber, setInvoiceNumber] = useState("");
+  const [check, setCheck] = useState(null);
+  const [stockVersion, setStockVersion] = useState(0);
   const [notes, setNotes] = useState("");
   // Cada linea del pedido puede salir en varias filas ("partes"): una por version/lote. Clave "<lineId>#<n>".
   const [qty, setQty] = useState({});
@@ -51,11 +55,23 @@ const ConsumableDispatchModal = ({ order, linesById, submitting, onClose, onSubm
   const [confirmed, setConfirmed] = useState(false);
   const [families, setFamilies] = useState({});
   const [stockByCatalog, setStockByCatalog] = useState(null);
-  const [inventoryStatus, setInventoryStatus] = useState(null);
+
+  // Se vuelve a consultar al abrir y despues de cada carga de inventario.
+  useEffect(() => {
+    if (!order?.id) return undefined;
+    let cancelled = false;
+    getConsumableEgresoCheck(order.id)
+      .then((res) => { if (!cancelled) setCheck(res); })
+      .catch(() => { if (!cancelled) setCheck({ ready: false, error: true }); });
+    return () => { cancelled = true; };
+  }, [order?.id, stockVersion]);
+  const ready = Boolean(check?.ready);
 
   useEffect(() => {
     setDispatchDate(today());
     setEgresoNumber("");
+    setInvoiceNumber("");
+    setCheck(null);
     setNotes("");
     setQty({});
     setLots({});
@@ -86,12 +102,12 @@ const ConsumableDispatchModal = ({ order, linesById, submitting, onClose, onSubm
         if (cancelled) return null;
         setFamilies(fams || {});
         const allIds = Array.from(new Set([...ids, ...Object.values(fams || {}).flat().map((v) => String(v.id))]));
-        return Promise.all([getStockByCatalog(allIds), getProductInventoryStatus()]);
+        return getStockByCatalog(allIds);
       })
-      .then((res) => { if (!cancelled && res) { setStockByCatalog(res[0]); setInventoryStatus(res[1]); } })
-      .catch(() => {}); // informativo: si falla, el despacho sigue igual
+      .then((res) => { if (!cancelled && res) setStockByCatalog(res); })
+      .catch(() => {}); // informativo: si falla, el egreso sigue igual
     return () => { cancelled = true; };
-  }, [catalogIdsKey]);
+  }, [catalogIdsKey, stockVersion]);
 
   const catalogOf = (line) => linesById.get(line.consumable_file_line_id)?.catalog_consumable_id;
   // Producto con versiones (presentaciones con otro DET/KIT): se despacha en cajas de la version elegida.
@@ -152,7 +168,10 @@ const ConsumableDispatchModal = ({ order, linesById, submitting, onClose, onSubm
   const totalUnits = parsed.reduce((sum, row) => sum + (row.invalid ? 0 : row.units), 0);
   const linesWithUnits = parsed.filter((row) => !row.invalid && row.units > 0).length;
   const hasInvalid = parsed.some((row) => row.invalid);
-  const canSubmit = !submitting && confirmed && !hasInvalid && totalUnits > 0 && egresoNumber.trim() && dispatchDate;
+  // Si el inventario del ERP tiene lotes del item, el lote es obligatorio (retiros de producto). Mismo criterio que el servidor.
+  const missingTrackedLot = parsed.filter((row) => row.parts.some((p) => p.value > 0 && !lots[p.key]?.lot?.trim() && lotsFor(row.line, p.key).length > 0));
+  const canSubmit = !submitting && ready && confirmed && !hasInvalid && !missingTrackedLot.length && totalUnits > 0
+    && egresoNumber.trim() && (!invoiceNumber.trim() || invoiceNumber.trim().length >= 3) && dispatchDate;
 
   // Con versiones el restante se pasa a cajas de la version sugerida (hacia abajo, sin pasarse del saldo).
   const setAll = () => setQty(Object.fromEntries(parsed.map(({ line, versioned, parts }) => [
@@ -163,8 +182,9 @@ const ConsumableDispatchModal = ({ order, linesById, submitting, onClose, onSubm
   const submit = () => {
     if (!canSubmit) return;
     onSubmit({
-      dispatch_date: dispatchDate,
       egreso_number: egresoNumber.trim(),
+      egreso_date: dispatchDate,
+      invoice_number: invoiceNumber.trim() || null,
       notes,
       lines: parsed.flatMap(({ line, versioned, parts }) => parts.filter((p) => p.value > 0).map((p) => ({
         order_line_id: line.id,
@@ -177,29 +197,56 @@ const ConsumableDispatchModal = ({ order, linesById, submitting, onClose, onSubm
   };
 
   return (
-    <Modal open={!!order} onClose={onClose} title={order ? `Registrar despacho · Pedido #${order.id} (${order.period})` : ""} maxWidth="max-w-4xl">
+    <Modal open={!!order} onClose={onClose} title={order ? `Registrar egreso · Pedido #${order.id} (${order.period})` : ""} maxWidth="max-w-4xl">
       {order && (
         <div className="space-y-4">
-          <div className="grid gap-4 sm:grid-cols-3">
-            <label className="space-y-2">
-              <span className="text-xs font-medium text-ink-slate">Fecha de envio *</span>
-              <input type="date" max={today()} value={dispatchDate} onChange={(e) => setDispatchDate(e.target.value)} className={INPUT} />
-            </label>
+          <ol className="flex flex-wrap gap-2 text-xs font-semibold">
+            <li className={`inline-flex items-center gap-1 rounded-full px-3 py-1 ${ready ? "bg-emerald-100 text-emerald-800" : "bg-action-blue text-white"}`}>
+              {ready ? <FiCheckCircle size={12} aria-hidden="true" /> : <FiUpload size={12} aria-hidden="true" />} 1. Inventario del ERP actualizado
+            </li>
+            <li className={`inline-flex items-center gap-1 rounded-full px-3 py-1 ${ready ? "bg-action-blue text-white" : "bg-slate-100 text-warm-ash"}`}>
+              <FiFileText size={12} aria-hidden="true" /> 2. Egreso
+            </li>
+          </ol>
+
+          {!check ? (
+            <p className="flex items-center gap-2 text-sm text-warm-ash"><FiLoader className="animate-spin" size={14} /> Verificando el inventario...</p>
+          ) : !ready ? (
+            <div className="space-y-3">
+              <p className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                {check.uploaded_at
+                  ? <>La ultima carga del inventario es del <strong>{new Date(check.uploaded_at).toLocaleString("es-EC")}</strong>, anterior a este pedido o al ultimo egreso registrado.</>
+                  : <>Aun no hay inventario del ERP cargado.</>}
+                {" "}Sube el CSV de existencias actual del ERP para ver el stock real y registrar el egreso.
+              </p>
+              <InventoryUploadCard
+                title="Subir inventario del ERP"
+                hint="Descarga el reporte de existencias del ERP y subelo aqui. Es obligatorio antes de cada egreso."
+                onImported={() => setStockVersion((v) => v + 1)}
+              />
+            </div>
+          ) : (<>
+          <p className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+            <FiCheckCircle size={13} aria-hidden="true" /> Inventario cargado el {new Date(check.uploaded_at).toLocaleString("es-EC")}: la columna Bodega muestra el stock actual.
+          </p>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <label className="space-y-2">
               <span className="text-xs font-medium text-ink-slate">Numero de egreso *</span>
               <input value={egresoNumber} onChange={(e) => setEgresoNumber(e.target.value)} placeholder="Ej. EG-000123" className={INPUT} />
             </label>
             <label className="space-y-2">
-              <span className="text-xs font-medium text-ink-slate">Notas</span>
+              <span className="text-xs font-medium text-ink-slate">Numero de factura (opcional)</span>
+              <input value={invoiceNumber} onChange={(e) => setInvoiceNumber(e.target.value)} placeholder="Ej. 001-002-000004512" className={INPUT} />
+            </label>
+            <label className="space-y-2">
+              <span className="text-xs font-medium text-ink-slate">Fecha de egreso *</span>
+              <input type="date" max={today()} value={dispatchDate} onChange={(e) => setDispatchDate(e.target.value)} className={INPUT} />
+            </label>
+            <label className="space-y-2">
+              <span className="text-xs font-medium text-ink-slate">Notas para logistica</span>
               <input value={notes} onChange={(e) => setNotes(e.target.value)} className={INPUT} />
             </label>
           </div>
-
-          {inventoryStatus?.stale && (
-            <p className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-              La existencia en bodega es de {inventoryStatus.has_import ? `la carga del ${new Date(inventoryStatus.uploaded_at).toLocaleDateString("es-EC")}` : "ninguna carga"} y no se ha actualizado hoy: verifica fisicamente antes de despachar.
-            </p>
-          )}
 
           <div className="flex items-center justify-between">
             <p className="text-xs text-warm-ash">Ingresa solo lo que sale fisicamente en este egreso. Lo no enviado queda pendiente.</p>
@@ -328,15 +375,18 @@ const ConsumableDispatchModal = ({ order, linesById, submitting, onClose, onSubm
             <p>
               Resumen: <strong>{fmt(totalUnits)}</strong> unidades (determinaciones) en <strong>{linesWithUnits}</strong> linea(s)
               {egresoNumber.trim() ? <> · egreso <strong>{egresoNumber.trim()}</strong></> : null}
-              {dispatchDate ? <> · {dispatchDate}</> : null}
+              {invoiceNumber.trim() ? <> · factura <strong>{invoiceNumber.trim()}</strong></> : null}
             </p>
             {hasInvalid && <p className="mt-1 text-red-700">Hay cantidades mayores al restante o invalidas.</p>}
-            {parsed.some((row) => row.parts.some((p) => p.value > 0 && !lots[p.key]?.lot?.trim())) && (
+            {missingTrackedLot.length > 0 && (
+              <p className="mt-1 font-semibold text-red-700">Falta el lote de {missingTrackedLot.map((row) => linesById.get(row.line.consumable_file_line_id)?.item_name || "item").join(", ")}: el inventario tiene lotes de estos items.</p>
+            )}
+            {!missingTrackedLot.length && parsed.some((row) => row.parts.some((p) => p.value > 0 && !lots[p.key]?.lot?.trim())) && (
               <p className="mt-1">Hay lineas sin lote: registralo para poder rastrear un retiro de producto.</p>
             )}
             <label className="mt-2 flex items-start gap-2">
               <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} className="mt-1" />
-              <span>Confirmo que los datos son correctos. El despacho registrado no se podra modificar.</span>
+              <span>Confirmo que el egreso ya esta registrado en el ERP con estos datos. Logistica despachara este egreso; si no puede, me lo devolvera.</span>
             </label>
           </div>
 
@@ -350,10 +400,11 @@ const ConsumableDispatchModal = ({ order, linesById, submitting, onClose, onSubm
               disabled={!canSubmit}
               className="inline-flex min-h-11 items-center gap-2 rounded-2xl bg-action-blue px-4 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {submitting ? <FiLoader className="animate-spin" size={14} /> : <FiTruck size={14} />}
-              Confirmar despacho
+              {submitting ? <FiLoader className="animate-spin" size={14} /> : <FiFileText size={14} />}
+              Registrar egreso
             </button>
           </div>
+          </>)}
         </div>
       )}
     </Modal>

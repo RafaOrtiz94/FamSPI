@@ -831,7 +831,7 @@ const upsertApplicantDocument = async (
   return result.rows[0] || null;
 };
 
-const saveDocuments = async (client, applicantId, applicantEmail, payload = {}) => {
+const saveDocuments = async (client, applicantId, applicantEmail, payload = {}, { uploadTimeoutMs = 10000 } = {}) => {
   const docsToPersist = [
     { docType: "HOJA_VIDA", payload: extractCvPayload(payload) },
     { docType: "CARTA_MOTIVACION", payload: extractMotivationLetterPayload(payload) },
@@ -854,7 +854,7 @@ const saveDocuments = async (client, applicantId, applicantEmail, payload = {}) 
         if (folderId) {
           const uploaded = await withTimeout(
             uploadBase64File(docPayload.fileName, docPayload.base64, docPayload.mime, folderId),
-            10000
+            uploadTimeoutMs
           );
           driveFileId = uploaded?.id || null;
           driveUrl = uploaded?.webViewLink || uploaded?.webContentLink || null;
@@ -917,7 +917,7 @@ const importApplicant = async (payload = {}, context = {}) => {
     await client.query("BEGIN");
 
     if (!profile.extra) profile.extra = {};
-    profile.extra.applicant_source = profile.extra.applicant_source || "google_forms";
+    profile.extra.applicant_source = context.applicantSource || profile.extra.applicant_source || "google_forms";
     profile.extra.applicant_imported_at =
       profile.extra.applicant_imported_at || new Date().toISOString();
 
@@ -930,10 +930,19 @@ const importApplicant = async (payload = {}, context = {}) => {
     };
     const incomingStatus = normalizeString(pick(keyMap, ["estado", "status"])).toLowerCase();
     const finalStatus = statusMapping[incomingStatus] || "applied";
-    const resolvedPersonnelRequestId = await resolvePersonnelRequestIdByCargo(
-      client,
-      profile?.laboral?.cargo
-    );
+    const resolvedPersonnelRequestId =
+      context.personnelRequestId ||
+      (await resolvePersonnelRequestIdByCargo(client, profile?.laboral?.cargo));
+
+    // Enlace publico (sin login): un correo ya registrado no puede reescribir ese expediente
+    if (context.rejectExistingEmail) {
+      const existing = await client.query("SELECT 1 FROM applicants WHERE LOWER(email) = LOWER($1) LIMIT 1", [normalized.email]);
+      if (existing.rowCount) {
+        const err = new Error("Ya existe una postulacion con este correo. Comunicate con Talento Humano para actualizarla.");
+        err.status = 409;
+        throw err;
+      }
+    }
 
     const applicantUpsert = `
       INSERT INTO applicants (email, fullname, profile, status, personnel_request_id, updated_at)
@@ -1102,7 +1111,15 @@ const importApplicant = async (payload = {}, context = {}) => {
 
     // --- End New Persistence ---
 
-    const docResults = await saveDocuments(client, applicantId, normalized.email, sanitized);
+    const docResults = await saveDocuments(client, applicantId, normalized.email, sanitized, {
+      uploadTimeoutMs: context.uploadTimeoutMs,
+    });
+    // Si la hoja de vida es obligatoria y no se pudo guardar, se revierte todo para que el postulante reintente
+    if (context.requireCv && !docResults.some((d) => d.doc_type === "HOJA_VIDA")) {
+      const err = new Error("No pudimos guardar tu hoja de vida. Intenta de nuevo en unos minutos.");
+      err.status = 503;
+      throw err;
+    }
 
     await client.query("COMMIT");
 

@@ -1,12 +1,12 @@
-import React, { useState, useCallback, useEffect } from "react";
+import React, { useState, useCallback, useEffect, useRef } from "react";
 import toast from "react-hot-toast";
-import { FiUsers, FiRefreshCw, FiAlertCircle, FiX, FiChevronLeft, FiDownloadCloud } from "react-icons/fi";
+import { FiUsers, FiRefreshCw, FiAlertCircle, FiX, FiChevronLeft, FiLink, FiCheck } from "react-icons/fi";
 import {
   getPipelineForRequest,
   startEvaluation,
   getEntry,
 } from "../../../../core/api/hiringPipelineApi";
-import { syncApplicantsFromSheet } from "../../../../core/api/applicantsApi";
+import { getPersonnelRequestPublicLink } from "../../../../core/api/personnelRequestsApi";
 import ApplicantPipelineList from "./ApplicantPipelineList";
 import EvaluationWizard from "./EvaluationWizard";
 
@@ -79,34 +79,30 @@ export default function PipelineWorkspace({
   selectedApplicantId = "",
   linkedApplicantId = "",
   onApplicantSelect,
-  onApplicantsSynced,
 }) {
   const [entries, setEntries] = useState([]);
   const [modalEntry, setModalEntry] = useState(null);
   const [loading, setLoading] = useState(false);
   const [startingId, setStartingId] = useState(null);
   const [error, setError] = useState(null);
-  const [syncingApplicants, setSyncingApplicants] = useState(false);
+  const [linkState, setLinkState] = useState("idle"); // idle | loading | copied
 
-  const handleSyncApplicants = useCallback(async () => {
-    setSyncingApplicants(true);
+  // Enlace publico de la vacante (reemplaza el Google Form): se genera la primera vez y se copia.
+  const handleCopyPublicLink = useCallback(async () => {
+    setLinkState("loading");
     try {
-      const res = await syncApplicantsFromSheet();
-      const { imported = 0, errors = [] } = res?.data || {};
-      if (errors.length) {
-        toast.error(`${imported} postulante(s) nuevo(s) importados, ${errors.length} con error.`);
-      } else if (imported > 0) {
-        toast.success(`${imported} postulante(s) nuevo(s) importados desde el formulario.`);
-      } else {
-        toast.success("No hay postulantes nuevos en el formulario.");
-      }
-      await onApplicantsSynced?.();
+      const res = await getPersonnelRequestPublicLink(requestId);
+      const url = `${window.location.origin}/postular/${res?.data?.token}`;
+      await navigator.clipboard.writeText(url);
+      const open = ["aprobada", "en_proceso"].includes(String(res?.data?.status || "").toLowerCase());
+      toast.success(open ? "Enlace copiado. Compártelo con los postulantes." : "Enlace copiado, pero la vacante aún no está aprobada: no recibirá postulaciones.");
+      setLinkState("copied");
+      setTimeout(() => setLinkState("idle"), 2500);
     } catch (e) {
-      toast.error(e?.response?.data?.message || "No se pudo sincronizar con el formulario.");
-    } finally {
-      setSyncingApplicants(false);
+      toast.error(e?.response?.data?.message || "No se pudo obtener el enlace.");
+      setLinkState("idle");
     }
-  }, [onApplicantsSynced]);
+  }, [requestId]);
 
   const loadPipeline = useCallback(async () => {
     if (!requestId) return;
@@ -116,17 +112,23 @@ export default function PipelineWorkspace({
       const res = await getPipelineForRequest(requestId);
       const data = asArray(res?.data);
       setEntries(data);
-      onEntriesChange?.(data);
     } catch (e) {
       setError(e?.message || "No se pudo cargar el pipeline");
     } finally {
       setLoading(false);
     }
-  }, [requestId, onEntriesChange]);
+  }, [requestId]);
 
   useEffect(() => {
     loadPipeline();
   }, [loadPipeline]);
+
+  // Avisa al padre despues del render (antes se llamaba dentro de setEntries y React avisaba setState-in-render)
+  const onEntriesChangeRef = useRef(onEntriesChange);
+  onEntriesChangeRef.current = onEntriesChange;
+  useEffect(() => {
+    onEntriesChangeRef.current?.(entries);
+  }, [entries]);
 
   async function handleStart(applicant) {
     setStartingId(applicant.id);
@@ -134,15 +136,11 @@ export default function PipelineWorkspace({
       const res = await startEvaluation(requestId, applicant.id);
       if (res?.data) {
         const fullEntry = await getEntry(res.data.id).then(r => r?.data || res.data);
-        setEntries(prev => {
-          const next = [...prev.filter(e => String(e.id) !== String(fullEntry.id)), fullEntry];
-          onEntriesChange?.(next);
-          return next;
-        });
+        setEntries(prev => [...prev.filter(e => String(e.id) !== String(fullEntry.id)), fullEntry]);
         setModalEntry(fullEntry);
       }
     } catch (e) {
-      alert(e?.message || "No se pudo iniciar la evaluación");
+      toast.error(e?.response?.data?.message || e?.message || "No se pudo iniciar la evaluación");
     } finally {
       setStartingId(null);
     }
@@ -159,12 +157,8 @@ export default function PipelineWorkspace({
 
   const handleEntryUpdate = useCallback((updated) => {
     setModalEntry(updated);
-    setEntries(prev => {
-      const next = prev.map(e => String(e.id) === String(updated.id) ? updated : e);
-      onEntriesChange?.(next);
-      return next;
-    });
-  }, [onEntriesChange]);
+    setEntries(prev => prev.map(e => String(e.id) === String(updated.id) ? updated : e));
+  }, []);
 
   const handleFinalize = useCallback(async () => {
     await loadPipeline();
@@ -189,17 +183,13 @@ export default function PipelineWorkspace({
           </span>
           <button
             type="button"
-            onClick={handleSyncApplicants}
-            disabled={syncingApplicants}
-            title="Importa postulantes nuevos desde el formulario de Google que no hayan llegado automaticamente"
+            onClick={handleCopyPublicLink}
+            disabled={linkState === "loading"}
+            title="Copia el enlace público para que los postulantes apliquen a esta vacante"
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#1F2937] transition hover:border-[#2563EB] hover:text-[#2563EB] active:scale-[0.97] disabled:cursor-wait disabled:opacity-50 cursor-pointer"
           >
-            {syncingApplicants ? (
-              <FiRefreshCw size={12} className="animate-spin" />
-            ) : (
-              <FiDownloadCloud size={12} />
-            )}
-            Sincronizar formulario
+            {linkState === "loading" ? <FiRefreshCw size={12} className="animate-spin" /> : linkState === "copied" ? <FiCheck size={12} className="text-[#16A34A]" /> : <FiLink size={12} />}
+            {linkState === "copied" ? "Enlace copiado" : "Enlace para postulantes"}
           </button>
         </div>
 

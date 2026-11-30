@@ -115,9 +115,10 @@ const ClientRequestReview = () => {
  const payload = requestDetail?.payload || requestDetail?.data || requestDetail;
  const attachments = Array.isArray(requestDetail.attachments) ? requestDetail.attachments : [];
  const qualityChecklist = requestDetail?.quality_checklist || { enabled: false, items: [], summary: {} };
- const normalizedRole = String(user?.role || "").toLowerCase();
- const canQualityReview = ["calidad", "jefe_calidad"].includes(normalizedRole);
- const canBackofficeProcess = normalizedRole === "backoffice_comercial";
+ // extra_roles: capacidades puntuales sin cambiar el rol (migración 276), igual que el backend.
+ const userRoles = [user?.role, ...(Array.isArray(user?.extra_roles) ? user.extra_roles : [])].map((r) => String(r || "").toLowerCase());
+ const canQualityReview = userRoles.some((r) => ["calidad", "jefe_calidad"].includes(r));
+ const canBackofficeProcess = userRoles.some((r) => ["backoffice_comercial", "admin", "administrador"].includes(r));
  const isSubDistributor = String(requestDetail?.client_type || "").toLowerCase() === "sub_distribuidor";
  const qualitySummary = qualityChecklist?.summary || {};
  const approveBlockedByQuality = isSubDistributor && !qualitySummary.can_backoffice_approve;

@@ -5,6 +5,7 @@ import { useUI } from "../../../../../core/ui/UIContext";
 import {
   createConsumableSwap,
   listConsumableSwaps,
+  previewConsumableSwap,
   reviewConsumableSwap,
   suggestConsumableSwap,
 } from "../../../../../core/api/consumableFilesApi";
@@ -39,12 +40,26 @@ const ConsumableSwapsPanel = ({ fileId, lines, canRequest, canReview, showMoney,
   }, [fileId]);
   useEffect(() => { load(); }, [load]);
 
-  const priced = useMemo(() => lines.filter((line) => Number(line.unit_price) > 0 && Number(line.max_units) > 0), [lines]);
+  // Sin acceso a montos el servidor solo envia has_price; la cobertura la calcula el servidor.
+  const priced = useMemo(() => lines.filter((line) => (Number(line.unit_price) > 0 || line.has_price) && Number(line.max_units) > 0), [lines]);
   const byId = useMemo(() => new Map(priced.map((line) => [String(line.id), line])), [priced]);
   const target = byId.get(String(targetId));
   const targetValue = target ? Number(targetUnits || 0) * Number(target.unit_price) : 0;
   const givenValue = sources.reduce((sum, s) => sum + Number(s.units || 0) * Number(byId.get(String(s.line_id))?.unit_price || 0), 0);
-  const coverage = targetValue > 0 ? Math.round((givenValue / targetValue) * 100) : 0;
+  const [remoteCoverage, setRemoteCoverage] = useState(0);
+  const previewKey = !showMoney && targetId && Number(targetUnits) > 0 ? JSON.stringify([targetId, targetUnits, sources]) : "";
+  useEffect(() => {
+    if (!previewKey) { setRemoteCoverage(0); return undefined; }
+    let alive = true;
+    const timer = setTimeout(() => {
+      const [t, u, src] = JSON.parse(previewKey);
+      previewConsumableSwap(fileId, { targetLineId: t, targetUnits: Number(u), sources: src.map((x) => ({ line_id: x.line_id, units: Number(x.units || 0) })) })
+        .then((r) => alive && setRemoteCoverage(Math.round(Number(r.coverage_pct || 0))))
+        .catch(() => alive && setRemoteCoverage(0));
+    }, 250);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [previewKey, fileId]);
+  const coverage = showMoney ? (targetValue > 0 ? Math.round((givenValue / targetValue) * 100) : 0) : remoteCoverage;
   const invalidSource = sources.some((s) => {
     const line = byId.get(String(s.line_id));
     return !line || !(Number(s.units) > 0) || Number(s.units) > Number(line.available_units) || String(s.line_id) === String(targetId);
@@ -88,8 +103,13 @@ const ConsumableSwapsPanel = ({ fileId, lines, canRequest, canReview, showMoney,
   };
 
   const review = async (swap, decision) => {
-    const notes = decision === "rejected" ? window.prompt("Motivo del rechazo (opcional)") ?? null : null;
-    if (decision === "rejected" && notes === null) return;
+    // Rechazo: motivo obligatorio (el asesor necesita saber por que). Aprobacion: nota opcional.
+    const notes = window.prompt(decision === "rejected" ? "Motivo del rechazo (obligatorio)" : "Nota para el asesor (opcional)");
+    if (notes === null) return;
+    if (decision === "rejected" && notes.trim().length < 5) {
+      showToast("Escribe el motivo del rechazo (minimo 5 caracteres)", "error");
+      return;
+    }
     try {
       const result = await reviewConsumableSwap(swap.id, { decision, notes });
       showToast(decision === "approved" ? "Canje aprobado: maximos ajustados" : "Canje rechazado", "success");
@@ -143,7 +163,7 @@ const ConsumableSwapsPanel = ({ fileId, lines, canRequest, canReview, showMoney,
                 </div>
                 {canReview && swap.status === "pending" && (
                   <div className="flex gap-2">
-                    <button type="button" onClick={() => review(swap, "approved")} className="inline-flex min-h-9 items-center gap-1 rounded-xl bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700">
+                    <button type="button" onClick={() => review(swap, "approved")} className="inline-flex min-h-9 items-center gap-1 rounded-xl bg-operative-green px-3 text-xs font-semibold text-white hover:bg-green-700">
                       <FiCheck size={13} /> Aprobar
                     </button>
                     <button type="button" onClick={() => review(swap, "rejected")} className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-red-200 px-3 text-xs font-semibold text-red-700 hover:bg-red-50">

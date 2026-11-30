@@ -7,9 +7,11 @@
 import React, { useState, useEffect } from "react";
 import {
   FiCalendar, FiCheck, FiClock, FiRefreshCw, FiAlertCircle,
-  FiUser, FiX, FiChevronRight, FiCheckCircle, FiXCircle,
+  FiUser, FiX, FiChevronRight, FiCheckCircle, FiXCircle, FiClipboard,
 } from "react-icons/fi";
 import { getMyTestAssignments, confirmTestDate, submitTestResult } from "../../../core/api/hiringPipelineApi";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatedTabs, EmptyIllustrated, HeroButton, PageHero, fadeUp } from "../components/ui/ThKit";
 
 function formatDate(iso) {
   if (!iso) return "—";
@@ -339,9 +341,11 @@ function AssignmentCard({ assignment, onRefresh }) {
 }
 
 export default function TechnicalTestResponsiblePage() {
+  const reduce = useReducedMotion();
   const [assignments, setAssignments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [tab, setTab] = useState("pendientes");
 
   async function load() {
     setLoading(true);
@@ -360,72 +364,68 @@ export default function TechnicalTestResponsiblePage() {
 
   const pending = assignments.filter(a => a.stage_result !== "aprobado" && a.entry_status === "en_evaluacion");
   const completed = assignments.filter(a => a.stage_result === "aprobado" || a.stage_result === "rechazado" || a.entry_status === "rechazado");
+  const rows = tab === "pendientes" ? pending : completed;
 
   return (
-    <div className="mx-auto max-w-2xl px-4 py-8">
-      <div className="mb-6">
-        <h1 className="text-xl font-bold text-[#1F2937]">Pruebas técnicas asignadas</h1>
-        <p className="mt-1 text-sm text-[#6B7280]">
-          Aquí aparecen los procesos de selección en los que fuiste designado como evaluador técnico.
-          Confirma la fecha, califica al postulante y aprueba o rechaza su candidatura.
-        </p>
-      </div>
+    <div className="mx-auto max-w-3xl space-y-5 px-4 py-6">
+      <PageHero
+        eyebrow="Selección de personal"
+        title="Pruebas técnicas asignadas"
+        subtitle="Procesos en los que fuiste designado como evaluador técnico: confirma la fecha, califica y aprueba o rechaza."
+        icon={FiClipboard}
+        accents={[FiCalendar, FiCheck, FiUser]}
+        chips={[
+          { icon: FiClock, label: `${pending.length} pendiente(s)` },
+          { icon: FiCheckCircle, label: `${completed.length} completada(s)` },
+        ]}
+        actions={<HeroButton icon={FiRefreshCw} onClick={load} disabled={loading}>Actualizar</HeroButton>}
+      />
 
-      {loading && (
-        <div className="flex items-center justify-center py-16 text-[#6B7280]">
-          <FiRefreshCw size={18} className="animate-spin mr-2" />
-          <span className="text-sm">Cargando asignaciones...</span>
+      <AnimatedTabs
+        layoutId="tech-test-tabs"
+        active={tab}
+        onChange={setTab}
+        tabs={[
+          { key: "pendientes", label: "Pendientes", icon: FiClock, count: pending.length },
+          { key: "completadas", label: "Completadas", icon: FiCheckCircle, count: completed.length },
+        ]}
+      />
+
+      {loading ? (
+        <div className="space-y-4">
+          {[1, 2].map((i) => <div key={i} className="h-48 animate-pulse rounded-2xl bg-slate-100" />)}
         </div>
-      )}
-
-      {!loading && error && (
-        <div className="flex flex-col items-center gap-2 py-12 text-center">
-          <FiAlertCircle size={22} className="text-[#DC2626]" />
-          <p className="text-sm text-[#DC2626]">{error}</p>
-          <button type="button" onClick={load} className="text-xs text-[#2563EB] underline cursor-pointer">
-            Reintentar
-          </button>
-        </div>
-      )}
-
-      {!loading && !error && !assignments.length && (
-        <div className="flex flex-col items-center gap-2 py-16 text-center">
-          <FiCalendar size={32} className="text-[#D1D5DB] mb-1" />
-          <p className="text-sm font-medium text-[#6B7280]">Sin asignaciones</p>
-          <p className="text-xs text-[#9CA3AF]">
-            Cuando Talento Humano te asigne como evaluador de una prueba técnica, aparecerá aquí.
-          </p>
-        </div>
-      )}
-
-      {!loading && !error && assignments.length > 0 && (
-        <div className="space-y-6">
-          {pending.length > 0 && (
-            <section>
-              <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
-                Pendientes ({pending.length})
-              </h2>
-              <div className="space-y-4">
-                {pending.map(a => (
-                  <AssignmentCard key={`${a.entry_id}_${a.stage}`} assignment={a} onRefresh={load} />
-                ))}
-              </div>
-            </section>
-          )}
-
-          {completed.length > 0 && (
-            <section>
-              <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
-                Completadas ({completed.length})
-              </h2>
-              <div className="space-y-4">
-                {completed.map(a => (
-                  <AssignmentCard key={`${a.entry_id}_${a.stage}`} assignment={a} onRefresh={load} />
-                ))}
-              </div>
-            </section>
-          )}
-        </div>
+      ) : error ? (
+        <EmptyIllustrated
+          icon={FiAlertCircle}
+          accents={[FiRefreshCw]}
+          tone="amber"
+          title="No se pudieron cargar las asignaciones"
+          description={error}
+          action={<button type="button" onClick={load} className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Reintentar</button>}
+        />
+      ) : rows.length === 0 ? (
+        <EmptyIllustrated
+          icon={tab === "pendientes" ? FiCheckCircle : FiClipboard}
+          accents={tab === "pendientes" ? [FiCalendar, FiCheck] : [FiClock]}
+          tone={tab === "pendientes" ? "emerald" : "slate"}
+          title={tab === "pendientes" ? "No tienes pruebas pendientes" : "Aún no has completado pruebas"}
+          description={
+            tab === "pendientes"
+              ? "Cuando Talento Humano te asigne como evaluador de una prueba técnica, aparecerá aquí."
+              : "Las pruebas que califiques quedarán registradas en esta pestaña."
+          }
+        />
+      ) : (
+        <AnimatePresence mode="popLayout">
+          <motion.div key={tab} className="space-y-4">
+            {rows.map((a, i) => (
+              <motion.div key={`${a.entry_id}_${a.stage}`} {...fadeUp(reduce, Math.min(i, 6))}>
+                <AssignmentCard assignment={a} onRefresh={load} />
+              </motion.div>
+            ))}
+          </motion.div>
+        </AnimatePresence>
       )}
     </div>
   );

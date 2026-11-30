@@ -859,7 +859,7 @@ function normalizeUsageContext(value) {
   return normalized;
 }
 
-async function listAssets({ status, q, custodyType, clientId, warehouseCode, publicBaseUrl }) {
+async function listAssets({ status, q, custodyType, clientId, warehouseCode, assignedToUserId, publicBaseUrl }) {
   await ensureTiAssetsSchema();
   const params = [];
   let where = "WHERE a.active = true";
@@ -901,6 +901,10 @@ async function listAssets({ status, q, custodyType, clientId, warehouseCode, pub
   if (warehouseCode) {
     params.push(String(warehouseCode).trim());
     where += ` AND a.warehouse_code = $${params.length}`;
+  }
+  if (assignedToUserId) {
+    params.push(Number(assignedToUserId));
+    where += ` AND a.assigned_to_user_id = $${params.length}`;
   }
   const { rows } = await db.query(
     `SELECT a.*,

@@ -31,6 +31,8 @@ router.post("/corporate-numbers/:currentId/change", requireRole(TI_CORPORATE_ASS
 
 // ── Read-only routes (TI + Financiero) ───────────────────────────────────────
 router.get("/",                          requireRole(TI_READ_ROLES), ctrl.listAssets);
+// Talento Humano ve solo los equipos de un colaborador (desvinculacion)
+router.get("/assigned/:userId",          requireRole([...TI_READ_ROLES, "talento_humano"]), ctrl.listAssetsAssignedToUser);
 router.get("/custody/summary",           requireRole(TI_READ_ROLES), ctrl.listCustodySummary);
 router.get("/custody/clients",           requireRole(TI_READ_ROLES), ctrl.listAssetClients);
 

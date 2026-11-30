@@ -32,7 +32,9 @@ import {
 } from 'react-icons/fi';
 import WorkflowStep from '../../components/WorkflowStep';
 import RoleGatedAction from '../../components/RoleGatedAction';
-import TabBadge from '../../components/TabBadge';
+import { StageHeader } from '../components/StageKit';
+import EvidencePhotoPicker from '../../components/EvidencePhotoPicker';
+import Fst10ActaSteps from '../../components/Fst10ActaSteps';
 import {
   coordinateInspectionDate as coordinatePublicInspectionDate,
   registerPublicPurchaseSiteInspection,
@@ -47,6 +49,8 @@ import {
 } from '../../../../../core/api/privatePurchasesApi';
 import { PURCHASE_ROLE_GROUPS, isChiefTechnical } from '../../purchaseRoleGroups';
 import Fst07RowsInput, { emptyFst07Rows, fst07RowsToList } from '../../../../servicio/components/solicitudes/Fst07RowsInput';
+import { uploadSignedFst07 } from '../../../../../core/api/requestsApi';
+import Fst07ResultPanel from '../../../../servicio/components/solicitudes/Fst07ResultPanel';
 
 const driveLink = (id) => (id ? `https://drive.google.com/file/d/${id}/view` : null);
 
@@ -91,6 +95,19 @@ const FST14_CHECKLIST = [
 const defaultFst14Checklist = () =>
   FST14_CHECKLIST.reduce((acc, item) => { acc[item.key] = ''; return acc; }, {});
 
+const defaultFst14Completion = () => ({
+  actions_performed: '',
+  // Fotos subidas desde el formulario ({ name, type, data }); el informe final las inserta como imagen.
+  reception_photo: null,
+  equipment_condition_photo: null,
+  installed_equipment_photo: null,
+  verification_document_item: '',
+  verification_document_name: '',
+  verification_document_observations: '',
+  conclusions: '',
+  annexes: '',
+});
+
 // Motivos del cierre técnico (installationWorkflow.service.js#computeClosureGate): [qué falta, quién].
 const CLOSURE_REASON_LABELS = {
   DISPATCH_REQUEST_PENDING: ['Solicitar despacho', 'Jefe de operaciones'],
@@ -103,6 +120,8 @@ const CLOSURE_REASON_LABELS = {
   VERIFICATION_EXCEPTION_INCOMPLETE: ['Completar excepción de verificación', 'Jefatura técnica'],
   CU_PARTS_PENDING: ['Repuestos del equipo CU', 'Servicio técnico'],
   CU_PROVIDER_REPORT_PENDING: ['Informe del proveedor (equipo CU)', 'Servicio técnico'],
+  FST10_FINAL_REQUIRED: ['F.ST-10 final firmado', 'Técnico'],
+  FST14_INSTALLATION_COMPLETION_PENDING: ['F.ST-14 instalación y cierre', 'Técnico'],
 };
 
 const MONTHS_ES = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
@@ -336,7 +355,7 @@ const PlanModal = ({ purchase, technicians: techniciansProp, onClose, onSave, sa
               <FiCalendar className="text-action-blue" size={17} />
             </div>
             <div>
-              <h3 className="text-sm font-semibold text-ink-slate">Planificar visita técnica</h3>
+              <h3 className="text-base font-semibold text-slate-900">Planificar visita técnica</h3>
               <p className="text-xs text-warm-ash mt-0.5">
                 {purchase?.client_snapshot?.commercial_name || purchase?.client_name || 'Cliente'} · #{purchase?.id}
               </p>
@@ -541,6 +560,7 @@ const TechnicalTab = ({ purchase, type, userRoles, refresh }) => {
   const [fst07Result,       setFst07Result]       = useState('compliant');
   const [fst07FollowUp,     setFst07FollowUp]     = useState('');
   const [fst07Signer,       setFst07Signer]       = useState('');
+  const [fst07SignedFile,   setFst07SignedFile]   = useState(null);
   const [fst07Checklist,    setFst07Checklist]    = useState(defaultFst07);
   const [fst07Observations, setFst07Observations] = useState(emptyFst07Rows);
   const [fst07Recommendations, setFst07Recommendations] = useState(emptyFst07Rows);
@@ -550,6 +570,7 @@ const TechnicalTab = ({ purchase, type, userRoles, refresh }) => {
   const [fst14Result,    setFst14Result]    = useState('pass');
   const [fst14Notes,     setFst14Notes]     = useState('');
   const [fst14Checklist, setFst14Checklist] = useState(defaultFst14Checklist);
+  const [fst14Completion, setFst14Completion] = useState(defaultFst14Completion);
 
   /* Paso 5 — F.ST-09 */
   const [fst09Applies, setFst09Applies] = useState('true');
@@ -585,13 +606,25 @@ const TechnicalTab = ({ purchase, type, userRoles, refresh }) => {
   // step1Done: inspección solicitada (desde PrivateFlowTab — usada por step2Active)
   const step1Done = Boolean(purchase?.inspection_request_id);
   const step2Done = Boolean(purchase?.inspection_scheduled_date);
-  const step3Done = Boolean(
-    purchase?.inspection_site_result ||
-    purchase?.inspection_site_status === 'ready_for_installation' ||
-    purchase?.inspection_site_status === 'non_compliant_reinspection_pending' ||
-    purchase?.site_inspection?.result
-  );
+  // F.ST-07: el paso queda abierto hasta que el sitio está listo (conforme y firmado).
+  // No conforme: se sube el F.ST-07 firmado por cliente e ingeniero y luego se registra la re-inspección (punto 8).
+  const siteStatuses = [purchase?.site_inspection_status, purchase?.inspection_site_status];
+  const fst07PendingSignature = siteStatuses.includes('pending_client_signature');
+  const fst07NonCompliant = siteStatuses.includes('non_compliant_reinspection_pending');
+  const fst07SignedLink = purchase?.site_inspection_client_signed_report_link || '';
+  const fst07NeedsSignedUpload = fst07PendingSignature || (fst07NonCompliant && !fst07SignedLink);
+  const fst07ReinspectionReady = fst07NonCompliant && Boolean(fst07SignedLink);
+  // Solo el día: la fecha llega como medianoche UTC y en Ecuador se mostraría el día anterior.
+  const fst07FollowUpDate = toDateOnly(
+    purchase?.site_inspection_follow_up_date || purchase?.inspection_site_follow_up_date,
+  ) || '';
+  const siteResult = purchase?.inspection_site_result || purchase?.site_inspection_result || '';
+  const step3Done = siteStatuses.includes('ready_for_installation');
   const step4Done = iw?.visual_reception?.result != null;
+  const fst14CompletionState = iw?.visual_reception?.installation_completion || {};
+  const fst14CompletionDone = fst14CompletionState?.status === 'completed';
+  const fst10FinalFileId = purchase?.delivery_act_document_id || iw?.delivery_act?.final_file_id || null;
+  const fst10FinalLink = purchase?.delivery_act_document_link || iw?.delivery_act?.final_link || driveLink(fst10FinalFileId);
   // Bug: antes se marcaba "hecho" apenas se registraba la decision (applies
   // true/false), ocultando el formulario -- pero si applies=true todavia falta
   // completar el ciclo de verificacion (verification_cycle.status==='passed')
@@ -625,8 +658,15 @@ const TechnicalTab = ({ purchase, type, userRoles, refresh }) => {
 
   /* Cuantos completados para el badge */
   // Paso 1 (solicitar inspección) se gestiona desde el flujo comercial/ACP.
-  const totalSteps     = 4;
-  const completedSteps = (step2Done ? 1 : 0) + (step3Done ? 1 : 0) + (step4Done ? 1 : 0) + (step5Done ? 1 : 0);
+  // Pasos del acta F.ST-10: borrador, técnico asignado, firma de logística y final firmado.
+  const fst10StepsDone = [
+    purchase?.delivery_act_draft_document_id,
+    purchase?.delivery_act_assigned_to_email,
+    purchase?.delivery_act_logistics_signed_document_id,
+    purchase?.delivery_act_document_id,
+  ].filter(Boolean).length;
+  const totalSteps     = 9;
+  const completedSteps = (step2Done ? 1 : 0) + (step3Done ? 1 : 0) + (step4Done ? 1 : 0) + (step5Done ? 1 : 0) + fst10StepsDone + (fst14CompletionDone ? 1 : 0);
 
   /* ── Runner genérico ──────────────────── */
   const run = async (name, fn) => {
@@ -673,6 +713,17 @@ const TechnicalTab = ({ purchase, type, userRoles, refresh }) => {
     else await registerPublicPurchaseSiteInspection(purchase.id, payload);
   });
 
+  const handleRegisterReinspection = (payload) => run('step3', async () => {
+    const body = { ...payload, expected_updated_at: purchase.updated_at };
+    if (isPrivate) await registerPrivatePurchaseSiteInspection(purchase.id, body);
+    else await registerPublicPurchaseSiteInspection(purchase.id, body);
+  });
+
+  const handleUploadSignedFst07 = () => run('step3', async () => {
+    await uploadSignedFst07(isPrivate ? 'private' : 'public', purchase.id, fst07SignedFile);
+    setFst07SignedFile(null);
+  });
+
   const updateWf = (action, payload) =>
     isPrivate
       ? updatePrivatePurchaseInstallationWorkflow(purchase.id, { action, payload, expected_updated_at: purchase.updated_at })
@@ -710,6 +761,18 @@ const TechnicalTab = ({ purchase, type, userRoles, refresh }) => {
     setVerifNotes('');
   });
 
+  const handleCompleteFst14 = () => run('fst14-completion', () =>
+    updateWf('complete_fst14_installation', fst14Completion)
+  );
+
+  const setFst14CompletionField = (field, value) =>
+    setFst14Completion((previous) => ({ ...previous, [field]: value }));
+
+  const fst14CompletionValid = Boolean(
+    fst14Completion.actions_performed.trim() &&
+    fst14Completion.conclusions.trim()
+  );
+
   /* F.ST-07 — toggle checklist */
   const setChecklistItem = (key, val) => setFst07Checklist(prev => ({ ...prev, [key]: val }));
   const setFst14ChecklistItem = (key, val) => setFst14Checklist(prev => ({ ...prev, [key]: val }));
@@ -727,26 +790,21 @@ const TechnicalTab = ({ purchase, type, userRoles, refresh }) => {
 
   /* ── Render ───────────────────────────── */
   return (
-    <div className="flex flex-col min-w-0">
+    <div className="flex min-w-0 flex-col gap-4">
 
       {/* Header del tab */}
-      <div className="flex items-center justify-between px-6 py-4 bg-white border-b border-slate-200">
-        <div>
-          <h2 className="text-lg font-semibold text-ink-slate">Técnica</h2>
-          <p className="text-xs text-warm-ash mt-0.5">
-            Inspección operativa, instalación y verificación
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <span className="text-xs text-warm-ash font-mono">{completedSteps}/{totalSteps}</span>
-          <TabBadge status={completedSteps === totalSteps ? 'completado' : 'pendiente'} />
-        </div>
-      </div>
+      <StageHeader
+        stage="tecnica"
+        title="Servicio técnico"
+        subtitle="Inspección del sitio, instalación y verificación del equipo."
+        status={completedSteps === totalSteps ? 'completado' : 'pendiente'}
+        actions={<span className="rounded-full border border-sky-100 bg-white px-3 py-1 text-xs font-semibold tabular-nums text-slate-600">{completedSteps}/{totalSteps} pasos</span>}
+      />
 
-      <div className="p-6 space-y-3">
+      <div className="space-y-4">
 
         {error && (
-          <div className="p-4 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 flex items-center gap-2">
+          <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl text-xs text-red-700 flex items-center gap-2">
             <FiAlertTriangle size={14} className="shrink-0" />
             {error}
           </div>
@@ -840,13 +898,13 @@ const TechnicalTab = ({ purchase, type, userRoles, refresh }) => {
               allowedRoles={PURCHASE_ROLE_GROUPS.tecnico}
               userRoles={userRoles}
             >
-              {step3Done ? (
+              {step3Done || fst07PendingSignature || fst07NonCompliant ? (
                 /* Resumen del resultado */
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="px-4 py-3 bg-paper-white rounded-xl border border-soft-border">
                     <p className="text-[11px] text-warm-ash mb-1">Resultado</p>
-                    <p className={`text-sm font-semibold ${purchase?.inspection_site_result === 'compliant' ? 'text-operative-green' : 'text-amber-600'}`}>
-                      {purchase?.inspection_site_result === 'compliant' ? 'Cumple' : 'No cumple'}
+                    <p className={`text-sm font-semibold ${siteResult === 'compliant' ? 'text-operative-green' : 'text-amber-600'}`}>
+                      {siteResult === 'compliant' ? 'Cumple' : 'No cumple'}
                     </p>
                   </div>
                   {purchase?.inspection_site_notes && (
@@ -865,6 +923,53 @@ const TechnicalTab = ({ purchase, type, userRoles, refresh }) => {
                       <FiExternalLink size={14} />
                       Ver acta F.ST-07
                     </a>
+                  )}
+                  {purchase?.site_inspection_client_signed_report_link && (
+                    <a
+                      href={purchase.site_inspection_client_signed_report_link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="sm:col-span-3 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-soft-border text-sm font-semibold text-ink-slate hover:bg-paper-white transition-colors"
+                    >
+                      <FiExternalLink size={14} />
+                      Ver F.ST-07 firmado por el cliente
+                    </a>
+                  )}
+                  {fst07NeedsSignedUpload && (
+                    <div className="sm:col-span-3 space-y-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
+                      <p className="text-sm text-amber-800">
+                        {fst07PendingSignature
+                          ? 'Falta el F.ST-07 firmado por el cliente. Descárgalo, hazlo firmar y súbelo para cerrar la inspección y habilitar la instalación.'
+                          : 'Sitio no conforme. Descarga el F.ST-07, hazlo firmar por el cliente y el ingeniero y súbelo. Después se registra la re-inspección.'}
+                      </p>
+                      <input
+                        type="file"
+                        accept="application/pdf,image/jpeg,image/png"
+                        onChange={(e) => setFst07SignedFile(e.target.files?.[0] || null)}
+                        className="block w-full text-sm"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleUploadSignedFst07}
+                        disabled={!fst07SignedFile || saving === 'step3'}
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-action-blue text-white text-sm font-semibold disabled:opacity-50"
+                      >
+                        {saving === 'step3' ? 'Subiendo…' : 'Subir F.ST-07 firmado'}
+                      </button>
+                    </div>
+                  )}
+                  {fst07ReinspectionReady && (
+                    <div className="sm:col-span-3 space-y-3 rounded-xl border border-soft-border bg-white px-4 py-4">
+                      <p className="text-sm font-semibold text-ink-slate">
+                        Re-inspección{fst07FollowUpDate ? ` · ${fmtDate(fst07FollowUpDate)}` : ''}
+                      </p>
+                      <Fst07ResultPanel
+                        reinspection
+                        minDate={fst07FollowUpDate || undefined}
+                        saving={saving === 'step3'}
+                        onSubmit={handleRegisterReinspection}
+                      />
+                    </div>
                   )}
                 </div>
               ) : (
@@ -979,7 +1084,7 @@ const TechnicalTab = ({ purchase, type, userRoles, refresh }) => {
         {/* ── PASO 3: F.ST-14 Recepción visual ─────────────────────────── */}
         <WorkflowStep
           stepNumber={3}
-          title="F.ST-14 · Recepción visual"
+          title="F.ST-14 · Fase 1: recepción / preinstalación"
           actor="Técnico"
           status={roleStepStatus(step4Done, step4Active, PURCHASE_ROLE_GROUPS.tecnico)}
           completedAt={iw?.visual_reception?.inspection_date}
@@ -1001,6 +1106,11 @@ const TechnicalTab = ({ purchase, type, userRoles, refresh }) => {
                     <p className="text-[11px] text-warm-ash mb-1">Notas</p>
                     <p className="text-sm text-ink-slate">{iw.visual_reception.notes}</p>
                   </div>
+                )}
+                {iw.visual_reception.report_link && (
+                  <a href={iw.visual_reception.report_link} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 px-4 py-3 text-sm font-medium text-action-blue hover:underline">
+                    <FiExternalLink size={13} /> Abrir PDF F.ST-14 fase 1
+                  </a>
                 )}
               </div>
             ) : (
@@ -1078,7 +1188,7 @@ const TechnicalTab = ({ purchase, type, userRoles, refresh }) => {
         {/* ── PASO 4: F.ST-09 Verificación ─────────────────────────────── */}
         <WorkflowStep
           stepNumber={4}
-          title="F.ST-09 · Verificación de instalación"
+          title="F.ST-09 · Verificación de Equipos Nuevos"
           actor={verificationApplies == null ? 'Jefatura técnica' : 'Técnico'}
           status={roleStepStatus(step5Done, step5Active, PURCHASE_ROLE_GROUPS.tecnico)}
           completedAt={iw?.verification_decision?.decided_at}
@@ -1233,7 +1343,120 @@ const TechnicalTab = ({ purchase, type, userRoles, refresh }) => {
           </RoleGatedAction>
         </WorkflowStep>
 
+        {/* ── PASOS 5-8: Acta de entrega F.ST-10 (Servicio) — habilita la fase 2 del F.ST-14 ── */}
+        <Fst10ActaSteps purchase={purchase} isPrivate={isPrivate} userRoles={userRoles} refresh={refresh} firstStep={5} />
+
         {/* ── CIERRE — resumen del closure gate ────────────────────────── */}
+        <WorkflowStep
+          stepNumber={9}
+          title="F.ST-14 · Instalación y cierre"
+          actor="Técnico / Jefatura técnica"
+          status={roleStepStatus(
+            fst14CompletionDone,
+            step4Done && Boolean(fst10FinalFileId) && !fst14CompletionDone,
+            PURCHASE_ROLE_GROUPS.tecnico,
+          )}
+          completedAt={fst14CompletionState?.completed_at}
+        >
+          <RoleGatedAction allowedRoles={PURCHASE_ROLE_GROUPS.tecnico} userRoles={userRoles}>
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="rounded-xl border border-green-200 bg-green-50 px-4 py-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-green-700">F.ST-14 · Fase 1</p>
+                  <p className="mt-1 text-sm font-semibold text-operative-green">
+                    {step4Done ? 'Recepción / preinstalación completada' : 'Pendiente'}
+                  </p>
+                  {iw?.visual_reception?.report_link && (
+                    <a href={iw.visual_reception.report_link} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-action-blue hover:underline">
+                      <FiExternalLink size={12} /> Abrir PDF de fase 1
+                    </a>
+                  )}
+                </div>
+                <div className={`rounded-xl border px-4 py-3 ${fst10FinalFileId ? 'border-green-200 bg-green-50' : 'border-amber-200 bg-amber-50'}`}>
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">F.ST-10 final</p>
+                  <p className={`mt-1 text-sm font-semibold ${fst10FinalFileId ? 'text-operative-green' : 'text-amber-800'}`}>
+                    {fst10FinalFileId ? 'Firmado · habilita el cierre de F.ST-14' : 'Pendiente de firma'}
+                  </p>
+                  {fst10FinalLink && (
+                    <a href={fst10FinalLink} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-action-blue hover:underline">
+                      <FiExternalLink size={12} /> Abrir F.ST-10 firmado
+                    </a>
+                  )}
+                </div>
+              </div>
+
+              {fst14CompletionDone ? (
+                <div className="rounded-xl border border-green-200 bg-green-50 px-4 py-3">
+                  <p className="text-sm font-semibold text-operative-green">F.ST-14 final generado correctamente</p>
+                  {fst14CompletionState.final_report_link && (
+                    <a href={fst14CompletionState.final_report_link} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-action-blue hover:underline">
+                      <FiExternalLink size={12} /> Abrir informe final F.ST-14
+                    </a>
+                  )}
+                </div>
+              ) : !fst10FinalFileId ? (
+                <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+                  <FiAlertTriangle size={15} className="mt-0.5 shrink-0" />
+                  <span>La fase 2 está bloqueada hasta que se cargue el F.ST-10 final firmado (pasos 5 a 8).</span>
+                </div>
+              ) : (
+                <div className="space-y-4 rounded-xl border border-slate-200 p-4">
+                  <label className="flex flex-col gap-1.5">
+                    <span className="text-xs font-medium text-ink-slate">Acciones realizadas *</span>
+                    <textarea value={fst14Completion.actions_performed} onChange={(event) => setFst14CompletionField('actions_performed', event.target.value)} rows={3} placeholder="Describe instalación, configuración y pruebas realizadas" className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm resize-y focus:outline-none focus:ring-2 focus:ring-action-blue/20" />
+                  </label>
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+                    {[
+                      ['reception_photo', 'Recepción de equipos'],
+                      ['equipment_condition_photo', 'Equipo tras desembalaje'],
+                      ['installed_equipment_photo', 'Equipo instalado'],
+                    ].map(([field, label]) => (
+                      <EvidencePhotoPicker
+                        key={field}
+                        label={label}
+                        value={fst14Completion[field]}
+                        onChange={(photo) => setFst14CompletionField(field, photo)}
+                        disabled={saving === 'fst14-completion'}
+                      />
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <label className="flex flex-col gap-1.5">
+                      <span className="text-xs font-medium text-ink-slate">Ítem de verificación</span>
+                      <input value={fst14Completion.verification_document_item} onChange={(event) => setFst14CompletionField('verification_document_item', event.target.value)} className="min-h-10 rounded-xl border border-slate-200 px-3 text-sm" />
+                    </label>
+                    <label className="flex flex-col gap-1.5">
+                      <span className="text-xs font-medium text-ink-slate">Documento de verificación</span>
+                      <input value={fst14Completion.verification_document_name} onChange={(event) => setFst14CompletionField('verification_document_name', event.target.value)} className="min-h-10 rounded-xl border border-slate-200 px-3 text-sm" />
+                    </label>
+                  </div>
+                  <label className="flex flex-col gap-1.5">
+                    <span className="text-xs font-medium text-ink-slate">Observación documental</span>
+                    <textarea value={fst14Completion.verification_document_observations} onChange={(event) => setFst14CompletionField('verification_document_observations', event.target.value)} rows={2} className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm resize-y" />
+                  </label>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <label className="flex flex-col gap-1.5">
+                      <span className="text-xs font-medium text-ink-slate">Conclusiones *</span>
+                      <textarea value={fst14Completion.conclusions} onChange={(event) => setFst14CompletionField('conclusions', event.target.value)} rows={3} className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm resize-y" />
+                    </label>
+                    <label className="flex flex-col gap-1.5">
+                      <span className="text-xs font-medium text-ink-slate">Anexos</span>
+                      <textarea value={fst14Completion.annexes} onChange={(event) => setFst14CompletionField('annexes', event.target.value)} rows={3} className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm resize-y" />
+                    </label>
+                  </div>
+                  {!fst14CompletionValid && (
+                    <p className="flex items-center gap-1.5 text-xs text-amber-700"><FiAlertTriangle size={12} /> Completa acciones realizadas y conclusiones.</p>
+                  )}
+                  <button type="button" onClick={handleCompleteFst14} disabled={saving === 'fst14-completion' || !fst14CompletionValid} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-action-blue px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-blue-600 disabled:cursor-not-allowed disabled:opacity-40">
+                    <FiTool size={14} />
+                    {saving === 'fst14-completion' ? 'Generando informe final…' : 'Completar F.ST-14 y generar informe final'}
+                  </button>
+                </div>
+              )}
+            </div>
+          </RoleGatedAction>
+        </WorkflowStep>
+
         {iw?.closure_gate && (
           <div className={[
             'rounded-xl border px-5 py-4 flex items-center gap-3 text-sm',

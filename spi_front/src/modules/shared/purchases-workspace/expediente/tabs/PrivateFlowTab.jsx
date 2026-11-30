@@ -30,7 +30,8 @@ import {
   FiXCircle,
 } from 'react-icons/fi';
 import RoleGatedAction from '../../components/RoleGatedAction';
-import TabBadge from '../../components/TabBadge';
+import { StageHeader } from '../components/StageKit';
+import { EmptyIllustrated } from '../../../../../core/ui/components/PageKit';
 import WorkflowStep from '../../components/WorkflowStep';
 import FileUploadZone from '../../../../../core/ui/components/FileUploadZone';
 import NewClientRequestForm from '../../../../comercial/components/NewClientRequestForm';
@@ -49,6 +50,7 @@ import {
 } from '../../../../../core/api/privatePurchasesApi';
 import { searchApprovedClients } from '../../../../../core/api/clientsApi';
 import { promptDialog } from '../../../../../core/ui/utils/promptDialog';
+import { getPurchaseStatusLabel } from '../../purchaseStatusLabels';
 
 /* ─── estados en que cada acción está habilitada ─────────────────────── */
 const OFFER_SEND_STATES    = ['acp_availability_confirmed', 'price_improvement_requested', 'business_case_feasibility_approved'];
@@ -61,6 +63,7 @@ const BC_INSPECTION_LABELS = {
   requested: 'solicitada',
   approved: 'agendada',
   completed: 'completada (conforme)',
+  pending_client_signature: 'conforme, falta el F.ST-07 firmado por el cliente',
   non_compliant_reinspection_pending: 'no conforme, pendiente de reinspección',
   rejected: 'rechazada',
 };
@@ -267,7 +270,7 @@ const PrivateOfferWorkspacePanel = ({ purchase, userRoles, enabled, refresh }) =
       ) : (
         <div className="mt-4 flex flex-col gap-3 rounded-xl bg-white px-4 py-3">
           <p className="text-xs text-slate-600">
-            Cuando ACP confirme disponibilidad se puede crear la hoja editable para completar precios.
+            Cuando Operaciones confirme la disponibilidad se puede crear la hoja editable para completar precios.
           </p>
           <button
             type="button"
@@ -382,7 +385,7 @@ const ClientRegistrationModal = ({ purchase, onClose, onSuccess, onLinked }) => 
               <FiUserCheck className="text-action-blue" size={16} />
             </div>
             <div>
-              <h3 className="text-sm font-semibold text-ink-slate">Registro de cliente</h3>
+              <h3 className="text-base font-semibold text-slate-900">Registro de cliente</h3>
               <p className="text-xs text-warm-ash">Completa los datos del cliente para habilitar el contrato</p>
             </div>
           </div>
@@ -438,22 +441,10 @@ const PrivateFlowTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
 
   if (!isPurchasePrivate) {
     return (
-      <div className="flex flex-col min-w-0">
-        <div className="flex items-center justify-between px-6 py-4 bg-white border-b border-slate-200">
-          <div>
-            <h2 className="text-lg font-semibold text-ink-slate">Flujo Comercial</h2>
-            <p className="text-xs text-warm-ash mt-0.5">Solo para compras privadas</p>
-          </div>
-          <TabBadge status="n/a" />
-        </div>
-        <div className="flex flex-col items-center justify-center py-16 px-6">
-          <div className="p-5 bg-fog rounded-2xl w-fit mb-4">
-            <FiGlobe className="text-warm-ash" size={32} />
-          </div>
-          <h3 className="text-sm font-semibold text-ink-slate mb-1">No aplica</h3>
-          <p className="text-xs text-warm-ash text-center max-w-sm">
-            Esta sección solo está disponible para compras privadas.
-          </p>
+      <div className="flex min-w-0 flex-col gap-4">
+        <StageHeader stage="flujo_comercial" title="Flujo comercial" subtitle="Esta etapa solo aplica a compras privadas." status="n/a" />
+        <div className="rounded-3xl border border-slate-200 bg-white">
+          <EmptyIllustrated icon={FiGlobe} tone="slate" title="Esta etapa no aplica" description="Solo se usa en compras privadas. No necesitas hacer nada aquí." />
         </div>
       </div>
     );
@@ -580,17 +571,11 @@ const PrivateFlowTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
 
   return (
     <>
-      <div className="flex flex-col min-w-0">
+      <div className="flex min-w-0 flex-col gap-4">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 bg-white border-b border-slate-200">
-          <div>
-            <h2 className="text-lg font-semibold text-ink-slate">Flujo Comercial</h2>
-            <p className="text-xs text-warm-ash mt-0.5">Oferta, firma y registro de cliente</p>
-          </div>
-          <TabBadge status={isCompleted ? 'completado' : 'pendiente'} />
-        </div>
+        <StageHeader stage="flujo_comercial" title="Flujo comercial" subtitle="Oferta al cliente, firma y registro del cliente." status={isCompleted ? 'completado' : 'pendiente'} />
 
-        <div className="p-6 space-y-5">
+        <div className="space-y-4">
           {/* Error genérico */}
           {error && (
             <motion.div
@@ -599,7 +584,7 @@ const PrivateFlowTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
               exit={{ opacity: 0, height: 0 }}
               className="overflow-hidden"
             >
-              <div className="p-4 bg-red-50 border border-red-200 rounded-xl flex items-start gap-3">
+              <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl flex items-start gap-3">
                 <FiAlertCircle className="text-alert-red mt-0.5 shrink-0" size={18} />
                 <p className="text-sm text-red-800">{error}</p>
               </div>
@@ -673,7 +658,7 @@ const PrivateFlowTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
                   <FiCheckCircle size={12} /> Cliente registrado
                 </span>
               )}
-              <span className="text-xs font-mono text-warm-ash">{status || '—'}</span>
+              <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-medium text-blue-700">{getPurchaseStatusLabel(status)}</span>
             </div>
           </div>
 
@@ -703,10 +688,10 @@ const PrivateFlowTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
             </div>
           )}
 
-          {/* ── Paso 1: Solicitar disponibilidad a ACP ─────────────────── */}
+          {/* ── Paso 1: Solicitar disponibilidad a Operaciones ─────────────────── */}
           <WorkflowStep
             stepNumber={1}
-            title="Solicitar disponibilidad a ACP"
+            title="Solicitar disponibilidad a Operaciones"
             actor="Asesor Comercial"
             status={roleStepStatus(
               acpRequested,
@@ -717,7 +702,7 @@ const PrivateFlowTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
           >
             {availabilityRejected && (
               <div className="mb-3 p-3 rounded-xl bg-red-50 border border-red-200">
-                <p className="text-sm font-semibold text-red-700">ACP rechazó la disponibilidad</p>
+                <p className="text-sm font-semibold text-red-700">Operaciones rechazó la disponibilidad</p>
                 {purchase?.extra?.availability_stage_reason && (
                   <p className="text-xs text-red-700/80 mt-0.5">{purchase.extra.availability_stage_reason}</p>
                 )}
@@ -733,11 +718,11 @@ const PrivateFlowTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
               <div className="flex items-center gap-3 p-3 rounded-xl bg-green-50 border border-green-200">
                 <FiCheckCircle className="text-operative-green shrink-0" size={18} />
                 <div>
-                  <p className="text-sm font-semibold text-operative-green">Disponibilidad solicitada a ACP</p>
+                  <p className="text-sm font-semibold text-operative-green">Disponibilidad solicitada a Operaciones</p>
                   <p className="text-xs text-warm-ash mt-0.5">
                     {purchase?.availability_parallel
-                      ? 'ACP Comercial gestiona la disponibilidad en la pestaña Disponibilidad; se exige confirmada antes del contrato.'
-                      : 'ACP Comercial confirmará disponibilidad para continuar con la oferta.'}
+                      ? 'Jefe de Operaciones gestiona la disponibilidad en la pestaña Disponibilidad; se exige confirmada antes del contrato.'
+                      : 'Jefe de Operaciones confirmará la disponibilidad para continuar con la oferta.'}
                   </p>
                 </div>
               </div>
@@ -753,7 +738,7 @@ const PrivateFlowTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
                   className="min-h-11 inline-flex items-center gap-2 px-4 rounded-xl bg-action-blue text-white text-sm font-medium hover:bg-action-blue/90 disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.97] transition cursor-pointer"
                 >
                   {action === 'forward_acp' ? <FiLoader className="animate-spin" size={15} /> : <FiSend size={15} />}
-                  {availabilityRejected ? 'Volver a solicitar disponibilidad' : 'Solicitar disponibilidad ACP'}
+                  {availabilityRejected ? 'Volver a solicitar disponibilidad' : 'Solicitar disponibilidad a Operaciones'}
                 </button>
               </RoleGatedAction>
             )}
@@ -818,7 +803,7 @@ const PrivateFlowTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
                   disabled={!OFFER_SEND_STATES.includes(status)}
                   errorMessage={
                     !OFFER_SEND_STATES.includes(status)
-                      ? 'Disponible cuando ACP confirma disponibilidad, cuando el BC queda factible o cuando se solicita mejora de precio.'
+                      ? 'Disponible cuando Operaciones confirma la disponibilidad, cuando el BC queda factible o cuando se solicita mejora de precio.'
                       : undefined
                   }
                 />

@@ -6,6 +6,7 @@
 export const SECTION_LABELS = {
   general: "Datos Generales",
   lab: "Entorno Laboratorio",
+  laboratory_environment: "Entorno Laboratorio",
   requirement: "Condiciones del BC",
   equipment: "Equipamiento",
   lis: "Integración LIS",

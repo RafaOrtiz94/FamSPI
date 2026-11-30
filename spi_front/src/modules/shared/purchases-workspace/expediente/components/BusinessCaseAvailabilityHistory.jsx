@@ -37,8 +37,8 @@ const BusinessCaseAvailabilityHistory = ({ businessCaseId }) => {
   if (!requests.length) return null;
 
   return (
-    <div className="bg-white rounded-xl border border-soft-border p-5 shadow-ambient">
-      <h3 className="text-sm font-semibold text-ink-slate">Consultado en Business Case</h3>
+    <div className="rounded-3xl border border-slate-200 bg-white p-5">
+      <h3 className="text-base font-semibold text-slate-900">Consultado en Business Case</h3>
       <p className="mt-1 mb-4 text-xs text-warm-ash">
         Consultas previas a este expediente. Revísalas antes de volver a consultar al proveedor.
       </p>

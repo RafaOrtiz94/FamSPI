@@ -11,6 +11,12 @@ const roleTokens = (user) =>
     .flatMap((value) => String(value || "").toLowerCase().split(/[,\s]+/))
     .filter(Boolean);
 
+// Corregir actividades del cronograma: solo jefatura de servicio (grupo jefe_servicio del backend) y admin.
+const CHIEF_ROLES = ["jefe_servicio", "jefe_tecnico", "jefe_de_tecnico", "jefe_servicio_tecnico", "jefe_de_servicio_tecnico", "admin", "administrador"];
+export const isServiceChief = (user) =>
+  [...roleTokens(user), ...(Array.isArray(user?.extra_roles) ? user.extra_roles.map((r) => String(r).toLowerCase()) : [])]
+    .some((token) => CHIEF_ROLES.includes(token));
+
 export const isServiceLead = (user) => roleTokens(user).some((token) => LEAD_ROLES.includes(token));
 
 /**

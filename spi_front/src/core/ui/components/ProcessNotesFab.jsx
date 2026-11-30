@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { FiMessageCircle, FiX, FiCornerUpLeft, FiShield, FiSend, FiAtSign, FiMail, FiPaperclip, FiFile, FiExternalLink, FiCheck, FiLock, FiUsers } from "react-icons/fi";
+import { FiMessageCircle, FiX, FiCornerUpLeft, FiShield, FiSend, FiMail, FiPaperclip, FiFile, FiExternalLink, FiCheck, FiLock, FiUsers, FiInbox, FiZap } from "react-icons/fi";
+import { AnimatedTabs, EmptyIllustrated } from "./PageKit";
 import { useAuth } from "../../auth/AuthContext";
 import { useUI } from "../UIContext";
 import Modal from "./Modal";
@@ -29,6 +30,35 @@ function formatTimestamp(value) {
   } catch {
     return "";
   }
+}
+
+function formatTime(value) {
+  try {
+    return new Date(value).toLocaleTimeString("es-EC", { hour: "2-digit", minute: "2-digit" });
+  } catch {
+    return "";
+  }
+}
+
+function dayKey(value) {
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? "sin-fecha" : d.toDateString();
+}
+
+function dayLabel(value) {
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "Sin fecha";
+  const today = new Date();
+  const yesterday = new Date();
+  yesterday.setDate(today.getDate() - 1);
+  if (d.toDateString() === today.toDateString()) return "Hoy";
+  if (d.toDateString() === yesterday.toDateString()) return "Ayer";
+  return d.toLocaleDateString("es-EC", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+}
+
+function initials(name) {
+  const parts = String(name || "?").trim().split(/\s+/).filter(Boolean);
+  return ((parts[0]?.[0] || "?") + (parts[1]?.[0] || "")).toUpperCase();
 }
 
 function formatBytes(bytes) {
@@ -62,10 +92,10 @@ function getAttachmentOpenUrl(attachment) {
 function AttachmentCards({ attachments = [], tone = "indigo" }) {
   if (!attachments.length) return null;
   const isEmail = tone === "emerald";
-  const iconClass = isEmail ? "bg-emerald-100 text-emerald-700" : "bg-indigo-100 text-indigo-700";
+  const iconClass = isEmail ? "bg-emerald-50 text-emerald-700" : "bg-sky-50 text-sky-700";
   const interactiveClass = isEmail
-    ? "border-emerald-200 bg-white hover:border-emerald-400 hover:bg-emerald-50"
-    : "border-slate-200 bg-white hover:border-indigo-400 hover:bg-indigo-50";
+    ? "border-emerald-100 bg-white hover:border-emerald-300 hover:bg-emerald-50"
+    : "border-slate-200 bg-white hover:border-sky-300 hover:bg-sky-50";
 
   return (
     <section className="mt-3" aria-label="Archivos adjuntos">
@@ -85,7 +115,7 @@ function AttachmentCards({ attachments = [], tone = "indigo" }) {
                 <span className="mt-0.5 block truncate text-xs text-slate-500">{details}</span>
               </span>
               {openUrl ? (
-                <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-indigo-700">
+                <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-blue-700">
                   Abrir <FiExternalLink size={13} aria-hidden="true" />
                 </span>
               ) : null}
@@ -98,7 +128,7 @@ function AttachmentCards({ attachments = [], tone = "indigo" }) {
               href={openUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className={`flex min-h-14 items-center gap-3 rounded-xl border px-3 py-2.5 transition-colors duration-200 cursor-pointer ${interactiveClass}`}
+              className={`flex min-h-14 items-center gap-3 rounded-2xl border px-3 py-2.5 transition-colors duration-200 cursor-pointer ${interactiveClass}`}
               aria-label={`Abrir archivo adjunto: ${filename}`}
             >
               {content}
@@ -181,6 +211,8 @@ export default function ProcessNotesFab({ entityType, entityId, title = "Notas d
   const fileInputRef = useRef(null);
   const markedReadRef = useRef(new Set());
   const [readersOpenFor, setReadersOpenFor] = useState(null);
+  const [filter, setFilter] = useState("all"); // "all" | "note" | "email"
+  const listRef = useRef(null);
 
   const candidatesById = useMemo(() => new Map(candidates.map((c) => [c.id, c])), [candidates]);
   const notesById = useMemo(() => new Map(notes.map((n) => [n.id, n])), [notes]);
@@ -385,360 +417,404 @@ export default function ProcessNotesFab({ entityType, entityId, title = "Notas d
     }
   };
 
+  // ── Vista: filtro, agrupación por día y desplazamiento al último mensaje ──
+  const emailCount = notes.filter((n) => n.note_type === "email").length;
+  const visibleNotes = notes.filter((n) => (filter === "all" ? true : filter === "email" ? n.note_type === "email" : n.note_type !== "email"));
+  const groupedNotes = useMemo(() => {
+    const groups = [];
+    visibleNotes.forEach((note) => {
+      const key = dayKey(note.created_at);
+      if (!groups.length || groups[groups.length - 1].key !== key) groups.push({ key, label: dayLabel(note.created_at), items: [] });
+      groups[groups.length - 1].items.push(note);
+    });
+    return groups;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [notes, filter]);
+
+  useEffect(() => {
+    if (!open) return;
+    const el = listRef.current;
+    if (el) requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; });
+  }, [open, notes.length, filter]);
+
+  const handleComposerKeyDown = (event) => {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      if (mode === "note") handleSendNote(); else handleSendEmail();
+    }
+  };
+
+  const renderNote = (note) => {
+    const parent = note.parent_note_id ? notesById.get(note.parent_note_id) : null;
+    const readers = (note.read_by || []).filter((r) => Number(r.user_id) !== Number(note.author_id));
+    const isEmail = note.note_type === "email";
+    const isInbound = isEmail && note.email_meta?.direction === "inbound";
+    const isMine = Number(note.author_id) === Number(user?.id) && !isInbound;
+    const isRestricted = note.visibility === "restricted";
+    const bubbleTone = isRestricted
+      ? "border-amber-200 bg-amber-50/70"
+      : isEmail
+        ? "border-emerald-100 bg-white"
+        : isMine ? "border-blue-100 bg-blue-50" : "border-slate-200 bg-white";
+    return (
+      <div key={note.id} className={`flex gap-2.5 ${isMine ? "flex-row-reverse" : ""}`}>
+        <span
+          className={`mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${isEmail ? "bg-emerald-50 text-emerald-700" : isMine ? "bg-blue-100 text-blue-700" : "bg-sky-50 text-sky-700"}`}
+          aria-hidden="true"
+        >
+          {isEmail ? (isInbound ? <FiInbox size={14} /> : <FiMail size={14} />) : initials(note.author_name_snapshot)}
+        </span>
+        <div className={`min-w-0 max-w-[88%] rounded-2xl border px-3.5 py-2.5 ${bubbleTone} ${isMine ? "rounded-tr-md" : "rounded-tl-md"}`}>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span className="text-sm font-semibold text-slate-900">{isInbound ? (note.email_meta?.from || note.author_name_snapshot) : note.author_name_snapshot}</span>
+            {note.author_role_snapshot && !isInbound ? (
+              <span className="text-[11px] text-slate-500">{String(note.author_role_snapshot).replace(/_/g, " ")}</span>
+            ) : null}
+            {isEmail ? (
+              <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${isInbound ? "bg-sky-50 text-sky-700" : "bg-emerald-50 text-emerald-700"}`}>
+                {isInbound ? <FiInbox size={10} /> : <FiSend size={10} />} {isInbound ? "Correo recibido" : "Correo enviado"}
+              </span>
+            ) : null}
+            {note.thread_entity_type === "business_case" && entityType !== "business_case" ? (
+              <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">Business Case</span>
+            ) : null}
+          </div>
+
+          {isRestricted ? (
+            <p className="mt-1 flex items-center gap-1 text-[11px] font-medium text-amber-700" title="Solo estas personas ven esta nota">
+              <FiLock size={11} /> Privado · {audienceLabel(note)}
+            </p>
+          ) : null}
+
+          {parent ? (
+            <div className="mt-1.5 rounded-xl border-l-2 border-sky-300 bg-white/80 px-2.5 py-1 text-xs text-slate-600">
+              <FiCornerUpLeft className="mr-1 inline" size={11} />
+              <span className="font-medium">{parent.author_name_snapshot}</span>: {parent.body.slice(0, 90)}
+            </div>
+          ) : null}
+
+          {isEmail && note.email_meta ? (
+            <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600">
+              {isInbound ? (<><dt className="font-semibold">De</dt><dd className="truncate">{note.email_meta.from || "Remitente no disponible"}</dd></>) : null}
+              {note.email_meta.to?.length ? (<><dt className="font-semibold">Para</dt><dd className="break-words">{note.email_meta.to.join(", ")}</dd></>) : null}
+              {note.email_meta.cc?.length ? (<><dt className="font-semibold">CC</dt><dd className="break-words">{note.email_meta.cc.join(", ")}</dd></>) : null}
+              <dt className="font-semibold">Asunto</dt><dd className="break-words font-medium text-slate-800">{note.email_meta.subject}</dd>
+            </dl>
+          ) : null}
+
+          <p className="mt-1.5 whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-800">
+            {highlightMentions(isEmail && note.email_meta ? stripEmailHeader(note.body) : note.body, candidatesById)}
+          </p>
+
+          {isEmail ? <AttachmentCards attachments={note.email_meta?.attachments} tone="emerald" /> : <AttachmentCards attachments={note.attachments} />}
+
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
+            <span>{formatTime(note.created_at)}</span>
+            <span title={`Registro inmutable. Hash de integridad: ${note.note_hash_sha256}`} className="inline-flex items-center gap-1">
+              <FiShield size={11} /> {note.note_hash_sha256.slice(0, 8)}
+            </span>
+            <div className="relative ml-auto flex flex-wrap items-center gap-2">
+              {readers.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setReadersOpenFor((prev) => (prev === note.id ? null : note.id))}
+                  aria-expanded={readersOpenFor === note.id}
+                  aria-controls={`note-readers-${note.id}`}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2 py-0.5 font-medium text-slate-600 transition hover:border-sky-200 hover:text-blue-700"
+                >
+                  <span className="relative h-3.5 w-4 text-blue-600" aria-hidden="true">
+                    <FiCheck className="absolute left-0 top-0" size={12} />
+                    <FiCheck className="absolute left-1 top-0" size={12} />
+                  </span>
+                  Leído por {readers.length}
+                </button>
+              ) : null}
+              {readersOpenFor === note.id ? (
+                <div id={`note-readers-${note.id}`} className="absolute bottom-full right-0 z-10 mb-2 w-64 rounded-2xl border border-slate-200 bg-white p-3 text-left shadow-lg">
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-800">Leído por</span>
+                    <button type="button" onClick={() => setReadersOpenFor(null)} className="rounded-lg p-1 text-slate-500 hover:bg-slate-100" aria-label="Cerrar detalle de lecturas">
+                      <FiX size={12} />
+                    </button>
+                  </div>
+                  <ul className="divide-y divide-slate-100">
+                    {readers.map((reader) => (
+                      <li key={reader.user_id} className="flex items-center gap-2 py-1.5">
+                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-sky-50 text-[11px] font-semibold text-sky-700">{initials(reader.name)}</span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-xs font-medium text-slate-800">{reader.name}</span>
+                          <span className="block text-[11px] text-slate-500">{formatTimestamp(reader.read_at)}</span>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => { setMode("note"); setReplyingTo(note); textareaRef.current?.focus(); }}
+                className="inline-flex items-center gap-1 font-semibold text-blue-700 hover:text-blue-800"
+              >
+                <FiCornerUpLeft size={12} /> Responder
+              </button>
+              {isGmailInboundNote(note) ? (
+                <button
+                  type="button"
+                  onClick={() => startGmailReply(note)}
+                  className="inline-flex items-center gap-1 font-semibold text-emerald-700 hover:text-emerald-800"
+                >
+                  <FiMail size={12} /> Responder por correo
+                </button>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const inputClass = "w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:border-sky-300 focus:outline-none focus:ring-2 focus:ring-sky-100 disabled:bg-slate-50 disabled:text-slate-500";
+
   return (
     <>
       <button
         type="button"
         onClick={() => setOpen(true)}
         title={title}
-        className="fixed bottom-[19rem] right-4 z-[44] flex h-14 w-14 items-center justify-center rounded-full bg-indigo-600 text-white shadow-lg transition hover:bg-indigo-700 active:scale-95 sm:bottom-[20rem] sm:right-6"
+        aria-label={`${title}${notes.length ? ` (${notes.length})` : ""}`}
+        className="fixed bottom-[19rem] right-4 z-[44] flex h-14 w-14 items-center justify-center rounded-full bg-blue-600 text-white shadow-lg shadow-blue-200 transition hover:bg-blue-700 active:scale-95 sm:bottom-[20rem] sm:right-6"
       >
         <FiMessageCircle size={22} />
         {notes.length > 0 ? (
-          <span className="absolute -top-1 -right-1 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-white px-1 text-[11px] font-bold text-indigo-700 shadow">
+          <span className="absolute -top-1 -right-1 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-white px-1 text-[11px] font-bold text-blue-700 shadow">
             {notes.length}
           </span>
         ) : null}
       </button>
 
-      <Modal open={open} onClose={() => setOpen(false)} title={title} maxWidth="max-w-2xl">
-        <div className="flex max-h-[75vh] flex-col gap-3">
-          <div className="flex-1 space-y-3 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50/60 p-3">
-            {loading ? (
-              <p className="py-8 text-center text-sm text-slate-500">Cargando notas…</p>
-            ) : notes.length === 0 ? (
-              <p className="py-8 text-center text-sm text-slate-500">Aun no hay notas en este proceso. Se el primero en dejar una.</p>
-            ) : (
-              notes.map((note) => {
-                const parent = note.parent_note_id ? notesById.get(note.parent_note_id) : null;
-                const readers = (note.read_by || []).filter((r) => Number(r.user_id) !== Number(note.author_id));
-                const isEmail = note.note_type === "email";
-                return (
-                  <div key={note.id} className={`rounded-xl border p-3 shadow-sm ${note.visibility === "restricted" ? "border-amber-200 bg-amber-50/50" : isEmail ? "border-emerald-200 bg-emerald-50/60" : "border-slate-200 bg-white"}`}>
-                    {note.visibility === "restricted" ? (
-                      <div className="mb-1.5 flex items-center gap-1 text-[11px] font-medium text-amber-700" title="Solo estas personas ven esta nota">
-                        <FiLock size={11} /> Privado · {audienceLabel(note)}
-                      </div>
-                    ) : null}
-                    {parent ? (
-                      <div className="mb-1.5 rounded-lg border-l-2 border-indigo-300 bg-indigo-50/70 px-2 py-1 text-xs text-slate-600">
-                        <FiCornerUpLeft className="mr-1 inline" size={11} />
-                        En respuesta a <span className="font-medium">{parent.author_name_snapshot}</span>: {parent.body.slice(0, 80)}
-                      </div>
-                    ) : null}
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 flex items-center gap-1.5">
-                        {isEmail ? <FiMail className="shrink-0 text-emerald-600" size={13} /> : null}
-                        <span className="text-sm font-semibold text-slate-900">{note.author_name_snapshot}</span>
-                        {note.author_role_snapshot ? (
-                          <span className="ml-1 text-[11px] uppercase tracking-wide text-slate-400">{note.author_role_snapshot}</span>
-                        ) : null}
-                        {/* Nota escrita en el hilo del Business Case antes de que existiera este expediente. */}
-                        {note.thread_entity_type === "business_case" && entityType !== "business_case" ? (
-                          <span className="ml-1 rounded-full bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700">Business Case</span>
-                        ) : null}
-                      </div>
-                      <span
-                        title={`Hash de integridad: ${note.note_hash_sha256}`}
-                        className="inline-flex shrink-0 items-center gap-1 text-[10px] text-slate-400"
-                      >
-                        <FiShield size={11} />
-                        {note.note_hash_sha256.slice(0, 8)}
-                      </span>
-                    </div>
+      <Modal open={open} onClose={() => setOpen(false)} title={title} maxWidth="max-w-3xl">
+        <div className="flex h-[min(72vh,780px)] min-h-0 flex-col gap-3">
+          {/* Cabecera: qué es este chat + filtros */}
+          <div className="flex shrink-0 flex-col gap-3 rounded-2xl border border-sky-100 bg-gradient-to-br from-sky-50 via-white to-indigo-50 p-2 sm:px-4 sm:py-3">
+            <div className="hidden min-w-0 flex-1 items-center gap-3 sm:flex">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-blue-600 shadow-sm"><FiMessageCircle size={18} /></span>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-slate-900">Notas y correos del proceso</p>
+                <p className="text-xs text-slate-600">Todo queda registrado: no se edita ni se borra, y cada mensaje lleva su huella de integridad.</p>
+              </div>
+            </div>
+            <div>
+              <AnimatedTabs
+                layoutId={`notes-filter-${entityType}-${entityId}`}
+                active={filter}
+                onChange={setFilter}
+                tabs={[
+                  { key: "all", label: "Todo", count: notes.length },
+                  { key: "note", label: "Notas", count: notes.length - emailCount },
+                  { key: "email", label: "Correos", count: emailCount },
+                ]}
+              />
+            </div>
+          </div>
 
-                    {isEmail && note.email_meta ? (
-                      <div className="mt-1.5 space-y-1 rounded-lg bg-white/70 p-2 text-xs text-slate-600">
-                        {note.email_meta.direction === "inbound" ? <p><span className="font-semibold">De:</span> {note.email_meta.from || "Remitente no disponible"}</p> : <p><span className="font-semibold">Para:</span> {note.email_meta.to?.join(", ")}</p>}
-                        {note.email_meta.direction === "inbound" && note.email_meta.to?.length ? <p><span className="font-semibold">Para:</span> {note.email_meta.to.join(", ")}</p> : null}
-                        {note.email_meta.cc?.length ? <p><span className="font-semibold">CC:</span> {note.email_meta.cc.join(", ")}</p> : null}
-                        <p><span className="font-semibold">Asunto:</span> {note.email_meta.subject}</p>
-                        <AttachmentCards attachments={note.email_meta.attachments} tone="emerald" />
-                      </div>
-                    ) : null}
-
-                    <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-800">
-                      {highlightMentions(isEmail && note.email_meta ? stripEmailHeader(note.body) : note.body, candidatesById)}
-                    </p>
-
-                    {!isEmail ? <AttachmentCards attachments={note.attachments} /> : null}
-                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-[11px] text-slate-500">
-                      <span>{formatTimestamp(note.created_at)}</span>
-                      <div className="relative flex items-center gap-2">
-                        {readers.length > 0 ? (
-                          <button
-                            type="button"
-                            onClick={() => setReadersOpenFor((prev) => (prev === note.id ? null : note.id))}
-                            aria-expanded={readersOpenFor === note.id}
-                            aria-controls={`note-readers-${note.id}`}
-                            className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 transition-colors duration-200 hover:border-indigo-300 hover:bg-indigo-50 focus-visible:outline-none"
-                          >
-                            <span className="relative h-4 w-5 text-indigo-600" aria-hidden="true">
-                              <FiCheck className="absolute left-0 top-0" size={14} />
-                              <FiCheck className="absolute left-1.5 top-0" size={14} />
-                            </span>
-                            <span>Leído por {readers.length}</span>
-                            <span className="flex -space-x-1.5" aria-hidden="true">
-                              {readers.slice(0, 3).map((reader) => (
-                                <span key={reader.user_id} className="flex h-5 w-5 items-center justify-center rounded-full border-2 border-slate-50 bg-indigo-100 text-[9px] font-semibold text-indigo-700">
-                                  {String(reader.name || "?").trim().slice(0, 1).toUpperCase()}
-                                </span>
-                              ))}
-                            </span>
-                          </button>
-                        ) : null}
-                        {readersOpenFor === note.id ? (
-                          <div id={`note-readers-${note.id}`} className="absolute bottom-full right-0 z-10 mb-2 w-72 rounded-xl border border-slate-200 bg-white p-3 text-left shadow-lg">
-                            <div className="mb-2 flex items-center justify-between">
-                              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800">
-                                <span className="relative h-4 w-5 text-indigo-600" aria-hidden="true"><FiCheck className="absolute left-0 top-0" size={14} /><FiCheck className="absolute left-1.5 top-0" size={14} /></span>
-                                Leído por
-                              </span>
-                              <button type="button" onClick={() => setReadersOpenFor(null)} className="rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-700" aria-label="Cerrar detalle de lecturas">
-                                <FiX size={12} />
-                              </button>
-                            </div>
-                            <ul className="divide-y divide-slate-100">
-                              {readers.map((reader) => (
-                                <li key={reader.user_id} className="flex items-center gap-2 py-2 first:pt-0 last:pb-0">
-                                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-xs font-semibold text-indigo-700">
-                                    {String(reader.name || "?").trim().slice(0, 1).toUpperCase()}
-                                  </span>
-                                  <span className="min-w-0 flex-1">
-                                    <span className="block truncate text-xs font-medium text-slate-800">{reader.name}</span>
-                                    <span className="block text-[11px] text-slate-500">Leído {formatTimestamp(reader.read_at)}</span>
-                                  </span>
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                        ) : null}
-                        <button
-                          type="button"
-                          onClick={() => { setMode("note"); setReplyingTo(note); textareaRef.current?.focus(); }}
-                          className="inline-flex items-center gap-1 font-medium text-indigo-600 hover:text-indigo-700"
-                        >
-                          <FiCornerUpLeft size={12} /> Responder
-                        </button>
-                        {isGmailInboundNote(note) ? (
-                          <button
-                            type="button"
-                            onClick={() => startGmailReply(note)}
-                            className="inline-flex items-center gap-1 font-medium text-emerald-700 hover:text-emerald-800"
-                          >
-                            <FiMail size={12} /> Responder por correo
-                          </button>
-                        ) : null}
-                      </div>
-                    </div>
+          {/* Hilo */}
+          <div ref={listRef} className="min-h-[140px] flex-1 overflow-y-auto rounded-2xl border border-slate-200 bg-slate-50/60 p-3 sm:p-4">
+            {loading && !notes.length ? (
+              <div className="space-y-3" aria-label="Cargando notas">
+                {[0, 1, 2].map((i) => (
+                  <div key={i} className={`flex gap-2.5 ${i === 1 ? "flex-row-reverse" : ""}`}>
+                    <span className="h-8 w-8 animate-pulse rounded-full bg-slate-200" />
+                    <span className="h-16 w-2/3 animate-pulse rounded-2xl bg-slate-100" />
                   </div>
-                );
-              })
+                ))}
+              </div>
+            ) : !visibleNotes.length ? (
+              <EmptyIllustrated
+                icon={filter === "email" ? FiMail : FiMessageCircle}
+                accents={[FiShield, FiUsers]}
+                tone="sky"
+                title={filter === "email" ? "Aún no hay correos en este proceso" : notes.length ? "No hay notas con este filtro" : "Aún no hay mensajes"}
+                description={filter === "email"
+                  ? "Los correos al proveedor o al cliente se envían desde aquí (pestaña Correo) para que queden registrados."
+                  : "Deja la primera nota para el equipo. Usa @ para mencionar a alguien."}
+              />
+            ) : (
+              <div className="space-y-4">
+                {groupedNotes.map((group) => (
+                  <section key={group.key} aria-label={group.label} className="space-y-3">
+                    <div className="flex items-center gap-2">
+                      <span className="h-px flex-1 bg-slate-200" />
+                      <span className="rounded-full border border-slate-200 bg-white px-3 py-0.5 text-[11px] font-semibold text-slate-600 first-letter:uppercase">{group.label}</span>
+                      <span className="h-px flex-1 bg-slate-200" />
+                    </div>
+                    {group.items.map(renderNote)}
+                  </section>
+                ))}
+              </div>
             )}
           </div>
 
-          <div className="flex gap-1 rounded-xl bg-slate-100 p-1 text-sm font-semibold">
-            <button
-              type="button"
-              onClick={() => { setMode("note"); setComposeFiles([]); }}
-              className={`flex-1 rounded-lg py-1.5 transition ${mode === "note" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-500 hover:text-slate-700"}`}
-            >
-              Nota
-            </button>
-            <button
-              type="button"
-              onClick={() => { setMode("email"); setReplyingTo(null); setEmailReplyToNote(null); setComposeFiles([]); }}
-              className={`flex-1 rounded-lg py-1.5 transition ${mode === "email" ? "bg-white text-emerald-700 shadow-sm" : "text-slate-500 hover:text-slate-700"}`}
-            >
-              <FiMail className="mr-1 inline" size={13} /> Correo
-            </button>
-          </div>
+          {/* Redactar */}
+          <div className="max-h-[58%] shrink-0 space-y-2.5 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3">
+            <AnimatedTabs
+              layoutId={`notes-mode-${entityType}-${entityId}`}
+              active={mode}
+              onChange={(next) => {
+                if (next === "note") { setMode("note"); setComposeFiles([]); }
+                else { setMode("email"); setReplyingTo(null); setEmailReplyToNote(null); setComposeFiles([]); }
+              }}
+              tabs={[
+                { key: "note", label: "Nota interna", icon: FiMessageCircle },
+                { key: "email", label: "Correo", icon: FiMail },
+              ]}
+            />
 
-          {mode === "note" && replyingTo ? (
-            <div className="flex items-center justify-between rounded-lg bg-indigo-50 px-3 py-1.5 text-xs text-indigo-700">
-              <span>Respondiendo a <strong>{replyingTo.author_name_snapshot}</strong></span>
-              <button type="button" onClick={() => setReplyingTo(null)} className="text-indigo-500 hover:text-indigo-700">
-                <FiX size={14} />
-              </button>
-            </div>
-          ) : null}
-
-          {mode === "email" ? (
-            <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/40 p-3">
-              {EMAIL_PURPOSE_LABELS[emailPurpose] ? (
-                <div className="flex items-start justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-800">
-                  <span>Correo de <strong>{EMAIL_PURPOSE_LABELS[emailPurpose]}</strong>: al enviarlo queda registrado en la compra y avanza el paso. Puedes editar destinatarios, texto y adjuntos.</span>
-                  <button type="button" onClick={() => setEmailPurpose(null)} title="Enviar como correo normal" className="shrink-0 text-sky-600 hover:text-sky-800">
-                    <FiX size={14} />
-                  </button>
-                </div>
-              ) : null}
-              {emailReplyToNote ? (
-                <div className="rounded-lg border border-emerald-200 bg-white px-3 py-2 text-xs text-emerald-800">
-                  Respuesta en el hilo de Gmail de <strong>{emailReplyToNote.email_meta.from}</strong>. El destinatario y asunto de origen no se pueden modificar.
-                </div>
-              ) : null}
-              <input
-                type="text"
-                value={emailTo}
-                onChange={(e) => setEmailTo(e.target.value)}
-                placeholder="Para: correos separados por coma (internos o externos)"
-                disabled={Boolean(emailReplyToNote)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-400"
-              />
-              <input
-                type="text"
-                value={emailCc}
-                onChange={(e) => setEmailCc(e.target.value)}
-                placeholder="CC (opcional)"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-400"
-              />
-              <input
-                type="text"
-                value={emailSubject}
-                onChange={(e) => setEmailSubject(e.target.value)}
-                placeholder="Asunto"
-                disabled={Boolean(emailReplyToNote)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-400"
-              />
-            </div>
-          ) : null}
-
-          <div className="relative">
-            {mode === "note" && mentionQuery !== null && mentionMatches.length > 0 ? (
-              <div className="absolute bottom-full mb-1 w-full max-h-40 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg">
-                {mentionMatches.map((candidate) => (
-                  <button
-                    key={candidate.id}
-                    type="button"
-                    onClick={() => insertMention(candidate)}
-                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-indigo-50"
-                  >
-                    <FiAtSign size={12} className="text-indigo-500" />
-                    {candidate.fullname}
-                    <span className="text-xs text-slate-400">{candidate.role}</span>
-                  </button>
-                ))}
+            {mode === "note" && replyingTo ? (
+              <div className="flex items-center justify-between rounded-xl border border-sky-100 bg-sky-50 px-3 py-1.5 text-xs text-sky-800">
+                <span><FiCornerUpLeft className="mr-1 inline" size={12} />Respondiendo a <strong>{replyingTo.author_name_snapshot}</strong></span>
+                <button type="button" onClick={() => setReplyingTo(null)} className="text-sky-600 hover:text-sky-800" aria-label="Cancelar respuesta">
+                  <FiX size={14} />
+                </button>
               </div>
             ) : null}
-            <textarea
-              ref={textareaRef}
-              value={body}
-              onChange={mode === "note" ? handleBodyChange : (e) => setBody(e.target.value)}
-              placeholder={mode === "note" ? "Escribe una nota para los demas participantes. Usa @ para mencionar a alguien." : "Mensaje del correo…"}
-              rows={3}
-              maxLength={4000}
-              className="w-full resize-none rounded-xl border border-slate-300 p-3 text-sm focus:border-indigo-400 focus:outline-none focus:ring-1 focus:ring-indigo-400"
-            />
-          </div>
 
-          <div className="space-y-2">
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              accept={mode === "note" ? "image/*" : undefined}
-              className="hidden"
-              onChange={handleAddFiles}
-            />
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
-            >
-              <FiPaperclip size={12} /> {mode === "note" ? "Adjuntar imagenes" : "Adjuntar archivos"}
-            </button>
+            {mode === "email" ? (
+              <div className="space-y-2">
+                {EMAIL_PURPOSE_LABELS[emailPurpose] ? (
+                  <div className="flex items-start gap-2 rounded-xl border border-blue-100 bg-blue-50 px-3 py-2 text-xs text-blue-800">
+                    <FiZap className="mt-0.5 shrink-0" size={13} />
+                    <span className="flex-1">Correo de <strong>{EMAIL_PURPOSE_LABELS[emailPurpose]}</strong>: al enviarlo queda registrado en el expediente y avanza el paso. Puedes editar destinatarios, texto y adjuntos.</span>
+                    <button type="button" onClick={() => setEmailPurpose(null)} title="Enviar como correo normal" className="shrink-0 text-blue-600 hover:text-blue-800" aria-label="Quitar propósito del correo">
+                      <FiX size={14} />
+                    </button>
+                  </div>
+                ) : null}
+                {emailReplyToNote ? (
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+                    Respuesta en el hilo de Gmail de <strong>{emailReplyToNote.email_meta.from}</strong>. El destinatario y el asunto de origen no se pueden cambiar.
+                  </div>
+                ) : null}
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-[4.5rem_minmax(0,1fr)] sm:items-center">
+                  <label htmlFor="notes-email-to" className="text-xs font-semibold text-slate-600">Para</label>
+                  <input id="notes-email-to" type="text" value={emailTo} onChange={(e) => setEmailTo(e.target.value)} placeholder="correo@proveedor.com, otro@empresa.com" disabled={Boolean(emailReplyToNote)} className={inputClass} />
+                  <label htmlFor="notes-email-cc" className="text-xs font-semibold text-slate-600">CC</label>
+                  <input id="notes-email-cc" type="text" value={emailCc} onChange={(e) => setEmailCc(e.target.value)} placeholder="Opcional" className={inputClass} />
+                  <label htmlFor="notes-email-subject" className="text-xs font-semibold text-slate-600">Asunto</label>
+                  <input id="notes-email-subject" type="text" value={emailSubject} onChange={(e) => setEmailSubject(e.target.value)} placeholder="Asunto del correo" disabled={Boolean(emailReplyToNote)} className={inputClass} />
+                </div>
+              </div>
+            ) : null}
+
+            <div className="relative">
+              {mode === "note" && mentionQuery !== null && mentionMatches.length > 0 ? (
+                <div className="absolute bottom-full mb-1 max-h-44 w-full overflow-y-auto rounded-2xl border border-slate-200 bg-white p-1 shadow-lg">
+                  {mentionMatches.map((candidate) => (
+                    <button
+                      key={candidate.id}
+                      type="button"
+                      onClick={() => insertMention(candidate)}
+                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-sky-50"
+                    >
+                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-sky-50 text-[10px] font-semibold text-sky-700">{initials(candidate.fullname)}</span>
+                      <span className="flex-1 truncate">{candidate.fullname}</span>
+                      <span className="text-[11px] text-slate-500">{String(candidate.role || "").replace(/_/g, " ")}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              <textarea
+                ref={textareaRef}
+                value={body}
+                onChange={mode === "note" ? handleBodyChange : (e) => setBody(e.target.value)}
+                onKeyDown={handleComposerKeyDown}
+                placeholder={mode === "note" ? "Escribe una nota para el equipo. Usa @ para mencionar a alguien." : "Mensaje del correo…"}
+                rows={mode === "email" ? 4 : 2}
+                maxLength={4000}
+                className={`${inputClass} resize-none p-3`}
+              />
+            </div>
+
+            <input ref={fileInputRef} type="file" multiple accept={mode === "note" ? "image/*" : undefined} className="hidden" onChange={handleAddFiles} />
             {composeFiles.length > 0 ? (
               <div className="flex flex-wrap gap-1.5">
                 {composeFiles.map((file, idx) => (
-                  <span key={idx} className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-1 text-[11px] text-slate-700">
-                    <FiFile size={10} /> {file.name} ({formatBytes(file.size)})
-                    <button type="button" onClick={() => removeFile(idx)} className="text-slate-400 hover:text-red-500">
-                      <FiX size={10} />
+                  <span key={idx} className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] text-slate-700">
+                    <FiFile size={11} /> {file.name} ({formatBytes(file.size)})
+                    <button type="button" onClick={() => removeFile(idx)} className="text-slate-400 hover:text-rose-600" aria-label={`Quitar ${file.name}`}>
+                      <FiX size={11} />
                     </button>
                   </span>
                 ))}
               </div>
             ) : null}
-          </div>
 
-          {/* ── Privacidad: quien ve esta nota (o el registro del correo) en el chat ── */}
-          {inheritedPrivateNote ? (
-            <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-              <FiLock className="mt-0.5 shrink-0" size={12} />
-              <span>Respuesta privada: la verán solo {audienceLabel(inheritedPrivateNote)}.</span>
-            </div>
-          ) : (
-            <div className="space-y-2 rounded-xl border border-slate-200 p-2">
-              <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5 text-xs font-semibold">
-                <button
-                  type="button"
-                  onClick={() => setIsPrivate(false)}
-                  className={`flex flex-1 items-center justify-center gap-1 rounded-md py-1 transition ${!isPrivate ? "bg-white text-slate-800 shadow-sm" : "text-slate-500"}`}
-                >
-                  <FiUsers size={12} /> Todos
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsPrivate(true)}
-                  className={`flex flex-1 items-center justify-center gap-1 rounded-md py-1 transition ${isPrivate ? "bg-white text-amber-700 shadow-sm" : "text-slate-500"}`}
-                >
-                  <FiLock size={12} /> Solo personas elegidas
-                </button>
+            {/* ── Privacidad: quién ve esta nota (o el registro del correo) en el chat ── */}
+            {inheritedPrivateNote ? (
+              <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                <FiLock className="mt-0.5 shrink-0" size={12} />
+                <span>Respuesta privada: la verán solo {audienceLabel(inheritedPrivateNote)}.</span>
               </div>
-              {isPrivate ? (
-                <div className="space-y-1.5">
-                  <p className="text-[11px] text-slate-500">
-                    {mode === "email"
-                      ? "El correo lo reciben sus destinatarios; en el chat su registro solo lo verán tú y las personas elegidas."
-                      : "Solo tú y las personas elegidas verán esta nota. Las personas que menciones se agregan solas."}
-                  </p>
-                  <input
-                    value={audienceQuery}
-                    onChange={(event) => setAudienceQuery(event.target.value)}
-                    placeholder="Buscar persona…"
-                    className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs focus:border-amber-400 focus:outline-none"
-                  />
-                  <div className="max-h-28 space-y-0.5 overflow-y-auto">
-                    {candidates
-                      .filter((c) => Number(c.id) !== Number(user?.id))
-                      .filter((c) => !audienceQuery.trim() || c.fullname.toLowerCase().includes(audienceQuery.trim().toLowerCase()))
-                      .map((c) => {
-                        const checked = audienceIds.includes(c.id);
-                        return (
-                          <label key={c.id} className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-xs text-slate-700 hover:bg-slate-50">
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => setAudienceIds((prev) => (checked ? prev.filter((id) => id !== c.id) : [...prev, c.id]))}
-                            />
-                            <span className="flex-1 truncate">{c.fullname}</span>
-                            <span className="text-[10px] uppercase text-slate-400">{c.role}</span>
-                          </label>
-                        );
-                      })}
-                  </div>
-                  <p className="text-[11px] font-medium text-amber-700">
-                    {audienceIds.length ? `Visible para ti y ${audienceIds.length} persona${audienceIds.length > 1 ? "s" : ""}.` : "Por ahora solo tú la verás."}
-                  </p>
+            ) : isPrivate ? (
+              <div className="space-y-1.5 rounded-xl border border-amber-200 bg-amber-50/50 p-2.5">
+                <p className="text-[11px] text-slate-600">
+                  {mode === "email"
+                    ? "El correo lo reciben sus destinatarios; en el chat su registro solo lo verán tú y las personas elegidas."
+                    : "Solo tú y las personas elegidas verán esta nota. Las personas que menciones se agregan solas."}
+                </p>
+                <input value={audienceQuery} onChange={(event) => setAudienceQuery(event.target.value)} placeholder="Buscar persona…" className={`${inputClass} py-1.5 text-xs`} />
+                <div className="max-h-28 space-y-0.5 overflow-y-auto">
+                  {candidates
+                    .filter((c) => Number(c.id) !== Number(user?.id))
+                    .filter((c) => !audienceQuery.trim() || c.fullname.toLowerCase().includes(audienceQuery.trim().toLowerCase()))
+                    .map((c) => {
+                      const checked = audienceIds.includes(c.id);
+                      return (
+                        <label key={c.id} className="flex cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-xs text-slate-700 hover:bg-white">
+                          <input type="checkbox" checked={checked} onChange={() => setAudienceIds((prev) => (checked ? prev.filter((id) => id !== c.id) : [...prev, c.id]))} />
+                          <span className="flex-1 truncate">{c.fullname}</span>
+                          <span className="text-[10px] text-slate-500">{String(c.role || "").replace(/_/g, " ")}</span>
+                        </label>
+                      );
+                    })}
                 </div>
-              ) : null}
-            </div>
-          )}
+                <p className="text-[11px] font-semibold text-amber-700">
+                  {audienceIds.length ? `Visible para ti y ${audienceIds.length} persona${audienceIds.length > 1 ? "s" : ""}.` : "Por ahora solo tú la verás."}
+                </p>
+              </div>
+            ) : null}
 
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] text-slate-400">
-              {mode === "note" ? "Las notas no se pueden editar ni borrar una vez enviadas." : "El correo tambien queda registrado como nota en el hilo."}
-            </span>
-            <button
-              type="button"
-              onClick={mode === "note" ? handleSendNote : handleSendEmail}
-              disabled={sending || !body.trim() || (mode === "email" && (!emailTo.trim() || !emailSubject.trim()))}
-              className={`flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold text-white transition disabled:cursor-not-allowed disabled:opacity-50 ${mode === "note" ? "bg-indigo-600 hover:bg-indigo-700" : "bg-emerald-600 hover:bg-emerald-700"}`}
-            >
-              {mode === "note" ? <FiSend size={14} /> : <FiMail size={14} />}
-              {sending ? "Enviando…" : mode === "note" ? "Enviar nota" : "Enviar correo"}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+              >
+                <FiPaperclip size={13} /> {mode === "note" ? "Imágenes" : "Adjuntos"}
+              </button>
+              {!inheritedPrivateNote ? (
+                <button
+                  type="button"
+                  onClick={() => setIsPrivate((prev) => !prev)}
+                  aria-pressed={isPrivate}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${isPrivate ? "border-amber-200 bg-amber-50 text-amber-800" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}
+                >
+                  {isPrivate ? <FiLock size={13} /> : <FiUsers size={13} />} {isPrivate ? "Solo personas elegidas" : "Visible para todos"}
+                </button>
+              ) : null}
+              <span className="hidden text-[11px] text-slate-500 sm:inline">Ctrl + Enter para enviar</span>
+              <button
+                type="button"
+                onClick={mode === "note" ? handleSendNote : handleSendEmail}
+                disabled={sending || !body.trim() || (mode === "email" && (!emailTo.trim() || !emailSubject.trim()))}
+                className="ml-auto inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-700 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {mode === "note" ? <FiSend size={14} /> : <FiMail size={14} />}
+                {sending ? "Enviando…" : mode === "note" ? "Enviar nota" : "Enviar correo"}
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-500">
+              {mode === "note" ? "Las notas no se pueden editar ni borrar una vez enviadas." : "El correo sale desde FamSPI y queda registrado como mensaje en este hilo."}
+            </p>
           </div>
         </div>
       </Modal>

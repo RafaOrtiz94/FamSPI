@@ -9,7 +9,6 @@ import {
   FiRefreshCw,
   FiRotateCcw,
   FiSearch,
-  FiUser,
   FiUsers,
   FiXCircle,
 } from "react-icons/fi";
@@ -23,6 +22,8 @@ import Card from "../../../core/ui/components/Card";
 import Input from "../../../core/ui/components/Input";
 import Modal from "../../../core/ui/components/Modal";
 import Select from "../../../core/ui/components/Select";
+import { motion, useReducedMotion } from "framer-motion";
+import { EmptyIllustrated, fadeUp } from "../components/ui/ThKit";
 
 const ROLE_OPTIONS = [
   { label: "Pendiente", value: "pendiente" },
@@ -93,6 +94,13 @@ const MetricsStrip = ({ items }) => (
   </Card>
 );
 
+const AVATAR_TONES = ["bg-sky-100 text-sky-700", "bg-violet-100 text-violet-700", "bg-emerald-100 text-emerald-700", "bg-amber-100 text-amber-800", "bg-rose-100 text-rose-700"];
+const UserAvatar = ({ name = "", active = true }) => {
+  const initials = String(name).split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join("").toUpperCase() || "?";
+  const tone = active ? AVATAR_TONES[[...String(name)].reduce((a, c) => a + c.charCodeAt(0), 0) % AVATAR_TONES.length] : "bg-slate-100 text-slate-400";
+  return <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-bold ${tone}`}>{initials}</span>;
+};
+
 const StatusBadge = ({ active }) => (
   <span
     className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold ${
@@ -141,6 +149,7 @@ const ActionConfirmModal = ({ state, onClose, onConfirm, loading }) => {
 };
 
 const Usuarios = () => {
+  const reduce = useReducedMotion();
   const { user: currentUser } = useAuth();
   // jefe_ti es la unica forma de registrar (o reiniciar credenciales de) un
   // usuario pasante -- el backend ya lo rechaza con 403 para cualquier otro
@@ -406,13 +415,13 @@ const Usuarios = () => {
 
         <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1.6fr)_repeat(3,minmax(0,1fr))]">
           <div className="relative lg:col-start-1 lg:row-start-1">
-            <FiSearch className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={15} />
             <Input
+              icon={FiSearch}
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder="Buscar por nombre, correo o rol"
               containerClassName="mb-0"
-              className="min-h-[44px] pl-10"
+              className="min-h-[44px]"
             />
           </div>
           <Select
@@ -481,7 +490,7 @@ const Usuarios = () => {
         <div className="flex flex-col gap-2 border-b border-slate-100 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h3 className="text-base font-semibold text-slate-900">Listado operativo</h3>
-            <p className="text-sm text-slate-500">Tabla en escritorio, tarjetas en móvil.</p>
+            <p className="text-sm text-slate-500">Cuentas internas con su rol, departamento y estado.</p>
           </div>
           {errorMessage ? (
             <div className="inline-flex items-center gap-2 rounded-full bg-red-50 px-3 py-1 text-xs font-semibold text-red-700">
@@ -499,44 +508,32 @@ const Usuarios = () => {
               ))}
             </div>
           ) : errorMessage ? (
-            <div className="rounded-2xl border border-dashed border-red-200 bg-red-50 p-6 text-center">
-              <p className="text-base font-semibold text-red-800">No se pudo cargar la gestión de usuarios</p>
-              <p className="mt-2 text-sm text-red-700">Reintenta la consulta para recuperar la información actual.</p>
-              <div className="mt-4 flex justify-center">
-                <Button variant="secondary" leftIcon={FiRefreshCw} onClick={loadUsers}>
-                  Reintentar
-                </Button>
-              </div>
-            </div>
+            <EmptyIllustrated
+              icon={FiAlertCircle}
+              accents={[FiRefreshCw]}
+              tone="amber"
+              title="No se pudo cargar la gestión de usuarios"
+              description="Reintenta la consulta para recuperar la información actual."
+              action={<Button variant="secondary" leftIcon={FiRefreshCw} onClick={loadUsers}>Reintentar</Button>}
+            />
           ) : visibleUsers.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-8 text-center">
-              <p className="text-lg font-semibold text-slate-900">
-                {hasActiveFilters ? "No hay usuarios que coincidan con los filtros actuales" : "Aún no hay usuarios registrados"}
-              </p>
-              <p className="mt-2 text-sm text-slate-500">
-                {hasActiveFilters
-                  ? "Ajusta la búsqueda o limpia filtros para recuperar el listado completo."
-                  : "Crea el primer usuario manual para empezar a operar esta consola."}
-              </p>
-              <div className="mt-5 flex flex-col justify-center gap-2 sm:flex-row">
-                {hasActiveFilters ? (
-                  <Button
-                    variant="secondary"
-                    onClick={() => {
-                      setSearch("");
-                      setRoleFilter("all");
-                      setDepartmentFilter("all");
-                      setStatusFilter("all");
-                    }}
-                  >
-                    Limpiar filtros
-                  </Button>
-                ) : null}
-                <Button leftIcon={FiPlus} onClick={() => openModal()}>
-                  Nuevo usuario
-                </Button>
-              </div>
-            </div>
+            <EmptyIllustrated
+              icon={hasActiveFilters ? FiSearch : FiUsers}
+              accents={hasActiveFilters ? [FiFilter] : [FiPlus, FiMail]}
+              tone="sky"
+              title={hasActiveFilters ? "No hay usuarios que coincidan con los filtros" : "Aún no hay usuarios registrados"}
+              description={hasActiveFilters ? "Ajusta la búsqueda o limpia los filtros para ver el listado completo." : "Crea el primer usuario manual para empezar a operar esta consola."}
+              action={
+                <div className="flex flex-col justify-center gap-2 sm:flex-row">
+                  {hasActiveFilters ? (
+                    <Button variant="secondary" onClick={() => { setSearch(""); setRoleFilter("all"); setDepartmentFilter("all"); setStatusFilter("all"); }}>
+                      Limpiar filtros
+                    </Button>
+                  ) : null}
+                  <Button leftIcon={FiPlus} onClick={() => openModal()}>Nuevo usuario</Button>
+                </div>
+              }
+            />
           ) : (
             <>
               <div className="hidden overflow-hidden lg:block">
@@ -553,15 +550,13 @@ const Usuarios = () => {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-sm text-slate-600">
-                      {visibleUsers.map((user) => {
+                      {visibleUsers.map((user, index) => {
                         const isActive = user.active !== false;
                         return (
-                          <tr key={user.id} className="transition-colors hover:bg-slate-50">
+                          <motion.tr key={user.id} {...fadeUp(reduce, Math.min(index, 10))} className="transition-colors hover:bg-slate-50">
                             <td className="px-4 py-4">
                               <div className="flex items-start gap-3">
-                                <div className="inline-flex rounded-2xl bg-slate-100 p-3 text-slate-700">
-                                  <FiUser />
-                                </div>
+                                <UserAvatar name={user.fullname || user.email} active={isActive} />
                                 <div>
                                   <p className="font-semibold text-slate-900">{user.fullname || "Sin nombre"}</p>
                                   <p className="text-xs text-slate-500">{user.email}</p>
@@ -592,7 +587,7 @@ const Usuarios = () => {
                                 </Button>
                               </div>
                             </td>
-                          </tr>
+                          </motion.tr>
                         );
                       })}
                     </tbody>

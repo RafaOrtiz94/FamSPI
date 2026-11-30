@@ -5,7 +5,13 @@ export const listTiAssets = async (params = {}) => {
  return data?.data || [];
 };
 
-export const listTiCustodySummary = async () => {
+// Equipos asignados a un colaborador (lo puede leer Talento Humano)
+export const listTiAssetsAssignedTo = async (userId) => {
+ const { data } = await api.get(`/ti-assets/assigned/${userId}`);
+ return data?.data || [];
+};
+
+export const listTiCustodySummary =async () => {
  const { data } = await api.get("/ti-assets/custody/summary");
  return data?.data || [];
 };

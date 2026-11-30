@@ -1,15 +1,23 @@
 import React, { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import toast from "react-hot-toast";
 import {
   FiAlertCircle,
+  FiBarChart2,
+  FiCheckSquare,
   FiFileText,
+  FiLogOut,
   FiPlus,
   FiSearch,
+  FiUserPlus,
+  FiUsers,
   FiX,
 } from "react-icons/fi";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatedTabs, EmptyIllustrated, HeroButton, PageHero, fadeUp } from "../components/ui/ThKit";
 
 import Button from "../../../core/ui/components/Button";
 import Modal from "../../../core/ui/components/Modal";
@@ -34,6 +42,8 @@ import {
   resolveTalentWorkspaceAccess,
 } from "../components/workspace/workspaceAccess";
 import CommandCenterJourneyPanel from "../components/command-center/CommandCenterJourneyPanel";
+import LifecycleRail, { resolveRequestPhase } from "../components/command-center/LifecycleRail";
+import StartOffboardingModal from "../components/command-center/StartOffboardingModal";
 import ActionDrawersSection from "../components/command-center/sections/ActionDrawersSection";
 import useCommandCenterState from "../hooks/useCommandCenterState";
 import commandCenterProfileSchema from "../schemas/commandCenterProfileSchema";
@@ -58,6 +68,12 @@ const VIEWS = [
   { key: "collaborators", workspaceKey: "colaboradores",  label: "Gestión de colaboradores", emptyLabel: "expediente de colaborador" },
   { key: "offboarding",   workspaceKey: "desvinculacion", label: "Gestión de despidos o renuncias", emptyLabel: "expediente de salida laboral" },
 ];
+
+const VIEW_META = {
+  requests: { icon: FiUserPlus, short: "Contratación" },
+  collaborators: { icon: FiUsers, short: "Colaboradores" },
+  offboarding: { icon: FiLogOut, short: "Despidos o renuncias" },
+};
 
 const STATUS_LABELS = {
   pendiente:"Pendiente", en_revision:"En revisión", aprobada:"Aprobada",
@@ -165,21 +181,20 @@ const buildProfileSeedFromApplicant = (applicant, baseProfile = {}) => {
 
 // ── Empty state ──────────────────────────────────────────────────────────────
 
-const EmptyState = ({ onOpen, currentView }) => (
-  <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white py-16 px-6 text-center shadow-soft">
-    <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100">
-      <FiSearch size={22} className="text-slate-400" />
-    </div>
-    <p className="text-base font-semibold text-slate-800 mb-1">
-      No hay un expediente seleccionado en el workspace
-    </p>
-    <p className="text-sm text-slate-500 mb-6 max-w-xs">
-      Abre el navegador y selecciona un registro de {resolveWorkspaceViewLabel(currentView?.key).toLowerCase()} para revisar su informacion operativa, sus documentos y las acciones habilitadas.
-    </p>
-    <Button onClick={onOpen} leftIcon={<FiSearch size={15} />}>
-      Abrir navegador de expedientes
-    </Button>
-  </div>
+const INLINE_LIST_COPY = {
+  requests: { title: "Solicitudes de personal", subtitle: "Desde la aprobación hasta la contratación. Abre una para elegir postulante y completar su expediente." },
+  collaborators: { title: "Colaboradores", subtitle: "Incorporación y expediente vigente. Desde aquí se inicia una desvinculación." },
+  offboarding: { title: "Salidas en curso y cerradas", subtitle: "Cada salida avanza por etapa operativa, financiera y cierre del usuario." },
+};
+
+const EmptyState = ({ currentView }) => (
+  <EmptyIllustrated
+    icon={VIEW_META[currentView?.key]?.icon || FiSearch}
+    accents={[FiSearch, FiFileText, FiCheckSquare]}
+    tone="sky"
+    title="No hay expedientes en este tramo"
+    description={`Cuando haya registros de ${resolveWorkspaceViewLabel(currentView?.key).toLowerCase()} aparecerán aquí.`}
+  />
 );
 
 // ── Main component ───────────────────────────────────────────────────────────
@@ -202,9 +217,12 @@ const PERSONAL_REPORT_ROLES = new Set([
 ]);
 
 const CollaboratorCommandCenter = ({ initialView = "requests" }) => {
+  const reduce = useReducedMotion();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [browserOpen, setBrowserOpen] = useState(false);
   const [personalReportOpen, setPersonalReportOpen] = useState(false);
+  const [offboardingTarget, setOffboardingTarget] = useState(null);
   const [browserModalView, setBrowserModalView] = useState("requests");
   const [requestApplicantFilter, setRequestApplicantFilter] = useState("");
   const [requestApplicationDateFilter, setRequestApplicationDateFilter] = useState("");
@@ -314,10 +332,9 @@ const CollaboratorCommandCenter = ({ initialView = "requests" }) => {
   const requestWorkspaceReady = !selectedRequest || READY_REQUEST_STATUSES.has(String(selectedRequest?.status || "").toLowerCase());
   const isLoading = (isRequestContext && requestWorkspaceLoading) || (isCollaboratorContext && collaboratorProfileLoading);
 
+  // El modal y la lista en pagina muestran el tramo activo
   useEffect(() => {
-    if (browserOpen) {
-      setBrowserModalView(currentView.key);
-    }
+    setBrowserModalView(currentView.key);
   }, [browserOpen, currentView.key]);
 
   // ── Pipeline entries (actualizadas desde PipelineWorkspace) ───────────────
@@ -345,9 +362,24 @@ const CollaboratorCommandCenter = ({ initialView = "requests" }) => {
     handleProfileChange(section, key, value);
     setFormValue(`${section}.${key}`, value, { shouldDirty: true });
   };
-  const handleChecklistToggleValidated = (flagKey) => {
+  // Cada casilla del checklist (ingreso y salida) se guarda al marcarla. Antes solo cambiaba en
+  // pantalla y se perdia si no se pulsaba "Guardar expediente" (las desvinculaciones nunca avanzaban).
+  const handleChecklistToggleValidated = async (flagKey) => {
+    const nextValue = !Boolean(profileData?.onboarding?.[flagKey]);
     handleChecklistToggle(flagKey);
-    setFormValue(`onboarding.${flagKey}`, !Boolean(profileData?.onboarding?.[flagKey]), { shouldDirty: true });
+    setFormValue(`onboarding.${flagKey}`, nextValue, { shouldDirty: true });
+    if (!workspaceAccess.canEditProfile || !profileData) return;
+    const nextProfile = { ...profileData, onboarding: { ...(profileData.onboarding || {}), [flagKey]: nextValue } };
+    try {
+      await handleSaveProfile(nextProfile);
+      if (selectedCollaboratorId) {
+        await queryClient.invalidateQueries({ queryKey: ["talento", "offboarding", String(selectedCollaboratorId)] });
+      }
+      toast.success(nextValue ? "Validación marcada y guardada" : "Validación desmarcada y guardada", { id: "checklist-save" });
+    } catch (error) {
+      handleChecklistToggle(flagKey);
+      toast.error(error?.response?.data?.message || "No se pudo guardar la validación. Intenta de nuevo.", { id: "checklist-save" });
+    }
   };
   const handleValidatedSave = handleSubmit((values) => handleSaveProfile(values));
   const handleHydrateProfileFromApplicant = () => {
@@ -421,11 +453,22 @@ const CollaboratorCommandCenter = ({ initialView = "requests" }) => {
     }
   }, [selectedRequest?.id, setActiveTab]);
 
+  // Solo se sale de la pestana de salida cuando el perfil ya cargo (antes saltaba a "Resumen" mientras cargaba)
   useEffect(() => {
+    if (isLoading || !profileData) return;
     if (activeTab === "offboarding" && !hasOffboardingStarted) {
       setActiveTab("journey");
     }
-  }, [activeTab, hasOffboardingStarted, setActiveTab]);
+  }, [activeTab, hasOffboardingStarted, isLoading, profileData, setActiveTab]);
+
+  // En el tramo de salida, el expediente abre directo en la gestion de salida
+  const offboardingTabAppliedRef = React.useRef("");
+  useEffect(() => {
+    if (browserView !== "offboarding" || !hasOffboardingStarted || !selectedCollaboratorId) return;
+    if (offboardingTabAppliedRef.current === String(selectedCollaboratorId)) return;
+    offboardingTabAppliedRef.current = String(selectedCollaboratorId);
+    setActiveTab("offboarding");
+  }, [browserView, hasOffboardingStarted, selectedCollaboratorId, setActiveTab]);
 
   // ── Summary strip items ────────────────────────────────────────────────────
   const summaryItems = useMemo(() => {
@@ -577,6 +620,7 @@ const CollaboratorCommandCenter = ({ initialView = "requests" }) => {
       // ── Journey basado en pipeline ─────────────────────────────────────────
       const PIPELINE_STAGES = [
         { key: "revision_perfil",        label: "Revisión del perfil" },
+        { key: "verificacion_referencias", label: "Verificación de referencias" },
         { key: "primera_entrevista",     label: "Primera entrevista" },
         { key: "prueba_habilidades",     label: "Prueba de habilidades" },
         { key: "evaluacion_psicologica", label: "Evaluación psicológica" },
@@ -720,7 +764,6 @@ const CollaboratorCommandCenter = ({ initialView = "requests" }) => {
                 linkedApplicantId={selectedApplicantId}
                 onApplicantSelect={handleSelectApplicant}
                 onEntriesChange={setPipelineEntries}
-                onApplicantsSynced={refetchApplicants}
               />
             </WorkspaceErrorBoundary>
 
@@ -898,6 +941,10 @@ const CollaboratorCommandCenter = ({ initialView = "requests" }) => {
   if (selectedApplicant && canHireApplicant) {
     secondaryActions.push({ label: "Contratar", onClick: handleHireApplicant, disabled: !canHireFinal });
   }
+  // Desde el expediente del colaborador activo tambien se inicia la salida (siguiente tramo del recorrido)
+  if (selectedCollaborator && canAccessOffboarding && resolveCollaboratorStatus(selectedCollaborator) === "Activo") {
+    secondaryActions.push({ label: "Iniciar desvinculación", onClick: () => setOffboardingTarget(selectedCollaborator) });
+  }
 
   // ── Lista del navegador (flat rows, sin cards anidadas) ──────────────────────
   const browserList = useMemo(() => {
@@ -925,6 +972,27 @@ const CollaboratorCommandCenter = ({ initialView = "requests" }) => {
     requests,
   ]);
 
+  // Fase del recorrido unico en la que esta el expediente abierto
+  const currentLifecyclePhase = (() => {
+    if (!currentEntity) return null;
+    if (selectedRequest) return resolveRequestPhase(selectedRequest, Boolean(selectedApplicant || selectedRequest?.applicant_fullname));
+    if (selectedCollaborator) {
+      const status = resolveCollaboratorStatus(selectedCollaborator);
+      if (status === "Pasivo") return "cerrado";
+      if (status === "En desvinculación") return "desvinculacion";
+      // Incorporacion = checklist sin la seccion de salida
+      const onboardingOnly = computeChecklistCompletionBySections(
+        scopedChecklistSections.filter((section) => !/salida|desvincul/i.test(String(section?.title || ""))),
+        profileData,
+        documents,
+        resolveDocumentType,
+      );
+      const total = onboardingOnly?.total ?? 0;
+      return total > 0 && (onboardingOnly?.done ?? 0) < total ? "incorporacion" : "activo";
+    }
+    return null;
+  })();
+
   const renderBrowserRows = () => {
     if (browserList.loading) {
       return (
@@ -944,14 +1012,17 @@ const CollaboratorCommandCenter = ({ initialView = "requests" }) => {
       );
     }
 
+    const initials = (name) => String(name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join("").toUpperCase();
+    const rowMotion = (i) => (reduce ? {} : { initial: { opacity: 0, y: 6 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.2, delay: Math.min(i, 12) * 0.025 } });
     return (
       <div className="divide-y divide-slate-100">
         {browserList.kind === "request"
-          ? browserList.items.map((r) => {
+          ? browserList.items.map((r, i) => {
               const status = String(r?.status || "").toLowerCase();
               const canReview = canApprovePersonnel && REVIEWABLE_REQUEST_STATUSES.has(status);
               return (
-                <div key={r.id} className="flex items-center gap-3 py-3 group">
+                <motion.div key={r.id} {...rowMotion(i)} className="flex items-center gap-3 py-3 group">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600"><FiFileText size={15} /></span>
                   <button type="button"
                     onClick={() => { handleSelectRequest(r); setBrowserOpen(false); }}
                     className="flex-1 min-w-0 text-left cursor-pointer">
@@ -978,16 +1049,19 @@ const CollaboratorCommandCenter = ({ initialView = "requests" }) => {
                       Revisar
                     </button>
                   )}
-                </div>
+                </motion.div>
               );
             })
-          : browserList.items.map((c) => {
+          : browserList.items.map((c, i) => {
               const statusLabel = resolveCollaboratorStatus(c);
               const isActive = statusLabel === "Activo";
               const canStart = browserModalView === "collaborators" && isActive && typeof handleStartOffboarding === "function";
               const starting = String(startingOffboardingId || "") === String(c?.id || "");
               return (
-                <div key={c.id} className="flex items-center gap-3 py-3">
+                <motion.div key={c.id} {...rowMotion(i)} className="flex items-center gap-3 py-3">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-sky-100 to-indigo-100 text-xs font-bold text-blue-700">
+                    {initials(c?.fullname || c?.email)}
+                  </span>
                   <button type="button"
                     onClick={() => { handleSelectCollaborator(c); setBrowserOpen(false); }}
                     className="flex-1 min-w-0 text-left cursor-pointer">
@@ -1004,13 +1078,13 @@ const CollaboratorCommandCenter = ({ initialView = "requests" }) => {
                   </button>
                   {canStart && (
                     <button type="button"
-                      onClick={() => handleStartOffboarding(c)}
+                      onClick={() => { setOffboardingTarget(c); setBrowserOpen(false); }}
                       disabled={starting}
                       className="flex-shrink-0 rounded-full border border-blue-200 px-3 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-60 cursor-pointer">
                       {starting ? "Iniciando…" : "Iniciar desvinculación"}
                     </button>
                   )}
-                </div>
+                </motion.div>
               );
             })}
       </div>
@@ -1027,67 +1101,45 @@ const CollaboratorCommandCenter = ({ initialView = "requests" }) => {
         · Con entidad: muestra la entidad seleccionada con sus acciones
         No hay card adicional debajo repitiendo la misma información.
       */}
-      <div className="mb-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-soft">
-        <p className="text-xs font-semibold uppercase tracking-widest text-slate-500">
-          Workspace de Talento Humano
-        </p>
-        <h1 className="mt-2 text-2xl font-semibold text-slate-900">
-          Gestion integral del ciclo laboral
-        </h1>
-        <p className="mt-2 max-w-3xl text-sm text-slate-600">
-          Administra en un solo modulo la gestion de contratacion, la administracion de colaboradores activos, el control documental del expediente y los procesos de despidos o renuncias con trazabilidad por etapa.
-        </p>
-      </div>
-
-      <div className="mb-5 rounded-2xl border border-slate-200 bg-white shadow-soft overflow-hidden">
-        <div className="border-b border-slate-100 bg-slate-50/70 px-4 py-3 sm:px-5">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded-full bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white">
-                  {resolveWorkspaceViewLabel(currentView.key)}
-                </span>
-                <span className="rounded-full bg-slate-100 px-3 py-1.5 text-[11px] font-semibold text-slate-600">
-                  Workspace operativo
-                </span>
-              </div>
-              <p className="mt-2 max-w-2xl text-sm text-slate-600">
-                Centraliza la selección del expediente, las acciones del flujo y el estado actual sin duplicar controles.
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2 lg:justify-end">
-              <Button variant="secondary" size="sm" onClick={() => setBrowserOpen(true)}>
-                Abrir navegador
-              </Button>
+      <div className="mb-4">
+        <PageHero
+          eyebrow="Workspace de Talento Humano"
+          title="Gestión integral del ciclo laboral"
+          subtitle="Un solo recorrido: de la solicitud de personal a la contratación, la incorporación y la salida. Elige un tramo y abre el expediente."
+          icon={VIEW_META[currentView.key]?.icon || FiUsers}
+          accents={[FiFileText, FiCheckSquare, FiUserPlus]}
+          actions={
+            <>
+              <HeroButton icon={FiSearch} onClick={() => setBrowserOpen(true)}>Navegador</HeroButton>
               {['talento_humano', 'gerencia_general'].includes(String(currentUserRole || '').toLowerCase()) && (
-                <button
-                  type="button"
-                  onClick={() => navigate('/dashboard/talento-humano/reporte-documentacion')}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 active:scale-[0.97]"
-                >
-                  <FiFileText size={13} />
-                  Reporte de documentacion
-                </button>
+                <HeroButton icon={FiFileText} onClick={() => navigate('/dashboard/talento-humano/reporte-documentacion')}>Reporte de documentación</HeroButton>
               )}
               {PERSONAL_REPORT_ROLES.has(String(currentUserRole || '').toLowerCase()) && (
-                <button
-                  type="button"
-                  onClick={() => setPersonalReportOpen(true)}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 active:scale-[0.97]"
-                >
-                  <FiFileText size={13} />
-                  Reporte de personal
-                </button>
+                <HeroButton icon={FiBarChart2} onClick={() => setPersonalReportOpen(true)}>Reporte de personal</HeroButton>
               )}
               {canRequestPersonnel && (
-                <Button onClick={handleCreateRequest} leftIcon={<FiPlus size={14} />} size="sm">
-                  Nueva solicitud
-                </Button>
+                <HeroButton primary icon={FiPlus} onClick={handleCreateRequest}>Nueva solicitud</HeroButton>
               )}
-            </div>
-          </div>
-        </div>
+            </>
+          }
+        />
+      </div>
 
+      <div className="mb-4">
+        <LifecycleRail
+          active={currentView.key}
+          onChange={(key) => navigate(`/dashboard/talento-humano/command-center/${toWorkspaceKey(key)}`)}
+          counts={{
+            requests: asArray(requests).length,
+            collaborators: asArray(collaborators).length,
+            offboarding: asArray(offboardingCollaborators).length,
+          }}
+          currentPhase={currentLifecyclePhase}
+        />
+      </div>
+
+      {currentEntity && (
+      <div className="mb-5 overflow-hidden rounded-3xl border border-slate-200 bg-white">
         <div className="px-4 py-4 sm:px-5">
           {!currentEntity ? (
             <button
@@ -1123,7 +1175,11 @@ const CollaboratorCommandCenter = ({ initialView = "requests" }) => {
             </div>
           ) : (
             <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_auto] xl:items-start">
-              <div className="min-w-0 rounded-2xl border border-slate-200 bg-white px-4 py-4">
+              <div className="flex min-w-0 items-start gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-4">
+                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-sky-100 to-indigo-100 text-sm font-bold text-blue-700">
+                  {String(entityName || "?").split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join("").toUpperCase()}
+                </span>
+                <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="min-w-0 truncate text-lg font-semibold text-slate-900">{entityName}</p>
                   {selectedRequest?.status && (
@@ -1151,6 +1207,7 @@ const CollaboratorCommandCenter = ({ initialView = "requests" }) => {
                     )}
                   </div>
                 )}
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 xl:max-w-[360px] xl:justify-end">
@@ -1183,17 +1240,18 @@ const CollaboratorCommandCenter = ({ initialView = "requests" }) => {
         {currentEntity && !isLoading && summaryItems.length > 0 && (
           <div className="border-t border-slate-100 bg-slate-50/60 px-4 py-3 sm:px-5">
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-              {summaryItems.map((item) => (
-                <div key={item.key} className="rounded-2xl border border-slate-200 bg-white px-4 py-3">
+              {summaryItems.map((item, i) => (
+                <motion.div key={item.key} {...fadeUp(reduce, i)} className="rounded-2xl border border-slate-200 bg-white px-4 py-3">
                   <p className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">{item.label}</p>
                   <p className="mt-1 text-base font-semibold text-slate-900">{item.value}</p>
                   {item.hint ? <p className="mt-1 text-xs text-slate-500">{item.hint}</p> : null}
-                </div>
+                </motion.div>
               ))}
             </div>
           </div>
         )}
       </div>
+      )}
 
       {/* ── Estado vacío ─────────────────────────────────────────────────────── */}
       {currentEntity && !isLoading && workspaceAccess.scope !== "full" && workspaceAccess.banner && (
@@ -1202,12 +1260,42 @@ const CollaboratorCommandCenter = ({ initialView = "requests" }) => {
           <p className="mt-1 text-sm text-blue-900">{resolveWorkspaceScopeBanner(workspaceAccess.scope, workspaceAccess.banner)}</p>
         </div>
       )}
-      {!currentEntity && <WorkspaceEmptyState onOpen={() => setBrowserOpen(true)} currentView={currentView} />}
-      {browserView === "requests" && ["talento_humano", "gerencia", "gerencia_general", "admin"].includes(String(currentUserRole || "").toLowerCase()) && (
+      {!currentEntity && (
+        <motion.section {...fadeUp(reduce)} className="mb-5 rounded-3xl border border-slate-200 bg-white">
+          <header className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-5 py-4">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-50 text-sky-600">
+              {React.createElement(VIEW_META[currentView.key]?.icon || FiSearch, { size: 18 })}
+            </span>
+            <div className="min-w-0 flex-1">
+              <h2 className="text-base font-semibold text-slate-900">{INLINE_LIST_COPY[currentView.key]?.title}</h2>
+              <p className="text-xs text-slate-500">{INLINE_LIST_COPY[currentView.key]?.subtitle}</p>
+            </div>
+            <div className="relative w-full sm:w-72">
+              <FiSearch size={15} className="pointer-events-none absolute left-3.5 top-1/2 z-10 -translate-y-1/2 text-slate-400" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={currentView.key === "requests" ? "Buscar cargo o postulante…" : "Buscar colaborador…"}
+                style={{ paddingLeft: "2.5rem" }}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pr-4 text-sm text-slate-800 outline-none transition focus:border-blue-400 focus:bg-white focus:ring-2 focus:ring-blue-100"
+              />
+            </div>
+          </header>
+          <div className="max-h-[60vh] overflow-y-auto px-5">
+            {browserList.items.length || browserList.loading ? (
+              renderBrowserRows()
+            ) : (
+              <WorkspaceEmptyState currentView={currentView} />
+            )}
+          </div>
+        </motion.section>
+      )}
+      {!currentEntity && browserView === "requests" && ["talento_humano", "gerencia", "gerencia_general", "admin"].includes(String(currentUserRole || "").toLowerCase()) && (
         <OrphanApplicantsPanel requests={asArray(requests)} onLinked={refetchApplicants} />
       )}
 
-      {workspaceAccess.scope === "full" && (
+      {!currentEntity && workspaceAccess.scope === "full" && (
         <div className="mb-5">
           <Suspense
             fallback={
@@ -1239,50 +1327,37 @@ const CollaboratorCommandCenter = ({ initialView = "requests" }) => {
       {/* ── Workspace de la entidad ───────────────────────────────────────────── */}
       {currentEntity && !isLoading && (
         <>
-          {/* Tab bar sticky */}
+          {/* Pestanas del expediente */}
           {allTabs.length > 0 && (
-            <div className="sticky top-0 z-10 rounded-t-2xl border border-b-0 border-slate-200 bg-white overflow-x-auto"
-              style={{ boxShadow: '0 1px 0 0 #E5E7EB' }}>
-              <nav className="flex px-3 sm:px-5">
-                {allTabs.map(tab => (
-                  <button key={tab.key} type="button"
-                    onClick={() => setActiveTab(tab.key)}
-                    disabled={tab.disabled}
-                    title={tab.disabled ? "Esta vista se habilita solo cuando el expediente ya tiene una desvinculacion iniciada." : undefined}
-                    className="flex-shrink-0 whitespace-nowrap border-b-2 px-4 py-3 text-sm font-medium transition-colors cursor-pointer flex items-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-40"
-                    style={activeTab === tab.key
-                      ? { borderColor: '#2563EB', color: '#2563EB' }
-                      : { borderColor: 'transparent', color: '#6B7280' }
-                    }
-                  >
-                    {tab.label}
-                    {tab.disabled && (
-                      <span
-                        className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
-                        style={{ background: '#F3F4F6', color: '#6B7280' }}
-                      >
-                        Bloqueado
-                      </span>
-                    )}
-                    {tab.badge != null && (
-                      <span className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
-                        style={activeTab === tab.key
-                          ? { background: '#EFF6FF', color: '#1D4ED8' }
-                          : { background: '#F3F4F6', color: '#6B7280' }
-                        }>
-                        {tab.badge}
-                      </span>
-                    )}
-                  </button>
-                ))}
-              </nav>
+            <div className="sticky top-0 z-10 mb-3 bg-slate-50/80 py-1 backdrop-blur">
+              <AnimatedTabs
+                layoutId="cc-entity-tabs"
+                active={activeTab}
+                onChange={setActiveTab}
+                tabs={allTabs.map((tab) => ({
+                  key: tab.key,
+                  label: tab.label,
+                  badge: tab.badge,
+                  disabled: tab.disabled,
+                  title: tab.disabled ? "Se habilita cuando el expediente ya tiene una desvinculación iniciada." : undefined,
+                }))}
+              />
             </div>
           )}
 
           {/* Tab content */}
-          <div className="rounded-b-2xl border border-slate-200 bg-white shadow-soft p-4 sm:p-6 mb-8 min-w-0 overflow-hidden">
-            {activeTab === "journey" ? renderJourneyContent() : renderContextContent()}
-          </div>
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={activeTab}
+              initial={reduce ? false : { opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={reduce ? undefined : { opacity: 0, y: -8 }}
+              transition={{ duration: 0.2 }}
+              className="mb-8 min-w-0 overflow-hidden rounded-3xl border border-slate-200 bg-white p-4 sm:p-6"
+            >
+              {activeTab === "journey" ? renderJourneyContent() : renderContextContent()}
+            </motion.div>
+          </AnimatePresence>
         </>
       )}
 
@@ -1298,7 +1373,7 @@ const CollaboratorCommandCenter = ({ initialView = "requests" }) => {
               onClick={() => setBrowserModalView(view.key)}
               className="rounded-full px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer"
               style={browserModalView === view.key
-                ? { background: '#1E293B', color: '#FFFFFF' }
+                ? { background: '#2563EB', color: '#FFFFFF' }
                 : { border: '1px solid #E5E7EB', color: '#6B7280', background: 'transparent' }
               }
             >
@@ -1347,6 +1422,16 @@ const CollaboratorCommandCenter = ({ initialView = "requests" }) => {
           {renderBrowserRows()}
         </div>
       </Modal>
+
+      <StartOffboardingModal
+        collaborator={offboardingTarget}
+        starting={Boolean(startingOffboardingId)}
+        onCancel={() => setOffboardingTarget(null)}
+        onConfirm={async (collaborator, reason) => {
+          const ok = await handleStartOffboarding(collaborator, reason);
+          if (ok) setOffboardingTarget(null);
+        }}
+      />
 
       {/* Create / Review */}
       <ActionDrawersSection
