@@ -348,7 +348,7 @@ const DETERMINATION_CATEGORY_CONFIG = [
  // Backoffice Comercial en BC privado (nunca los tres a la vez) -- antes
  // decia "comercial / acp comercial / backoffice" como si los 3 aplicaran
  // simultaneamente.
- description: "Edita Jefe Comercial y, segun el tipo de compra, ACP Comercial (publica) o Backoffice Comercial (privada).",
+ description: "Edita Jefe Comercial y, según el tipo de compra, ACP Comercial (pública) o Backoffice Comercial (privada).",
  types: new Set(["reactivo", "determinacion"]),
  },
  {
@@ -422,7 +422,8 @@ const DeterminationsSection = ({
  const lastSavedKeysRef = useRef([]);
 
  const canEditBase = permissions.canEditDeterminations === true && ownership?.canUserEdit !== false;
- const currentRole = user?.role;
+ // actingRole: backoffice_comercial por rol adicional en BC privado (lo resuelve el backend).
+ const currentRole = permissions?.actingRole || user?.role;
  const normalizedCurrentRole = String(currentRole || "").trim().toLowerCase();
  const isJefeComercial = normalizedCurrentRole === "jefe_comercial";
  const gateActive = gateInfo?.enabledForBusinessCase === true;
@@ -1318,14 +1319,14 @@ const handleResolveUnlockSubsection = async (requestEntry, approve) => {
    showToast(decision.reason ? "Cambio guardado con su motivo." : "Predicción validada.", "success");
   }}
  />
- <div className="flex flex-col sm:flex-row sm:items-center gap-3">
- <div className="p-3 bg-blue-50 rounded-xl text-blue-600">
- <FiActivity size={24} />
+ <div className="flex items-start gap-3">
+ <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600">
+ <FiActivity size={19} aria-hidden="true" />
  </div>
- <div>
- <h2 className="text-lg sm:text-xl font-bold text-gray-900 tracking-tight">Consumos anuales</h2>
- <p className="text-sm text-gray-500">
- Registre el consumo anual informado por el laboratorio para cada item segun los equipos seleccionados.
+ <div className="min-w-0">
+ <h2 className="text-base font-semibold text-slate-900 sm:text-lg">Consumos anuales</h2>
+ <p className="text-sm text-slate-600">
+ Registra el consumo anual que informa el laboratorio para cada ítem, según los equipos seleccionados.
  </p>
  <div className="mt-2">
  <SectionEditorBadge ownership={ownership} />
@@ -1333,15 +1334,15 @@ const handleResolveUnlockSubsection = async (requestEntry, approve) => {
  </div>
  </div>
 
- <div className="bg-white border border-gray-100 rounded-2xl shadow-sm p-4 space-y-3">
+ <div className="space-y-3 rounded-3xl border border-slate-200 bg-white p-4 sm:p-5">
  <div className="flex flex-col gap-1">
- <h3 className="text-sm font-semibold text-gray-900">Documento estadistico para determinaciones</h3>
- <p className="text-xs text-gray-500">
- El comercial debe cargar este documento para habilitar determinaciones. La ventana general de 48 horas inicia solo cuando se validan los reactivos y se envia el caso a servicio.
+ <h3 className="text-sm font-semibold text-slate-900">Documento estadístico para determinaciones</h3>
+ <p className="text-xs text-slate-600">
+ El comercial carga este documento para habilitar las determinaciones. El plazo general de 48 horas empieza cuando se validan los reactivos y el caso pasa a Servicio.
  </p>
  </div>
  {gateLoading ? (
- <div className="text-xs text-gray-500">Cargando estado del documento...</div>
+ <div className="text-xs text-slate-600">Cargando el estado del documento…</div>
  ) : (
  <div className="space-y-3">
  <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
@@ -1355,7 +1356,7 @@ const handleResolveUnlockSubsection = async (requestEntry, approve) => {
  ? "border-sky-200 bg-sky-50 text-sky-700"
  : step.status === "blocked"
  ? "border-rose-200 bg-rose-50 text-rose-700"
- : "border-gray-200 bg-gray-50 text-gray-600"
+ : "border-slate-200 bg-slate-50 text-slate-600"
  }`}
  >
  <div className="font-semibold">{step.label}</div>
@@ -1363,12 +1364,12 @@ const handleResolveUnlockSubsection = async (requestEntry, approve) => {
  ))}
  </div>
  {gateInfo?.documentUploaded ? (
- <div className="rounded-xl border border-gray-100 bg-gray-50/60 px-4 py-3 space-y-3">
+ <div className="rounded-xl border border-slate-100 bg-slate-50/60 px-4 py-3 space-y-3">
  {/* Fila 1: identidad del documento (izquierda) | fechas (derecha) */}
- <div className="flex flex-col sm:flex-row sm:items-start gap-3 sm:gap-0 text-xs text-gray-700">
+ <div className="flex flex-col sm:flex-row sm:items-start gap-3 sm:gap-0 text-xs text-slate-700">
  <div className="flex-1 min-w-0 space-y-1">
  <div>
- <span className="font-semibold text-gray-500">Documento:</span>{" "}
+ <span className="font-semibold text-slate-600">Documento:</span>{" "}
  {gateInfo?.document?.driveLink ? (
  <a
  href={gateInfo.document.driveLink}
@@ -1384,30 +1385,30 @@ const handleResolveUnlockSubsection = async (requestEntry, approve) => {
 
  </div>
  <div>
- <span className="font-semibold text-gray-500">Subido por:</span> {gateInfo?.document?.uploadedByEmail || "N/A"}
+ <span className="font-semibold text-slate-600">Subido por:</span> {gateInfo?.document?.uploadedByEmail || "N/A"}
  </div>
  </div>
 
- <div className="hidden sm:block w-px self-stretch bg-gray-200 mx-4" aria-hidden="true" />
+ <div className="hidden sm:block w-px self-stretch bg-slate-200 mx-4" aria-hidden="true" />
 
  <div className="flex-1 min-w-0 space-y-1 sm:text-right">
  <div>
- <span className="font-semibold text-gray-500">Habilitado:</span> {formatGateDateTime(gateInfo?.enabledAt)}
+ <span className="font-semibold text-slate-600">Habilitado:</span> {formatGateDateTime(gateInfo?.enabledAt)}
  </div>
  <div>
- <span className="font-semibold text-gray-500">Vence:</span> {formatGateDateTime(gateInfo?.deadlineAt)}
+ <span className="font-semibold text-slate-600">Vence:</span> {formatGateDateTime(gateInfo?.deadlineAt)}
  </div>
  </div>
  </div>
 
  {/* Fila 2: responsables (izquierda) | fase actual como badge (derecha) */}
- <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-0 pt-2 border-t border-gray-200 text-xs text-gray-700">
+ <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-0 pt-2 border-t border-slate-200 text-xs text-slate-700">
  <div className="flex-1 min-w-0">
- <span className="font-semibold text-gray-500">Le toca editar:</span> {editorLabels || "Nadie (fase bloqueada)"}
+ <span className="font-semibold text-slate-600">Le toca editar:</span> {editorLabels || "Nadie (fase bloqueada)"}
  </div>
  <div className="flex-shrink-0">
  <span
- className={`inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+ className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ${
  gatePhase === "technical_review"
  ? "bg-sky-100 text-sky-700"
  : gatePhase === "locked"
@@ -1447,7 +1448,7 @@ const handleResolveUnlockSubsection = async (requestEntry, approve) => {
   <button
   type="button"
   onClick={() => triggerAutoSheetSync(bcId)}
-  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-800 transition hover:bg-amber-100"
+  className="inline-flex items-center gap-1.5 min-h-[40px] rounded-xl border border-amber-300 bg-white px-3 py-2 text-sm active:scale-[0.97] sm:min-h-[36px] font-semibold text-amber-800 transition hover:bg-amber-100"
   >
   <FiRefreshCw size={12} />
   {sheetSyncFailed ? "Reintentar" : "Generar hoja"}
@@ -1459,7 +1460,7 @@ const handleResolveUnlockSubsection = async (requestEntry, approve) => {
   <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 space-y-3">
   <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
   <div className="space-y-1">
-  <div className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-500">
+  <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-slate-600">
   <FiUpload size={13} />
   Carga comercial
   </div>
@@ -1468,7 +1469,7 @@ const handleResolveUnlockSubsection = async (requestEntry, approve) => {
   Formatos permitidos: PDF, Word, Excel, CSV e imagen. Tamano maximo: 15 MB.
   </p>
   </div>
-  <span className="inline-flex items-center rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-slate-600 border border-slate-200">
+  <span className="inline-flex items-center rounded-full bg-white px-3 py-1 text-xs font-semibold text-slate-600 border border-slate-200">
   {selectedDocument ? "Archivo listo" : "Pendiente de seleccion"}
   </span>
   </div>
@@ -1481,7 +1482,7 @@ const handleResolveUnlockSubsection = async (requestEntry, approve) => {
   {uploadMissingSections.map((section) => (
   <span
   key={section.key || section.label}
-  className="inline-flex items-center rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-800 border border-amber-200"
+  className="inline-flex items-center rounded-full bg-white px-2.5 py-1 text-xs font-semibold text-amber-800 border border-amber-200"
   >
   {section.label || section.key}
   </span>
@@ -1502,14 +1503,14 @@ const handleResolveUnlockSubsection = async (requestEntry, approve) => {
   <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
   <div className="space-y-1">
   <div className="text-xs font-semibold text-slate-900">{selectedDocument ? selectedDocument.name : "Ningun archivo seleccionado"}</div>
-  <div className="text-xs text-slate-500">{selectedDocumentSummary}</div>
+  <div className="text-xs text-slate-600">{selectedDocumentSummary}</div>
   </div>
   <div className="flex flex-col sm:flex-row gap-2">
   <button
   type="button"
   onClick={() => statDocumentInputRef.current?.click()}
   disabled={uploadingDocument}
-  className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+  className="inline-flex items-center justify-center gap-2 min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm active:scale-[0.97] sm:min-h-[36px] font-semibold text-slate-700 hover:bg-slate-100"
   >
   <FiFileText size={14} />
   {selectedDocument ? "Cambiar archivo" : "Elegir archivo"}
@@ -1518,7 +1519,7 @@ const handleResolveUnlockSubsection = async (requestEntry, approve) => {
   type="button"
   onClick={handleUploadStatDocument}
   disabled={!selectedDocument || uploadingDocument || uploadReadiness?.canUpload === false}
-  className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+  className="inline-flex items-center justify-center gap-2 min-h-[40px] rounded-xl bg-blue-600 px-3 py-2 text-sm active:scale-[0.97] sm:min-h-[36px] font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
   >
   <FiUpload size={14} />
   {uploadingDocument ? "Cargando documento..." : "Subir documento"}
@@ -1534,7 +1535,7 @@ const handleResolveUnlockSubsection = async (requestEntry, approve) => {
   <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-blue-100">
   <div className="h-full rounded-full bg-blue-600 transition-all duration-200" style={{ width: `${documentUploadProgress ?? 5}%` }} />
   </div>
-  <p className="mt-2 text-[11px] text-blue-700">No cierres esta pantalla hasta recibir la confirmación.</p>
+  <p className="mt-2 text-xs text-blue-700">No cierres esta pantalla hasta recibir la confirmación.</p>
   </div>
   )}
   </div>
@@ -1557,18 +1558,18 @@ const handleResolveUnlockSubsection = async (requestEntry, approve) => {
   type="button"
   onClick={handleUploadStatDocument}
   disabled={uploadingDocument}
-  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+  className="inline-flex items-center gap-1.5 min-h-[40px] rounded-xl bg-blue-600 px-3 py-2 text-sm active:scale-[0.97] sm:min-h-[36px] font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
   >
   <FiUpload size={12} />
   {uploadingDocument ? "Subiendo..." : "Subir reemplazo"}
   </button>
-  <button type="button" onClick={() => setSelectedDocument(null)} className="text-xs text-slate-400 hover:text-slate-600">Cancelar</button>
+  <button type="button" onClick={() => setSelectedDocument(null)} className="text-xs text-slate-600 hover:text-slate-600">Cancelar</button>
   </div>
   ) : (
   <button
   type="button"
   onClick={() => statDocumentInputRef.current?.click()}
-  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+  className="inline-flex items-center gap-1.5 min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm active:scale-[0.97] sm:min-h-[36px] font-semibold text-slate-600 hover:bg-slate-50"
   >
   <FiUpload size={12} />
   Reemplazar documento
@@ -1580,11 +1581,11 @@ const handleResolveUnlockSubsection = async (requestEntry, approve) => {
  {gateInfo?.documentUploaded && (
  <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-4">
  <div className="flex items-center justify-between gap-3">
- <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">
+ <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-slate-600">
  <FiFileText size={13} />
  Inspeccion de ambiente por costos
  </div>
- <span className={`inline-flex items-center rounded-full px-3 py-1 text-[11px] font-semibold ${
+ <span className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold ${
  inspectionRequestInfo?.status === "approved"
  ? "bg-emerald-100 text-emerald-700"
  : inspectionRequestInfo?.status === "rejected"
@@ -1614,7 +1615,7 @@ const handleResolveUnlockSubsection = async (requestEntry, approve) => {
 </div>
 )}
 {!canEditFinal && (
-<div className="text-xs text-gray-600 bg-gray-50 border border-gray-100 rounded-lg px-3 py-2">
+<div className="text-xs text-slate-600 bg-slate-50 border border-slate-100 rounded-lg px-3 py-2">
  {quantitiesLocked
  ? "Las cantidades quedaron bloqueadas tras cierre tecnico. Solicita reapertura con Jefe Comercial."
  : "No tienes habilitada la edicion de determinaciones para este flujo."}
@@ -1623,13 +1624,13 @@ const handleResolveUnlockSubsection = async (requestEntry, approve) => {
 {canRenewCommercialWindow && (
 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
  <div className="text-xs text-amber-800">
- La ventana de 48 horas para sincronizar y validar reactivos vencio. Renuevala para continuar.
+ Venció el plazo de 48 horas para sincronizar y validar reactivos. Renuévalo para continuar.
  </div>
  <button
  type="button"
  onClick={handleRenewCommercialWindow}
  disabled={saving}
- className="inline-flex items-center justify-center gap-2 rounded-lg bg-amber-600 px-3 py-2 text-xs font-semibold text-white hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-50"
+ className="inline-flex items-center justify-center gap-2 min-h-[40px] rounded-xl bg-amber-600 px-3 py-2 text-sm active:scale-[0.97] sm:min-h-[36px] font-semibold text-white hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-50"
  >
  <FiRefreshCw size={14} />
  Renovar ventana 48h
@@ -1652,7 +1653,7 @@ const handleResolveUnlockSubsection = async (requestEntry, approve) => {
  type="button"
  onClick={handleCloseAllTechnicalSubsections}
  disabled={saving}
- className="inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+ className="inline-flex items-center justify-center gap-2 min-h-[40px] rounded-xl bg-emerald-600 px-3 py-2 text-sm active:scale-[0.97] sm:min-h-[36px] font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
  >
  <FiCheck size={14} />
  Bloquear controles, calibradores y materiales
@@ -1671,9 +1672,9 @@ const handleResolveUnlockSubsection = async (requestEntry, approve) => {
  <div key={group.key} className="space-y-4">
  <div className="flex items-center justify-between">
  <div>
- <h3 className="text-base font-semibold text-gray-900">{group.name}</h3>
- <p className="text-xs text-gray-500">
- Resumen de consumos anuales sincronizados desde el Sheet oficial del Business Case.
+ <h3 className="text-base font-semibold text-slate-900">{group.name}</h3>
+ <p className="text-xs text-slate-600">
+ Consumos anuales sincronizados desde la hoja oficial del Business Case.
  </p>
  </div>
  </div>
@@ -1715,20 +1716,20 @@ const rowLimit = getWindowLimit(group.key, section.key);
  const canValidateSection = section.key === "reactivos" ? canValidateReactivos : false;
 
  return (
- <div key={`${group.key}:${section.key}`} className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
- <div className="w-full px-4 py-3 border-b border-gray-100 bg-gray-50/70 text-left flex items-center justify-between gap-3">
- <div>
- <h4 className="text-sm font-semibold text-gray-800">{section.title}</h4>
- <p className="text-xs text-gray-500">{section.description}</p>
+ <div key={`${group.key}:${section.key}`} className="overflow-hidden rounded-3xl border border-slate-200 bg-white">
+ <div className="flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-slate-100 bg-slate-50/70 px-4 py-3 text-left">
+ <div className="min-w-[12rem] flex-1">
+ <h4 className="text-sm font-semibold text-slate-800">{section.title}</h4>
+ <p className="text-xs text-slate-600">{section.description}</p>
  </div>
- <div className="flex items-center gap-2">
+ <div className="flex flex-wrap items-center gap-2">
 {sheetUrl && (
 <a
 href={sheetUrl}
 target="_blank"
 rel="noreferrer"
 onClick={(event) => event.stopPropagation()}
-className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-200 bg-white text-emerald-700 shadow-sm transition-colors hover:bg-emerald-50"
+className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-200 bg-white text-emerald-700 sm:h-8 sm:w-8 transition-colors hover:bg-emerald-50"
 title={`Abrir Sheet oficial para ${section.title.toLowerCase()}`}
 aria-label={`Abrir Sheet oficial para ${section.title.toLowerCase()}`}
 >
@@ -1743,7 +1744,7 @@ event.stopPropagation();
 handleValidateSubsection(section.key, section.title);
 }}
 disabled={saving}
-className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-600 text-white shadow-sm transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-200 bg-emerald-600 sm:h-8 sm:w-8 text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
 title={`Validar y cerrar ${section.title.toLowerCase()}`}
 aria-label={`Validar y cerrar ${section.title.toLowerCase()}`}
 >
@@ -1764,13 +1765,13 @@ event.stopPropagation();
 handleRequestUnlockSubsection(section.key);
 }}
 disabled={saving}
-className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-700 hover:bg-amber-100 disabled:opacity-50 disabled:cursor-not-allowed"
+className="inline-flex items-center gap-1 min-h-[40px] rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-sm font-semibold text-amber-700 sm:min-h-[32px] sm:text-xs hover:bg-amber-100 disabled:opacity-50 disabled:cursor-not-allowed"
 >
 Solicitar desbloqueo
 </button>
 )}
 {pendingUnlock && (
-<span className="inline-flex items-center rounded-full px-2 py-1 text-[11px] font-semibold bg-amber-100 text-amber-800">
+<span className="inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold bg-amber-50 text-amber-700">
 Desbloqueo pendiente
 </span>
 )}
@@ -1783,7 +1784,7 @@ event.stopPropagation();
 handleResolveUnlockSubsection(pendingUnlock, true);
 }}
 disabled={saving}
-className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-100 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-200 disabled:opacity-50 disabled:cursor-not-allowed"
+className="inline-flex items-center gap-1 min-h-[40px] rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-sm font-semibold text-emerald-700 hover:bg-emerald-100 sm:min-h-[32px] sm:text-xs disabled:opacity-50 disabled:cursor-not-allowed"
 >
 Aprobar desbloqueo
 </button>
@@ -1794,29 +1795,30 @@ event.stopPropagation();
 handleResolveUnlockSubsection(pendingUnlock, false);
 }}
 disabled={saving}
-className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-rose-100 px-2.5 py-1.5 text-[11px] font-semibold text-rose-800 hover:bg-rose-200 disabled:opacity-50 disabled:cursor-not-allowed"
+className="inline-flex items-center gap-1 min-h-[40px] rounded-xl border border-rose-200 bg-white px-3 py-1.5 text-sm font-semibold text-rose-700 hover:bg-rose-50 sm:min-h-[32px] sm:text-xs disabled:opacity-50 disabled:cursor-not-allowed"
 >
 Rechazar desbloqueo
 </button>
 </>
 )}
 <span
-className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold ${
+className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold ${
  !hasRows
- ? "bg-gray-100 text-gray-600"
+ ? "bg-slate-100 text-slate-600"
  : hasSyncedItems
- ? "bg-emerald-100 text-emerald-700"
- : "bg-amber-100 text-amber-700"
+ ? "bg-emerald-50 text-emerald-700"
+ : "bg-amber-50 text-amber-700"
 }`}
  >
- <FiCheck size={11} />
+ <FiCheck size={12} aria-hidden="true" />
  {!hasRows ? "Sin elementos" : hasSyncedItems ? "Sincronizado" : "Pendiente"}
  </span>
  <button
  type="button"
  onClick={() => toggleSectionCollapsed(group.key, section.key)}
- className="inline-flex items-center justify-center rounded-md border border-gray-200 bg-white p-1.5 text-gray-500 hover:bg-gray-100"
- aria-label={isCollapsed ? "Expandir seccion" : "Colapsar seccion"}
+ className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 sm:h-8 sm:w-8"
+ aria-expanded={!isCollapsed}
+ aria-label={isCollapsed ? "Expandir sección" : "Contraer sección"}
  >
  <FiChevronDown
  className={`transition-transform ${isCollapsed ? "" : "rotate-180"}`}
@@ -1830,8 +1832,8 @@ className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] fo
  <>
  <div className="overflow-x-auto">
  <table className="min-w-[640px] text-xs sm:text-sm">
- <thead className="bg-gray-50/50">
- <tr className="text-left text-gray-500 border-b border-gray-100">
+ <thead className="bg-slate-50/50">
+ <tr className="text-left text-slate-600 border-b border-slate-100">
  <th className="py-3 px-4 font-semibold">Tipo</th>
  <th className="py-3 px-4 font-semibold">Nombre</th>
  <th className="py-3 px-4 font-semibold">
@@ -1846,25 +1848,25 @@ className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] fo
  )}
  </tr>
  </thead>
- <tbody className="divide-y divide-gray-50">
+ <tbody className="divide-y divide-slate-50">
  {visibleRows.map((row) => {
  const manufacturerId = getManufacturerId(row);
  return (
- <tr key={row.key} className="hover:bg-gray-50/50 transition-colors">
- <td className="py-3 px-4 text-gray-600">
- <span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-600">
+ <tr key={row.key} className="hover:bg-slate-50/50 transition-colors">
+ <td className="py-3 px-4 text-slate-600">
+ <span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-600">
  {row.type}
  </span>
  </td>
  <td className="py-3 px-4">
  <div className="space-y-0.5">
- <span className="font-semibold text-gray-900">{row.name}</span>
+ <span className="font-semibold text-slate-900">{row.name}</span>
  {manufacturerId && (
- <div className="text-xs text-gray-400">ID fabricante: {manufacturerId}</div>
+ <div className="text-xs text-slate-600">ID fabricante: {manufacturerId}</div>
  )}
  </div>
  </td>
- <td className="py-3 px-4 font-medium text-gray-900">
+ <td className="py-3 px-4 font-medium text-slate-900">
  {getSheetQtyDisplayValue(row, section.key)}
  </td>
  {SECTION_ITEM_TYPE[section.key] && (
@@ -1886,7 +1888,7 @@ className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] fo
  })}
  {!rows.length && (
  <tr>
- <td colSpan={SECTION_ITEM_TYPE[section.key] ? 4 : 3} className="py-8 text-center text-gray-500">
+ <td colSpan={SECTION_ITEM_TYPE[section.key] ? 4 : 3} className="py-8 text-center text-slate-600">
  No hay elementos en {section.title.toLowerCase()} para este equipo.
  </td>
  </tr>
@@ -1900,8 +1902,8 @@ className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] fo
   const toReview = sectionPredictions.filter((prediction) => prediction.confidence?.level === "review").length;
   const emptyInSheet = sectionPredictions.filter((prediction) => !(Number(prediction.sheetPlanned) > 0)).length;
   return (
-   <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-gray-100 bg-gray-50">
-    <span className="text-xs text-gray-700">
+   <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-slate-100 bg-slate-50">
+    <span className="text-xs text-slate-700">
      <span className="font-semibold text-amber-800">{toReview} para revisar</span> · {sectionPredictions.length - toReview} confiables en {section.title.toLowerCase()}.
      {emptyInSheet > 0 && ` ${emptyInSheet} sin cantidad en el Sheet.`}
     </span>
@@ -1921,7 +1923,7 @@ className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] fo
         setPredictionBusy(false);
        }
       }}
-      className="rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-60"
+      className="min-h-[40px] rounded-xl border border-emerald-300 bg-white px-3 py-2 text-sm active:scale-[0.97] sm:min-h-[36px] font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-60"
      >
       Llenar PRODUCTO A ENTREGAR con el motor
      </button>
@@ -1930,7 +1932,7 @@ className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] fo
   );
  })()}
  {rows.length > visibleRows.length && (
- <div className="px-4 py-3 border-t border-gray-100 bg-gray-50/70">
+ <div className="px-4 py-3 border-t border-slate-100 bg-slate-50/70">
  <button
  type="button"
  onClick={() => expandRowWindow(group.key, section.key)}
@@ -1953,8 +1955,8 @@ className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] fo
 
  {/* Footer principal: acciones directas, sin modo "Editar" -- todo viene del
      Sheet, no hay nada que editar/guardar a mano en esta pantalla. */}
- <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-4 border-t border-gray-100">
-  <div className="flex items-center gap-2 text-xs text-gray-400 font-medium">
+ <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-4 border-t border-slate-100">
+  <div className="flex items-center gap-2 text-xs text-slate-600 font-medium">
    {saving && (
     <>
      <div className="animate-spin rounded-full h-3 w-3 border-b-2 border-blue-500" />
@@ -1991,7 +1993,7 @@ className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] fo
      type="button"
      onClick={handleValidateReactivos}
      disabled={saving}
-     className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 active:scale-[0.99] shadow-sm transition-all disabled:opacity-50 w-full sm:w-auto"
+     className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 active:scale-[0.99] transition-all disabled:opacity-50 w-full sm:w-auto"
      title="Valida los reactivos sincronizados y habilita la etapa tecnica"
     >
      <FiCheck size={16} />

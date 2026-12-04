@@ -65,10 +65,10 @@ export function useAutosave(values, save, { enabled = true, delay = 1000 } = {})
 }
 
 export function SaveStatus({ autosave, editable }) {
-  if (!editable) return <p className="text-[13px] text-fam-muted">Solo lectura en este estado.</p>;
+  if (!editable) return <p className="text-[13px] text-slate-600">Solo lectura en este estado.</p>;
   const { status, error, retry, dirty } = autosave;
   return (
-    <p role="status" className={cx("flex items-center gap-1.5 text-[13px]", status === "error" ? "text-fam-danger" : "text-fam-muted")}>
+    <p role="status" className={cx("flex items-center gap-1.5 text-[13px]", status === "error" ? "text-rose-700" : "text-slate-600")}>
       {status === "saving" && <><FiLoader className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> Guardando…</>}
       {status === "saved" && !dirty && <><FiCheck className="h-3.5 w-3.5" aria-hidden="true" /> Cambios guardados</>}
       {status === "error" && <><FiAlertCircle className="h-3.5 w-3.5" aria-hidden="true" /> {error} <button type="button" onClick={retry} className="underline underline-offset-2">Reintentar</button></>}
@@ -132,7 +132,7 @@ export function FlagToggle({ active, suggested, onClick, disabled, label }) {
       title={text}
       className={cx(
         "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-colors duration-100 disabled:opacity-50",
-        active ? "border-transparent bg-fam-danger-bg text-fam-danger" : suggested ? "border-transparent bg-fam-warning-bg text-fam-warning" : "border-fam-border text-fam-muted hover:bg-fam-subtle hover:text-fam-text",
+        active ? "border-transparent bg-rose-50 text-rose-700" : suggested ? "border-transparent bg-amber-50 text-amber-700" : "border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900",
       )}
     >
       <FiFlag className="h-4 w-4" aria-hidden="true" />

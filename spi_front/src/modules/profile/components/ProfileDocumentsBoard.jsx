@@ -158,7 +158,7 @@ const ProfileDocumentsBoard = () => {
  </div>
  </div>
  <span
- className={`rounded-full px-2 py-1 text-[10px] font-semibold ${
+ className={`rounded-full px-2 py-1 text-xs font-semibold ${
  current
  ? "bg-emerald-100 text-emerald-700"
  : "bg-amber-100 text-amber-700"

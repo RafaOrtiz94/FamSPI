@@ -10,6 +10,8 @@ import {
   updateManualNote,
   deleteManualNote,
   createPurchaseNoInvoice,
+  updatePurchaseNoInvoice,
+  deletePurchaseNoInvoice,
   listPurchasesNoInvoice,
   listViaticos,
   submitViaticoForReview,
@@ -71,10 +73,10 @@ const getModeBreakdown = ({ invoices = [], manualNotes = [], purchases = [] }) =
   return totals;
 };
 
-const focusClass = "focus:outline-none focus:ring-2 focus:ring-fam-action focus:ring-offset-2";
-const primaryBtn = `${focusClass} inline-flex min-h-10 cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-xl bg-fam-action px-4 py-2 text-sm font-semibold text-white transition hover:bg-fam-action-hover active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-60`;
-const secondaryBtn = `${focusClass} inline-flex min-h-10 cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-xl border border-fam-control bg-fam-surface px-4 py-2 text-sm font-semibold text-fam-text transition hover:bg-fam-subtle active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-60`;
-const ghostBtn = `${focusClass} inline-flex min-h-10 cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-fam-muted transition hover:bg-fam-subtle active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-60`;
+const focusClass = "focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-2";
+const primaryBtn = `${focusClass} inline-flex min-h-10 cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-700 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-60`;
+const secondaryBtn = `${focusClass} inline-flex min-h-10 cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-900 transition hover:bg-slate-50 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-60`;
+const ghostBtn = `${focusClass} inline-flex min-h-10 cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-60`;
 
 // ── Componente principal ──────────────────────────────────────────────────────
 
@@ -286,6 +288,14 @@ export default function ViaticosWizard({ allowances = [], onClose, onComplete })
     }
   }, [currentAllowance, showToast]);
 
+  const handleUpdatePurchase = useCallback(async (purchaseId, payload) => {
+    try { await updatePurchaseNoInvoice(purchaseId, payload, { flow: "wizard" }); showToast("Compra actualizada", "success"); const updated = await listPurchasesNoInvoice(currentAllowance.id); setPurchases(Array.isArray(updated) ? updated : []); } catch (err) { showToast(err?.response?.data?.message || "Error actualizando compra", "error"); }
+  }, [currentAllowance, showToast]);
+
+  const handleDeletePurchase = useCallback(async (purchaseId) => {
+    try { await deletePurchaseNoInvoice(purchaseId, { flow: "wizard" }); showToast("Compra eliminada", "success"); const updated = await listPurchasesNoInvoice(currentAllowance.id); setPurchases(Array.isArray(updated) ? updated : []); } catch (err) { showToast(err?.response?.data?.message || "Error eliminando compra", "error"); }
+  }, [currentAllowance, showToast]);
+
   // ── Paso 4: envío a revisión ──────────────────────────────────────────────
 
   const handleSubmitForReview = useCallback(async () => {
@@ -417,6 +427,14 @@ export default function ViaticosWizard({ allowances = [], onClose, onComplete })
     }
   }, [purchaseTargetId, showToast, loadMonthPurchases]);
 
+  const handleMonthUpdatePurchase = useCallback(async (purchaseId, payload) => {
+    try { await updatePurchaseNoInvoice(purchaseId, payload, { flow: "wizard" }); showToast("Compra actualizada", "success"); await loadMonthPurchases(); } catch (err) { showToast(err?.response?.data?.message || "Error actualizando compra", "error"); }
+  }, [showToast, loadMonthPurchases]);
+
+  const handleMonthDeletePurchase = useCallback(async (purchaseId) => {
+    try { await deletePurchaseNoInvoice(purchaseId, { flow: "wizard" }); showToast("Compra eliminada", "success"); await loadMonthPurchases(); } catch (err) { showToast(err?.response?.data?.message || "Error eliminando compra", "error"); }
+  }, [showToast, loadMonthPurchases]);
+
   const handleMonthSubmit = useCallback(async () => {
     setMonthSubmitting(true);
     showLoader("Enviando mes a revision...");
@@ -446,25 +464,25 @@ export default function ViaticosWizard({ allowances = [], onClose, onComplete })
   if (doneScreen) {
     return (
       <div className="flex flex-col">
-        <div className="border-b border-fam-border bg-fam-surface p-5">
-          <h3 className="text-lg font-bold text-fam-text">Proceso completado</h3>
-          <p className="mt-1 text-sm text-fam-muted">{totalAllowances} viático{totalAllowances !== 1 ? "s" : ""} procesado{totalAllowances !== 1 ? "s" : ""}</p>
+        <div className="border-b border-slate-200 bg-white p-5">
+          <h3 className="text-lg font-bold text-slate-900">Proceso completado</h3>
+          <p className="mt-1 text-sm text-slate-600">{totalAllowances} viático{totalAllowances !== 1 ? "s" : ""} procesado{totalAllowances !== 1 ? "s" : ""}</p>
         </div>
         <div className="p-5 space-y-3">
           {allowances.map((a) => {
             const wasProcessed = processedIds.includes(a.id);
             return (
-              <div key={a.id} className="flex items-center justify-between rounded-xl border border-fam-border p-3">
+              <div key={a.id} className="flex items-center justify-between rounded-xl border border-slate-200 p-3">
                 <div>
-                  <p className="text-sm font-semibold text-fam-text">{a.city || `Viático #${a.id}`}</p>
-                  <p className="text-xs text-fam-muted">{fmtDate(a.visit_date)}</p>
+                  <p className="text-sm font-semibold text-slate-900">{a.city || `Viático #${a.id}`}</p>
+                  <p className="text-xs text-slate-600">{fmtDate(a.visit_date)}</p>
                 </div>
                 {wasProcessed ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-fam-success-bg px-3 py-1 text-xs font-semibold text-fam-success">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
                     <FiCheck size={12} /> Enviado a revisión
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-fam-subtle px-3 py-1 text-xs font-semibold text-fam-muted">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-600">
                     <FiAlertCircle size={12} /> Guardado como borrador
                   </span>
                 )}
@@ -472,7 +490,7 @@ export default function ViaticosWizard({ allowances = [], onClose, onComplete })
             );
           })}
         </div>
-        <div className="border-t border-fam-border p-4 flex justify-end">
+        <div className="border-t border-slate-200 p-4 flex justify-end">
           <button type="button" onClick={handleFinish} className={primaryBtn}>
             <FiCheck size={14} /> Cerrar
           </button>
@@ -490,33 +508,33 @@ export default function ViaticosWizard({ allowances = [], onClose, onComplete })
   return (
     <div className="flex min-h-0 flex-col">
       {/* Header */}
-      <div className="border-b border-fam-border bg-fam-surface p-4 sm:p-5">
+      <div className="border-b border-slate-200 bg-white p-4 sm:p-5">
         <div className="flex items-start justify-between gap-4">
           <div>
             {inMonthPhase ? (
               <>
-                <p className="text-xs font-semibold text-fam-muted uppercase tracking-wide">
+                <p className="text-xs font-semibold text-slate-600 uppercase tracking-wide">
                   Wizard del mes — {totalAllowances} salida{totalAllowances !== 1 ? "s" : ""}
                 </p>
-                <h3 className="mt-0.5 text-lg font-bold text-fam-text">Notas, compras y envio</h3>
+                <h3 className="mt-0.5 text-lg font-bold text-slate-900">Notas, compras y envio</h3>
               </>
             ) : isMultiMode ? (
               <>
-                <p className="text-xs font-semibold text-fam-muted uppercase tracking-wide">
+                <p className="text-xs font-semibold text-slate-600 uppercase tracking-wide">
                   Facturas del mes — {totalAllowances} salida{totalAllowances !== 1 ? "s" : ""}
                 </p>
-                <h3 className="mt-0.5 text-lg font-bold text-fam-text">Paso 1 de 4</h3>
+                <h3 className="mt-0.5 text-lg font-bold text-slate-900">Paso 1 de 4</h3>
               </>
             ) : (
               <>
-                <p className="text-xs font-semibold text-fam-muted uppercase tracking-wide">
+                <p className="text-xs font-semibold text-slate-600 uppercase tracking-wide">
                   Viatico {allowanceIndex + 1} de {totalAllowances}
                 </p>
-                <h3 className="mt-0.5 text-lg font-bold text-fam-text">{tripLabel}</h3>
+                <h3 className="mt-0.5 text-lg font-bold text-slate-900">{tripLabel}</h3>
               </>
             )}
           </div>
-          <button type="button" onClick={onClose} className={`${ghostBtn} text-fam-muted hover:bg-fam-subtle hover:text-fam-text`}>
+          <button type="button" onClick={onClose} className={`${ghostBtn} text-slate-600 hover:bg-slate-50 hover:text-slate-900`}>
             <FiX size={18} />
           </button>
         </div>
@@ -528,18 +546,18 @@ export default function ViaticosWizard({ allowances = [], onClose, onComplete })
               <React.Fragment key={s.id}>
                 <div className="flex flex-col items-center gap-1 min-w-0">
                   <div className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold transition-colors ${
-                    s.id === monthStep ? "bg-blue-500 text-fam-text" :
-                    s.id < monthStep ? "bg-emerald-500 text-fam-text" :
-                    "bg-fam-subtle text-fam-muted"
+                    s.id === monthStep ? "bg-blue-500 text-slate-900" :
+                    s.id < monthStep ? "bg-emerald-500 text-slate-900" :
+                    "bg-slate-50 text-slate-600"
                   }`}>
                     {s.id < monthStep ? <FiCheck size={12} /> : idx + 1}
                   </div>
-                  <span className={`hidden sm:block text-[10px] font-medium truncate ${s.id === monthStep ? "text-fam-text" : "text-fam-muted"}`}>
+                  <span className={`hidden sm:block text-xs font-medium truncate ${s.id === monthStep ? "text-slate-900" : "text-slate-600"}`}>
                     {s.label}
                   </span>
                 </div>
                 {idx < MONTH_STEPS.length - 1 && (
-                  <div className={`flex-1 h-0.5 transition-colors ${s.id < monthStep ? "bg-emerald-500" : "bg-fam-subtle"}`} />
+                  <div className={`flex-1 h-0.5 transition-colors ${s.id < monthStep ? "bg-emerald-500" : "bg-slate-50"}`} />
                 )}
               </React.Fragment>
             ))}
@@ -550,18 +568,18 @@ export default function ViaticosWizard({ allowances = [], onClose, onComplete })
               <React.Fragment key={s.id}>
                 <div className="flex flex-col items-center gap-1 min-w-0">
                   <div className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold transition-colors ${
-                    s.id === step ? "bg-blue-500 text-fam-text" :
-                    s.id < step ? "bg-emerald-500 text-fam-text" :
-                    "bg-fam-subtle text-fam-muted"
+                    s.id === step ? "bg-blue-500 text-slate-900" :
+                    s.id < step ? "bg-emerald-500 text-slate-900" :
+                    "bg-slate-50 text-slate-600"
                   }`}>
                     {s.id < step ? <FiCheck size={12} /> : s.id}
                   </div>
-                  <span className={`hidden sm:block text-[10px] font-medium truncate ${s.id === step ? "text-fam-text" : "text-fam-muted"}`}>
+                  <span className={`hidden sm:block text-xs font-medium truncate ${s.id === step ? "text-slate-900" : "text-slate-600"}`}>
                     {s.label}
                   </span>
                 </div>
                 {idx < STEPS.length - 1 && (
-                  <div className={`flex-1 h-0.5 transition-colors ${s.id < step ? "bg-emerald-500" : "bg-fam-subtle"}`} />
+                  <div className={`flex-1 h-0.5 transition-colors ${s.id < step ? "bg-emerald-500" : "bg-slate-50"}`} />
                 )}
               </React.Fragment>
             ))}
@@ -594,6 +612,8 @@ export default function ViaticosWizard({ allowances = [], onClose, onComplete })
               loading={combinedPurchasesLoading}
               saving={purchaseSaving}
               onCreate={handleMonthCreatePurchase}
+              onUpdate={handleMonthUpdatePurchase}
+              onDelete={handleMonthDeletePurchase}
             />
           )}
           {monthStep === 4 && (
@@ -626,7 +646,7 @@ export default function ViaticosWizard({ allowances = [], onClose, onComplete })
               else setExistingInvoices(byAllowance[currentAllowance?.id] || []);
             }}
           />
-          <div className="mt-5 border-t border-fam-border pt-4">
+          <div className="mt-5 border-t border-slate-200 pt-4">
             <MonthTxtUpload
               compact={(isMultiMode ? monthExistingCount : existingInvoices.length) > 0}
               onIngested={() => setTxtReloadKey((key) => key + 1)}
@@ -655,6 +675,8 @@ export default function ViaticosWizard({ allowances = [], onClose, onComplete })
             loading={purchasesLoading}
             saving={purchaseSaving}
             onCreate={handleCreatePurchase}
+              onUpdate={handleUpdatePurchase}
+              onDelete={handleDeletePurchase}
           />
         </div>
 
@@ -677,7 +699,7 @@ export default function ViaticosWizard({ allowances = [], onClose, onComplete })
 
       {/* Footer — modo-mes */}
       {inMonthPhase && (
-        <div className="border-t border-fam-border p-4 flex items-center justify-between gap-3 sm:p-5">
+        <div className="border-t border-slate-200 p-4 flex items-center justify-between gap-3 sm:p-5">
           <button
             type="button"
             onClick={() => {
@@ -710,9 +732,9 @@ export default function ViaticosWizard({ allowances = [], onClose, onComplete })
 
       {/* Footer — Paso 1 combinado (multi-salida). */}
       {!inMonthPhase && isMultiMode && (
-        <div className="border-t border-fam-border p-4 flex items-center justify-end gap-3 sm:p-5">
+        <div className="border-t border-slate-200 p-4 flex items-center justify-end gap-3 sm:p-5">
           {missingCategories > 0 && (
-            <p className="mr-auto text-xs font-medium text-fam-warning">
+            <p className="mr-auto text-xs font-medium text-amber-700">
               {autoClassifyingCount > 0
                 ? `Consultando y clasificando ${autoClassifyingCount} factura${autoClassifyingCount !== 1 ? "s" : ""} automáticamente. Esta pantalla se actualizará sola.`
                 : `Revisa el tipo de gasto de ${missingCategories} factura${missingCategories !== 1 ? "s" : ""} para continuar.`}
@@ -731,7 +753,7 @@ export default function ViaticosWizard({ allowances = [], onClose, onComplete })
 
       {/* Footer — modo normal (single) */}
       {!inMonthPhase && !isMultiMode && (
-      <div className="border-t border-fam-border p-4 flex items-center justify-between gap-3 sm:p-5">
+      <div className="border-t border-slate-200 p-4 flex items-center justify-between gap-3 sm:p-5">
         <button
           type="button"
           onClick={goPrev}
@@ -744,7 +766,7 @@ export default function ViaticosWizard({ allowances = [], onClose, onComplete })
         <div className="flex items-center gap-2">
           {/* Saltar paso */}
           {step === 1 && missingCategories > 0 && (
-            <p className="text-xs font-medium text-fam-warning">
+            <p className="text-xs font-medium text-amber-700">
               {autoClassifyingCount > 0
                 ? `Consultando y clasificando ${autoClassifyingCount} factura${autoClassifyingCount !== 1 ? "s" : ""} automáticamente...`
                 : "Revisa el tipo de gasto de las facturas que no pudieron clasificarse automáticamente."}
@@ -823,17 +845,17 @@ function MonthStep2Notes({
   return (
     <div className="space-y-5">
       <div>
-        <p className="text-sm font-semibold text-fam-text">Notas de venta manual</p>
-        <p className="mt-1 text-xs text-fam-muted">
+        <p className="text-sm font-semibold text-slate-900">Notas de venta manual</p>
+        <p className="mt-1 text-xs text-slate-600">
           Agrega notas de venta que no estan en el SRI. Selecciona la salida a la que pertenece cada una.
         </p>
       </div>
       <div>
-        <label className="mb-1 block text-xs font-semibold text-fam-muted">Salida operacional</label>
+        <label className="mb-1 block text-xs font-semibold text-slate-600">Salida operacional</label>
         <select
           value={noteTargetId || ""}
           onChange={(e) => onSetNoteTargetId(Number(e.target.value))}
-          className="min-h-9 rounded-xl border border-fam-control bg-fam-surface px-3 py-2 text-sm"
+          className="min-h-9 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
         >
           {allowances.map((a) => (
             <option key={a.id} value={a.id}>
@@ -846,9 +868,9 @@ function MonthStep2Notes({
         <ManualNoteForm allowance={rangeAllowance} onSubmit={onCreate} loading={saving} destination={targetAllowance.city} />
       )}
       {loading ? (
-        <p className="flex items-center gap-2 py-3 text-xs text-fam-muted"><FiRefreshCw className="animate-spin" size={12} /> Cargando notas...</p>
+        <p className="flex items-center gap-2 py-3 text-xs text-slate-600"><FiRefreshCw className="animate-spin" size={12} /> Cargando notas...</p>
       ) : notes.length === 0 ? (
-        <p className="py-2 text-xs italic text-fam-muted">Sin notas de venta registradas</p>
+        <p className="py-2 text-xs italic text-slate-600">Sin notas de venta registradas</p>
       ) : (
         <div className="space-y-4">
           {allowances.map((a) => {
@@ -856,7 +878,7 @@ function MonthStep2Notes({
             if (!aNotes.length) return null;
             return (
               <div key={a.id}>
-                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-fam-muted">
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-600">
                   {a.city || `#${a.id}`} — {fmtDate(a.visit_date)}
                 </p>
                 <ManualNotesTable
@@ -878,24 +900,24 @@ function MonthStep2Notes({
 }
 
 function MonthStep3Purchases({
-  allowances, purchaseTargetId, onSetPurchaseTargetId, purchases, loading, saving, onCreate,
+  allowances, purchaseTargetId, onSetPurchaseTargetId, purchases, loading, saving, onCreate, onUpdate, onDelete,
 }) {
   const targetAllowance = allowances.find((a) => a.id === purchaseTargetId) || allowances[0];
   const rangeAllowance = buildMonthRangeAllowance(targetAllowance, allowances);
   return (
     <div className="space-y-5">
       <div>
-        <p className="text-sm font-semibold text-fam-text">Compras sin factura</p>
-        <p className="mt-1 text-xs text-fam-muted">
+        <p className="text-sm font-semibold text-slate-900">Compras sin factura</p>
+        <p className="mt-1 text-xs text-slate-600">
           Registra gastos sin comprobante. Selecciona la salida a la que pertenece cada compra.
         </p>
       </div>
       <div>
-        <label className="mb-1 block text-xs font-semibold text-fam-muted">Salida operacional</label>
+        <label className="mb-1 block text-xs font-semibold text-slate-600">Salida operacional</label>
         <select
           value={purchaseTargetId || ""}
           onChange={(e) => onSetPurchaseTargetId(Number(e.target.value))}
-          className="min-h-9 rounded-xl border border-fam-control bg-fam-surface px-3 py-2 text-sm"
+          className="min-h-9 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
         >
           {allowances.map((a) => (
             <option key={a.id} value={a.id}>
@@ -908,9 +930,9 @@ function MonthStep3Purchases({
         <PurchaseNoInvoiceForm allowance={rangeAllowance} onSubmit={onCreate} loading={saving} />
       )}
       {loading ? (
-        <p className="flex items-center gap-2 py-3 text-xs text-fam-muted"><FiRefreshCw className="animate-spin" size={12} /> Cargando compras...</p>
+        <p className="flex items-center gap-2 py-3 text-xs text-slate-600"><FiRefreshCw className="animate-spin" size={12} /> Cargando compras...</p>
       ) : purchases.length === 0 ? (
-        <p className="py-2 text-xs italic text-fam-muted">Sin compras sin factura registradas</p>
+        <p className="py-2 text-xs italic text-slate-600">Sin compras sin factura registradas</p>
       ) : (
         <div className="space-y-4">
           {allowances.map((a) => {
@@ -918,10 +940,10 @@ function MonthStep3Purchases({
             if (!aPurchases.length) return null;
             return (
               <div key={a.id}>
-                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-fam-muted">
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-600">
                   {a.city || `#${a.id}`} — {fmtDate(a.visit_date)}
                 </p>
-                <PurchaseNoInvoiceTable purchases={aPurchases} />
+                <PurchaseNoInvoiceTable purchases={aPurchases} onUpdate={onUpdate} onDelete={onDelete} />
               </div>
             );
           })}
@@ -936,8 +958,8 @@ function MonthStep4Summary({ allowances, monthSubmitting, monthSubmitted, allInv
   return (
     <div className="space-y-5">
       <div>
-        <p className="text-sm font-semibold text-fam-text">Resumen del mes</p>
-        <p className="mt-1 text-xs text-fam-muted">
+        <p className="text-sm font-semibold text-slate-900">Resumen del mes</p>
+        <p className="mt-1 text-xs text-slate-600">
           {allowances.length} salida{allowances.length !== 1 ? "s" : ""} con viatico este mes.
         </p>
       </div>
@@ -951,15 +973,15 @@ function MonthStep4Summary({ allowances, monthSubmitting, monthSubmitted, allInv
           const km = Number(a.km_reimbursement_amount || 0);
           const total = [...aInvs, ...aNotes, ...aPurchases].reduce((sum, x) => sum + Number(x.total || 0), 0) + km;
           return (
-            <div key={a.id} className="flex items-center justify-between rounded-xl border border-fam-border p-3">
+            <div key={a.id} className="flex items-center justify-between rounded-xl border border-slate-200 p-3">
               <div>
-                <p className="text-sm font-semibold text-fam-text">{a.city || `#${a.id}`}</p>
-                <p className="text-xs text-fam-muted">
+                <p className="text-sm font-semibold text-slate-900">{a.city || `#${a.id}`}</p>
+                <p className="text-xs text-slate-600">
                   {fmtDate(a.visit_date)} &middot; {km > 0 ? `${Number(a.distance_km || 0).toFixed(1)} km = ${toMoney(km)} · ` : "sin valor por km · "}
                   {aInvs.length} fact. + {aNotes.length} notas + {aPurchases.length} compras
                 </p>
               </div>
-              <p className="font-mono text-sm font-bold text-fam-text">{toMoney(total)}</p>
+              <p className="font-mono text-sm font-bold text-slate-900">{toMoney(total)}</p>
             </div>
           );
         })}
@@ -967,12 +989,12 @@ function MonthStep4Summary({ allowances, monthSubmitting, monthSubmitted, allInv
 
       {/* Valor por km del vehiculo personal: no depende de facturas */}
       {allowances.some((a) => Number(a.km_reimbursement_amount || 0) > 0) && (
-        <div className="flex items-center justify-between rounded-xl border border-fam-border bg-fam-success-bg p-4">
+        <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-emerald-50 p-4">
           <div>
-            <p className="text-sm font-semibold text-fam-text">Valor por km del vehiculo</p>
-            <p className="text-xs text-fam-muted">Km recorridos x valor por km vigente. Se suma solo, sin factura.</p>
+            <p className="text-sm font-semibold text-slate-900">Valor por km del vehiculo</p>
+            <p className="text-xs text-slate-600">Km recorridos x valor por km vigente. Se suma solo, sin factura.</p>
           </div>
-          <p className="font-mono text-xl font-bold text-fam-success">{toMoney(allowances.reduce((s, a) => s + Number(a.km_reimbursement_amount || 0), 0))}</p>
+          <p className="font-mono text-xl font-bold text-emerald-700">{toMoney(allowances.reduce((s, a) => s + Number(a.km_reimbursement_amount || 0), 0))}</p>
         </div>
       )}
 
@@ -981,34 +1003,34 @@ function MonthStep4Summary({ allowances, monthSubmitting, monthSubmitted, allInv
         {EXPENSE_MODES.map((mode) => {
           const item = breakdown[mode.value];
           return (
-            <div key={mode.value} className="rounded-xl border border-fam-border bg-fam-surface p-4">
+            <div key={mode.value} className="rounded-xl border border-slate-200 bg-white p-4">
               <div className="flex items-center justify-between gap-3">
-                <p className="text-sm font-semibold text-fam-text">{mode.label}</p>
-                <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${mode.value === "with_card" ? "bg-fam-info-bg text-fam-info" : "bg-fam-warning-bg text-fam-warning"}`}>
+                <p className="text-sm font-semibold text-slate-900">{mode.label}</p>
+                <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${mode.value === "with_card" ? "bg-sky-50 text-sky-700" : "bg-amber-50 text-amber-700"}`}>
                   {item.count} registro{item.count !== 1 ? "s" : ""}
                 </span>
               </div>
-              <p className="mt-2 text-xl font-bold text-fam-text">{toMoney(item.total)}</p>
-              <p className="mt-1 text-xs text-fam-muted">Aprobador: {mode.approver}</p>
-              <p className="text-xs text-fam-muted">Liquidacion: {mode.settlement}</p>
+              <p className="mt-2 text-xl font-bold text-slate-900">{toMoney(item.total)}</p>
+              <p className="mt-1 text-xs text-slate-600">Aprobador: {mode.approver}</p>
+              <p className="text-xs text-slate-600">Liquidacion: {mode.settlement}</p>
             </div>
           );
         })}
       </div>
 
       {monthSubmitted ? (
-        <div className="flex items-center gap-3 rounded-xl border border-fam-border bg-fam-success-bg px-4 py-3">
-          <FiCheckCircle className="h-5 w-5 shrink-0 text-fam-success" />
+        <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-emerald-50 px-4 py-3">
+          <FiCheckCircle className="h-5 w-5 shrink-0 text-emerald-700" />
           <div>
-            <p className="text-sm font-semibold text-fam-success">
+            <p className="text-sm font-semibold text-emerald-700">
               {allowances.length} salida{allowances.length !== 1 ? "s" : ""} enviada{allowances.length !== 1 ? "s" : ""} a revision
             </p>
-            <p className="text-xs text-fam-success">Cada bloque se enviara al aprobador correspondiente segun su modo de gasto.</p>
+            <p className="text-xs text-emerald-700">Cada bloque se enviara al aprobador correspondiente segun su modo de gasto.</p>
           </div>
         </div>
       ) : (
-        <div className="space-y-3 rounded-xl border border-blue-100 bg-fam-info-bg p-4">
-          <p className="text-sm text-fam-info">
+        <div className="space-y-3 rounded-xl border border-blue-100 bg-sky-50 p-4">
+          <p className="text-sm text-sky-700">
             Al enviar, {allowances.length === 1 ? "la salida pasara" : `las ${allowances.length} salidas pasaran`} al flujo de aprobacion.
             Los gastos sin tarjeta van a talento humano y los gastos con tarjeta al aprobador financiero.
           </p>
@@ -1029,8 +1051,8 @@ function Step2Notes({ allowance, notes, loading, saving, onCreate, onUpdate, onD
   return (
     <div className="space-y-5">
       <div>
-        <p className="text-sm font-semibold text-fam-text">Notas de venta manual</p>
-        <p className="mt-1 text-xs text-fam-muted">Agrega las notas de venta que no están registradas en el SRI. Puedes agregar varias.</p>
+        <p className="text-sm font-semibold text-slate-900">Notas de venta manual</p>
+        <p className="mt-1 text-xs text-slate-600">Agrega las notas de venta que no están registradas en el SRI. Puedes agregar varias.</p>
       </div>
       <ManualNoteForm
         allowance={allowance}
@@ -1039,7 +1061,7 @@ function Step2Notes({ allowance, notes, loading, saving, onCreate, onUpdate, onD
         destination={allowance.city}
       />
       {loading ? (
-        <p className="text-xs text-fam-muted py-3 flex items-center gap-2"><FiRefreshCw className="animate-spin" size={12} /> Cargando notas...</p>
+        <p className="text-xs text-slate-600 py-3 flex items-center gap-2"><FiRefreshCw className="animate-spin" size={12} /> Cargando notas...</p>
       ) : (
         <ManualNotesTable
           notes={notes}
@@ -1057,13 +1079,13 @@ function Step2Notes({ allowance, notes, loading, saving, onCreate, onUpdate, onD
 
 // ── Paso 3 ────────────────────────────────────────────────────────────────────
 
-function Step3Purchases({ allowance, purchases, loading, saving, onCreate }) {
+function Step3Purchases({ allowance, purchases, loading, saving, onCreate, onUpdate, onDelete }) {
   if (!allowance) return null;
   return (
     <div className="space-y-5">
       <div>
-        <p className="text-sm font-semibold text-fam-text">Compras sin factura</p>
-        <p className="mt-1 text-xs text-fam-muted">Registra gastos que no generaron ningún comprobante. Requieren aprobación de finanzas y talento humano. Puedes agregar varias.</p>
+        <p className="text-sm font-semibold text-slate-900">Compras sin factura</p>
+        <p className="mt-1 text-xs text-slate-600">Registra gastos que no generaron ningún comprobante. Requieren aprobación de finanzas y talento humano. Puedes agregar varias.</p>
       </div>
       <PurchaseNoInvoiceForm
         allowance={allowance}
@@ -1071,10 +1093,12 @@ function Step3Purchases({ allowance, purchases, loading, saving, onCreate }) {
         loading={saving}
       />
       {loading ? (
-        <p className="text-xs text-fam-muted py-3 flex items-center gap-2"><FiRefreshCw className="animate-spin" size={12} /> Cargando compras...</p>
+        <p className="text-xs text-slate-600 py-3 flex items-center gap-2"><FiRefreshCw className="animate-spin" size={12} /> Cargando compras...</p>
       ) : (
         <PurchaseNoInvoiceTable
           purchases={purchases}
+          onUpdate={onUpdate}
+          onDelete={onDelete}
         />
       )}
     </div>
@@ -1102,12 +1126,12 @@ function Step4Summary({
   return (
     <div className="space-y-5">
       <div>
-        <p className="text-sm font-semibold text-fam-text">Resumen del viatico</p>
-        <p className="mt-1 text-xs text-fam-muted">Revisa el consolidado antes de enviar a aprobacion.</p>
+        <p className="text-sm font-semibold text-slate-900">Resumen del viatico</p>
+        <p className="mt-1 text-xs text-slate-600">Revisa el consolidado antes de enviar a aprobacion.</p>
       </div>
 
       {loading ? (
-        <p className="flex items-center gap-2 py-4 text-xs text-fam-muted"><FiRefreshCw className="animate-spin" size={12} /> Cargando resumen...</p>
+        <p className="flex items-center gap-2 py-4 text-xs text-slate-600"><FiRefreshCw className="animate-spin" size={12} /> Cargando resumen...</p>
       ) : (
         <ConsolidatedSummary allowance={allowance} />
       )}
@@ -1118,9 +1142,9 @@ function Step4Summary({
           { label: "Notas manuales", count: manualNotes.length },
           { label: "Compras sin factura", count: purchases.length },
         ].map(({ label, count }) => (
-          <div key={label} className="rounded-xl border border-fam-border p-3 text-center">
-            <p className="text-2xl font-bold text-fam-text">{count}</p>
-            <p className="mt-0.5 text-[11px] text-fam-muted">{label}</p>
+          <div key={label} className="rounded-xl border border-slate-200 p-3 text-center">
+            <p className="text-2xl font-bold text-slate-900">{count}</p>
+            <p className="mt-0.5 text-xs text-slate-600">{label}</p>
           </div>
         ))}
       </div>
@@ -1129,32 +1153,32 @@ function Step4Summary({
         {EXPENSE_MODES.map((mode) => {
           const item = breakdown[mode.value];
           return (
-            <div key={mode.value} className="rounded-xl border border-fam-border bg-fam-surface p-4">
+            <div key={mode.value} className="rounded-xl border border-slate-200 bg-white p-4">
               <div className="flex items-center justify-between gap-3">
-                <p className="text-sm font-semibold text-fam-text">{mode.label}</p>
-                <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${mode.value === "with_card" ? "bg-fam-info-bg text-fam-info" : "bg-fam-warning-bg text-fam-warning"}`}>
+                <p className="text-sm font-semibold text-slate-900">{mode.label}</p>
+                <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${mode.value === "with_card" ? "bg-sky-50 text-sky-700" : "bg-amber-50 text-amber-700"}`}>
                   {item.count} registro{item.count !== 1 ? "s" : ""}
                 </span>
               </div>
-              <p className="mt-2 text-xl font-bold text-fam-text">{toMoney(item.total)}</p>
-              <p className="mt-1 text-xs text-fam-muted">Aprobador: {mode.approver}</p>
-              <p className="text-xs text-fam-muted">Liquidacion: {mode.settlement}</p>
+              <p className="mt-2 text-xl font-bold text-slate-900">{toMoney(item.total)}</p>
+              <p className="mt-1 text-xs text-slate-600">Aprobador: {mode.approver}</p>
+              <p className="text-xs text-slate-600">Liquidacion: {mode.settlement}</p>
             </div>
           );
         })}
       </div>
 
       {submitted ? (
-        <div className="flex items-center gap-3 rounded-xl border border-fam-border bg-fam-success-bg px-4 py-3">
-          <FiCheckCircle className="h-5 w-5 shrink-0 text-fam-success" />
+        <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-emerald-50 px-4 py-3">
+          <FiCheckCircle className="h-5 w-5 shrink-0 text-emerald-700" />
           <div>
-            <p className="text-sm font-semibold text-fam-success">Enviado para aprobacion</p>
-            <p className="text-xs text-fam-success">Cada bloque se enviara al aprobador correspondiente segun su modo de gasto.</p>
+            <p className="text-sm font-semibold text-emerald-700">Enviado para aprobacion</p>
+            <p className="text-xs text-emerald-700">Cada bloque se enviara al aprobador correspondiente segun su modo de gasto.</p>
           </div>
         </div>
       ) : (
-        <div className="space-y-3 rounded-xl border border-blue-100 bg-fam-info-bg p-4">
-          <p className="text-sm text-fam-info">
+        <div className="space-y-3 rounded-xl border border-blue-100 bg-sky-50 p-4">
+          <p className="text-sm text-sky-700">
             Al enviar, el viatico pasara al flujo de aprobacion correspondiente. Los gastos sin tarjeta van a talento humano y los gastos con tarjeta al aprobador financiero.
           </p>
           <button

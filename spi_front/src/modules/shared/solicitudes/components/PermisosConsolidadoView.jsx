@@ -141,7 +141,7 @@ const TraceLine = ({ item }) => {
   return (
     <div className="mt-2 flex flex-col gap-1 border-t border-slate-100 pt-2">
       {rows.map((r) => (
-        <div key={r.label} className="flex items-center gap-1.5 text-[11px]">
+        <div key={r.label} className="flex items-center gap-1.5 text-xs">
           <span className="font-semibold uppercase tracking-wide" style={{ color: "#9CA3AF", minWidth: 88 }}>{r.label}</span>
           <span className="font-medium truncate" style={{ color: r.color }}>{r.value}</span>
         </div>
@@ -164,7 +164,7 @@ function resolveStatusStyle(status) {
 const RequestStatusBadge = ({ status }) => {
   const style = resolveStatusStyle(status);
   return (
-    <span className="rounded-full px-2 py-0.5 text-[10px] font-semibold" style={{ background: style.bg, color: style.color }}>
+    <span className="rounded-full px-2 py-0.5 text-xs font-semibold" style={{ background: style.bg, color: style.color }}>
       {style.label}
     </span>
   );
@@ -358,7 +358,7 @@ const PermisosConsolidadoView = () => {
                     {formatItemDateRange(item)}
                   </p>
                   {(item.saldo_antes !== undefined && item.saldo_despues !== undefined) && (
-                    <div className="mt-1.5 flex items-center gap-1.5 rounded-lg bg-slate-50 px-2 py-1 text-[11px]">
+                    <div className="mt-1.5 flex items-center gap-1.5 rounded-lg bg-slate-50 px-2 py-1 text-xs">
                       <span className="font-mono font-semibold text-slate-600">{num(item.saldo_antes)}</span>
                       <FiArrowRight size={10} className="text-slate-400" />
                       <span className="font-mono font-semibold text-slate-800">{num(item.saldo_despues)}</span>
@@ -448,7 +448,7 @@ const PermisosConsolidadoView = () => {
           {stats.map((s, i) => (
             <div key={s.label} className="px-5 py-4"
               style={i >= 2 ? { borderTop: "1px solid #F3F4F6" } : undefined}>
-              <p className="text-[11px] font-medium text-slate-500 truncate">{s.label}</p>
+              <p className="text-xs font-medium text-slate-500 truncate">{s.label}</p>
               <p className="text-xl font-semibold text-slate-900 leading-tight mt-0.5">{s.value}</p>
             </div>
           ))}
@@ -460,7 +460,7 @@ const PermisosConsolidadoView = () => {
         <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-4" style={{ background: "#1E293B" }}>
           <div>
             <h3 className="text-sm font-semibold text-white">Consolidado de colaboradores</h3>
-            <p className="text-[10px] uppercase tracking-widest" style={{ color: "rgba(255,255,255,0.5)" }}>
+            <p className="text-xs uppercase tracking-widest" style={{ color: "rgba(255,255,255,0.5)" }}>
               Talento Humano · Recursos Humanos & Finanzas
             </p>
           </div>
@@ -507,10 +507,10 @@ const PermisosConsolidadoView = () => {
                         <tr className="cursor-pointer transition-colors hover:bg-slate-50" onClick={() => setExpanded(isOpen ? null : key)}>
                           <td className="px-5 py-3.5">
                             <div className="font-semibold text-slate-900">{getName(row)}</div>
-                            <div className="text-[11px] text-slate-500">{getEmail(row) || "-"}</div>
+                            <div className="text-xs text-slate-500">{getEmail(row) || "-"}</div>
                           </td>
                           <td className="px-5 py-3.5">
-                            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600">{getDepartment(row)}</span>
+                            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">{getDepartment(row)}</span>
                           </td>
                           <td className="px-4 py-3.5 text-center font-semibold text-slate-700">{getApprovedPermisos(row)}</td>
                           <td className="px-4 py-3.5 text-center font-semibold text-slate-700">{getPendingPermisos(row)}</td>
@@ -560,8 +560,8 @@ const PermisosConsolidadoView = () => {
                     >
                       <div className="min-w-0">
                         <p className="truncate text-sm font-semibold text-slate-900">{getName(row)}</p>
-                        <p className="truncate text-[11px] text-slate-500">{getDepartment(row)}</p>
-                        <div className="mt-1.5 flex flex-wrap gap-1.5 text-[10px] text-slate-500">
+                        <p className="truncate text-xs text-slate-500">{getDepartment(row)}</p>
+                        <div className="mt-1.5 flex flex-wrap gap-1.5 text-xs text-slate-500">
                           <span className="rounded-full bg-slate-100 px-2 py-0.5">Perm: {getApprovedPermisos(row)}/{getPendingPermisos(row)}</span>
                           <span className="rounded-full bg-slate-100 px-2 py-0.5">Vac: {num(getRemainingVacation(row))}</span>
                         </div>

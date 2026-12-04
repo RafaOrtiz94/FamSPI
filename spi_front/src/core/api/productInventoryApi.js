@@ -43,6 +43,16 @@ export const setProductCatalogLink = async (code, catalogId) => {
   return data.data;
 };
 
+export const pairProductUnitCode = async (code, payload) => {
+  const { data } = await api.post(`/product-inventory/presentations/${encodeURIComponent(code)}/pair-unit`, payload);
+  return data.data;
+};
+
+export const setProductPresentationEquivalence = async (code, payload) => {
+  const { data } = await api.patch(`/product-inventory/presentations/${encodeURIComponent(code)}`, payload);
+  return data.data;
+};
+
 export const listProductInventoryGroups = async () => {
   const { data } = await api.get("/product-inventory/groups");
   return data.data || [];
@@ -51,6 +61,11 @@ export const listProductInventoryGroups = async () => {
 export const setProductGroupExcluded = async (group, excluded) => {
   const { data } = await api.patch(`/product-inventory/groups/${encodeURIComponent(group)}`, { excluded });
   return data.data;
+};
+
+export const listKitOpenings = async () => {
+  const { data } = await api.get("/product-inventory/kit-openings");
+  return data.data || [];
 };
 
 export const getStockByCatalog = async (catalogIds = []) => {

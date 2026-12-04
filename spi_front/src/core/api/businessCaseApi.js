@@ -34,6 +34,8 @@ export const normalizeUIGuidanceResponse = (response) => {
  },
  permissions: {
   userRole: data.permissions?.userRole ?? 'comercial',
+  // backoffice_comercial por rol adicional en BC privado (reactivos y oferta); null si no aplica.
+  actingRole: data.permissions?.actingRole ?? null,
   canEdit: data.permissions?.canEdit ?? true,
   canCompleteSections: data.permissions?.canCompleteSections ?? true,
   canPromoteStage: data.permissions?.canPromoteStage ?? true,
@@ -372,6 +374,19 @@ export const getBusinessCaseQualitySummaryList = async () => {
 export const getBusinessCaseQualitySummaryItems = async (businessCaseId) => {
   const { data } = await api.get(`/business-case/${businessCaseId}/quality-summary/items`);
   return data?.items || [];
+};
+
+// Excel del resumen de calidad de un BC (Cliente, Equipo, Producto, IDs, Tipo).
+export const downloadBusinessCaseQualitySummary = async (businessCaseId) => {
+  const response = await api.get(`/business-case/${businessCaseId}/quality-summary/export`, { responseType: "blob" });
+  const disposition = response.headers?.["content-disposition"] || "";
+  const filename = /filename="([^"]+)"/.exec(disposition)?.[1] || `BC_${businessCaseId}_resumen.xlsx`;
+  const url = URL.createObjectURL(response.data);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
 };
 
 export const listBusinessCases = async (params = {}) => {

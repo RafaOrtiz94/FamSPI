@@ -45,9 +45,10 @@ function projectConsumption({ maxUnits, dispatchedUnits, start, end, today }) {
   return result;
 }
 
-// Pedido sugerido: promedio de los ultimos 3 pedidos (historico) o, sin al menos 2 pedidos,
-// maximo / meses del contrato (12 si no hay plazo: equivale a BC/12). Se descuenta lo que
-// ya esta pedido por enviar y se limita al saldo libre. Unidades enteras.
+// Pedido sugerido: consumo de un mes = promedio de los ultimos 3 meses con pedidos (historico) o, sin al
+// menos 2 meses, maximo / meses del contrato (12 si no hay plazo: equivale a BC/12). Un mes puede tener
+// varios pedidos: `history` llega sumado por mes y `pendingUnits` incluye lo ya pedido este mes y lo
+// pendiente de meses anteriores. Se limita al saldo libre. Unidades enteras.
 function suggestOrder({ history = [], maxUnits, availableUnits, pendingUnits = 0, start = null, end = null }) {
   const max = Number(maxUnits || 0);
   if (max <= 0) return null;

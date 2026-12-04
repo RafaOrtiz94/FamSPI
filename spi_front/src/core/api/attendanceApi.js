@@ -597,6 +597,15 @@ export const updateExceptionStatus = async (status, location = null, extraPayloa
 /**
  * Get active exception for current user
  */
+/**
+ * Combustible de la semana (lunes a domingo) del usuario: salidas con vehiculo personal ya cerradas,
+ * facturas cargadas y la salida en curso (que aun no cuenta).
+ */
+export const getMyWeeklyFuel = async () => {
+ const { data } = await api.get("/attendance/me/fuel-week");
+ return data?.data || null;
+};
+
 export const getActiveException = async () => {
  const { data } = await api.get("/attendance/exception/active");
 

@@ -20,6 +20,8 @@ import { useUI } from "../../../../../core/ui/UIContext";
 import {
   cancelConsumableFile,
   cancelConsumableOrder,
+  requestConsumableOrderCancellation,
+  reviewConsumableOrderCancellation,
   createConsumableFileFromPurchase,
   createConsumableFileSection,
   createConsumableOrder,
@@ -27,6 +29,7 @@ import {
   downloadConsumableFileExport,
   setConsumableLinePrice,
   applyConsumableBusinessCasePrices,
+  importConsumablePriceList,
   setConsumableContractTerm,
   getConsumableFile,
   getConsumableFileByPurchase,
@@ -50,6 +53,7 @@ import ConsumableSwapsPanel from "../components/ConsumableSwapsPanel";
 import ConsumableTimeline from "../components/ConsumableTimeline";
 import { getStockByCatalog } from "../../../../../core/api/productInventoryApi";
 import { getConsumableStockStatus } from "../../../../../core/api/consumableFilesApi";
+import { KitSize, UnitEq, kitEquivalence, baseUnitShort } from "../../../consumables/UnitEquivalence";
 import { useAuth } from "../../../../../core/auth/AuthContext";
 import { ContractTerm } from "../components/ConsumableControlPanel";
 import ConsumableEmptyState from "../../../consumables/ConsumableVisuals";
@@ -185,9 +189,55 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
   const [standaloneDraft, setStandaloneDraft] = useState(() => buildStandaloneFormStateFromFile(null));
   const [sectionModalOpen, setSectionModalOpen] = useState(false);
   const [orderModalOpen, setOrderModalOpen] = useState(false);
+  const [orderSearch, setOrderSearch] = useState("");
+  // Presentacion en que pide el asesor por linea (kit / unidad / determinaciones). El borrador sigue en unidades base.
+  const [orderModes, setOrderModes] = useState({});
+  // Ultima presentacion pedida por linea (los pedidos llegan del mas nuevo al mas viejo o al reves: se ordena por id).
+  const lastModeByLine = new Map();
+  [...(detail?.orders || [])].sort((a, b) => Number(b.id) - Number(a.id)).forEach((order) => (order.lines || []).forEach((row) => {
+    if (row.request_mode && !lastModeByLine.has(Number(row.consumable_file_line_id))) lastModeByLine.set(Number(row.consumable_file_line_id), row.request_mode);
+  }));
+  // Kit / Unidad no se preselecciona (es la confusion mas cara: 3 kits = 12 unidades); se usa la del ultimo pedido si existe.
+  // Kit / Determinaciones arranca en Kit, como el sugerido.
+  const orderModeOf = (line) => {
+    const options = line.order_units || [];
+    const chosen = orderModes[line.id] || lastModeByLine.get(Number(line.id));
+    const hasUnit = options.some((option) => option.mode === "unit");
+    return options.find((option) => option.mode === chosen) || (hasUnit ? null : options[0]) || null;
+  };
+  // Requerimiento 2026-12-02: el pedido no muestra determinaciones. Reactivos en kits; productos por unidad, en unidades.
+  const inDet = (line) => (line?.base_unit_label || "det") !== "unidades" && Number(line?.units_per_box || 0) > 1;
+  const OrderQty = ({ line, units, color }) => {
+    if (units === null || units === undefined) return <span className={color}>—</span>;
+    if (!inDet(line)) {
+      return <span className={color}>{formatNumber(units)}<UnitEq units={units} perKit={line?.units_per_box} baseLabel={line?.base_unit_label} /></span>;
+    }
+    const perKit = Number(line.units_per_box);
+    const kits = Math.floor(Number(units || 0) / perKit + 1e-9);
+    const rest = Number(units || 0) - kits * perKit;
+    return (
+      <span className={color}>
+        {formatNumber(kits)} {kits === 1 ? "kit" : "kits"}
+        {rest > 0.0005 && <span className="block font-sans text-xs font-normal text-warm-ash">+ saldo que no completa un kit</span>}
+      </span>
+    );
+  };
+  const isKitOnly = (line) => (line.order_units || []).length === 1 && line.order_units[0].mode === "kit";
+  const needsModeChoice = (line) => (line.order_units || []).length > 1 && !orderModeOf(line);
+  const baseUnitOf = (line) => line.base_unit_label || "det";
+  const presentationText = (line, baseUnits) => {
+    const mode = orderModeOf(line);
+    if (!mode || mode.mode === "det") return `${formatNumber(baseUnits)} ${baseUnitOf(line)}`;
+    return `${formatNumber(baseUnits / mode.factor)} ${mode.mode === "kit" ? "kit(s)" : "unidad(es)"}`;
+  };
+  const [orderSection, setOrderSection] = useState("");
   const { user: authUser } = useAuth();
   const [extraReviewNotes, setExtraReviewNotes] = useState({});
   const [orderConfirmOpen, setOrderConfirmOpen] = useState(false);
+  const [cancellationRequestOrder, setCancellationRequestOrder] = useState(null);
+  const [cancellationRequestReason, setCancellationRequestReason] = useState("");
+  const [cancellationMode, setCancellationMode] = useState("request");
+  const [cancellationReviewNotes, setCancellationReviewNotes] = useState({});
   const [stockLevels, setStockLevels] = useState(null);
   // Vistas del expediente registrado: una tarea por pantalla en lugar de un scroll largo.
   const [detailView, setDetailView] = useState(null);
@@ -359,6 +409,14 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
       throw termError;
     }
   };
+  // El plazo se valida antes de mostrar la confirmacion (antes fallaba despues de confirmar).
+  const openRegisterConfirm = () => {
+    if (!detail?.file?.contract_start || !detail?.file?.contract_end) {
+      showToast("Registra primero el plazo del contrato (inicio y fin) en la seccion Plazo del contrato", "error");
+      return;
+    }
+    setRegisterConfirmOpen(true);
+  };
   const handleRegister = async () => {
     setRegisterConfirmOpen(false);
     if (!detail?.file?.id) return;
@@ -415,10 +473,18 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
 
   const handleCreateOrder = async () => {
     if (!detail?.file?.id) return;
+    const withoutMode = orderableLines.filter((line) => Number(orderDrafts[line.id] || 0) > 0 && needsModeChoice(line));
+    if (withoutMode.length) {
+      showToast(`Elige Kit o Unidad en: ${withoutMode.map((line) => line.item_name).join(", ")}`, "error");
+      return;
+    }
     const payloadLines = (detail.sections || [])
       .flatMap((section) => section.lines || [])
       .map((line) => ({
         consumable_file_line_id: line.id,
+        ...(orderModeOf(line) && Number(orderDrafts[line.id] || 0) > 0 && !(Number(extraDrafts[line.id] || 0) > 0)
+          ? { request_mode: orderModeOf(line).mode, request_qty: Number((Number(orderDrafts[line.id]) / orderModeOf(line).factor).toFixed(3)) }
+          : {}),
         // Con excedente se pide todo el disponible mas el extra; sin el, nunca mas que el disponible.
         requested_new_units: Number(extraDrafts[line.id] || 0) > 0
           ? Number(line.available_units || 0) + Number(extraDrafts[line.id])
@@ -427,7 +493,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
       .filter((line) => line.requested_new_units > 0 || Number((detail.sections || []).flatMap((section) => section.lines || []).find((row) => row.id === line.consumable_file_line_id)?.carryover_units || 0) > 0);
 
     if (!payloadLines.length) {
-      showToast("Debes ingresar cantidades para el pedido mensual", "error");
+      showToast("Debes ingresar cantidades para el pedido", "error");
       return;
     }
 
@@ -441,11 +507,12 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
       });
       refreshDetailState(nextDetail);
       setOrderDrafts({});
+      setOrderModes({});
       setExtraDrafts({});
       setExtraReason("");
       setOrderNotes("");
       setOrderModalOpen(false);
-      showToast("Pedido mensual enviado", "success");
+      showToast("Pedido enviado", "success");
     } catch (orderError) {
       showToast(orderError?.response?.data?.message || orderError?.message || "No se pudo crear el pedido", "error");
     } finally {
@@ -536,16 +603,43 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
     }
   };
 
-  const handleCancelOrder = async (orderId) => {
-    const reason = window.prompt("Motivo de cancelacion del pedido");
-    if (reason === null) return;
+  const handleSubmitOrderCancellation = async () => {
+    if (!cancellationRequestOrder) return;
+    const reason = cancellationRequestReason.trim();
+    if (reason.length < 5) {
+      showToast("Indica un motivo de al menos 5 caracteres", "error");
+      return;
+    }
     setSubmitting(true);
     try {
-      const nextDetail = await cancelConsumableOrder(orderId, { reason });
+      const nextDetail = cancellationMode === "direct"
+        ? await cancelConsumableOrder(cancellationRequestOrder.id, { reason })
+        : await requestConsumableOrderCancellation(cancellationRequestOrder.id, { reason });
       refreshDetailState(nextDetail);
-      showToast("Pedido cancelado", "success");
+      setCancellationRequestOrder(null);
+      setCancellationRequestReason("");
+      showToast(cancellationMode === "direct" ? "Pedido cancelado" : "Solicitud de cancelacion enviada a Operaciones", "success");
     } catch (cancelError) {
-      showToast(cancelError?.response?.data?.message || cancelError?.message || "No se pudo cancelar el pedido", "error");
+      showToast(cancelError?.response?.data?.message || cancelError?.message || (cancellationMode === "direct" ? "No se pudo cancelar el pedido" : "No se pudo solicitar la cancelacion"), "error");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleReviewOrderCancellation = async (orderId, decision) => {
+    const notes = String(cancellationReviewNotes[orderId] || "").trim();
+    if (notes.length < 5) {
+      showToast("Indica el motivo de la decision (minimo 5 caracteres)", "error");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const nextDetail = await reviewConsumableOrderCancellation(orderId, { decision, notes });
+      refreshDetailState(nextDetail);
+      setCancellationReviewNotes((previous) => ({ ...previous, [orderId]: "" }));
+      showToast(decision === "approved" ? "Cancelacion aprobada y pedido cancelado" : "Cancelacion rechazada; el pedido sigue activo", "success");
+    } catch (reviewError) {
+      showToast(reviewError?.response?.data?.message || reviewError?.message || "No se pudo revisar la cancelacion", "error");
     } finally {
       setSubmitting(false);
     }
@@ -554,7 +648,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
   const fileStatus = detail?.file?.status || "draft";
   const isStandaloneOrigin = detail?.file?.origin_type === "standalone";
   const actionableOrders = (detail?.orders || []).filter((order) => (isOpsReviewer
-    ? order.status === "extra_pending"
+    ? order.status === "extra_pending" || order.cancellation_status === "pending"
     : ["approved", "partially_dispatched"].includes(order.status))).length;
   const detailViews = [
     { id: "pedidos", label: "Pedidos y despachos", badge: actionableOrders },
@@ -564,7 +658,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
   ];
   // Cada rol abre en su tarea: operaciones revisa consumo; comercial y logistica, pedidos.
   // Si hay excedentes por aprobar, operaciones abre directo en pedidos.
-  const opsHasPendingExtra = isOpsReviewer && (detail?.orders || []).some((order) => order.status === "extra_pending");
+  const opsHasPendingExtra = isOpsReviewer && (detail?.orders || []).some((order) => order.status === "extra_pending" || order.cancellation_status === "pending");
   const activeView = detailViews.some((view) => view.id === detailView) ? detailView : (isOpsReviewer && !opsHasPendingExtra ? "consumo" : "pedidos");
   const showView = (view) => fileStatus !== "registered" || activeView === view;
   // Debe reflejar FILE_EDIT_ROLES en consumableFiles.service.js: antes solo
@@ -592,6 +686,18 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
   }, [billingCatalogKey]);
   // Solo se piden lineas con maximo o con pendiente arrastrado (los sugeridos en 0 no aplican).
   const orderableLines = allLines.filter((line) => Number(line.max_units || 0) > 0 || Number(line.carryover_units || 0) > 0);
+  const orderSections = [...new Set(orderableLines.map((line) => line.section_label || line.item_type).filter(Boolean))];
+  const visibleOrderLines = orderableLines.filter((line) => (!orderSection || (line.section_label || line.item_type) === orderSection)
+    && (!orderSearch.trim() || String(line.item_name || "").toLowerCase().includes(orderSearch.trim().toLowerCase())));
+  // Redondea hacia arriba a cajas completas sin pasar del disponible (el ERP despacha cajas, no determinaciones sueltas).
+  const toWholeBoxes = (line, units) => {
+    const perBox = Number(line.units_per_box || 0);
+    const available = Number(line.available_units || 0);
+    if (perBox <= 1 || units <= 0) return units;
+    const up = Math.ceil(units / perBox - 1e-9) * perBox;
+    if (up <= available) return up;
+    return Math.floor(available / perBox + 1e-9) * perBox;
+  };
   const controlByLine = new Map((detail?.control || []).map((row) => [row.file_line_id, row]));
   // Semaforo de stock al abrir el pedido (se consulta cada vez: el inventario cambia durante el dia).
   const stockFileId = orderModalOpen ? detail?.file?.id : null;
@@ -650,7 +756,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
   const canCreateFile = userRoles.some((r) => CREATE_FILE_ROLES.has(String(r).toLowerCase()));
   const STAGE_WRAP = isStandaloneMode ? "" : "flex min-w-0 flex-col gap-4";
   const tabHeader = (
-    <StageHeader stage="insumos" title="Control de insumos" subtitle="Consumibles del contrato, pedidos mensuales y despachos." badgeVariant={detail?.file ? FILE_STATUS_BADGE[fileStatus] || 'na' : undefined} badgeLabel={detail?.file ? formatStatus(fileStatus) : undefined} />
+    <StageHeader stage="insumos" title="Control de insumos" subtitle="Consumibles del contrato, pedidos y despachos." badgeVariant={detail?.file ? FILE_STATUS_BADGE[fileStatus] || 'na' : undefined} badgeLabel={detail?.file ? formatStatus(fileStatus) : undefined} />
   );
 
   if (loading) {
@@ -695,7 +801,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
           detail={isStandaloneMode
             ? "No se encontró el expediente de Control de Consumibles solicitado."
             : canCreateFile
-              ? "Créalo aquí para ligarlo a esta compra; después se arman las áreas y se congela la base de los pedidos mensuales."
+              ? "Créalo aquí para ligarlo a esta compra; después se arman las áreas y se congela la base de los pedidos."
               : "Lo crea el equipo comercial (asesor, ACP o backoffice). Cuando exista, aquí verás su estado."}
           action={(
             !isStandaloneMode && canCreateFile && (
@@ -724,7 +830,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
           icon={FiCheckCircle}
           tone="emerald"
           title={detail.file.process_name || `Expediente de consumibles: ${formatStatus(fileStatus)}`}
-          detail={`Estado: ${formatStatus(fileStatus)}. Cantidades, pedidos mensuales, despachos y control de consumo se gestionan en Control de Consumibles.`}
+          detail={`Estado: ${formatStatus(fileStatus)}. Cantidades, pedidos, despachos y control de consumo se gestionan en Control de Consumibles.`}
           action={(
             <Link
               to={`/dashboard/purchases/workspace/consumibles?tab=${fileStatus === "draft" ? "drafts" : "files"}&file=${detail.file.id}`}
@@ -910,7 +1016,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                     </button>
                     <button
                       type="button"
-                      onClick={() => setRegisterConfirmOpen(true)}
+                      onClick={openRegisterConfirm}
                       disabled={submitting}
                       className="inline-flex min-h-11 items-center gap-2 rounded-2xl bg-action-blue px-4 text-sm font-semibold text-white hover:bg-blue-700 active:scale-[0.97] disabled:cursor-wait disabled:opacity-60"
                     >
@@ -962,7 +1068,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                 <>
                   <button
                     type="button"
-                    onClick={() => setRegisterConfirmOpen(true)}
+                    onClick={openRegisterConfirm}
                     disabled={submitting || missingRequiredDocs.length > 0}
                     title={missingRequiredDocs.length ? "Completa los documentos obligatorios antes de registrar" : undefined}
                     className="inline-flex min-h-11 items-center gap-2 rounded-2xl bg-action-blue px-4 text-sm font-semibold text-white hover:bg-blue-700 active:scale-[0.97] disabled:cursor-wait disabled:opacity-60"
@@ -1129,12 +1235,13 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
 
       <ConfirmDialog
         open={orderConfirmOpen}
-        title="Enviar pedido mensual"
+        title="Enviar pedido"
         message={(() => {
           const units = (line) => (Number(extraDrafts[line.id] || 0) > 0 ? Number(line.available_units || 0) + Number(extraDrafts[line.id]) : Number(orderDrafts[line.id] || 0));
           const asked = orderableLines.filter((line) => units(line) > 0);
           const extra = asked.filter((line) => Number(extraDrafts[line.id] || 0) > 0).length;
-          return `Periodo ${orderPeriod}: ${asked.length} item(s), ${formatNumber(asked.reduce((sum, line) => sum + units(line), 0))} unidades nuevas${extra ? `; ${extra} con excedente (espera la aprobacion de operaciones)` : ""}. El pedido no se puede editar; podras cancelarlo mientras no tenga despachos.`;
+          const detailText = asked.slice(0, 8).map((line) => `${line.item_name}: ${presentationText(line, units(line))}`).join("; ");
+          return `Periodo ${orderPeriod}: ${asked.length} item(s). ${detailText}${asked.length > 8 ? ` y ${asked.length - 8} mas` : ""}${extra ? `. ${extra} con excedente (espera la aprobacion de operaciones)` : ""}. El pedido no se puede editar; podras cancelarlo mientras no tenga despachos.`;
         })()}
         onConfirm={() => { setOrderConfirmOpen(false); handleCreateOrder(); }}
         onCancel={() => setOrderConfirmOpen(false)}
@@ -1193,6 +1300,16 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
               showToast(bcError?.response?.data?.message || "No se pudieron tomar los precios del BC", "error");
             }
           } : null}
+          onImportPrices={async (file) => {
+            try {
+              const next = await importConsumablePriceList(detail.file.id, await readFileAsBase64(file));
+              refreshDetailState(next);
+              const r = next.price_import || {};
+              showToast(`${r.applied} precio(s) cargados de la lista; ${r.pending} item(s) siguen sin precio`, r.applied ? "success" : "warning");
+            } catch (fileError) {
+              showToast(fileError?.response?.data?.message || "No se pudo leer la lista de precios", "error");
+            }
+          }}
           onSetPrice={async (lineId, price) => {
             try {
               refreshDetailState(await setConsumableLinePrice(lineId, price));
@@ -1316,13 +1433,17 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
           <div className="flex items-center gap-2">
             <FiSend className="text-action-blue" size={16} />
             <div>
-              <h4 className="text-base font-semibold text-ink-slate">Pedido mensual</h4>
-              <p className="text-xs text-warm-ash">Solicita unidades nuevas para este periodo.</p>
+              <h4 className="text-base font-semibold text-ink-slate">Pedidos</h4>
+              <p className="text-xs text-warm-ash">Pide lo que necesites; puedes hacer varios pedidos en el mismo mes.</p>
             </div>
           </div>
           <button
             type="button"
-            onClick={() => setOrderModalOpen(true)}
+            onClick={() => {
+              // Un mes puede tener varios pedidos: se propone el mes en curso.
+              setOrderPeriod(currentPeriod());
+              setOrderModalOpen(true);
+            }}
             className="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl bg-action-blue px-4 text-sm font-semibold text-white hover:bg-blue-700 active:scale-[0.97]"
           >
             <FiSend size={14} />
@@ -1334,8 +1455,8 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
       <Modal
         open={orderModalOpen}
         onClose={() => setOrderModalOpen(false)}
-        title="Nuevo pedido mensual"
-        maxWidth="max-w-4xl"
+        title="Nuevo pedido"
+        maxWidth="max-w-6xl"
       >
         <div className="space-y-4">
           <div className="grid gap-4 lg:grid-cols-[180px_minmax(0,1fr)]">
@@ -1358,11 +1479,11 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
             </label>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-paper-white px-3 py-2 text-xs text-warm-ash">
-            <span>Sugerido = promedio de los ultimos pedidos (o maximo / meses del contrato si aun no hay historial), menos lo pendiente de envio.</span>
+            <span>Sugerido = consumo de un mes (promedio de los ultimos meses, o maximo / meses del contrato si aun no hay historial), menos lo ya pedido este mes y lo pendiente de envio, redondeado a cajas completas.</span>
             <button
               type="button"
               onClick={() => setOrderDrafts(Object.fromEntries(orderableLines
-                .map((line) => [line.id, Math.min(controlByLine.get(line.id)?.suggestion?.suggested_units || 0, Number(line.available_units || 0))])
+                .map((line) => [line.id, toWholeBoxes(line, Math.min(controlByLine.get(line.id)?.suggestion?.suggested_units || 0, Number(line.available_units || 0)))])
                 .filter(([, units]) => units > 0)
                 .map(([id, units]) => [id, String(units)])))}
               className="font-semibold text-action-blue hover:underline"
@@ -1370,11 +1491,22 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
               Usar sugeridos
             </button>
           </div>
-          <div className="mt-4 overflow-x-auto rounded-2xl border border-soft-border">
-            <table className="min-w-full text-sm">
-              <thead className="bg-paper-white text-warm-ash">
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <input value={orderSearch} onChange={(event) => setOrderSearch(event.target.value)} placeholder="Buscar item..." aria-label="Buscar item"
+              className="min-h-10 flex-1 rounded-xl border border-slate-300 px-3 text-sm text-ink-slate focus:border-action-blue focus:outline-none" />
+            {orderSections.length > 1 && (
+              <select value={orderSection} onChange={(event) => setOrderSection(event.target.value)} aria-label="Filtrar por area"
+                className="min-h-10 rounded-xl border border-slate-300 bg-white px-3 text-sm text-ink-slate focus:border-action-blue focus:outline-none">
+                <option value="">Todas las areas ({orderableLines.length})</option>
+                {orderSections.map((section) => <option key={section} value={section}>{section}</option>)}
+              </select>
+            )}
+          </div>
+          <div className="max-h-[55vh] overflow-auto rounded-2xl border border-soft-border">
+            <table className="w-full min-w-[760px] text-sm">
+              <thead className="sticky top-0 z-10 bg-paper-white text-warm-ash">
                 <tr>
-                  <th className="min-w-[16rem] px-4 py-3 text-left font-semibold">Item</th>
+                  <th className="min-w-[14rem] px-3 py-3 text-left font-semibold">Item</th>
                   <th className="px-4 py-3 text-right font-semibold">Disponible</th>
                   <th className="px-4 py-3 text-right font-semibold">Pendiente</th>
                   <th className="px-4 py-3 text-right font-semibold">Sugerido</th>
@@ -1383,16 +1515,19 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                 </tr>
               </thead>
               <tbody className="divide-y divide-soft-border">
-                {orderableLines.map((line) => (
+                {!visibleOrderLines.length && (
+                  <tr><td colSpan={6} className="px-4 py-6 text-center text-sm text-warm-ash">Ningun item coincide con la busqueda.</td></tr>
+                )}
+                {visibleOrderLines.map((line) => (
                   <tr key={line.id}>
-                    <td className="px-4 py-3">
+                    <td className="px-3 py-3">
                       <div className="font-medium text-ink-slate">{line.item_name}</div>
-                      <div className="text-xs text-warm-ash">{line.item_type}{line.section_label ? ` · ${line.section_label}` : ""}</div>
+                      <div className="text-xs text-warm-ash">{line.item_type}{line.section_label ? ` · ${line.section_label}` : ""} · {inDet(line) ? <span className="text-xs text-warm-ash">Se pide en kits completos</span> : <KitSize perKit={line.units_per_box} baseLabel={line.base_unit_label} />}</div>
                     </td>
-                    <td className="px-4 py-3 text-right font-mono text-operative-green">{formatNumber(line.available_units)}</td>
-                    <td className="px-4 py-3 text-right font-mono text-caution-amber">{formatNumber(line.carryover_units)}</td>
+                    <td className="px-4 py-3 text-right font-mono"><OrderQty line={line} units={line.available_units} color="text-operative-green" /></td>
+                    <td className="px-4 py-3 text-right font-mono"><OrderQty line={line} units={line.carryover_units} color="text-caution-amber" /></td>
                     <td className="px-4 py-3 text-right font-mono text-ink-slate" title={controlByLine.get(line.id)?.suggestion?.basis === "historico" ? "Segun historial de pedidos" : "Segun plan del contrato"}>
-                      {controlByLine.get(line.id)?.suggestion ? formatNumber(controlByLine.get(line.id).suggestion.suggested_units) : "—"}
+                      <OrderQty line={line} units={controlByLine.get(line.id)?.suggestion ? controlByLine.get(line.id).suggestion.suggested_units : null} color="text-ink-slate" />
                     </td>
                     <td className="px-4 py-3 text-center">
                       {(() => {
@@ -1402,22 +1537,69 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                       })()}
                     </td>
                     <td className="px-4 py-3 text-right">
+                      {(line.order_units || []).length > 1 && (
+                        <select
+                          value={orderModeOf(line)?.mode || ""}
+                          onChange={(event) => setOrderModes((prev) => ({ ...prev, [line.id]: event.target.value }))}
+                          aria-label={`Presentacion de ${line.item_name}`}
+                          className="mb-1 min-h-9 w-28 rounded-xl border border-slate-300 bg-white px-2 text-xs text-ink-slate focus:border-action-blue focus:outline-none"
+                        >
+                          {!orderModeOf(line) && <option value="">Elegir...</option>}
+                          {line.order_units.map((option) => <option key={option.mode} value={option.mode}>{option.label}</option>)}
+                        </select>
+                      )}
                       <input
                         type="number"
                         min="0"
-                        max={Number(line.available_units || 0)}
-                        step="0.001"
-                        value={Number(extraDrafts[line.id] || 0) > 0 ? String(line.available_units) : (orderDrafts[line.id] || "")}
-                        disabled={Number(line.available_units || 0) <= 0 || Number(extraDrafts[line.id] || 0) > 0}
-                        placeholder={Number(line.available_units || 0) <= 0 ? "Maximo" : ""}
+                        max={Number(line.available_units || 0) / (orderModeOf(line)?.factor || 1)}
+                        step={orderModeOf(line) && orderModeOf(line).mode !== "det" ? "1" : "0.001"}
+                        value={Number(extraDrafts[line.id] || 0) > 0
+                          ? String(Number(((Number(line.available_units || 0) + Number(extraDrafts[line.id])) / (orderModeOf(line)?.factor || 1)).toFixed(3)))
+                          : (orderDrafts[line.id] ? String(Number((Number(orderDrafts[line.id]) / (orderModeOf(line)?.factor || 1)).toFixed(3))) : "")}
+                        disabled={Number(line.available_units || 0) <= 0 || Number(extraDrafts[line.id] || 0) > 0 || needsModeChoice(line)}
+                        title={needsModeChoice(line) ? "Elige primero Kit o Unidad" : undefined}
+                        placeholder={Number(line.available_units || 0) <= 0 ? "Maximo" : needsModeChoice(line) ? "Elegir" : ""}
                         onChange={(event) => {
-                          const max = Number(line.available_units || 0);
-                          const value = event.target.value;
+                          const factor = orderModeOf(line)?.factor || 1;
+                          const available = Number(line.available_units || 0);
+                          const max = orderModeOf(line)?.mode === "kit" ? Math.floor(available / factor + 1e-9) * factor : available;
+                          const value = event.target.value === "" ? "" : String(Number((Number(event.target.value) * factor).toFixed(3)));
                           setOrderDrafts((prev) => ({ ...prev, [line.id]: Number(value) > max ? String(max) : value }));
                         }}
                         aria-label={`Solicitar ${line.item_name}`}
                         className="min-h-11 w-28 rounded-xl border border-slate-300 px-3 text-right font-mono text-sm text-ink-slate focus:border-action-blue focus:outline-none focus:ring-2 focus:ring-sky-signal/20"
                       />
+                      {(() => {
+                        const perBox = Number(line.units_per_box || 0);
+                        const value = Number(orderDrafts[line.id] || 0);
+                        if (perBox <= 1 || value <= 0) return null;
+                        const mode = orderModeOf(line);
+                        if (mode && mode.mode !== "det") {
+                          return (
+                            <div className="mt-1 text-xs text-warm-ash">
+                              {(() => {
+                                const unit = (line.order_units || []).find((option) => option.mode === "unit");
+                                if (unit && unit.factor === 1) return mode.mode === "kit" ? `${formatNumber(value / mode.factor)} kit(s) = ${formatNumber(value)} unidades` : `Kit de ${formatNumber(unit.per_kit)} unidades`;
+                                if (mode.mode === "kit") return inDet(line) ? `${formatNumber(value / mode.factor)} kit(s)` : `${formatNumber(value / mode.factor)} kit(s) = ${formatNumber(value)} ${baseUnitShort(line.base_unit_label)}`;
+                                return `= ${formatNumber(value)} det${unit ? ` · kit de ${formatNumber(unit.per_kit)} unidades` : ""}`;
+                              })()}
+                            </div>
+                          );
+                        }
+                        const boxes = value / perBox;
+                        const whole = Math.abs(boxes - Math.round(boxes)) < 1e-6;
+                        return (
+                          <div className={`mt-1 text-xs ${whole ? "text-warm-ash" : "font-semibold text-caution-amber"}`}>
+                            = {formatNumber(boxes)} caja(s){whole ? "" : " · no es caja completa"}
+                            {!whole && <button type="button" className="ml-1 underline" onClick={() => setOrderDrafts((prev) => ({ ...prev, [line.id]: String(toWholeBoxes(line, value)) }))}>Redondear</button>}
+                          </div>
+                        );
+                      })()}
+                      {isKitOnly(line) && Number(line.available_units || 0) > 0 && Number(line.available_units) < Number(line.units_per_box) && !Number(extraDrafts[line.id] || 0) && (
+                        <div className="mt-1 text-xs font-semibold text-caution-amber">
+                          El saldo del contrato no completa un kit: pide el kit con Solicitar excedente
+                        </div>
+                      )}
                       {Number(line.available_units || 0) <= 0 && !Number(extraDrafts[line.id] || 0) && (
                         <div className="mt-1 text-[11px] font-semibold text-alert-red">Maximo del contrato alcanzado</div>
                       )}
@@ -1474,13 +1656,18 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
         {excessLine && (
           <div className="space-y-4">
             <p className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-              Disponible del contrato: <strong>{formatNumber(excessLine.available_units)}</strong>. El pedido llevara todo el disponible mas el excedente,
+              Disponible del contrato: <strong><OrderQty line={excessLine} units={excessLine.available_units} color="" /></strong>. El pedido llevara todo el disponible mas el excedente,
               y quedara en espera hasta que operaciones lo apruebe o lo rechace.
             </p>
             <label className="block space-y-2">
-              <span className="text-xs font-medium text-ink-slate">Unidades por encima del maximo *</span>
-              <input type="number" min="0" step="0.001" value={excessUnits} onChange={(event) => setExcessUnits(event.target.value)}
+              <span className="text-xs font-medium text-ink-slate">{isKitOnly(excessLine) ? "Kits adicionales *" : "Unidades por encima del maximo *"}</span>
+              <input type="number" min="0" step={isKitOnly(excessLine) ? "1" : "0.001"} value={excessUnits} onChange={(event) => setExcessUnits(event.target.value)}
                 className="min-h-11 w-full rounded-xl border border-slate-300 px-3 text-right font-mono text-sm focus:border-action-blue focus:outline-none focus:ring-2 focus:ring-sky-signal/20" />
+              {isKitOnly(excessLine) && Number(excessUnits) > 0 && (() => {
+                const perKit = Number(excessLine.units_per_box);
+                const totalKits = Math.floor(Number(excessLine.available_units || 0) / perKit + 1e-9) + Math.floor(Number(excessUnits));
+                return <span className="block text-xs text-warm-ash">El pedido de este item sera de {formatNumber(totalKits)} kit(s){inDet(excessLine) ? "" : ` = ${formatNumber(totalKits * perKit)} ${baseUnitShort(excessLine.base_unit_label)}`}. El kit no se parte.</span>;
+              })()}
             </label>
             <label className="block space-y-2">
               <span className="text-xs font-medium text-ink-slate">Motivo del excedente * <span className="font-normal text-warm-ash">(minimo 10 caracteres; lo ve operaciones)</span></span>
@@ -1492,9 +1679,17 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
               <button type="button" onClick={() => setExcessLine(null)} className="min-h-11 rounded-2xl border border-slate-300 px-4 text-sm font-semibold text-ink-slate">Cancelar</button>
               <button
                 type="button"
-                disabled={!(Number(excessUnits) > 0) || extraReason.trim().length < 10}
+                disabled={!(Number(excessUnits) > 0) || extraReason.trim().length < 10 || (isKitOnly(excessLine) && !Number.isInteger(Number(excessUnits)))}
                 onClick={() => {
-                  setExtraDrafts((prev) => ({ ...prev, [excessLine.id]: Number(excessUnits) }));
+                  // En kits: el total del item (disponible + excedente) queda en kits completos.
+                  const extra = isKitOnly(excessLine)
+                    ? (() => {
+                      const perKit = Number(excessLine.units_per_box);
+                      const available = Number(excessLine.available_units || 0);
+                      return Number(((Math.floor(available / perKit + 1e-9) + Number(excessUnits)) * perKit - available).toFixed(3));
+                    })()
+                    : Number(excessUnits);
+                  setExtraDrafts((prev) => ({ ...prev, [excessLine.id]: extra }));
                   setExcessLine(null);
                 }}
                 className="min-h-11 rounded-2xl bg-action-blue px-4 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
@@ -1504,6 +1699,38 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
             </div>
           </div>
         )}
+      </Modal>
+
+      <Modal
+        open={Boolean(cancellationRequestOrder)}
+        onClose={() => { if (!submitting) setCancellationRequestOrder(null); }}
+        title={cancellationRequestOrder ? `${cancellationMode === "direct" ? "Cancelar" : "Solicitar cancelacion del"} pedido #${cancellationRequestOrder.id}` : "Solicitar cancelacion"}
+        maxWidth="max-w-lg"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-warm-ash">{cancellationMode === "direct" ? "Esta cancelacion administrativa se aplicara de inmediato." : "La cancelacion requiere autorizacion de Jefe de Operaciones. El pedido seguira activo hasta que se apruebe."}</p>
+          <label className="block space-y-2">
+            <span className="text-sm font-medium text-ink-slate">Motivo de la cancelacion</span>
+            <textarea
+              rows={4}
+              value={cancellationRequestReason}
+              onChange={(event) => setCancellationRequestReason(event.target.value)}
+              placeholder="Describe por que debe cancelarse este pedido"
+              aria-describedby="cancellation-reason-hint"
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-ink-slate focus:border-action-blue focus:outline-none focus:ring-2 focus:ring-sky-signal/20"
+            />
+            <span id="cancellation-reason-hint" className="text-xs text-slate-500">Minimo 5 caracteres. Este motivo quedara registrado en el historial.</span>
+          </label>
+          <div className="flex flex-wrap justify-end gap-2">
+            <button type="button" onClick={() => setCancellationRequestOrder(null)} disabled={submitting} className="inline-flex min-h-10 items-center rounded-2xl border border-soft-border bg-white px-4 text-sm font-medium text-ink-slate hover:bg-paper-white disabled:opacity-60">
+              Volver
+            </button>
+            <button type="button" onClick={handleSubmitOrderCancellation} disabled={submitting || cancellationRequestReason.trim().length < 5} className="inline-flex min-h-10 items-center gap-2 rounded-2xl bg-amber-600 px-4 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-60">
+              {submitting && <FiLoader className="animate-spin" size={14} />}
+              {cancellationMode === "direct" ? "Cancelar pedido" : "Enviar solicitud"}
+            </button>
+          </div>
+        </div>
       </Modal>
 
       <ProductVersionsModal item={versionsItem} onClose={() => setVersionsItem(null)} showToast={showToast} />
@@ -1522,7 +1749,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
           <h4 className="text-base font-semibold text-ink-slate">Historial de pedidos</h4>
         </div>
         {!detail.orders?.length ? (
-          <ConsumableEmptyState compact variant="orders" title="Todavia no hay pedidos" hint="El primer pedido mensual aparecera aqui con su aprobacion y sus despachos." />
+          <ConsumableEmptyState compact variant="orders" title="Todavia no hay pedidos" hint="El primer pedido aparecera aqui con su aprobacion y sus despachos." />
         ) : (
           <div className="space-y-4">
             {detail.orders.map((order, orderIndex) => {
@@ -1537,8 +1764,46 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                       <TabBadge variant={ORDER_STATUS_BADGE[order.status] || 'na'} label={formatStatus(order.status)} />
                     </div>
                     <p className="mt-1 text-xs text-warm-ash">Periodo {order.period}</p>
+                    {order.notes && (
+                      <p className="mt-1 max-w-xl text-xs text-ink-slate">Nota del asesor: <span className="italic">“{order.notes}”</span></p>
+                    )}
+                    {order.status === "extra_pending" && (order.lines || []).some((line) => Number(line.extra_requested_units) > 0) && (
+                      <div className="mt-2 max-w-xl rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                        <p className="font-semibold">Excedente solicitado</p>
+                        <ul className="mt-0.5 list-disc pl-4">
+                          {(order.lines || []).filter((line) => Number(line.extra_requested_units) > 0).map((line) => (
+                            <li key={line.id}>
+                              {(() => {
+                                const src = allLines.find((row) => row.id === line.consumable_file_line_id);
+                                const eq = kitEquivalence(line.extra_requested_units, src?.units_per_box, src?.base_unit_label);
+                                return `${src?.item_name || `Linea ${line.consumable_file_line_id}`}: +${formatNumber(line.extra_requested_units)} ${baseUnitShort(src?.base_unit_label)}${eq ? ` (= ${eq})` : ""} sobre el maximo`;
+                              })()}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
                     {order.extra_review_notes && (
                       <p className="mt-1 max-w-xl text-xs text-ink-slate">Revision de operaciones: <span className="italic">“{order.extra_review_notes}”</span></p>
+                    )}
+                    {order.cancellation_status === "pending" && (
+                      <div className="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                        <p className="font-semibold">Cancelacion pendiente de autorizacion</p>
+                        <p className="mt-0.5">Motivo: {order.cancellation_reason || "Sin motivo registrado"}</p>
+                      </div>
+                    )}
+                    {order.cancellation_status === "rejected" && order.cancellation_review_notes && (
+                      <p className="mt-1 max-w-xl text-xs text-alert-red">Cancelacion rechazada: <span className="italic">{order.cancellation_review_notes}</span></p>
+                    )}
+                    {isOpsReviewer && order.cancellation_status === "pending" && (
+                      <textarea
+                        rows={2}
+                        value={cancellationReviewNotes[order.id] || ""}
+                        onChange={(event) => setCancellationReviewNotes((previous) => ({ ...previous, [order.id]: event.target.value }))}
+                        placeholder="Motivo de la decision de cancelacion (obligatorio)"
+                        aria-label={`Motivo de la revision de cancelacion del pedido ${order.id}`}
+                        className="mt-2 w-full min-w-[18rem] rounded-xl border border-fog px-3 py-2 text-xs text-ink-slate focus:border-action-blue focus:outline-none"
+                      />
                     )}
                     {isOpsReviewer && order.status === "extra_pending" && (
                       <textarea
@@ -1581,8 +1846,29 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                         </button>
                       </>
                     )}
-                    {isBilling && ["approved", "partially_dispatched"].includes(order.status)
-                      && !(order.dispatches || []).some((row) => row.shipment?.status === "pending") && (
+                    {isOpsReviewer && order.cancellation_status === "pending" && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleReviewOrderCancellation(order.id, "approved")}
+                          disabled={submitting}
+                          className="inline-flex min-h-10 items-center gap-2 rounded-2xl bg-operative-green px-4 text-xs font-semibold text-white hover:bg-green-700 active:scale-[0.97] disabled:opacity-60"
+                        >
+                          <FiCheckCircle size={13} />
+                          Aprobar cancelacion
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleReviewOrderCancellation(order.id, "rejected")}
+                          disabled={submitting}
+                          className="inline-flex min-h-10 items-center gap-2 rounded-2xl border border-red-soft bg-white px-4 text-xs font-semibold text-alert-red hover:bg-red-soft active:scale-[0.97] disabled:opacity-60"
+                        >
+                          <FiAlertCircle size={13} />
+                          Rechazar cancelacion
+                        </button>
+                      </>
+                    )}
+                    {isBilling && ["approved", "partially_dispatched"].includes(order.status) && (
                       <button
                         type="button"
                         onClick={() => setDispatchModalOrder(order)}
@@ -1593,17 +1879,31 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                         {order.status === "partially_dispatched" ? "Registrar otro egreso" : "Registrar egreso"}
                       </button>
                     )}
-                    {(canManageLifecycle || (isFileEditor && Number(order.requested_by) === Number(authUser?.id)))
+                    {canManageLifecycle
                       && ["draft", "submitted", "extra_pending", "approved"].includes(order.status)
                       && !(order.dispatches || []).some((row) => Number(row.sent_units || 0) > 0) && (
                       <button
                         type="button"
-                        onClick={() => handleCancelOrder(order.id)}
+                        onClick={() => { setCancellationRequestOrder(order); setCancellationRequestReason(""); setCancellationMode("direct"); }}
                         disabled={submitting}
                         className="inline-flex min-h-10 items-center gap-2 rounded-2xl border border-red-200 bg-white px-4 text-xs font-semibold text-red-700 hover:bg-red-50 active:scale-[0.97] disabled:opacity-60"
                       >
                         <FiAlertCircle size={13} />
                         Cancelar pedido
+                      </button>
+                    )}
+                    {(isFileEditor && Number(order.requested_by) === Number(authUser?.id))
+                      && ["draft", "submitted", "extra_pending", "approved"].includes(order.status)
+                      && order.cancellation_status !== "pending"
+                      && !(order.dispatches || []).some((row) => Number(row.sent_units || 0) > 0) && (
+                      <button
+                        type="button"
+                        onClick={() => { setCancellationRequestOrder(order); setCancellationRequestReason(""); setCancellationMode("request"); }}
+                        disabled={submitting}
+                        className="inline-flex min-h-10 items-center gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 text-xs font-semibold text-amber-900 hover:bg-amber-100 active:scale-[0.97] disabled:opacity-60"
+                      >
+                        <FiAlertCircle size={13} />
+                        Solicitar cancelacion
                       </button>
                     )}
                   </div>
@@ -1635,22 +1935,27 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                           <tr key={line.id}>
                             <td className="px-4 py-3">
                               <div className="font-medium text-ink-slate">{sourceLine?.item_name || `Linea ${line.consumable_file_line_id}`}</div>
-                              <div className="text-xs text-warm-ash">{sourceLine?.item_type || "sin tipo"}{sourceLine?.section_label ? ` · ${sourceLine.section_label}` : ""}</div>
+                              <div className="text-xs text-warm-ash">{sourceLine?.item_type || "sin tipo"}{sourceLine?.section_label ? ` · ${sourceLine.section_label}` : ""} · <KitSize perKit={sourceLine?.units_per_box} baseLabel={sourceLine?.base_unit_label} /></div>
+                              {line.request_mode && line.request_qty > 0 && (
+                                <div className="text-xs font-semibold text-blue-700">Pidió: {formatNumber(line.request_qty)} {line.request_mode === "kit" ? "kit(s)" : line.request_mode === "unit" ? "unidad(es)" : "det"}</div>
+                              )}
                             </td>
-                            <td className="px-4 py-3 text-right font-mono text-caution-amber">{formatNumber(line.carryover_units)}</td>
+                            <td className="px-4 py-3 text-right font-mono text-caution-amber">{formatNumber(line.carryover_units)}<UnitEq units={line.carryover_units} perKit={sourceLine?.units_per_box} baseLabel={sourceLine?.base_unit_label} /></td>
                             <td className="px-4 py-3 text-right font-mono text-ink-slate">
                               {formatNumber(line.requested_new_units)}
+                              <UnitEq units={line.requested_new_units} perKit={sourceLine?.units_per_box} baseLabel={sourceLine?.base_unit_label} />
                               {line.anomaly && (
                                 <div className="mt-0.5 inline-block rounded-full bg-amber-100 px-2 font-sans text-[11px] font-semibold text-amber-800" title={`Promedio previo: ${formatNumber(line.anomaly.average_units)}`}>
                                   Inusual x{Number(line.anomaly.ratio).toFixed(1)}
                                 </div>
                               )}
                             </td>
-                            <td className="px-4 py-3 text-right font-mono text-alert-red">{formatNumber(line.extra_requested_units)}</td>
-                            <td className="px-4 py-3 text-right font-mono text-ink-slate">{formatNumber(line.approved_units)}</td>
-                            <td className="px-4 py-3 text-right font-mono text-teal-700">{formatNumber(line.dispatched_units)}</td>
+                            <td className="px-4 py-3 text-right font-mono text-alert-red">{formatNumber(line.extra_requested_units)}<UnitEq units={line.extra_requested_units} perKit={sourceLine?.units_per_box} baseLabel={sourceLine?.base_unit_label} /></td>
+                            <td className="px-4 py-3 text-right font-mono text-ink-slate">{formatNumber(line.approved_units)}<UnitEq units={line.approved_units} perKit={sourceLine?.units_per_box} baseLabel={sourceLine?.base_unit_label} /></td>
+                            <td className="px-4 py-3 text-right font-mono text-teal-700">{formatNumber(line.dispatched_units)}<UnitEq units={line.dispatched_units} perKit={sourceLine?.units_per_box} baseLabel={sourceLine?.base_unit_label} /></td>
                             <td className="px-4 py-3 text-right font-mono text-caution-amber">
                               {formatNumber(line.remaining_dispatch_units)}
+                              <UnitEq units={line.remaining_dispatch_units} perKit={sourceLine?.units_per_box} baseLabel={sourceLine?.base_unit_label} />
                               {Number(line.carried_forward_units || 0) > 0 && (
                                 <div className="text-[11px] font-sans text-warm-ash">{formatNumber(line.carried_forward_units)} trasladado</div>
                               )}

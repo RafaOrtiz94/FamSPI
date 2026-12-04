@@ -43,7 +43,7 @@ export const IconChip = ({ meta, size = 36 }) => {
 };
 
 /** Tarjeta de actividad (evento del cronograma o ítem de la cola). Toda la tarjeta abre el modal. */
-export const ActivityCard = ({ meta, title, subtitle, date, badge, urgent = false, onOpen, index = 0, compact = false }) => (
+export const ActivityCard = ({ meta, title, subtitle, date, badge, urgent = false, onOpen, index = 0, compact = false, accent = null }) => (
   <motion.button
     type="button"
     onClick={onOpen}
@@ -53,9 +53,9 @@ export const ActivityCard = ({ meta, title, subtitle, date, badge, urgent = fals
     whileHover={{ y: -2 }}
     whileTap={{ scale: 0.985 }}
     className={`group flex w-full items-center gap-3 rounded-[var(--st-radius-md)] border text-left transition-colors ${compact ? "px-3 py-2" : "px-3.5 py-3"}`}
-    style={{ borderColor: urgent ? "var(--st-danger)" : "var(--st-border)", background: "var(--st-surface)" }}
+    style={{ borderColor: urgent ? "var(--st-danger)" : (accent?.color || "var(--st-border)"), background: "var(--st-surface)" }}
   >
-    <IconChip meta={meta} size={compact ? 30 : 38} />
+    {accent ? <span className="flex shrink-0 items-center justify-center rounded-xl" style={{ width: compact ? 30 : 38, height: compact ? 30 : 38, background: accent.soft, color: accent.color }}><meta.Icon size={Math.round((compact ? 30 : 38) * 0.45)} /></span> : <IconChip meta={meta} size={compact ? 30 : 38} />}
     <span className="min-w-0 flex-1">
       <span className="line-clamp-2 block text-sm font-medium leading-snug" style={{ color: "var(--st-text)" }}>{title}</span>
       {subtitle || date ? (

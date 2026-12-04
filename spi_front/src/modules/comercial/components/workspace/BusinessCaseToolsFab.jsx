@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { FiBox, FiCalendar, FiCheck, FiExternalLink, FiFileText, FiSearch, FiTool, FiX } from "react-icons/fi";
 import { useNavigate } from "react-router-dom";
+import { useConfirmDialog } from "../../../../core/ui/components/ReasonModal";
 import api from "../../../../core/api";
 import { useAuth } from "../../../../core/auth/AuthContext";
 import { useUI } from "../../../../core/ui/UIContext";
@@ -78,6 +79,7 @@ export default function BusinessCaseToolsFab({ linkedPurchaseScope = null }) {
  const { bcId, businessCase } = useBusinessCaseWorkspace();
  const { user } = useAuth();
  const { showToast } = useUI();
+ const [confirm, confirmDialog] = useConfirmDialog();
  const navigate = useNavigate();
  const role = String(user?.role || "").trim().toLowerCase();
 
@@ -223,7 +225,7 @@ export default function BusinessCaseToolsFab({ linkedPurchaseScope = null }) {
 
  const handleReleaseReservation = async (reservationId) => {
  if (!bcId || busyReservationId) return;
- if (!window.confirm("¿Liberar esta reserva? El equipo quedara disponible para otros Business Case.")) return;
+ if (!(await confirm({ title: "Liberar la reserva", description: "El equipo quedará disponible para otros Business Case.", confirmLabel: "Liberar reserva", destructive: true }))) return;
  setBusyReservationId(reservationId);
  try {
  await releaseAssetReservation(reservationId, bcId);
@@ -345,6 +347,7 @@ export default function BusinessCaseToolsFab({ linkedPurchaseScope = null }) {
 
  return (
  <>
+ {confirmDialog}
  {/* Toggle + speed-dial: oculto mientras hay una herramienta abierta para
      no flotar por encima del modal de esa herramienta. */}
  {/* right-4 en bottom-6/24 ya lo ocupan NotificationBell (z-90) y
@@ -359,7 +362,7 @@ export default function BusinessCaseToolsFab({ linkedPurchaseScope = null }) {
  >
  {canRequestInspection && (
  <div className="flex items-center gap-2.5">
- <span className="rounded-lg bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white shadow-sm whitespace-nowrap">
+ <span className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 shadow-sm whitespace-nowrap">
  Inspeccion de ambiente
  </span>
  <button
@@ -374,7 +377,7 @@ export default function BusinessCaseToolsFab({ linkedPurchaseScope = null }) {
  )}
  {canOpenAvailabilityTool && (
  <div className="flex items-center gap-2.5">
- <span className="rounded-lg bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white shadow-sm whitespace-nowrap">
+ <span className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 shadow-sm whitespace-nowrap">
  Disponibilidad de equipo
  </span>
  <button
@@ -392,7 +395,7 @@ export default function BusinessCaseToolsFab({ linkedPurchaseScope = null }) {
  <button
  type="button"
  onClick={() => setExpanded((e) => !e)}
- className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-700 text-white shadow-[0_8px_24px_rgba(15,23,42,0.25)] transition-transform active:scale-95"
+ className="flex h-12 w-12 items-center justify-center rounded-full bg-blue-600 text-white shadow-[0_8px_24px_rgba(37,99,235,0.30)] hover:bg-blue-700 transition-transform active:scale-95"
  aria-label={expanded ? "Cerrar herramientas" : "Herramientas del Business Case"}
  title="Herramientas del Business Case"
  >
@@ -422,7 +425,7 @@ export default function BusinessCaseToolsFab({ linkedPurchaseScope = null }) {
  type="button"
  onClick={() => handleRenewReservation(res.id)}
  disabled={!canRenew || busyReservationId === res.id}
- className="inline-flex items-center gap-1 rounded-md bg-sky-700 px-2 py-1 text-[11px] font-semibold text-white disabled:opacity-40"
+ className="inline-flex items-center gap-1 rounded-md bg-sky-700 px-2 py-1 text-xs font-semibold text-white disabled:opacity-40"
  >
  Renovar 1 mes
  </button>
@@ -430,7 +433,7 @@ export default function BusinessCaseToolsFab({ linkedPurchaseScope = null }) {
  type="button"
  onClick={() => handleReleaseReservation(res.id)}
  disabled={busyReservationId === res.id}
- className="inline-flex items-center gap-1 rounded-md border border-sky-300 px-2 py-1 text-[11px] font-semibold text-sky-800 disabled:opacity-40"
+ className="inline-flex items-center gap-1 rounded-md border border-sky-300 px-2 py-1 text-xs font-semibold text-sky-800 disabled:opacity-40"
  >
  Liberar
  </button>
@@ -461,7 +464,7 @@ export default function BusinessCaseToolsFab({ linkedPurchaseScope = null }) {
  type="button"
  onClick={handleCheckAvailability}
  disabled={!selectedEquipmentId || checkingAvailability}
- className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+ className="inline-flex items-center justify-center gap-2 min-h-[40px] rounded-xl bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700 active:scale-[0.97] disabled:opacity-50"
  >
  <FiSearch size={14} />
  {checkingAvailability ? "Consultando..." : "Consultar disponibilidad"}
@@ -478,7 +481,7 @@ export default function BusinessCaseToolsFab({ linkedPurchaseScope = null }) {
  <button
  type="button"
  onClick={openPurchasesWorkspace}
- className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 px-2 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+ className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 px-2 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100"
  >
  <FiExternalLink size={12} />
  Ver Workspace de Compras para {businessCase?.client_name || "este cliente"}
@@ -494,7 +497,7 @@ export default function BusinessCaseToolsFab({ linkedPurchaseScope = null }) {
  type="button"
  onClick={() => handleReserveAsset(asset.id)}
  disabled={reservingAssetId === asset.id}
- className="inline-flex items-center gap-1 rounded-md bg-emerald-700 px-2 py-1 text-[11px] font-semibold text-white disabled:opacity-40"
+ className="inline-flex items-center gap-1 rounded-md bg-emerald-700 px-2 py-1 text-xs font-semibold text-white disabled:opacity-40"
  >
  {reservingAssetId === asset.id ? "Reservando..." : "Reservar"}
  </button>
@@ -578,7 +581,7 @@ export default function BusinessCaseToolsFab({ linkedPurchaseScope = null }) {
  <div className="space-y-3 text-sm text-slate-700">
  <div className="flex items-center justify-between">
  <span className="font-semibold">Solicitud #{inspectionRequestInfo.request_id}</span>
- <span className={`inline-flex items-center rounded-full px-3 py-1 text-[11px] font-semibold ${
+ <span className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold ${
  inspectionRequestInfo?.status === "approved"
  ? "bg-emerald-100 text-emerald-700"
  : inspectionRequestInfo?.status === "rejected"

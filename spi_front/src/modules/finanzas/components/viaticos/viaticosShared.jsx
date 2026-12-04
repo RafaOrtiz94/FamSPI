@@ -167,39 +167,39 @@ export const SUPERVISOR_ROLES = ["jefe_comercial", "jefe_tecnico", "jefe_servici
 export const STATUS_LABEL = { pending: "Pendiente", approved: "Aprobado", paid: "Pagado", rejected: "Rechazado" };
 
 export const PROCESSING_META = {
-  sin_procesar:    { label: "Sin procesar",    cls: "bg-fam-subtle text-fam-muted border-fam-border" },
-  parcial:         { label: "Parcial",         cls: "bg-fam-warning-bg text-fam-warning border-fam-border" },
-  liquidado_total: { label: "Liquidado total", cls: "bg-fam-success-bg text-fam-success border-fam-border" },
-  anulado:         { label: "Anulado",         cls: "bg-fam-danger-bg text-fam-danger border-fam-border" },
+  sin_procesar:    { label: "Sin procesar",    cls: "bg-slate-50 text-slate-600 border-slate-200" },
+  parcial:         { label: "Parcial",         cls: "bg-amber-50 text-amber-700 border-slate-200" },
+  liquidado_total: { label: "Liquidado total", cls: "bg-emerald-50 text-emerald-700 border-slate-200" },
+  anulado:         { label: "Anulado",         cls: "bg-rose-50 text-rose-700 border-slate-200" },
 };
 
 export const WORKFLOW_META = {
-  borrador:                       { label: "Borrador",             cls: "bg-fam-subtle text-fam-muted border-fam-border" },
-  enviado_por_completar:          { label: "Enviado - por completar", cls: "bg-fam-info-bg text-fam-info border-fam-border" },
-  vencido:                        { label: "Vencido - no declarable", cls: "bg-fam-danger-bg text-fam-danger border-fam-border" },
-  pendiente_revision:             { label: "En revision",          cls: "bg-fam-warning-bg text-fam-warning border-fam-border" },
+  borrador:                       { label: "Borrador",             cls: "bg-slate-50 text-slate-600 border-slate-200" },
+  enviado_por_completar:          { label: "Enviado - por completar", cls: "bg-sky-50 text-sky-700 border-slate-200" },
+  vencido:                        { label: "Vencido - no declarable", cls: "bg-rose-50 text-rose-700 border-slate-200" },
+  pendiente_revision:             { label: "En revision",          cls: "bg-amber-50 text-amber-700 border-slate-200" },
   observado:                      { label: "Correccion pedida",    cls: "bg-orange-100 text-orange-700 border-orange-200" },
-  aprobado_jefe:                  { label: "Jefe: aprobado",       cls: "bg-fam-success-bg text-fam-success border-fam-border" },
-  rechazado_jefe:                 { label: "Jefe: rechazado",      cls: "bg-fam-danger-bg text-fam-danger border-fam-border" },
-  pendiente_financiero:           { label: "En finanzas",          cls: "bg-fam-info-bg text-fam-action border-fam-border" },
-  aprobado_financiero:            { label: "Finanzas: aprobado",   cls: "bg-fam-success-bg text-fam-success border-fam-border" },
-  rechazado_financiero:           { label: "Finanzas: rechazado",  cls: "bg-fam-danger-bg text-fam-danger border-fam-border" },
+  aprobado_jefe:                  { label: "Jefe: aprobado",       cls: "bg-emerald-50 text-emerald-700 border-slate-200" },
+  rechazado_jefe:                 { label: "Jefe: rechazado",      cls: "bg-rose-50 text-rose-700 border-slate-200" },
+  pendiente_financiero:           { label: "En finanzas",          cls: "bg-sky-50 text-blue-600 border-slate-200" },
+  aprobado_financiero:            { label: "Finanzas: aprobado",   cls: "bg-emerald-50 text-emerald-700 border-slate-200" },
+  rechazado_financiero:           { label: "Finanzas: rechazado",  cls: "bg-rose-50 text-rose-700 border-slate-200" },
   pendiente_aprobacion_talento:   { label: "En talento",           cls: "bg-violet-50 text-violet-700 border-violet-200" },
-  pendiente_aprobacion_financiera:{ label: "En finanzas",          cls: "bg-fam-info-bg text-fam-action border-fam-border" },
-  pendiente_aprobacion_mixta:     { label: "En revision mixta",    cls: "bg-fam-info-bg text-fam-info border-fam-border" },
-  aprobado_talento_humano:        { label: "Talento: aprobado",    cls: "bg-fam-success-bg text-fam-success border-fam-border" },
-  aprobado_mixto:                 { label: "Aprobado",             cls: "bg-fam-success-bg text-fam-success border-fam-border" },
-  listo_pago:                     { label: "Listo para pago",      cls: "bg-fam-info-bg text-fam-action border-fam-border" },
-  pagado:                         { label: "Pagado",               cls: "bg-fam-success-bg text-fam-success border-fam-border" },
-  cerrado:                        { label: "Cerrado",              cls: "bg-fam-subtle text-fam-muted border-fam-border" },
+  pendiente_aprobacion_financiera:{ label: "En finanzas",          cls: "bg-sky-50 text-blue-600 border-slate-200" },
+  pendiente_aprobacion_mixta:     { label: "En revision mixta",    cls: "bg-sky-50 text-sky-700 border-slate-200" },
+  aprobado_talento_humano:        { label: "Talento: aprobado",    cls: "bg-emerald-50 text-emerald-700 border-slate-200" },
+  aprobado_mixto:                 { label: "Aprobado",             cls: "bg-emerald-50 text-emerald-700 border-slate-200" },
+  listo_pago:                     { label: "Listo para pago",      cls: "bg-sky-50 text-blue-600 border-slate-200" },
+  pagado:                         { label: "Pagado",               cls: "bg-emerald-50 text-emerald-700 border-slate-200" },
+  cerrado:                        { label: "Cerrado",              cls: "bg-slate-50 text-slate-600 border-slate-200" },
 };
 
 export const ANTICIPO_META = {
-  pending_approval: { label: "Pendiente aprobacion", cls: "bg-fam-warning-bg text-fam-warning" },
-  approved:         { label: "Aprobado",             cls: "bg-fam-info-bg text-fam-action" },
-  disbursed:        { label: "Desembolsado",         cls: "bg-fam-info-bg text-fam-info" },
-  applied:          { label: "Liquidado",            cls: "bg-fam-success-bg text-fam-success" },
-  rejected:         { label: "Rechazado",            cls: "bg-fam-danger-bg text-fam-danger" },
+  pending_approval: { label: "Pendiente aprobacion", cls: "bg-amber-50 text-amber-700" },
+  approved:         { label: "Aprobado",             cls: "bg-sky-50 text-blue-600" },
+  disbursed:        { label: "Desembolsado",         cls: "bg-sky-50 text-sky-700" },
+  applied:          { label: "Liquidado",            cls: "bg-emerald-50 text-emerald-700" },
+  rejected:         { label: "Rechazado",            cls: "bg-rose-50 text-rose-700" },
 };
 
 // Tipos de factura categorizables. La elegibilidad depende de si el viatico tiene una tarifa por km aplicada.
@@ -228,14 +228,14 @@ export function categoryOptionsFor(options, current) {
 
 // ── Topes de gasto (alimentacion $20/dia, combustible calculado) ───────────────
 // reimbursable_amount: lo que se reconoce tras el tope (null = el total). limit_note: motivo / calculo.
-export function InvoiceAmount({ invoice, className = "text-sm font-semibold text-fam-text" }) {
+export function InvoiceAmount({ invoice, className = "text-sm font-semibold text-slate-900" }) {
   const capped = invoice?.reimbursable_amount !== null && invoice?.reimbursable_amount !== undefined
     && Number(invoice.reimbursable_amount) < Number(invoice.total || 0);
   if (!capped) return <span className={className}>{toMoney(invoice?.total)}</span>;
   return (
     <span className={`${className} inline-flex items-baseline gap-1.5`} title="Monto reconocido tras el tope">
-      <s className="text-xs font-normal text-fam-muted">{toMoney(invoice.total)}</s>
-      <span className="text-fam-warning">{toMoney(invoice.reimbursable_amount)}</span>
+      <s className="text-xs font-normal text-slate-600">{toMoney(invoice.total)}</s>
+      <span className="text-amber-700">{toMoney(invoice.reimbursable_amount)}</span>
     </span>
   );
 }
@@ -245,7 +245,7 @@ export function LimitNotice({ invoice }) {
   const capped = invoice.reimbursable_amount !== null && invoice.reimbursable_amount !== undefined
     && Number(invoice.reimbursable_amount) < Number(invoice.total || 0);
   return (
-    <p className={`mt-1.5 rounded-lg px-2.5 py-1.5 text-[11px] ${capped ? "bg-fam-warning-bg text-fam-warning" : "bg-fam-subtle text-fam-muted"}`} role="note">
+    <p className={`mt-1.5 rounded-lg px-2.5 py-1.5 text-xs ${capped ? "bg-amber-50 text-amber-700" : "bg-slate-50 text-slate-600"}`} role="note">
       {capped ? "Excede el tope: " : ""}{invoice.limit_note}
     </p>
   );
@@ -253,32 +253,32 @@ export function LimitNotice({ invoice }) {
 
 // ── Design tokens ──────────────────────────────────────────────────────────────
 
-export const SURFACE = "rounded-xl border border-fam-border bg-fam-surface ";
-export const FOCUS = "focus:outline-none focus:ring-2 focus:ring-fam-action focus:ring-offset-1";
-export const CONTROL = `${FOCUS} min-h-10 rounded-xl border border-fam-control bg-fam-surface px-3 py-2 text-sm text-fam-text transition-colors focus:border-fam-action`;
-export const BTN_PRIMARY   = `${FOCUS} inline-flex min-h-10 cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-xl bg-fam-action px-4 py-2 text-sm font-semibold text-white transition hover:bg-fam-action-hover active:scale-[0.97] disabled:opacity-60 disabled:cursor-not-allowed`;
-export const BTN_SECONDARY = `${FOCUS} inline-flex min-h-10 cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-xl border border-fam-control bg-fam-surface px-4 py-2 text-sm font-semibold text-fam-text transition hover:bg-fam-subtle active:scale-[0.97] disabled:opacity-60 disabled:cursor-not-allowed`;
-export const BTN_GHOST     = `${FOCUS} inline-flex min-h-9 cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-fam-muted transition hover:bg-fam-subtle active:scale-[0.97] disabled:opacity-60 disabled:cursor-not-allowed`;
-export const BTN_SUCCESS   = `${FOCUS} inline-flex min-h-10 cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-xl border border-[#16A34A]/30 bg-fam-success-bg px-4 py-2 text-sm font-semibold text-fam-success transition hover:bg-fam-success-bg active:scale-[0.97] disabled:opacity-60 disabled:cursor-not-allowed`;
-export const BTN_DANGER    = `${FOCUS} inline-flex min-h-10 cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-xl border border-[#DC2626]/30 bg-fam-danger-bg px-4 py-2 text-sm font-semibold text-fam-danger transition hover:bg-fam-danger-bg active:scale-[0.97] disabled:opacity-60 disabled:cursor-not-allowed`;
-export const BTN_WARN      = `${FOCUS} inline-flex min-h-10 cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-xl border border-[#D97706]/30 bg-fam-warning-bg px-4 py-2 text-sm font-semibold text-fam-warning transition hover:bg-fam-warning-bg active:scale-[0.97] disabled:opacity-60 disabled:cursor-not-allowed`;
+export const SURFACE = "rounded-xl border border-slate-200 bg-white ";
+export const FOCUS = "focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-1";
+export const CONTROL = `${FOCUS} min-h-10 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 transition-colors focus:border-blue-600`;
+export const BTN_PRIMARY   = `${FOCUS} inline-flex min-h-10 cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-700 active:scale-[0.97] disabled:opacity-60 disabled:cursor-not-allowed`;
+export const BTN_SECONDARY = `${FOCUS} inline-flex min-h-10 cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-900 transition hover:bg-slate-50 active:scale-[0.97] disabled:opacity-60 disabled:cursor-not-allowed`;
+export const BTN_GHOST     = `${FOCUS} inline-flex min-h-9 cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-50 active:scale-[0.97] disabled:opacity-60 disabled:cursor-not-allowed`;
+export const BTN_SUCCESS   = `${FOCUS} inline-flex min-h-10 cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-xl border border-[#16A34A]/30 bg-emerald-50 px-4 py-2 text-sm font-semibold text-emerald-700 transition hover:bg-emerald-50 active:scale-[0.97] disabled:opacity-60 disabled:cursor-not-allowed`;
+export const BTN_DANGER    = `${FOCUS} inline-flex min-h-10 cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-xl border border-[#DC2626]/30 bg-rose-50 px-4 py-2 text-sm font-semibold text-rose-700 transition hover:bg-rose-50 active:scale-[0.97] disabled:opacity-60 disabled:cursor-not-allowed`;
+export const BTN_WARN      = `${FOCUS} inline-flex min-h-10 cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-xl border border-[#D97706]/30 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-700 transition hover:bg-amber-50 active:scale-[0.97] disabled:opacity-60 disabled:cursor-not-allowed`;
 
 // ── Micro components ───────────────────────────────────────────────────────────
 
-export const Spinner = ({ size = 15 }) => <FiRefreshCw size={size} className="animate-spin text-fam-action" />;
+export const Spinner = ({ size = 15 }) => <FiRefreshCw size={size} className="animate-spin text-blue-600" />;
 
 export const EmptyState = ({ title, detail, icon: Icon = FiFileText }) => (
-  <div className="flex min-h-[180px] flex-col items-center justify-center rounded-xl border border-dashed border-fam-border bg-fam-surface px-6 py-8 text-center">
+  <div className="flex min-h-[180px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-white px-6 py-8 text-center">
     <Icon className="mb-3 h-8 w-8 text-slate-300" />
-    <p className="text-sm font-semibold text-fam-text">{title}</p>
-    {detail && <p className="mt-1 max-w-sm text-xs leading-5 text-fam-muted">{detail}</p>}
+    <p className="text-sm font-semibold text-slate-900">{title}</p>
+    {detail && <p className="mt-1 max-w-sm text-xs leading-5 text-slate-600">{detail}</p>}
   </div>
 );
 
 export const StatusBadge = ({ status }) => {
-  const map = { pending: "bg-fam-warning-bg text-fam-warning", approved: "bg-fam-success-bg text-fam-success", paid: "bg-fam-info-bg text-fam-action", rejected: "bg-fam-danger-bg text-fam-danger" };
+  const map = { pending: "bg-amber-50 text-amber-700", approved: "bg-emerald-50 text-emerald-700", paid: "bg-sky-50 text-blue-600", rejected: "bg-rose-50 text-rose-700" };
   return (
-    <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${map[status] || "bg-fam-subtle text-fam-muted"}`}>
+    <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${map[status] || "bg-slate-50 text-slate-600"}`}>
       {STATUS_LABEL[status] || status}
     </span>
   );
@@ -288,7 +288,7 @@ export const WorkflowBadge = ({ status }) => {
   const meta = WORKFLOW_META[status];
   if (!meta) return null;
   return (
-    <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${meta.cls}`}>
+    <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${meta.cls}`}>
       {meta.label}
     </span>
   );
@@ -298,7 +298,7 @@ export const ProcessingBadge = ({ status }) => {
   const meta = PROCESSING_META[status];
   if (!meta) return null;
   return (
-    <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${meta.cls}`}>
+    <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${meta.cls}`}>
       {meta.label}
     </span>
   );
@@ -307,13 +307,13 @@ export const ProcessingBadge = ({ status }) => {
 export const AnticipoBadge = ({ status }) => {
   const meta = ANTICIPO_META[status];
   if (!meta) return null;
-  return <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${meta.cls}`}>{meta.label}</span>;
+  return <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold ${meta.cls}`}>{meta.label}</span>;
 };
 
 export const AvatarInitials = ({ name, size = "md", active = false }) => {
   const sz = size === "lg" ? "h-11 w-11 text-sm" : "h-9 w-9 text-xs";
   return (
-    <div className={`flex shrink-0 items-center justify-center rounded-full font-semibold ${sz} ${active ? "bg-white/10 text-white" : "bg-fam-subtle text-fam-muted"}`}>
+    <div className={`flex shrink-0 items-center justify-center rounded-full font-semibold ${sz} ${active ? "bg-white/10 text-white" : "bg-slate-50 text-slate-600"}`}>
       {getInitials(name)}
     </div>
   );
@@ -324,9 +324,9 @@ export const MiniProgressBar = ({ paid, approved, pending, total, active = false
   const rest = total - paid - approved - pending;
   return (
     <div className="mt-2 flex h-1 overflow-hidden rounded-full gap-px">
-      {paid > 0 && <div style={{ flex: paid }} className={`rounded-l-full ${active ? "bg-emerald-400" : "bg-fam-success"}`} />}
-      {approved > 0 && <div style={{ flex: approved }} className={active ? "bg-blue-400" : "bg-fam-action"} />}
-      {pending > 0 && <div style={{ flex: pending }} className={active ? "bg-amber-400" : "bg-fam-warning"} />}
+      {paid > 0 && <div style={{ flex: paid }} className={`rounded-l-full ${active ? "bg-emerald-400" : "bg-emerald-700"}`} />}
+      {approved > 0 && <div style={{ flex: approved }} className={active ? "bg-blue-400" : "bg-blue-600"} />}
+      {pending > 0 && <div style={{ flex: pending }} className={active ? "bg-amber-400" : "bg-amber-700"} />}
       {rest > 0 && <div style={{ flex: rest }} className={`rounded-r-full ${active ? "bg-white/20" : "bg-slate-200"}`} />}
     </div>
   );
@@ -418,17 +418,17 @@ export function getMonthStepInfo(monthAllowances, monthCandidates) {
 }
 
 export const STEP_DOT_CLS = {
-  done:     "bg-fam-success text-white",
-  active:   "bg-fam-action text-white ring-2 ring-fam-selected",
+  done:     "bg-emerald-700 text-white",
+  active:   "bg-blue-600 text-white ring-2 ring-blue-50",
   error:    "bg-orange-100 text-orange-600 ring-2 ring-orange-200",
-  inactive: "bg-fam-subtle text-fam-muted",
+  inactive: "bg-slate-50 text-slate-600",
 };
 
 export const STEP_LABEL_CLS = {
-  done:     "text-fam-success",
-  active:   "text-fam-action",
+  done:     "text-emerald-700",
+  active:   "text-blue-600",
   error:    "text-orange-600",
-  inactive: "text-fam-muted",
+  inactive: "text-slate-600",
 };
 
 export const InlineObservationBox = ({ children }) => (
@@ -439,12 +439,12 @@ export const InlineObservationBox = ({ children }) => (
 );
 
 export const CerradoBanner = ({ receiptUrl }) => (
-  <div className="flex items-center gap-2.5 rounded-xl border border-fam-border bg-fam-success-bg px-4 py-2.5">
-    <FiCheckCircle size={14} className="shrink-0 text-fam-success" />
-    <span className="text-xs font-semibold text-fam-success">Expediente cerrado con comprobante</span>
+  <div className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-emerald-50 px-4 py-2.5">
+    <FiCheckCircle size={14} className="shrink-0 text-emerald-700" />
+    <span className="text-xs font-semibold text-emerald-700">Expediente cerrado con comprobante</span>
     {receiptUrl && (
       <a href={receiptUrl} target="_blank" rel="noopener noreferrer"
-        className="ml-auto flex items-center gap-1 text-xs font-semibold text-fam-action hover:underline">
+        className="ml-auto flex items-center gap-1 text-xs font-semibold text-blue-600 hover:underline">
         Ver comprobante
       </a>
     )}

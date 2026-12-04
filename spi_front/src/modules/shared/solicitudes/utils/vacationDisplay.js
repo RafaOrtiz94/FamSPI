@@ -29,7 +29,7 @@ export const formatVacationDaysHours = (value) => {
  const parts = [];
 
  if (days !== 0 || (hours === 0 && minutes === 0)) {
- parts.push(`${days} dia${Math.abs(days) === 1 ? "" : "s"}`);
+ parts.push(`${days} día${Math.abs(days) === 1 ? "" : "s"}`);
  }
  if (hours > 0) {
  parts.push(`${hours} hora${hours === 1 ? "" : "s"}`);
@@ -39,8 +39,8 @@ export const formatVacationDaysHours = (value) => {
  }
 
  return {
- text: parts.join(" ") || `${safeDays} dias`,
+ text: parts.join(" ") || `${safeDays} días`,
  shortText: parts.join(" ") || `${safeDays} d`,
- decimalText: `${safeDays} dias`,
+ decimalText: `${safeDays} días`,
  };
 };

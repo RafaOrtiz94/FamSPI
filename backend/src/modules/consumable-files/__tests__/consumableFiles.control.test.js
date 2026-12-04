@@ -46,4 +46,13 @@ describe("consumable-files – buildControlLines", () => {
     );
     expect(rows.map((r) => r.item_name)).toEqual(["A", "B", "C"]);
   });
+
+  test("varios pedidos en el mismo mes: el sugerido trabaja por mes y descuenta lo ya pedido este mes", () => {
+    const line = { id: 7, item_name: "TSH", item_type: "reactivo", max_units: 1200, base_consumed_units: 0, available_units: 1200 };
+    const order = (period, units) => ({ period, status: "dispatched", lines: [{ consumable_file_line_id: 7, requested_new_units: units, dispatched_units: units, remaining_dispatch_units: 0 }] });
+    // Octubre: 2 pedidos de 50 (100 en el mes); noviembre: 1 de 100. Diciembre (mes en curso): ya se pidieron 30.
+    const orders = [order("2026-10", 50), order("2026-10", 50), order("2026-11", 100), order("2026-12", 30)];
+    const [row] = buildControlLines([{ label: "Inmuno", lines: [line] }], orders, { period: "2026-12" });
+    expect(row.suggestion).toMatchObject({ basis: "historico", monthly_reference: 100, suggested_units: 70 });
+  });
 });

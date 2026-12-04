@@ -308,7 +308,7 @@ const FeasibilitySection = ({
  <button
  type="button"
  onClick={() => setShowAppealForm(true)}
- className="inline-flex items-center gap-2 rounded-full bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+ className="inline-flex items-center gap-2 rounded-full bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700 active:scale-[0.97]"
  >
  <FiMessageSquare size={14} />
  Solicitar revisión de factibilidad
@@ -329,7 +329,7 @@ const FeasibilitySection = ({
  type="button"
  onClick={handleRequestAppeal}
  disabled={appealSaving}
- className="inline-flex items-center gap-2 rounded-full bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+ className="inline-flex items-center gap-2 rounded-full bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700 active:scale-[0.97] disabled:opacity-50"
  >
  {appealSaving ? "Enviando..." : "Enviar solicitud"}
  </button>
@@ -479,7 +479,7 @@ const FeasibilitySection = ({
  type="button"
  onClick={handleSubmit}
  disabled={saving || (isFeasible && !hasExport)}
- className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+ className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-60"
  >
  <FiLock size={16} />
  {saving ? "Guardando..." : "Guardar decision y cerrar BC"}

@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { FiAlertCircle, FiCheckCircle, FiChevronDown, FiChevronRight, FiClock, FiLayers, FiMail, FiPaperclip, FiPercent, FiRefreshCw, FiSave, FiTrash2, FiUpload, FiUserPlus } from "react-icons/fi";
+import { useConfirmDialog } from "../../../../../core/ui/components/ReasonModal";
 import api from "../../../../../core/api";
 import { useAuth } from "../../../../../core/auth/AuthContext";
 import { useUI } from "../../../../../core/ui/UIContext";
 import SectionEditorBadge from "../SectionEditorBadge";
 import TiAssetReservationPanel from "./TiAssetReservationPanel";
-import InvestmentPriceHistoryPanel from "./InvestmentPriceHistoryPanel";
+import InvestmentPriceHistoryPanel, { reusedUnitPrice } from "./InvestmentPriceHistoryPanel";
 import { listAllTiAssetReservations } from "../../../../../core/api/bcInvestmentTiAssetsApi";
 
 // Roles de valores por clase: gestionan cotizaciones, cierre sin inversiones y
@@ -77,7 +78,7 @@ function PricingContextHeader({ context = {} }) {
           ["Equipo backup", equipmentText(backup)],
         ].map(([label, value]) => (
           <div key={label} className="min-w-0 rounded-xl border border-slate-100 bg-slate-50 px-3 py-3">
-            <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">{label}</div>
+            <div className="text-xs font-bold uppercase tracking-wide text-slate-500">{label}</div>
             <div className="mt-1 break-words text-sm font-semibold text-slate-900">{value}</div>
           </div>
         ))}
@@ -91,6 +92,7 @@ function PricingContextHeader({ context = {} }) {
 function QuotationFilesPanel({ bcId, item, canUpload, showToast, onChanged }) {
   const [uploading, setUploading] = useState(false);
   const [removingId, setRemovingId] = useState(null);
+  const [confirm, confirmDialog] = useConfirmDialog();
   // Proveedor y fecha quedan en el historico para reutilizar la cotizacion en otros BCs.
   const [supplierName, setSupplierName] = useState("");
   const [quotationDate, setQuotationDate] = useState(todayIso);
@@ -122,7 +124,7 @@ function QuotationFilesPanel({ bcId, item, canUpload, showToast, onChanged }) {
   };
 
   const handleRemove = async (file) => {
-    if (!window.confirm(`¿Quitar la cotización "${file.file_name}"?`)) return;
+    if (!(await confirm({ title: "Quitar la cotización", description: `Se quitará "${file.file_name}" de esta inversión.`, confirmLabel: "Quitar", destructive: true }))) return;
     try {
       setRemovingId(file.id);
       await api.delete(`/business-case/${bcId}/investments/values/quotation-files/${file.id}`);
@@ -139,6 +141,7 @@ function QuotationFilesPanel({ bcId, item, canUpload, showToast, onChanged }) {
 
   return (
     <div className="rounded-2xl border border-violet-100 bg-violet-50/60 p-3">
+      {confirmDialog}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-violet-800">
           <FiPaperclip size={13} />
@@ -148,7 +151,7 @@ function QuotationFilesPanel({ bcId, item, canUpload, showToast, onChanged }) {
       {canUpload && (
         <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-end">
           <label className="flex flex-col gap-1">
-            <span className="text-[11px] font-semibold text-violet-800">Proveedor</span>
+            <span className="text-xs font-semibold text-violet-800">Proveedor</span>
             <input
               type="text"
               value={supplierName}
@@ -160,7 +163,7 @@ function QuotationFilesPanel({ bcId, item, canUpload, showToast, onChanged }) {
             />
           </label>
           <label className="flex flex-col gap-1">
-            <span className="text-[11px] font-semibold text-violet-800">Fecha de la cotización</span>
+            <span className="text-xs font-semibold text-violet-800">Fecha de la cotización</span>
             <input
               type="date"
               value={quotationDate}
@@ -200,7 +203,7 @@ function QuotationFilesPanel({ bcId, item, canUpload, showToast, onChanged }) {
               >
                 {file.file_name}
               </a>
-              <span className="flex shrink-0 items-center gap-2 text-[11px] text-slate-500">
+              <span className="flex shrink-0 items-center gap-2 text-xs text-slate-500">
                 {file.supplier_name ? <strong className="text-slate-700">{file.supplier_name}</strong> : null}
                 {file.quotation_date ? formatPlainDate(file.quotation_date) : null}
                 {file.reused_from_file_id ? <span className="text-violet-700">Reutilizada</span> : null}
@@ -390,19 +393,28 @@ const InvestmentValuesUnifiedSection = ({
   // "Usar este precio" desde el historico: copia precio financiero base y % de
   // depreciacion (la depreciacion se recalcula con la proyeccion de ESTE BC) y
   // se guarda por el autoguardado normal, dejando el BC de origen en la bitacora.
+  // El precio del BC de origen es el total de SU cantidad (ej. $160 por 2 tintas):
+  // se copia el unitario ($80) para que este BC lo multiplique por su propia cantidad.
   const handleUsePrice = (catalogId, historyRow) => {
+    const unitPrice = reusedUnitPrice(historyRow);
     setItems((current) => current.map((row) => (
       Number(row.catalog_id) === Number(catalogId)
         ? {
             ...row,
-            financial_unit_price: historyRow.financial_unit_price,
+            financial_unit_price: unitPrice,
             depreciation_percentage: historyRow.depreciation_percentage ?? null,
             reused_from_business_case_id: historyRow.business_case_id,
           }
         : row
     )));
     markDirty(catalogId, "financiera");
-    showToast(`Precio copiado de ${historyRow.client_name || "BC anterior"}. Se guardara automaticamente.`, "success");
+    const sourceQty = Number(historyRow.quantity) > 1 ? Number(historyRow.quantity) : null;
+    showToast(
+      `Precio copiado de ${historyRow.client_name || "BC anterior"}: $${money(unitPrice)} por unidad` +
+        (sourceQty ? ` ($${money(historyRow.financial_unit_price)} ÷ ${sourceQty})` : "") +
+        ". Se guardara automaticamente.",
+      "success",
+    );
   };
 
   const handleSave = async () => {
@@ -491,13 +503,23 @@ const InvestmentValuesUnifiedSection = ({
     const assigneeId = assigneeDrafts[String(item.catalog_id)] || null;
     try {
       setAssignmentSavingId(item.catalog_id);
-      await api.post(`/business-case/${bcId}/investments/values/assignment`, {
+      const response = await api.post(`/business-case/${bcId}/investments/values/assignment`, {
         class: getActionClass(),
         catalog_id: item.catalog_id,
         assignee_id: assigneeId,
       });
       await load({ silent: true });
-      showToast(assigneeId ? "Responsable de cotizacion asignado" : "Responsable removido", "success");
+      const notification = response?.data?.data?.notification;
+      showToast(
+        !assigneeId
+          ? "Responsable removido"
+          : notification?.sent
+            ? "Responsable asignado y notificado por push y correo"
+            : notification?.reason === "same_assignee"
+              ? "Ya era el responsable de esta cotizacion"
+              : "Responsable asignado, pero no se pudo enviar el aviso. Usa Reenviar aviso.",
+        notification?.sent || !assigneeId || notification?.reason === "same_assignee" ? "success" : "warning",
+      );
     } catch (error) {
       showToast(error?.response?.data?.message || "No se pudo asignar el responsable", "error");
     } finally {
@@ -511,14 +533,17 @@ const InvestmentValuesUnifiedSection = ({
       const response = await api.post(`/business-case/${bcId}/investments/values/request-quotation`, {
         class: getActionClass(),
         catalog_id: item.catalog_id,
+        resend: item.quotation_status === "requested",
       });
       await load({ silent: true });
       const notification = response?.data?.data?.notification;
       showToast(
-        notification?.sent === false && notification?.reason === "already_requested"
-          ? "La cotizacion ya habia sido solicitada"
-          : "Cotizacion solicitada al responsable",
-        "success",
+        notification?.sent
+          ? "Aviso enviado al responsable por push y correo"
+          : notification?.reason === "already_requested"
+            ? "La cotizacion ya fue recibida"
+            : "No se pudo enviar el aviso",
+        notification?.sent ? "success" : "warning",
       );
     } catch (error) {
       showToast(error?.response?.data?.message || "No se pudo solicitar la cotizacion", "error");
@@ -898,14 +923,14 @@ const InvestmentValuesUnifiedSection = ({
                     <div className="rounded-xl border border-gray-100 bg-gray-50 px-3 py-2 text-sm">
                       <div className="text-xs font-semibold text-gray-500">Valor residual unitario</div>
                       <div className="mt-1 font-semibold text-gray-900">${money(depreciation.net)}</div>
-                      <div className="mt-1 text-[11px] font-medium text-gray-500">
+                      <div className="mt-1 text-xs font-medium text-gray-500">
                         {hasDepreciation ? "Precio unitario menos depreciacion proyectada" : "Sin depreciacion: igual al precio unitario"}
                       </div>
                     </div>
                     <div className="rounded-xl border border-blue-100 bg-blue-50 px-3 py-2 text-sm">
                       <div className="text-xs font-semibold text-blue-700">Valor total (hoja)</div>
                       <div className="mt-1 font-semibold text-gray-900">${money(depreciation.net * qty)}</div>
-                      <div className="mt-1 text-[11px] font-medium text-gray-500">
+                      <div className="mt-1 text-xs font-medium text-gray-500">
                         ${money(depreciation.net)} x {qty}
                       </div>
                     </div>
@@ -953,16 +978,19 @@ const InvestmentValuesUnifiedSection = ({
                           className="inline-flex items-center justify-center gap-2 rounded-xl border border-indigo-200 bg-white px-3 py-2 text-xs font-semibold text-indigo-700 transition-colors hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           <FiUserPlus size={14} />
-                          {assignmentSavingId === item.catalog_id ? "Asignando..." : "Asignar"}
+                          {assignmentSavingId === item.catalog_id ? "Asignando..." : "Asignar y notificar"}
                         </button>
                         <button
                           type="button"
                           onClick={() => handleRequestQuotation(item)}
-                          disabled={saving || quotationRequestingId === item.catalog_id || !item.quotation_assignee_id || ["requested", "received"].includes(item.quotation_status)}
+                          disabled={saving || quotationRequestingId === item.catalog_id || !item.quotation_assignee_id || item.quotation_status === "received"}
+                          title={item.quotation_status === "received" ? "La cotizacion ya fue recibida" : !item.quotation_assignee_id ? "Asigna primero un responsable" : undefined}
                           className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-gray-200 disabled:text-gray-500"
                         >
                           <FiMail size={14} />
-                          {quotationRequestingId === item.catalog_id ? "Solicitando..." : "Solicitar cotizacion"}
+                          {quotationRequestingId === item.catalog_id
+                            ? "Enviando..."
+                            : item.quotation_status === "requested" ? "Reenviar aviso" : "Solicitar cotizacion"}
                         </button>
                       </div>
                     </div>

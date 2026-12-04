@@ -312,6 +312,9 @@ exports.dispatchOrder = async (req, res, next) => {
       egresoDate: req.body?.egreso_date,
       invoiceNumber: req.body?.invoice_number,
       invoiceDate: req.body?.invoice_date,
+      egresoPdfBase64: req.body?.egreso_pdf_base64,
+      egresoPdfName: req.body?.egreso_pdf_name,
+      egresoPdfMimeType: req.body?.egreso_pdf_mime_type,
       user: req.user,
     });
     res.json({ ok: true, data: detail });
@@ -326,6 +329,33 @@ exports.cancelOrder = async (req, res, next) => {
       orderId: req.params.orderId,
       user: req.user,
       reason: req.body?.reason,
+    });
+    res.json({ ok: true, data: detail });
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.requestOrderCancellation = async (req, res, next) => {
+  try {
+    const detail = await service.requestOrderCancellation({
+      orderId: req.params.orderId,
+      user: req.user,
+      reason: req.body?.reason,
+    });
+    res.json({ ok: true, data: detail });
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.reviewOrderCancellation = async (req, res, next) => {
+  try {
+    const detail = await service.reviewOrderCancellation({
+      orderId: req.params.orderId,
+      user: req.user,
+      decision: req.body?.decision,
+      notes: req.body?.notes,
     });
     res.json({ ok: true, data: detail });
   } catch (error) {
@@ -368,6 +398,14 @@ exports.setLinePrice = async (req, res, next) => {
 exports.applyBusinessCasePrices = async (req, res, next) => {
   try {
     res.json({ ok: true, data: await service.applyBusinessCasePricesToFile({ fileId: req.params.id, user: req.user }) });
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.importPriceList = async (req, res, next) => {
+  try {
+    res.json({ ok: true, data: await service.importPriceListToFile({ fileId: req.params.id, user: req.user, fileBase64: req.body?.fileBase64 }) });
   } catch (error) {
     next(error);
   }

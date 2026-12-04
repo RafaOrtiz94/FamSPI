@@ -806,13 +806,21 @@ async function listBusinessCases(filters = {}, user = null) {
   // publicos ademas de los propios, pero no los privados (esos siguen siendo
   // de jefe_comercial/backoffice_comercial).
   const isAcpComercial = normalizedRole === "acp_comercial";
+  // Espejo de ACP para compra privada: backoffice comercial (rol principal o adicional, ej.
+  // karen.albuja operaciones / lorena.loaiza financiero) llena reactivos y genera la oferta de
+  // los BC privados, asi que ve todos los privados ademas de los propios.
+  const extraRoles = Array.isArray(user?.extra_roles)
+    ? user.extra_roles.map((role) => String(role || "").trim().toLowerCase())
+    : [];
+  const isBackofficeComercial = ["backoffice", "backoffice_comercial"].includes(normalizedRole)
+    || extraRoles.includes("backoffice_comercial");
   if (user?.id && !isElevated) {
     params.push(Number(user.id));
-    clauses.push(
-      isAcpComercial
-        ? `(created_by = $${params.length} OR bc_purchase_type = 'public')`
-        : `created_by = $${params.length}`,
-    );
+    const ownClause = `created_by = $${params.length}`;
+    const visibleClauses = [ownClause];
+    if (isAcpComercial) visibleClauses.push("bc_purchase_type IN ('public', 'comodato_publico')");
+    if (isBackofficeComercial) visibleClauses.push("(bc_purchase_type ILIKE 'private%' OR bc_purchase_type = 'comodato_privado')");
+    clauses.push(visibleClauses.length > 1 ? `(${visibleClauses.join(" OR ")})` : ownClause);
   }
 
   const whereClause = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";

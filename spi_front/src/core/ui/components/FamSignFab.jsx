@@ -103,7 +103,7 @@ const FamSignFab = forwardRef(function FamSignFab({ onCountChange } = {}, ref) {
   };
 
   return (
-    <div ref={containerRef} className="fixed bottom-36 left-3 z-[9997] sm:bottom-20 sm:left-4">
+    <div ref={containerRef} className="fixed bottom-36 left-3 z-[1050] sm:bottom-20 sm:left-4">
       {/* Trigger button: only visible on desktop; mobile uses MobileFabDock */}
       <button
         type="button"

@@ -15,6 +15,19 @@ import { CATEGORY_META, TONE_STYLE, addDays, categoryOf, dateKey, formatDayLong,
 const WEEKDAYS = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
 const MONTH_FMT = new Intl.DateTimeFormat("es-EC", { month: "long", year: "numeric" });
 
+const TEAM_COLORS = [
+  { color: "#2563EB", soft: "#DBEAFE" }, { color: "#DB2777", soft: "#FCE7F3" },
+  { color: "#16A34A", soft: "#DCFCE7" }, { color: "#D97706", soft: "#FEF3C7" },
+  { color: "#7C3AED", soft: "#EDE9FE" }, { color: "#0891B2", soft: "#CFFAFE" },
+];
+
+const teamColor = (event) => {
+  const key = String(event?.ownerId || event?.user_id || event?.user_email || event?.user_name || "unassigned");
+  let hash = 0;
+  for (let i = 0; i < key.length; i += 1) hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
+  return TEAM_COLORS[hash % TEAM_COLORS.length];
+};
+
 // Cuadrícula de 6 semanas que empieza el lunes anterior (o igual) al día 1 del mes.
 const gridStartOf = (month) => {
   const first = new Date(month.getFullYear(), month.getMonth(), 1);
@@ -119,6 +132,15 @@ const ServiceAgenda = () => {
     setSelectedDay(today);
   };
   const canActOn = (activity) => isLead || !activity?.ownerId || Number(activity.ownerId) === Number(user?.id);
+  const teamLegend = useMemo(() => {
+    if (scope !== "team") return [];
+    const seen = new Map();
+    events.forEach((event) => {
+      const name = event.user_name || "Sin asignar";
+      if (!seen.has(name)) seen.set(name, teamColor(event));
+    });
+    return [...seen.entries()].sort(([a], [b]) => a.localeCompare(b));
+  }, [events, scope]);
 
   return (
     <div className="st-scope space-y-5">
@@ -177,6 +199,16 @@ const ServiceAgenda = () => {
             );
           })}
         </div>
+        {teamLegend.length ? (
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 border-t pt-3" style={{ borderColor: "var(--st-border)" }}>
+            <span className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: "var(--st-text-faint)" }}>Responsable</span>
+            {teamLegend.map(([name, tone]) => (
+              <span key={name} className="inline-flex items-center gap-1.5 text-xs" style={{ color: "var(--st-text-muted)" }}>
+                <span className="h-2.5 w-2.5 rounded-full" style={{ background: tone.color }} />{name}
+              </span>
+            ))}
+          </div>
+        ) : null}
       </Panel>
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
@@ -228,7 +260,7 @@ const ServiceAgenda = () => {
                       </span>
                       {list.slice(0, 3).map((event) => {
                         const meta = categoryOf(event);
-                        const tone = TONE_STYLE[meta.tone];
+                        const tone = scope === "team" ? teamColor(event) : TONE_STYLE[meta.tone];
                         const Icon = meta.Icon;
                         return (
                           <button
@@ -264,7 +296,7 @@ const ServiceAgenda = () => {
                 <p className="mb-1.5 text-xs font-semibold first-letter:uppercase" style={{ color: key === today ? "var(--st-accent)" : "var(--st-text-muted)" }}>{formatDayLong(key)}</p>
                 <div className="space-y-2">
                   {list.map((event, i) => (
-                    <ActivityCard key={event.id} meta={categoryOf(event)} title={event.title} subtitle={event.user_name} index={i} compact onOpen={() => setSelected(activityFromEvent(event))} />
+                    <ActivityCard key={event.id} meta={categoryOf(event)} accent={scope === "team" ? teamColor(event) : null} title={event.title} subtitle={event.user_name} index={i} compact onOpen={() => setSelected(activityFromEvent(event))} />
                   ))}
                 </div>
               </div>
@@ -277,8 +309,8 @@ const ServiceAgenda = () => {
           <SectionHeader eyebrow="Día seleccionado" title={<span className="first-letter:uppercase">{formatDayLong(selectedDay)}</span>} count={dayEvents.length} />
           {dayEvents.length ? (
             <div className="space-y-2">
-              {dayEvents.map((event, i) => (
-                <ActivityCard key={event.id} meta={categoryOf(event)} title={event.title} subtitle={event.user_name || categoryOf(event).short} index={i} onOpen={() => setSelected(activityFromEvent(event))} />
+                {dayEvents.map((event, i) => (
+                <ActivityCard key={event.id} meta={categoryOf(event)} accent={scope === "team" ? teamColor(event) : null} title={event.title} subtitle={event.user_name || categoryOf(event).short} index={i} onOpen={() => setSelected(activityFromEvent(event))} />
               ))}
             </div>
           ) : (

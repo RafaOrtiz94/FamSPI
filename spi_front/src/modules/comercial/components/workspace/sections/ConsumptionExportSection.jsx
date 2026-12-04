@@ -11,6 +11,7 @@ import {
  FiXCircle,
 } from "react-icons/fi";
 import api from "../../../../../core/api";
+import { toStatusLabel } from "../../../../../core/utils/workflowUi";
 
 const ITEM_TYPE_CONFIG = {
  reactivo: { label: "Reactivos", accent: "emerald" },
@@ -111,7 +112,7 @@ const EmptyState = ({ children }) => (
 
 const Field = ({ label, value }) => (
  <div className="rounded-2xl border border-gray-100 bg-white px-4 py-3 shadow-sm">
-  <div className="text-[11px] font-bold uppercase tracking-[0.18em] text-gray-400">{label}</div>
+  <div className="text-xs font-bold uppercase tracking-[0.18em] text-gray-400">{label}</div>
   <div className="mt-1 text-sm font-semibold text-gray-900 break-words">
    {value === null || value === undefined || value === "" ? <span className="text-gray-400">-</span> : value}
   </div>
@@ -122,7 +123,7 @@ const MetricCard = ({ icon: Icon, label, value, detail, accent = "blue" }) => (
  <div className={`rounded-3xl border px-4 py-4 shadow-sm ${ACCENT_CLASSES[accent] || ACCENT_CLASSES.blue}`}>
   <div className="flex items-start justify-between gap-3">
    <div>
-    <div className="text-[11px] font-bold uppercase tracking-[0.18em] opacity-75">{label}</div>
+    <div className="text-xs font-bold uppercase tracking-[0.18em] opacity-75">{label}</div>
     <div className="mt-2 text-2xl font-black tracking-tight">{value}</div>
    </div>
    <div className="rounded-2xl bg-white/70 p-2 shadow-sm">
@@ -150,16 +151,16 @@ const QuantityBadge = ({ item }) => {
  const planned = toNumber(item?.plannedQty);
  const reference = toNumber(item?.referenceQty);
  if (annual > 0) {
-  return <span className="rounded-full bg-emerald-50 px-2 py-1 text-[11px] font-bold text-emerald-700">Listo</span>;
+  return <span className="rounded-full bg-emerald-50 px-2 py-1 text-xs font-bold text-emerald-700">Listo</span>;
  }
  if (planned > 0 || reference > 0) {
   return (
-   <span className="rounded-full bg-amber-50 px-2 py-1 text-[11px] font-bold text-amber-700">
+   <span className="rounded-full bg-amber-50 px-2 py-1 text-xs font-bold text-amber-700">
     Dato en otra columna
    </span>
   );
  }
- return <span className="rounded-full bg-gray-100 px-2 py-1 text-[11px] font-bold text-gray-500">Pendiente</span>;
+ return <span className="rounded-full bg-gray-100 px-2 py-1 text-xs font-bold text-gray-500">Pendiente</span>;
 };
 
 const ConsumptionGroupCard = ({ label, items }) => {
@@ -183,7 +184,7 @@ const ConsumptionGroupCard = ({ label, items }) => {
    </div>
    <div className="max-h-[420px] overflow-auto">
     <table className="min-w-[760px] w-full text-sm">
-     <thead className="sticky top-0 z-10 border-b border-gray-100 bg-white/95 text-left text-[11px] uppercase tracking-[0.14em] text-gray-400 backdrop-blur">
+     <thead className="sticky top-0 z-10 border-b border-gray-100 bg-white/95 text-left text-xs uppercase tracking-[0.14em] text-gray-400 backdrop-blur">
       <tr>
        <th className="px-4 py-3 font-black">Item</th>
        <th className="px-3 py-3 text-right font-black">Cantidad anual</th>
@@ -284,19 +285,19 @@ const ConsumptionExportSection = ({ businessCase }) => {
 
  return (
   <div className="space-y-5">
-   <div className="overflow-hidden rounded-[32px] border border-gray-100 bg-white shadow-sm">
-    <div className="bg-gradient-to-br from-slate-950 via-slate-900 to-emerald-950 px-5 py-6 text-white sm:px-6">
+   <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white">
+    <div className="relative bg-gradient-to-br from-sky-50 via-white to-emerald-50 px-5 py-5 text-slate-800 sm:px-6">
      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
       <div>
-       <p className="text-xs font-black uppercase tracking-[0.22em] text-emerald-200">Resumen ejecutivo</p>
-       <h2 className="mt-2 text-2xl font-black tracking-tight sm:text-3xl">Business Case consolidado</h2>
-       <p className="mt-2 max-w-3xl text-sm text-slate-200">
-        Vista de lectura para verificar rapidamente equipos, consumos, cantidades sincronizadas e inversiones registradas.
+       <p className="text-xs font-semibold uppercase tracking-[0.14em] text-sky-700">Resumen</p>
+       <h2 className="mt-1 text-xl font-semibold text-slate-900 sm:text-2xl">Todo el caso en una vista</h2>
+       <p className="mt-1 max-w-3xl text-sm text-slate-600">
+        Solo lectura: revisa equipos, consumos, cantidades sincronizadas e inversiones antes de seguir.
        </p>
       </div>
-      <div className="rounded-2xl bg-white/10 px-4 py-3 text-sm backdrop-blur">
-       <div className="text-xs uppercase tracking-[0.18em] text-slate-300">Estado</div>
-       <div className="mt-1 font-black">{businessCase?.canonical_state || businessCase?.status || "-"}</div>
+      <div className="rounded-2xl border border-sky-100 bg-white px-4 py-3 text-sm">
+       <div className="text-xs font-semibold uppercase tracking-wide text-slate-600">Estado</div>
+       <div className="mt-1 font-semibold text-slate-900">{toStatusLabel(businessCase?.canonical_state || businessCase?.status, "Sin estado")}</div>
       </div>
      </div>
     </div>

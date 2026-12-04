@@ -56,3 +56,12 @@ export const updateTechnicalActivity = async (id, payload = {}) => {
  const { data } = await api.put(`/servicio/actividades/${id}`, payload);
  return data?.row || data;
 };
+
+export const registerTechnicalActivityResult = async (id, payload = {}) => {
+ const { data } = await api.patch(`/servicio/actividades/${id}/resultado`, payload);
+ return data?.row || data;
+};
+export const reviewTechnicalActivityReschedule = async (id, decision) => {
+ const { data } = await api.patch(`/servicio/actividades/${id}/reprogramacion`, { decision });
+ return data?.row || data;
+};

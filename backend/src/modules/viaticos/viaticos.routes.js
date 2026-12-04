@@ -94,6 +94,8 @@ router.delete("/invoices/manual/:noteId", controller.deleteManualNote);
 // Compras sin factura
 router.post("/:id/purchases-no-invoice", controller.createPurchaseNoInvoice);
 router.get("/:id/purchases-no-invoice", controller.listPurchasesNoInvoice);
+router.patch("/purchases/:id", controller.updatePurchaseNoInvoice);
+router.delete("/purchases/:id", controller.deletePurchaseNoInvoice);
 router.patch("/purchases/:id/approve", requireRole([...FINANCE_REVIEWER_ROLES, "talento_humano", "jefe_talento_humano"]), controller.approvePurchaseNoInvoice);
 
 // Pago batch del mes completo (atomico, solo finanzas)

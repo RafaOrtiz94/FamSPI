@@ -59,18 +59,18 @@ function Column({ title, count, total, tone, dropActive, onDragOver, onDragLeave
       onDrop={onDrop}
       className={cx(
         "flex w-[18rem] shrink-0 flex-col rounded-xl border transition-colors duration-100",
-        dropActive ? "border-fam-action bg-fam-selected" : tone === "lead" ? "border-fam-border bg-fam-subtle" : "border-fam-border bg-fam-canvas",
+        dropActive ? "border-blue-600 bg-sky-50" : tone === "lead" ? "border-slate-200 bg-slate-50" : "border-slate-200 bg-slate-50",
       )}
     >
-      <header className="border-b border-fam-border px-3 py-2.5">
+      <header className="border-b border-slate-200 px-3 py-2.5">
         <div className="flex items-baseline justify-between gap-2">
-          <h3 className="min-w-0 truncate text-sm font-semibold text-fam-text">{title}</h3>
-          <span className="fam-numeric shrink-0 text-[13px] text-fam-muted">{number(count)}</span>
+          <h3 className="min-w-0 truncate text-sm font-semibold text-slate-900">{title}</h3>
+          <span className="fam-numeric shrink-0 text-[13px] text-slate-600">{number(count)}</span>
         </div>
-        {total !== undefined && <p className="fam-numeric text-[13px] text-fam-muted">{money(total)}</p>}
+        {total !== undefined && <p className="fam-numeric text-[13px] text-slate-600">{money(total)}</p>}
       </header>
       <div className="flex min-h-[96px] flex-1 flex-col gap-2 overflow-y-auto p-2 lg:max-h-[calc(100dvh-20rem)]">
-        {count === 0 ? <p className="px-2 py-6 text-center text-[13px] text-fam-muted">Sin registros</p> : children}
+        {count === 0 ? <p className="px-2 py-6 text-center text-[13px] text-slate-600">Sin registros</p> : children}
         {footer}
       </div>
     </section>
@@ -79,10 +79,10 @@ function Column({ title, count, total, tone, dropActive, onDragOver, onDragLeave
 
 // Business Case de la tarjeta (compras públicas y privadas en comodato): color según la factibilidad.
 const BC_STATE = {
-  done: ["factible", "text-fam-success"],
-  blocked: ["no factible", "text-fam-danger"],
-  current: ["en análisis", "text-fam-action"],
-  pending: ["pendiente", "text-fam-muted"],
+  done: ["factible", "text-emerald-700"],
+  blocked: ["no factible", "text-rose-700"],
+  current: ["en análisis", "text-blue-600"],
+  pending: ["pendiente", "text-slate-600"],
 };
 function BusinessCaseIcon({ businessCase }) {
   const [label, tone] = BC_STATE[businessCase.state] || BC_STATE.pending;
@@ -92,7 +92,7 @@ function BusinessCaseIcon({ businessCase }) {
     return <span role="img" aria-label={title} title={title} className={cls}><FiBarChart2 className="h-4 w-4" aria-hidden="true" /></span>;
   }
   return (
-    <Link to={`/dashboard/business-case/workspace/${businessCase.id}`} aria-label={`${title}. Abrir`} title={`${title}. Abrir`} className={cx(cls, "hover:bg-fam-subtle")}>
+    <Link to={`/dashboard/business-case/workspace/${businessCase.id}`} aria-label={`${title}. Abrir`} title={`${title}. Abrir`} className={cx(cls, "hover:bg-slate-50")}>
       <FiBarChart2 className="h-4 w-4" aria-hidden="true" />
     </Link>
   );
@@ -108,12 +108,12 @@ function OpportunityCard({ opp, journey, selected, stages, onOpen, onMove, onAct
     <article
       draggable
       onDragStart={(e) => { e.dataTransfer.setData("text/plain", opp.id); e.dataTransfer.effectAllowed = "move"; }}
-      className={cx("rounded-lg border bg-fam-surface p-3", selected ? "border-fam-action ring-1 ring-fam-action" : "border-fam-border")}
+      className={cx("rounded-lg border bg-white p-3", selected ? "border-blue-600 ring-1 ring-blue-600" : "border-slate-200")}
     >
       {origin && <span className="-mx-3 -mt-3 mb-2.5 block h-1 rounded-t-lg" style={{ backgroundColor: origin.color }} aria-hidden="true" />}
       <button type="button" onClick={() => onOpen(opp)} className="block w-full text-left">
-        <span className="line-clamp-2 text-sm font-medium text-fam-text">{opp.name}</span>
-        <span className="mt-1 flex items-center gap-1.5 text-[13px] text-fam-muted">
+        <span className="line-clamp-2 text-sm font-medium text-slate-900">{opp.name}</span>
+        <span className="mt-1 flex items-center gap-1.5 text-[13px] text-slate-600">
           <FiBriefcase className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span className="min-w-0 truncate">{opp.account_name || "Sin cuenta"}</span>
           {tier && <Badge tone={tier.tone} className="shrink-0">{tier.label}</Badge>}
@@ -127,18 +127,18 @@ function OpportunityCard({ opp, journey, selected, stages, onOpen, onMove, onAct
           {isStale(opp) && <Badge tone="warning"><FiClock className="mr-1 h-3 w-3" aria-hidden="true" />{daysIdle(opp)} d sin movimiento</Badge>}
           {missing > 0 && <Badge tone="warning">Faltan {missing} dato{missing === 1 ? "" : "s"}</Badge>}
         </div>
-        <span className="fam-numeric shrink-0 text-sm font-semibold text-fam-text">{opp.estimated_amount != null ? money(opp.estimated_amount) : "—"}</span>
+        <span className="fam-numeric shrink-0 text-sm font-semibold text-slate-900">{opp.estimated_amount != null ? money(opp.estimated_amount) : "—"}</span>
       </div>
       <JourneyStrip journey={journey} />
       {/* Accesos directos de la tarjeta. "Mover" es la alternativa accesible al arrastre. */}
-      <div className="mt-2 flex items-center justify-between gap-1 border-t border-fam-border pt-2">
+      <div className="mt-2 flex items-center justify-between gap-1 border-t border-slate-200 pt-2">
         <div className="flex min-w-0 flex-wrap">
-          <IconBtn icon={FiBriefcase} label={opp.account_id ? "Ver cuenta" : "Vincular cuenta"} className={cx("!h-7 !w-7", !opp.account_id && "text-fam-action")} onClick={act(opp.account_id ? "account-peek" : "account-link")} />
+          <IconBtn icon={FiBriefcase} label={opp.account_id ? "Ver cuenta" : "Vincular cuenta"} className={cx("!h-7 !w-7", !opp.account_id && "text-blue-600")} onClick={act(opp.account_id ? "account-peek" : "account-link")} />
           <IconBtn icon={FiMessageCircle} label="Escribir o llamar a un contacto de la cuenta" className="!h-7 !w-7" disabled={!opp.account_id} onClick={act("contacts")} />
           <IconBtn icon={FiUserPlus} label="Agregar contacto" className="!h-7 !w-7" onClick={act("contact-new")} />
           <IconBtn icon={FiShoppingCart} label="Requerimiento de compra" className="!h-7 !w-7" onClick={act("purchase")} />
           {journey?.business_case && <BusinessCaseIcon businessCase={journey.business_case} />}
-          <Link to={blueSheetPathFor(opp)} aria-label="Abrir Blue Sheet" title="Abrir Blue Sheet" className="inline-flex !h-7 !w-7 shrink-0 items-center justify-center rounded-lg text-fam-muted transition-colors duration-100 hover:bg-fam-subtle hover:text-fam-text">
+          <Link to={blueSheetPathFor(opp)} aria-label="Abrir Blue Sheet" title="Abrir Blue Sheet" className="inline-flex !h-7 !w-7 shrink-0 items-center justify-center rounded-lg text-slate-600 transition-colors duration-100 hover:bg-slate-50 hover:text-slate-900">
             <FiFileText className="h-4 w-4" aria-hidden="true" />
           </Link>
         </div>
@@ -156,10 +156,10 @@ function OpportunityCard({ opp, journey, selected, stages, onOpen, onMove, onAct
 
 function LeadCard({ lead, selected, onOpen }) {
   return (
-    <article className={cx("rounded-lg border bg-fam-surface p-3", selected ? "border-fam-action ring-1 ring-fam-action" : "border-fam-border")}>
+    <article className={cx("rounded-lg border bg-white p-3", selected ? "border-blue-600 ring-1 ring-blue-600" : "border-slate-200")}>
       <button type="button" onClick={() => onOpen(lead)} className="block w-full text-left">
-        <span className="line-clamp-2 text-sm font-medium text-fam-text">{leadName(lead)}</span>
-        <span className="mt-0.5 block truncate text-[13px] text-fam-muted">{[lead.company_name, lead.city].filter(Boolean).join(" · ") || "Sin empresa"}</span>
+        <span className="line-clamp-2 text-sm font-medium text-slate-900">{leadName(lead)}</span>
+        <span className="mt-0.5 block truncate text-[13px] text-slate-600">{[lead.company_name, lead.city].filter(Boolean).join(" · ") || "Sin empresa"}</span>
       </button>
       <div className="mt-2 flex flex-wrap gap-1">
         {lead.status === "contacted" && <StatusBadge of={leadStatus} value={lead.status} />}
@@ -190,7 +190,7 @@ function Board({ stages, opps, lost, lostLoading, journeys, leads, loading, sele
     return (
       <div className="flex gap-3 overflow-x-auto pb-2" role="status" aria-label="Cargando tablero">
         {Array.from({ length: 5 }).map((_, i) => (
-          <div key={i} className="w-[18rem] shrink-0 space-y-2 rounded-xl border border-fam-border bg-fam-canvas p-2">
+          <div key={i} className="w-[18rem] shrink-0 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-2">
             <Skeleton className="h-10 w-full" /><Skeleton className="h-20 w-full" /><Skeleton className="h-20 w-full" />
           </div>
         ))}
@@ -199,7 +199,7 @@ function Board({ stages, opps, lost, lostLoading, journeys, leads, loading, sele
   }
 
   const leadFooter = (list, status) => list.length > LEAD_COLUMN_LIMIT && (
-    <Link to={`${BASE}/leads?status=${status}`} className="px-2 py-1 text-center text-[13px] text-fam-action underline underline-offset-2">
+    <Link to={`${BASE}/leads?status=${status}`} className="px-2 py-1 text-center text-[13px] text-blue-600 underline underline-offset-2">
       Ver los {number(list.length)} en Leads
     </Link>
   );
@@ -264,8 +264,8 @@ function Forecast({ stages, opps }) {
           { key: "name", header: "Fase", render: (r) => (
             <div>
               <span className="font-medium">{r.name}</span>
-              <div className="mt-1 h-1.5 w-full max-w-[220px] overflow-hidden rounded-full bg-fam-subtle" aria-hidden="true">
-                <div className="h-full rounded-full bg-fam-action" style={{ width: `${(r.total / max) * 100}%` }} />
+              <div className="mt-1 h-1.5 w-full max-w-[220px] overflow-hidden rounded-full bg-slate-50" aria-hidden="true">
+                <div className="h-full rounded-full bg-blue-600" style={{ width: `${(r.total / max) * 100}%` }} />
               </div>
             </div>
           ) },
@@ -276,10 +276,10 @@ function Forecast({ stages, opps }) {
         ]}
         rows={rows}
       />
-      <div className="flex flex-wrap justify-end gap-x-10 gap-y-2 border-t border-fam-border px-4 py-3">
-        <p className="text-[13px] text-fam-muted">Oportunidades <span className="fam-numeric ml-1 text-sm font-semibold text-fam-text">{number(sum("count"))}</span></p>
-        <p className="text-[13px] text-fam-muted">Pipeline <span className="fam-numeric ml-1 text-sm font-semibold text-fam-text">{money(sum("total"))}</span></p>
-        <p className="text-[13px] text-fam-muted">Pronóstico <span className="fam-numeric ml-1 text-sm font-semibold text-fam-text">{money(sum("weighted"))}</span></p>
+      <div className="flex flex-wrap justify-end gap-x-10 gap-y-2 border-t border-slate-200 px-4 py-3">
+        <p className="text-[13px] text-slate-600">Oportunidades <span className="fam-numeric ml-1 text-sm font-semibold text-slate-900">{number(sum("count"))}</span></p>
+        <p className="text-[13px] text-slate-600">Pipeline <span className="fam-numeric ml-1 text-sm font-semibold text-slate-900">{money(sum("total"))}</span></p>
+        <p className="text-[13px] text-slate-600">Pronóstico <span className="fam-numeric ml-1 text-sm font-semibold text-slate-900">{money(sum("weighted"))}</span></p>
       </div>
     </Panel>
   );
@@ -311,8 +311,8 @@ function OpportunityPeek({ opp, stage, purchaseKey, activityKey, onComplete, onA
       </div>
 
       {missing.length > 0 && (
-        <div className="rounded-lg bg-fam-warning-bg px-3 py-2.5">
-          <p className="text-[13px] text-fam-warning">Faltan datos de negocio: {missing.map((f) => f.label.toLowerCase()).join(", ")}.</p>
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 px-3 py-2.5">
+          <p className="text-[13px] text-amber-700">Faltan datos de negocio: {missing.map((f) => f.label.toLowerCase()).join(", ")}.</p>
           <Btn size="sm" className="mt-2" onClick={onComplete}>Completar información</Btn>
         </div>
       )}
@@ -320,7 +320,7 @@ function OpportunityPeek({ opp, stage, purchaseKey, activityKey, onComplete, onA
       <DefList
         columns={2}
         items={[
-          { label: "Cuenta", value: opp.account_id ? <Link to={`${BASE}/accounts/${opp.account_id}`} className="text-fam-action underline underline-offset-2">{opp.account_name || "Abrir cuenta"}</Link> : null },
+          { label: "Cuenta", value: opp.account_id ? <Link to={`${BASE}/accounts/${opp.account_id}`} className="text-blue-600 underline underline-offset-2">{opp.account_name || "Abrir cuenta"}</Link> : null },
           { label: "Fase", value: stage?.name || opp.stage_name },
           { label: "Monto estimado", value: opp.estimated_amount != null ? money(opp.estimated_amount) : null, numeric: true },
           { label: "Probabilidad", value: `${probabilityOf(opp, stage)}%${opp.probability_override == null ? " (de la fase)" : ""}`, numeric: true },
@@ -331,24 +331,24 @@ function OpportunityPeek({ opp, stage, purchaseKey, activityKey, onComplete, onA
         ]}
       />
 
-      <div className="border-t border-fam-border pt-4">
-        <h3 className="mb-3 text-[13px] font-semibold text-fam-text">Recorrido</h3>
+      <div className="border-t border-slate-200 pt-4">
+        <h3 className="mb-3 text-[13px] font-semibold text-slate-900">Recorrido</h3>
         <JourneyPanel opportunityId={opp.id} reloadKey={purchaseKey} onNewPurchase={onNewPurchase} />
       </div>
 
-      <div className="border-t border-fam-border pt-4">
+      <div className="border-t border-slate-200 pt-4">
         <div className="mb-2 flex items-center justify-between gap-2">
-          <h3 className="text-[13px] font-semibold text-fam-text">Actividades pendientes {activities && <span className="fam-numeric font-normal text-fam-muted">{pending.length}</span>}</h3>
+          <h3 className="text-[13px] font-semibold text-slate-900">Actividades pendientes {activities && <span className="fam-numeric font-normal text-slate-600">{pending.length}</span>}</h3>
           <Btn variant="link" onClick={onAddActivity}>Agregar</Btn>
         </div>
         {activities === null ? <Skeleton className="h-5 w-48" /> : pending.length === 0 ? (
-          <p className="text-sm text-fam-muted">Ninguna programada.</p>
+          <p className="text-sm text-slate-600">Ninguna programada.</p>
         ) : (
           <ul className="space-y-1.5">
             {pending.slice(0, 5).map((a) => (
               <li key={a.id} className="flex items-baseline justify-between gap-3 text-sm">
-                <span className="min-w-0 truncate text-fam-text">{activityType(a.activity_type)} · {a.subject}</span>
-                <span className={cx("fam-numeric shrink-0 text-[13px]", a.scheduled_at && daysFromToday(a.scheduled_at) < 0 ? "text-fam-danger" : "text-fam-muted")}>{a.scheduled_at ? relativeDay(a.scheduled_at) : "sin fecha"}</span>
+                <span className="min-w-0 truncate text-slate-900">{activityType(a.activity_type)} · {a.subject}</span>
+                <span className={cx("fam-numeric shrink-0 text-[13px]", a.scheduled_at && daysFromToday(a.scheduled_at) < 0 ? "text-rose-700" : "text-slate-600")}>{a.scheduled_at ? relativeDay(a.scheduled_at) : "sin fecha"}</span>
               </li>
             ))}
           </ul>
@@ -368,18 +368,18 @@ function LeadPeekFunnel({ lead }) {
         items={[
           { label: "Empresa", value: lead.company_name },
           { label: "Ciudad", value: lead.city },
-          { label: "Correo", value: lead.email ? <a href={`mailto:${lead.email}`} className="break-all text-fam-action underline underline-offset-2">{lead.email}</a> : null },
+          { label: "Correo", value: lead.email ? <a href={`mailto:${lead.email}`} className="break-all text-blue-600 underline underline-offset-2">{lead.email}</a> : null },
           { label: "Teléfono", value: lead.phone },
-          { label: "Cuenta", value: lead.converted_account_id ? <Link to={`${BASE}/accounts/${lead.converted_account_id}`} className="text-fam-action underline underline-offset-2">{lead.converted_account_name || "Abrir cuenta"}</Link> : "Sin vincular" },
+          { label: "Cuenta", value: lead.converted_account_id ? <Link to={`${BASE}/accounts/${lead.converted_account_id}`} className="text-blue-600 underline underline-offset-2">{lead.converted_account_name || "Abrir cuenta"}</Link> : "Sin vincular" },
           { label: "Contactos", value: number(contacts), numeric: true },
           { label: "Recibido", value: `${date(lead.created_at)} (${relativeDay(lead.created_at)})` },
           { label: "Asesor", value: lead.owner_name },
         ]}
       />
       {lead.interest_description && (
-        <div className="border-t border-fam-border pt-4">
-          <h3 className="mb-1 text-[13px] font-semibold text-fam-text">Interés o necesidad</h3>
-          <p className="whitespace-pre-wrap text-sm text-fam-text">{lead.interest_description}</p>
+        <div className="border-t border-slate-200 pt-4">
+          <h3 className="mb-1 text-[13px] font-semibold text-slate-900">Interés o necesidad</h3>
+          <p className="whitespace-pre-wrap text-sm text-slate-900">{lead.interest_description}</p>
         </div>
       )}
     </div>
@@ -588,15 +588,15 @@ export default function OpportunitiesPage() {
                   columns={[
                     { key: "name", header: "Oportunidad", sortable: true, render: (o) => (
                       <div className="min-w-0">
-                        <button type="button" onClick={(e) => { e.stopPropagation(); select(`opp:${o.id}`); }} className="max-w-full truncate text-left font-medium text-fam-text hover:text-fam-action">{o.name}</button>
-                        <div className="truncate text-[13px] text-fam-muted">{o.account_name || "Sin cuenta"}</div>
+                        <button type="button" onClick={(e) => { e.stopPropagation(); select(`opp:${o.id}`); }} className="max-w-full truncate text-left font-medium text-slate-900 hover:text-blue-600">{o.name}</button>
+                        <div className="truncate text-[13px] text-slate-600">{o.account_name || "Sin cuenta"}</div>
                       </div>
                     ) },
                     { key: "stage_name", header: "Fase", sortable: true, hideBelow: "md", render: (o) => stageById.get(o.stage_id)?.name || o.stage_name || "—" },
                     ...(url.status !== "open" ? [{ key: "status", header: "Estado", render: (o) => <StatusBadge of={opportunityStatus} value={o.status} /> }] : []),
                     { key: "health_status", header: "Salud", hideBelow: "lg", render: (o) => <StatusBadge of={healthOf} value={o.health_status || "gray"} /> },
                     { key: "owner_name", header: "Responsable", sortable: true, hideBelow: "xl", render: (o) => <span className="block max-w-[160px] truncate">{o.owner_name || "—"}</span> },
-                    { key: "idle", header: "Sin movimiento", align: "right", sortable: true, hideBelow: "lg", render: (o) => (o.status === "open" ? <span className={isStale(o) ? "text-fam-warning" : undefined}>{daysIdle(o)} d</span> : "—") },
+                    { key: "idle", header: "Sin movimiento", align: "right", sortable: true, hideBelow: "lg", render: (o) => (o.status === "open" ? <span className={isStale(o) ? "text-amber-700" : undefined}>{daysIdle(o)} d</span> : "—") },
                     { key: "estimated_close_date", header: "Cierre", sortable: true, hideBelow: "sm", render: (o) => <span className="fam-numeric">{date(o.estimated_close_date)}</span> },
                     { key: "probability", header: "Prob.", align: "right", sortable: true, hideBelow: "lg", render: (o) => `${probabilityOf(o, stageById.get(o.stage_id))}%` },
                     { key: "estimated_amount", header: "Monto", align: "right", sortable: true, render: (o) => money(o.estimated_amount) },
@@ -644,8 +644,8 @@ export default function OpportunitiesPage() {
                 onNewPurchase={() => setDialog({ type: "purchase", opp: selOpp })}
               />
               {stageById.get(selOpp.stage_id)?.order_index === 1 && (
-                <p className="mt-5 border-t border-fam-border pt-4 text-sm">
-                  <Link to="/dashboard/comercial/new-client-request" className="text-fam-action underline underline-offset-2">Solicitar creación de cliente</Link>
+                <p className="mt-[1.25rem] border-t border-slate-200 pt-4 text-sm">
+                  <Link to="/dashboard/comercial/new-client-request" className="text-blue-600 underline underline-offset-2">Solicitar creación de cliente</Link>
                 </p>
               )}
             </>

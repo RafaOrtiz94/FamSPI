@@ -1,21 +1,74 @@
 import React, { useEffect, useState } from "react";
-import { FiX, FiUserCheck, FiImage, FiExternalLink } from "react-icons/fi";
-import Button from "../../../core/ui/components/Button";
+import { motion, useReducedMotion } from "framer-motion";
+import {
+  FiAlertTriangle,
+  FiCheckCircle,
+  FiClock,
+  FiExternalLink,
+  FiFileText,
+  FiImage,
+  FiLifeBuoy,
+  FiMessageSquare,
+  FiPlusCircle,
+  FiRefreshCw,
+  FiRotateCcw,
+  FiSend,
+  FiUser,
+  FiUserCheck,
+  FiX,
+  FiZap,
+} from "react-icons/fi";
+import { AnimatedTabs, EmptyIllustrated } from "../../../core/ui/components/PageKit";
 import TicketBadge, { statusToTone } from "./TicketBadge";
 import { formatDurationMinutes, toStatusLabel } from "../../../core/utils/workflowUi";
 
 const TABS = [
-  { key: "detalle", label: "Detalle" },
-  { key: "historial", label: "Historial" },
-  { key: "comentarios", label: "Comentarios" },
-  { key: "evidencia", label: "Evidencia" },
+  { key: "detalle", label: "Detalle", icon: FiFileText },
+  { key: "historial", label: "Historial", icon: FiClock },
+  { key: "comentarios", label: "Comentarios", icon: FiMessageSquare },
+  { key: "evidencia", label: "Evidencia", icon: FiImage },
 ];
 
-// Panel lateral (drawer) del ticket seleccionado. Reemplaza la expansion
-// inline por card que multiplicaba el alto de la pagina -- DESIGN.md §7
-// ("inspeccionar un registro abre el panel contextual y conserva filtros,
-// seleccion y posicion"). 320-400px en >=1200px (aqui fijo en 400px via
-// max-w), pantalla completa en breakpoints menores.
+// Eventos del historial en español natural (el backend guarda el código).
+const EVENT_INFO = {
+  created: { label: "Ticket creado", icon: FiPlusCircle, tone: "bg-blue-50 text-blue-600" },
+  commented: { label: "Comentario agregado", icon: FiMessageSquare, tone: "bg-sky-50 text-sky-600" },
+  assigned: { label: "Asignado a un técnico", icon: FiUserCheck, tone: "bg-indigo-50 text-indigo-600" },
+  status_changed: { label: "Cambió de estado", icon: FiRefreshCw, tone: "bg-amber-50 text-amber-600" },
+  closed_by_requester: { label: "Cerrado por quien lo pidió", icon: FiCheckCircle, tone: "bg-emerald-50 text-emerald-600" },
+  reopened: { label: "Reabierto", icon: FiRotateCcw, tone: "bg-rose-50 text-rose-600" },
+};
+
+const PRIORITY_TONE = { critica: "danger", alta: "warning", media: "info", baja: "neutral" };
+
+const formatWhen = (value) => {
+  const d = value ? new Date(value) : null;
+  if (!d || Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString("es-EC", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+};
+
+function Row({ label, children }) {
+  return (
+    <div className="flex flex-col gap-0.5 border-b border-slate-100 py-2 last:border-0 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+      <dt className="text-xs font-semibold uppercase tracking-wide text-slate-600">{label}</dt>
+      <dd className="min-w-0 text-sm text-slate-800 sm:text-right">{children}</dd>
+    </div>
+  );
+}
+
+function Skeleton({ rows = 3 }) {
+  return (
+    <div className="space-y-2" aria-busy="true">
+      {Array.from({ length: rows }).map((_, i) => (
+        <div key={i} className="h-12 animate-pulse rounded-2xl bg-slate-100" />
+      ))}
+    </div>
+  );
+}
+
+// Panel lateral (drawer) del ticket seleccionado: inspeccionar un registro
+// abre el panel y conserva filtros, seleccion y posicion del tablero.
+// 420px desde sm, pantalla completa en movil.
 const TicketInspector = ({
   ticket,
   open,
@@ -38,6 +91,7 @@ const TicketInspector = ({
   evidenceLoading = false,
   evidenceError = "",
 }) => {
+  const reduce = useReducedMotion();
   const [localTab, setLocalTab] = useState(activeTab);
 
   useEffect(() => {
@@ -61,231 +115,261 @@ const TicketInspector = ({
   };
 
   const normalizedStatus = String(ticket.status || "").trim().toLowerCase();
+  const priorityTone = PRIORITY_TONE[String(ticket.priority || "").toLowerCase()] || "neutral";
+  const unassigned = !ticket.assigned_ti_user_id;
+  const late = ticket.sla_response_overdue || ticket.sla_resolution_overdue;
+  const tabs = TABS.map((t) => ({
+    ...t,
+    count: t.key === "comentarios" ? comments.length || undefined : t.key === "evidencia" ? ticket.evidence_photos?.length || undefined : undefined,
+  }));
+  const fieldClass =
+    "w-full min-h-[40px] rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none transition focus:border-blue-400 focus:ring-2 focus:ring-blue-100 disabled:opacity-60";
 
   return (
-    <div className="fixed inset-0 z-40 flex justify-end" role="presentation">
-      <div
-        className="absolute inset-0"
-        style={{ background: "rgba(16, 24, 32, 0.45)" }}
-        onClick={onClose}
-        aria-hidden="true"
-      />
-      <aside
+    <div className="fixed inset-0 z-[1100] flex justify-end" role="presentation">
+      <div className="absolute inset-0 bg-slate-900/40" onClick={onClose} aria-hidden="true" />
+      <motion.aside
         role="dialog"
         aria-modal="true"
         aria-label={`Ticket ${ticket.code}`}
-        className="relative flex h-full w-full flex-col overflow-hidden sm:w-[420px]"
-        style={{ background: "var(--ti-surface)", boxShadow: "var(--ti-shadow-overlay)" }}
+        initial={reduce ? false : { x: 40, opacity: 0 }}
+        animate={{ x: 0, opacity: 1 }}
+        transition={{ duration: 0.28 }}
+        className="relative flex h-full w-full flex-col overflow-hidden bg-white pt-[env(safe-area-inset-top)] shadow-2xl sm:w-[440px] sm:pt-0"
       >
-        <header className="flex items-start justify-between gap-3 px-5 py-4" style={{ borderBottom: "1px solid var(--ti-border)" }}>
-          <div className="min-w-0 space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono text-xs font-semibold" style={{ color: "var(--ti-text-muted)" }}>{ticket.code}</span>
-              <TicketBadge tone={statusToTone(normalizedStatus)}>{toStatusLabel(ticket.status)}</TicketBadge>
+        <header className="relative overflow-hidden border-b border-sky-100 bg-gradient-to-br from-sky-50 via-white to-indigo-50 px-5 py-4">
+          <div className="pointer-events-none absolute -right-10 -top-10 h-32 w-32 rounded-full bg-sky-200/50 blur-3xl" aria-hidden="true" />
+          <div className="relative flex items-start gap-3">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
+              <FiLifeBuoy size={19} aria-hidden="true" />
+            </span>
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-xs font-semibold text-slate-600">{ticket.code}</span>
+                <TicketBadge tone={statusToTone(normalizedStatus)}>{toStatusLabel(ticket.status)}</TicketBadge>
+                <TicketBadge tone={priorityTone}>Prioridad {String(ticket.priority || "sin definir").toLowerCase()}</TicketBadge>
+              </div>
+              <h2 className="text-base font-semibold leading-snug text-slate-900">{ticket.title}</h2>
             </div>
-            <h2 className="truncate text-base font-semibold" style={{ color: "var(--ti-text)" }}>{ticket.title}</h2>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Cerrar detalle del ticket"
+              className="shrink-0 rounded-xl p-2 text-slate-500 transition hover:bg-white active:scale-[0.97]"
+            >
+              <FiX size={18} />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Cerrar detalle del ticket"
-            className="shrink-0 p-2 transition"
-            style={{ borderRadius: "var(--ti-radius-control)", color: "var(--ti-text-muted)" }}
-          >
-            <FiX size={18} />
-          </button>
+          {unassigned ? (
+            <button
+              type="button"
+              onClick={onAssignToMe}
+              disabled={busy}
+              className="relative mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-700 active:scale-[0.97] disabled:opacity-60"
+            >
+              <FiZap size={14} /> {busy ? "Asignando…" : "Tomar este ticket"}
+            </button>
+          ) : null}
         </header>
 
-        <nav className="flex gap-1 px-3 pt-3" role="tablist" aria-label="Secciones del ticket">
-          {TABS.map((tab) => {
-            const isActive = localTab === tab.key;
-            return (
-              <button
-                key={tab.key}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                onClick={() => setTab(tab.key)}
-                className="min-h-[36px] px-3 text-sm font-semibold transition"
-                style={{
-                  borderRadius: "var(--ti-radius-control)",
-                  background: isActive ? "var(--ti-selected)" : "transparent",
-                  color: isActive ? "var(--ti-accent)" : "var(--ti-text-muted)",
-                }}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </nav>
+        <div className="px-4 pt-3">
+          <AnimatedTabs tabs={tabs} active={localTab} onChange={setTab} layoutId="ti-inspector-tabs" />
+        </div>
 
         <div className="flex-1 overflow-y-auto overscroll-contain px-5 py-4">
           {localTab === "detalle" ? (
-            <div className="space-y-4 text-sm">
-              <p className="leading-relaxed" style={{ color: "var(--ti-text)" }}>{ticket.description}</p>
-
-              <div className="grid gap-2" style={{ color: "var(--ti-text)" }}>
-                <p><span className="font-semibold">Solicitante:</span> {ticket.requester_name || ticket.requester_email}</p>
-                <p><span className="font-semibold">Asignado TI:</span> {ticket.assigned_ti_name || "Sin asignar"}</p>
-                <p><span className="font-semibold">Tipo:</span> {toStatusLabel(ticket.ticket_type, "Sin tipo")}</p>
-                <p><span className="font-semibold">Prioridad:</span> {ticket.priority}</p>
-                <p><span className="font-semibold">Impacto:</span> {ticket.impact || "medio"}</p>
-                <p><span className="font-semibold">Urgencia:</span> {ticket.urgency || "medio"}</p>
-              </div>
-
-              <div className="grid gap-2 text-xs" style={{ color: "var(--ti-text-muted)" }}>
-                <p><span className="font-semibold">Tiempo respuesta:</span> {formatDurationMinutes(ticket.response_minutes)}</p>
-                <p><span className="font-semibold">Ciclo total:</span> {formatDurationMinutes(ticket.cycle_minutes)}</p>
-                <p><span className="font-semibold">Entrega TI:</span> {formatDurationMinutes(ticket.delivery_minutes)}</p>
-              </div>
-
-              {(ticket.sla_response_overdue || ticket.sla_resolution_overdue) ? (
-                <div className="flex flex-wrap gap-2">
-                  {ticket.sla_response_overdue ? <TicketBadge tone="warning">SLA respuesta vencido</TicketBadge> : null}
-                  {ticket.sla_resolution_overdue ? <TicketBadge tone="danger">SLA resolucion vencido</TicketBadge> : null}
+            <div className="space-y-4">
+              {late ? (
+                <div role="alert" className="flex items-start gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+                  <FiAlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    {ticket.sla_resolution_overdue ? "La resolución ya pasó su plazo." : "Falta la primera respuesta y el plazo ya venció."}
+                  </span>
                 </div>
               ) : null}
 
-              <div className="space-y-3 pt-2" style={{ borderTop: "1px solid var(--ti-border)" }}>
-                <Button size="sm" variant="secondary" icon={FiUserCheck} onClick={onAssignToMe} disabled={busy}>
-                  Asignarme
-                </Button>
-
-                <label className="flex flex-col gap-2 text-sm">
-                  <span className="text-xs font-semibold uppercase tracking-[0.08em]" style={{ color: "var(--ti-text-muted)" }}>
-                    Cambiar estado
-                  </span>
-                  <select
-                    value={ticket.status}
-                    disabled={busy}
-                    onChange={(event) => onStatusChange?.(event.target.value)}
-                    className="w-full px-3 py-2 text-sm outline-none transition"
-                    style={{
-                      minHeight: "var(--ti-control-height)",
-                      borderRadius: "var(--ti-radius-control)",
-                      border: "1px solid var(--ti-border-control)",
-                      background: "var(--ti-surface)",
-                      color: "var(--ti-text)",
-                    }}
-                  >
-                    {statusOptions.map((option) => (
-                      <option key={option.value} value={option.value}>{option.label}</option>
-                    ))}
-                  </select>
-                </label>
+              <div className="rounded-2xl border border-slate-200 bg-white p-4">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Qué pasa</p>
+                <p className="mt-1 whitespace-pre-line text-sm leading-relaxed text-slate-800">{ticket.description || "Sin descripción."}</p>
               </div>
+
+              <dl className="rounded-2xl border border-slate-200 bg-white px-4 py-1">
+                <Row label="Solicitante">{ticket.requester_name || ticket.requester_email || "—"}</Row>
+                <Row label="Asignado a">
+                  <span className={`inline-flex items-center gap-1.5 ${unassigned ? "font-semibold text-amber-700" : ""}`}>
+                    <FiUser size={12} aria-hidden="true" /> {ticket.assigned_ti_name || "Sin asignar"}
+                  </span>
+                </Row>
+                <Row label="Tipo">{toStatusLabel(ticket.ticket_type, "Sin tipo")}</Row>
+                <Row label="Impacto">{toStatusLabel(ticket.impact, "Medio")}</Row>
+                <Row label="Urgencia">{toStatusLabel(ticket.urgency, "Medio")}</Row>
+              </dl>
+
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { label: "Respuesta", value: ticket.response_minutes },
+                  { label: "Ciclo total", value: ticket.cycle_minutes },
+                  { label: "Entrega TI", value: ticket.delivery_minutes },
+                ].map((m) => (
+                  <div key={m.label} className="rounded-2xl border border-slate-100 bg-sky-50/50 p-3 text-center">
+                    <p className="text-sm font-semibold text-slate-800">{formatDurationMinutes(m.value)}</p>
+                    <p className="text-xs text-slate-600">{m.label}</p>
+                  </div>
+                ))}
+              </div>
+
+              <label className="flex flex-col gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Cambiar estado</span>
+                <select value={ticket.status} disabled={busy} onChange={(event) => onStatusChange?.(event.target.value)} className={fieldClass}>
+                  {statusOptions.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
+                </select>
+                <span className="text-xs text-slate-600">Solo aparecen los estados a los que este ticket puede pasar. Pasarlo a espera pide un motivo.</span>
+              </label>
+
+              {!unassigned ? (
+                <button
+                  type="button"
+                  onClick={onAssignToMe}
+                  disabled={busy}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 active:scale-[0.97] disabled:opacity-60"
+                >
+                  <FiUserCheck size={14} /> Asignármelo a mí
+                </button>
+              ) : null}
             </div>
           ) : null}
 
           {localTab === "historial" ? (
-            <div className="space-y-2">
-              {eventsLoading ? (
-                <p className="text-sm" style={{ color: "var(--ti-text-muted)" }}>Cargando historial...</p>
-              ) : events.length === 0 ? (
-                <p className="text-sm" style={{ color: "var(--ti-text-muted)" }}>Sin eventos registrados.</p>
-              ) : (
-                events.map((event) => (
-                  <div
-                    key={event.id}
-                    className="px-3 py-2 text-xs"
-                    style={{ borderRadius: "var(--ti-radius-control)", border: "1px solid var(--ti-border)", color: "var(--ti-text-muted)" }}
-                  >
-                    <span className="font-semibold" style={{ color: "var(--ti-text)" }}>{event.event_type}</span>
-                    {event.old_status || event.new_status ? ` (${toStatusLabel(event.old_status)} -> ${toStatusLabel(event.new_status)})` : ""}
-                    {" · "}
-                    {event.actor_name || "Sistema"}
-                  </div>
-                ))
-              )}
-            </div>
+            eventsLoading ? (
+              <Skeleton />
+            ) : events.length === 0 ? (
+              <EmptyIllustrated icon={FiClock} tone="slate" title="Sin movimientos" description="Cuando el ticket cambie de estado o reciba comentarios, quedará registrado aquí." />
+            ) : (
+              <ol className="relative space-y-3 border-l border-slate-200 pl-5">
+                {events.map((event) => {
+                  const info = EVENT_INFO[event.event_type] || { label: toStatusLabel(event.event_type, "Movimiento"), icon: FiClock, tone: "bg-slate-100 text-slate-600" };
+                  const Icon = info.icon;
+                  const hasStatus = event.old_status || event.new_status;
+                  return (
+                    <li key={event.id} className="relative">
+                      <span className={`absolute -left-[34px] flex h-7 w-7 items-center justify-center rounded-lg ${info.tone}`} aria-hidden="true">
+                        <Icon size={13} />
+                      </span>
+                      <div className="rounded-2xl border border-slate-200 bg-white px-3 py-2">
+                        <p className="text-sm font-semibold text-slate-800">{info.label}</p>
+                        {hasStatus ? (
+                          <p className="text-xs text-slate-600">
+                            {toStatusLabel(event.old_status, "Nuevo")} → {toStatusLabel(event.new_status)}
+                          </p>
+                        ) : null}
+                        <p className="text-xs text-slate-600">
+                          {event.actor_name || "Sistema"}
+                          {formatWhen(event.created_at) ? ` · ${formatWhen(event.created_at)}` : ""}
+                        </p>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            )
           ) : null}
 
           {localTab === "comentarios" ? (
             <div className="space-y-3">
               {commentsLoading ? (
-                <p className="text-sm" style={{ color: "var(--ti-text-muted)" }}>Cargando comentarios...</p>
+                <Skeleton />
               ) : comments.length === 0 ? (
-                <p className="text-sm" style={{ color: "var(--ti-text-muted)" }}>Sin comentarios.</p>
+                <EmptyIllustrated icon={FiMessageSquare} tone="sky" title="Aún no hay comentarios" description="Deja una nota para el equipo de TI o una respuesta para quien pidió el soporte." />
               ) : (
-                comments.map((comment) => (
-                  <div key={comment.id} className="px-3 py-2" style={{ borderRadius: "var(--ti-radius-control)", border: "1px solid var(--ti-border)" }}>
-                    <p className="text-[11px]" style={{ color: "var(--ti-text-muted)" }}>
-                      <span className="font-semibold" style={{ color: "var(--ti-text)" }}>{comment.author_name || comment.author_email || "Usuario"}</span>
-                      {" · "}
-                      {comment.visibility === "internal" ? "Interno TI" : "Publico"}
-                    </p>
-                    <p className="mt-1 text-sm leading-relaxed" style={{ color: "var(--ti-text)" }}>{comment.message}</p>
-                  </div>
-                ))
+                comments.map((comment) => {
+                  const internal = comment.visibility === "internal";
+                  return (
+                    <div key={comment.id} className={`rounded-2xl border px-3 py-2 ${internal ? "border-amber-100 bg-amber-50/60" : "border-sky-100 bg-sky-50/60"}`}>
+                      <p className="flex flex-wrap items-center gap-x-2 text-xs text-slate-600">
+                        <span className="font-semibold text-slate-800">{comment.author_name || comment.author_email || "Usuario"}</span>
+                        <span className={`rounded-full px-2 py-0.5 font-semibold ${internal ? "bg-amber-100 text-amber-700" : "bg-sky-100 text-sky-700"}`}>
+                          {internal ? "Solo TI" : "Lo ve el solicitante"}
+                        </span>
+                        {formatWhen(comment.created_at) ? <span>{formatWhen(comment.created_at)}</span> : null}
+                      </p>
+                      <p className="mt-1 whitespace-pre-line text-sm leading-relaxed text-slate-800">{comment.message}</p>
+                    </div>
+                  );
+                })
               )}
 
-              <div className="space-y-2 pt-2" style={{ borderTop: "1px solid var(--ti-border)" }}>
+              <div className="space-y-2 rounded-2xl border border-slate-200 bg-white p-3">
                 <select
                   value={commentDraft.visibility}
                   onChange={(event) => onCommentVisibilityChange?.(event.target.value)}
-                  className="w-full px-3 py-2 text-sm outline-none"
-                  style={{ minHeight: "var(--ti-control-height)", borderRadius: "var(--ti-radius-control)", border: "1px solid var(--ti-border-control)", background: "var(--ti-surface)", color: "var(--ti-text)" }}
+                  aria-label="Quién puede ver este comentario"
+                  className={fieldClass}
                 >
-                  <option value="internal">Interno TI</option>
-                  <option value="public">Publico</option>
+                  <option value="internal">Solo TI (interno)</option>
+                  <option value="public">Lo ve también el solicitante</option>
                 </select>
                 <textarea
                   value={commentDraft.text}
                   onChange={(event) => onCommentDraftChange?.(event.target.value)}
                   rows={3}
-                  placeholder="Agregar comentario operativo..."
-                  className="w-full resize-none px-3 py-2 text-sm outline-none"
-                  style={{ borderRadius: "var(--ti-radius-control)", border: "1px solid var(--ti-border-control)", background: "var(--ti-surface)", color: "var(--ti-text)" }}
+                  placeholder="Escribe una nota o una respuesta…"
+                  aria-label="Nuevo comentario"
+                  className={`${fieldClass} resize-none`}
                 />
-                <Button size="sm" variant="primary" disabled={busy} onClick={onSubmitComment} className="w-full justify-center">
-                  Publicar
-                </Button>
+                <button
+                  type="button"
+                  disabled={busy || commentDraft.text.trim().length < 2}
+                  onClick={onSubmitComment}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-700 active:scale-[0.97] disabled:opacity-50"
+                >
+                  <FiSend size={14} /> {busy ? "Guardando…" : "Publicar comentario"}
+                </button>
               </div>
             </div>
           ) : null}
 
           {localTab === "evidencia" ? (
-            <div className="space-y-3">
-              {!ticket.evidence_photos?.length ? (
-                <p className="text-sm" style={{ color: "var(--ti-text-muted)" }}>Sin evidencia adjunta.</p>
-              ) : evidenceLoading ? (
-                <p className="text-sm" style={{ color: "var(--ti-text-muted)" }}>Cargando evidencia...</p>
-              ) : evidenceError ? (
-                <p className="text-sm" style={{ color: "var(--ti-danger-text)" }}>{evidenceError}</p>
-              ) : (
-                <div className="grid grid-cols-1 gap-3">
-                  {ticket.evidence_photos.map((attachment, index) => (
-                    <a
-                      key={attachment.id}
-                      href={evidencePreviewUrls[attachment.id] || undefined}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="group overflow-hidden"
-                      style={{ borderRadius: "var(--ti-radius-panel)", border: "1px solid var(--ti-border)" }}
-                    >
-                      {evidencePreviewUrls[attachment.id] ? (
-                        <img
-                          src={evidencePreviewUrls[attachment.id]}
-                          alt={`Evidencia ${index + 1} del ticket ${ticket.code}`}
-                          className="h-48 w-full object-contain"
-                          style={{ background: "var(--ti-surface-sunken)" }}
-                        />
-                      ) : null}
-                      <div className="flex items-center justify-between gap-3 px-3 py-2 text-xs" style={{ color: "var(--ti-text-muted)" }}>
-                        <span className="truncate font-medium">{attachment.file_name || `Evidencia ${index + 1}`}</span>
-                        <FiExternalLink size={13} style={{ color: "var(--ti-accent)" }} />
-                      </div>
-                    </a>
-                  ))}
-                  <p className="flex items-center gap-1 text-xs" style={{ color: "var(--ti-text-muted)" }}>
-                    <FiImage size={12} /> {ticket.evidence_photos.length} evidencia{ticket.evidence_photos.length !== 1 ? "s" : ""}
-                  </p>
-                </div>
-              )}
-            </div>
+            !ticket.evidence_photos?.length ? (
+              <EmptyIllustrated icon={FiImage} tone="slate" title="Sin evidencia adjunta" description="Quien pidió el soporte no subió fotos de este ticket." />
+            ) : evidenceLoading ? (
+              <Skeleton rows={2} />
+            ) : evidenceError ? (
+              <div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+                No se pudo cargar la evidencia. Cierra el panel y ábrelo de nuevo.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-3">
+                {ticket.evidence_photos.map((attachment, index) => (
+                  <a
+                    key={attachment.id}
+                    href={evidencePreviewUrls[attachment.id] || undefined}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="group overflow-hidden rounded-2xl border border-slate-200 bg-white transition hover:shadow-md hover:shadow-sky-100"
+                  >
+                    {evidencePreviewUrls[attachment.id] ? (
+                      <img
+                        src={evidencePreviewUrls[attachment.id]}
+                        alt={`Evidencia ${index + 1} del ticket ${ticket.code}`}
+                        className="h-48 w-full bg-slate-50 object-contain"
+                      />
+                    ) : null}
+                    <div className="flex items-center justify-between gap-3 px-3 py-2 text-xs text-slate-600">
+                      <span className="truncate font-medium">{attachment.file_name || `Evidencia ${index + 1}`}</span>
+                      <FiExternalLink size={13} className="shrink-0 text-blue-600" aria-hidden="true" />
+                    </div>
+                  </a>
+                ))}
+                <p className="flex items-center gap-1 text-xs text-slate-600">
+                  <FiImage size={12} /> {ticket.evidence_photos.length} evidencia{ticket.evidence_photos.length !== 1 ? "s" : ""}
+                </p>
+              </div>
+            )
           ) : null}
         </div>
-      </aside>
+      </motion.aside>
     </div>
   );
 };

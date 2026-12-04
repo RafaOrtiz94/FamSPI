@@ -946,7 +946,13 @@ async function listFilesOverview({ user = null } = {}) {
        SELECT o.consumable_file_id, COUNT(*)::int AS orders_to_egress
          FROM public.consumable_orders o
         WHERE o.status IN ('approved', 'partially_dispatched')
-          AND NOT EXISTS (SELECT 1 FROM public.consumable_dispatch_shipments sh WHERE sh.consumable_order_id = o.id AND sh.status = 'pending')
+        GROUP BY o.consumable_file_id
+     ),
+     receipt_summary AS (
+       SELECT o.consumable_file_id, COUNT(*)::int AS receipts_to_resolve
+         FROM public.consumable_dispatch_receipts r
+         JOIN public.consumable_orders o ON o.id = r.consumable_order_id
+        WHERE r.status = 'discrepancy' AND r.resolved_at IS NULL
         GROUP BY o.consumable_file_id
      ),
      swap_summary AS (
@@ -987,6 +993,7 @@ async function listFilesOverview({ user = null } = {}) {
        COALESCE(isum.dispatches_to_invoice, 0) AS dispatches_to_invoice,
        COALESCE(shs.dispatches_to_ship, 0) AS dispatches_to_ship,
        COALESCE(egs.orders_to_egress, 0) AS orders_to_egress,
+       COALESCE(rcs.receipts_to_resolve, 0) AS receipts_to_resolve,
        lo.latest_order_id,
        lo.latest_order_period,
        lo.latest_order_status,
@@ -1007,6 +1014,7 @@ async function listFilesOverview({ user = null } = {}) {
      LEFT JOIN invoice_summary isum ON isum.consumable_file_id = f.id
      LEFT JOIN ship_summary shs ON shs.consumable_file_id = f.id
      LEFT JOIN egress_summary egs ON egs.consumable_file_id = f.id
+     LEFT JOIN receipt_summary rcs ON rcs.consumable_file_id = f.id
      ORDER BY COALESCE(lo.latest_order_created_at, f.updated_at, f.created_at) DESC, f.process_name ASC`,
   );
 
@@ -1033,6 +1041,7 @@ async function listFilesOverview({ user = null } = {}) {
     swaps_pending: Number(row.swaps_pending || 0),
     dispatches_to_invoice: Number(row.dispatches_to_invoice || 0),
     dispatches_to_ship: Number(row.dispatches_to_ship || 0),
+    receipts_to_resolve: Number(row.receipts_to_resolve || 0),
     orders_to_egress: Number(row.orders_to_egress || 0),
     latest_order_id: row.latest_order_id ? Number(row.latest_order_id) : null,
     latest_order_period: row.latest_order_period || null,
@@ -1276,15 +1285,22 @@ async function getFileDetail(fileId, client = null) {
               inv.invoice_number, inv.invoice_date, inv.invoiced_at, iu.fullname AS invoiced_by_name,
               sh.status AS shipment_status, sh.shipped_at AS shipment_shipped_at, sh.ship_date AS shipment_ship_date,
               sh.ship_notes AS shipment_notes, shu.fullname AS shipment_shipped_by_name, sh.egreso_at AS shipment_egreso_at,
-              vc.supplier_code AS version_code, vc.version AS version_label
+              sh.egreso_pdf_file_id, sh.egreso_pdf_file_name, sh.egreso_pdf_url,
+              sh.egreso_pdf_uploaded_at, epu.fullname AS egreso_pdf_uploaded_by_name,
+              vc.supplier_code AS version_code, vc.version AS version_label,
+              ep.presentation_kind AS erp_kind, ep.base_units_per_erp_unit::float AS erp_factor,
+              ko.kit_product_code AS conversion_kit_code, ko.kits_opened AS conversion_kits, ko.units_left::float AS conversion_units_left, ko.unit_stock_before::float AS conversion_loose_before
          FROM public.consumable_dispatch_lines dl
          LEFT JOIN public.catalog_consumables vc ON vc.id = dl.catalog_consumable_id
+         LEFT JOIN public.product_inventory_presentations ep ON ep.product_code = dl.erp_product_code
+         LEFT JOIN public.consumable_kit_openings ko ON ko.dispatch_line_id = dl.id
          LEFT JOIN public.users u ON u.id = dl.dispatched_by
          LEFT JOIN public.consumable_dispatch_receipts r ON r.dispatch_batch_id = dl.dispatch_batch_id
          LEFT JOIN public.consumable_dispatch_invoices inv ON inv.dispatch_batch_id = dl.dispatch_batch_id
          LEFT JOIN public.users iu ON iu.id = inv.invoiced_by
          LEFT JOIN public.consumable_dispatch_shipments sh ON sh.dispatch_batch_id = dl.dispatch_batch_id
          LEFT JOIN public.users shu ON shu.id = sh.shipped_by
+         LEFT JOIN public.users epu ON epu.id = sh.egreso_pdf_uploaded_by
         WHERE dl.consumable_order_id = ANY($1::bigint[])
         ORDER BY dl.dispatched_at DESC, dl.id DESC`,
       [orderIds],
@@ -1295,6 +1311,7 @@ async function getFileDetail(fileId, client = null) {
   const openCarryovers = await getOpenCarryoverMap(fileId, client);
   const summary = await buildFileSummary(fileId, client);
 
+  const unitFactorByCatalog = await getUnitFactorMap(lines.map((line) => line.catalog_consumable_id), client);
   const linesBySection = new Map();
   for (const line of lines) {
     const lineId = Number(line.id);
@@ -1323,6 +1340,9 @@ async function getFileDetail(fileId, client = null) {
       available_units: availableUnits,
       base_consumed_units: baseConsumed,
       carryover_units: carryoverUnits,
+      order_units: buildOrderUnits(line.units_per_box, unitFactorByCatalog.get(Number(line.catalog_consumable_id))),
+      // Solo los reactivos se cuentan en determinaciones; calibradores, controles y materiales en unidades.
+      base_unit_label: unitFactorByCatalog.get(Number(line.catalog_consumable_id)) === 1 || normalizeItemType(line.item_type) !== "reactivo" ? "unidades" : "det",
     };
     if (!linesBySection.has(enriched.section_id)) linesBySection.set(enriched.section_id, []);
     linesBySection.get(enriched.section_id).push(enriched);
@@ -1346,6 +1366,8 @@ async function getFileDetail(fileId, client = null) {
       extra_requested_units: Number(row.extra_requested_units || 0),
       approved_extra_units: row.approved_extra_units !== null ? Number(row.approved_extra_units) : null,
       extra_status: row.extra_status || null,
+      request_mode: row.request_mode || null,
+      request_qty: row.request_qty !== null && row.request_qty !== undefined ? Number(row.request_qty) : null,
       created_at: row.created_at,
       updated_at: row.updated_at,
     };
@@ -1397,6 +1419,13 @@ async function getFileDetail(fileId, client = null) {
         ship_date: toDateOnly(row.shipment_ship_date),
         shipped_by_name: row.shipment_shipped_by_name || null,
         notes: row.shipment_notes || null,
+        egreso_pdf: row.egreso_pdf_file_id ? {
+          file_id: row.egreso_pdf_file_id,
+          file_name: row.egreso_pdf_file_name || "PDF del egreso",
+          url: row.egreso_pdf_url || null,
+          uploaded_at: row.egreso_pdf_uploaded_at || null,
+          uploaded_by_name: row.egreso_pdf_uploaded_by_name || null,
+        } : null,
       },
       dispatch_batch_id: row.dispatch_batch_id || null,
       dispatched_by_name: row.dispatched_by_name || null,
@@ -1406,6 +1435,10 @@ async function getFileDetail(fileId, client = null) {
       units_per_box: row.units_per_box !== null && row.units_per_box !== undefined ? Number(row.units_per_box) : null,
       packages: row.packages !== null && row.packages !== undefined ? Number(row.packages) : null,
       unit_price: row.unit_price !== null && row.unit_price !== undefined ? Number(row.unit_price) : null,
+      erp_product_code: row.erp_product_code || null,
+      erp_kind: row.erp_kind || null,
+      erp_factor: row.erp_factor || null,
+      conversion: row.conversion_kits ? { kit_code: row.conversion_kit_code, kits: Number(row.conversion_kits), units_left: Number(row.conversion_units_left || 0), loose_before: Number(row.conversion_loose_before || 0) } : null,
     });
     if (Number(row.sent_units || 0) > 0) {
       const valueAcc = valueByOrderLine.get(Number(row.consumable_order_line_id)) || { value: 0, unpriced: 0 };
@@ -1481,6 +1514,13 @@ async function getFileDetail(fileId, client = null) {
       notes: order.notes || null,
       dispatch_notes: order.dispatch_notes || null,
       extra_review_notes: order.extra_review_notes || null,
+      cancellation_status: order.cancellation_status || "none",
+      cancellation_requested_by: order.cancellation_requested_by || null,
+      cancellation_requested_at: order.cancellation_requested_at || null,
+      cancellation_reason: order.cancellation_reason || null,
+      cancellation_reviewed_by: order.cancellation_reviewed_by || null,
+      cancellation_reviewed_at: order.cancellation_reviewed_at || null,
+      cancellation_review_notes: order.cancellation_review_notes || null,
       submitted_at: order.submitted_at,
       approved_at: order.approved_at,
       approved_by: order.approved_by || null,
@@ -1505,27 +1545,139 @@ const CONTROL_ALERT_RATIO = 0.8;
 const { projectConsumption, suggestOrder, flagOrderAnomalies } = require("./consumableTrace.service");
 const round3 = (value) => Number(Number(value || 0).toFixed(3));
 
+// Factor de la presentacion "unidad" del ERP (unidades base por unidad suelta) por item del catalogo.
+// Se busca en toda la familia (versiones) porque el codigo unidad puede estar enlazado a otra version.
+async function getUnitFactorMap(catalogIds = [], client = null) {
+  const ids = [...new Set(catalogIds.map(Number).filter(Boolean))];
+  if (!ids.length) return new Map();
+  const { rows } = await queryWithClient(
+    client,
+    `SELECT lc.id, MIN(p.base_units_per_erp_unit)::float AS unit_factor
+       FROM public.catalog_consumables lc
+       JOIN public.catalog_consumables pc ON COALESCE(pc.product_root_id, pc.id) = COALESCE(lc.product_root_id, lc.id)
+       JOIN public.product_inventory_presentations p ON p.catalog_consumable_id = pc.id AND p.presentation_kind = 'unit'
+      WHERE lc.id = ANY($1::int[])
+      GROUP BY lc.id`,
+    [ids],
+  );
+  return new Map(rows.map((row) => [Number(row.id), Number(row.unit_factor)]));
+}
+
+// Presentaciones en que el asesor puede pedir. El kit no se parte (como un cartucho de tinta: no se
+// entregan 4.000 de sus 5.000 paginas): se pide en kits completos. Solo si el ERP tiene un codigo de
+// unidad suelta revisado se puede pedir tambien por unidad.
+function buildOrderUnits(unitsPerBox, unitFactor) {
+  const perKit = Number(unitsPerBox || 0);
+  if (perKit <= 1) return [];
+  const kit = { mode: "kit", label: "Kit", factor: perKit };
+  if (unitFactor > 0 && unitFactor < perKit) return [kit, { mode: "unit", label: "Unidad", factor: unitFactor, per_kit: round3(perKit / unitFactor) }];
+  return [kit];
+}
+
+const isWholeKits = (units, perKit) => {
+  const kits = Number(units || 0) / Number(perKit || 1);
+  return Math.abs(kits - Math.round(kits)) < 1e-6;
+};
+
+// Existencia por codigo ERP revisado (CSV vigente) y la presentacion de cada codigo con su familia.
+async function loadErpPresentations(client, codes) {
+  if (!codes.length) return new Map();
+  const { rows } = await client.query(
+    `SELECT p.product_code AS code, p.presentation_kind AS kind, p.base_units_per_erp_unit::float AS factor,
+            COALESCE(c.product_root_id, c.id) AS root_id,
+            COALESCE((SELECT MAX(l.product_stock) FROM public.product_inventory_lots l
+                        JOIN public.product_inventory_imports i ON i.id = l.import_id AND i.is_current
+                       WHERE l.product_code = p.product_code), 0)::float AS stock
+       FROM public.product_inventory_presentations p
+       JOIN public.catalog_consumables c ON c.id = p.catalog_consumable_id
+      WHERE p.product_code = ANY($1::text[])
+         OR COALESCE(c.product_root_id, c.id) IN (
+              SELECT COALESCE(c2.product_root_id, c2.id) FROM public.product_inventory_presentations p2
+                JOIN public.catalog_consumables c2 ON c2.id = p2.catalog_consumable_id WHERE p2.product_code = ANY($1::text[]))`,
+    [codes],
+  );
+  return new Map(rows.map((row) => [row.code, row]));
+}
+
+// Reglas del egreso con codigos revisados (evita que SPI diga algo distinto al documento del ERP):
+// - las unidades sueltas salen SOLO del codigo de unidad; del codigo kit solo salen kits completos;
+// - si las sueltas no alcanzan, backoffice declara la conversion kit -> unidades hecha en el ERP;
+// - nada sale por encima de la existencia del CSV vigente (mas lo convertido).
+async function validateErpDispatch(client, rowsByLine) {
+  const parts = [...rowsByLine.values()].flat().filter((part) => part.erpProductCode && part.sentUnits > 0);
+  const codes = [...new Set(parts.flatMap((part) => [part.erpProductCode, part.convertFrom].filter(Boolean)))];
+  const presentations = await loadErpPresentations(client, codes);
+  const need = new Map();
+  const extra = new Map();
+  const add = (map, code, qty) => map.set(code, round3((map.get(code) || 0) + qty));
+  for (const part of parts) {
+    const p = presentations.get(part.erpProductCode);
+    if (!p) continue;
+    const familyUnit = [...presentations.values()].find((row) => row.kind === "unit" && Number(row.root_id) === Number(p.root_id));
+    if (p.kind === "kit" && part.dispatchMode === "unit" && familyUnit) {
+      throw buildError(`Las unidades sueltas salen del codigo ${familyUnit.code}, no del kit ${p.code}. Registra la conversion kit → unidades.`, { status: 409, code: "DISPATCH_UNITS_FROM_KIT" });
+    }
+    add(need, p.code, part.sentUnits / p.factor);
+    if (part.convertKits > 0) {
+      const kit = presentations.get(part.convertFrom);
+      if (p.kind !== "unit" || !kit || kit.kind !== "kit" || Number(kit.root_id) !== Number(p.root_id)) {
+        throw buildError("La conversion debe ser de un kit del mismo producto hacia su codigo de unidades", { status: 400, code: "DISPATCH_CONVERSION_INVALID" });
+      }
+      add(need, kit.code, part.convertKits);
+      add(extra, p.code, part.convertKits * (kit.factor / p.factor));
+      part.conversion = { kit, unit: p };
+    }
+  }
+  for (const [code, qty] of need) {
+    const available = round3(presentations.get(code).stock + (extra.get(code) || 0));
+    if (qty > available + 0.0005) {
+      throw buildError(`Supera la existencia del ERP del codigo ${code}: salen ${round3(qty)} y hay ${available}${presentations.get(code).kind === "unit" ? " (registra la conversion de kits si abriste alguno)" : ""}.`, { status: 409, code: "DISPATCH_OVER_ERP_STOCK" });
+    }
+  }
+}
+
+async function registerKitConversion({ client, dispatchLineId, part, user }) {
+  const { kit, unit } = part.conversion;
+  const perKit = round3(kit.factor / unit.factor);
+  const unitsUsed = round3(part.sentUnits / unit.factor);
+  const { rows: [current] } = await client.query("SELECT id FROM public.product_inventory_imports WHERE is_current");
+  await client.query(
+    `INSERT INTO public.consumable_kit_openings
+       (dispatch_line_id, catalog_consumable_id, kit_product_code, unit_product_code, kits_opened, units_per_kit, units_used, units_left,
+        opened_by, import_id, kit_stock_before, unit_stock_before)
+     SELECT $1, p.catalog_consumable_id, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
+       FROM public.product_inventory_presentations p WHERE p.product_code = $2`,
+    [dispatchLineId, kit.code, unit.code, part.convertKits, perKit, unitsUsed,
+      Math.max(0, round3(unit.stock + part.convertKits * perKit - unitsUsed)), user?.id || null, current?.id || null, kit.stock, unit.stock],
+  );
+}
+
 // Control por item (reemplaza la hoja del Apps Script): cuanto del maximo ya se pidio,
 // cuanto salio fisicamente, cuanto falta despachar y el saldo libre. Una sola fuente para UI y Excel.
 function buildControlLines(sections, orders, term = {}) {
   const byFileLine = new Map();
+  // Un mes puede tener varios pedidos: el sugerido trabaja por mes, no por pedido.
+  const currentPeriod = term.period || new Date().toLocaleDateString("en-CA", { timeZone: "America/Guayaquil" }).slice(0, 7);
   const chronological = [...orders].sort((a, b) => String(a.period || "").localeCompare(String(b.period || "")) || Number(a.id || 0) - Number(b.id || 0));
   for (const order of chronological) {
     if (order.status === "cancelled") continue;
     for (const line of order.lines) {
       const key = Number(line.consumable_file_line_id);
-      const acc = byFileLine.get(key) || { approvedExtra: 0, dispatched: 0, pending: 0, value: 0, unpriced: 0, history: [] };
-      acc.history.push(Number(line.requested_new_units || 0));
+      const acc = byFileLine.get(key) || { approvedExtra: 0, dispatched: 0, pending: 0, pendingOther: 0, value: 0, unpriced: 0, byPeriod: new Map(), thisPeriod: 0 };
+      const requested = Number(line.requested_new_units || 0);
+      if (order.period === currentPeriod) acc.thisPeriod += requested;
+      else acc.byPeriod.set(order.period, (acc.byPeriod.get(order.period) || 0) + requested);
       acc.value += Number(line.dispatched_value || 0);
       acc.unpriced += Number(line.unpriced_dispatched_units || 0);
       if (line.extra_status === "approved") acc.approvedExtra += Number(line.approved_extra_units || 0);
       acc.dispatched += Number(line.dispatched_units || 0);
       acc.pending += Number(line.remaining_dispatch_units || 0);
+      if (order.period !== currentPeriod) acc.pendingOther += Number(line.remaining_dispatch_units || 0);
       byFileLine.set(key, acc);
     }
   }
   return sections.flatMap((section) => section.lines.map((line) => {
-    const acc = byFileLine.get(Number(line.id)) || { approvedExtra: 0, dispatched: 0, pending: 0, value: 0, unpriced: 0, history: [] };
+    const acc = byFileLine.get(Number(line.id)) || { approvedExtra: 0, dispatched: 0, pending: 0, pendingOther: 0, value: 0, unpriced: 0, byPeriod: new Map(), thisPeriod: 0 };
     const maxUnits = Number(line.max_units || 0);
     const orderedUnits = round3(Number(line.base_consumed_units || 0) + acc.approvedExtra);
     const usage = maxUnits > 0 ? orderedUnits / maxUnits : 0;
@@ -1537,6 +1689,7 @@ function buildControlLines(sections, orders, term = {}) {
       section_label: section.label,
       catalog_consumable_id: line.catalog_consumable_id || null,
       units_per_box: Number(line.units_per_box || 1),
+      base_unit_label: line.base_unit_label || "det",
       item_name: line.item_name,
       item_type: line.item_type,
       max_units: maxUnits,
@@ -1556,10 +1709,12 @@ function buildControlLines(sections, orders, term = {}) {
         : acc.unpriced > 0 ? "parcial" : "con_precio",
       forecast: projectConsumption({ maxUnits, dispatchedUnits: acc.dispatched, ...term }),
       suggestion: suggestOrder({
-        history: acc.history,
+        // Meses anteriores ya cerrados (el mes en curso puede estar a medias y bajaria el promedio).
+        history: [...acc.byPeriod.values()],
         maxUnits,
         availableUnits: line.available_units,
-        pendingUnits: acc.pending,
+        // Lo pendiente de meses anteriores + todo lo ya pedido este mes (enviado o no).
+        pendingUnits: round3(acc.pendingOther + acc.thisPeriod),
         start: term.start,
         end: term.end,
       }),
@@ -1792,6 +1947,100 @@ async function applyBusinessCasePricesToFile({ fileId, user }) {
     const result = await applyBusinessCasePrices({ fileId, user, client });
     await client.query("COMMIT");
     return { ...(await getFileDetail(fileId)), bc_prices: result };
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+// Lista de precios en Excel/CSV (codigo o descripcion + precio por caja/kit). Sirve a los expedientes
+// sin compra, cuyo BC no trae precios. Solo completa lineas sin precio: no pisa precios ya revisados.
+async function importPriceListToFile({ fileId, user, fileBase64 }) {
+  if (!hasAnyRole(user, PRICE_ROLES)) {
+    throw buildError("Tu rol no puede definir precios de consumibles", { status: 403, code: "FORBIDDEN_CONSUMABLE_PRICE" });
+  }
+  if (!fileBase64) throw buildError("Adjunta la lista de precios (Excel o CSV)", { code: "PRICE_FILE_REQUIRED" });
+  const workbook = XLSX.read(Buffer.from(String(fileBase64).replace(/^data:.*?;base64,/, ""), "base64"), { type: "buffer" });
+  const prices = new Map();
+  const toNumber = (value) => {
+    const text = String(value ?? "").replace(/[^0-9.,-]/g, "");
+    const normalized = /,\d{1,2}$/.test(text) ? text.replace(/\./g, "").replace(",", ".") : text.replace(/,/g, "");
+    return Number(normalized);
+  };
+  for (const sheetName of workbook.SheetNames) {
+    const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, raw: false, defval: "" });
+    let cols = null;
+    for (const row of rows) {
+      const headers = row.map((cell) => _normalizeForMatch(cell));
+      const priceCol = headers.findIndex((h) => h.startsWith("precio") || h === "pvp" || h.startsWith("valorunit"));
+      if (priceCol >= 0) {
+        cols = {
+          price: priceCol,
+          code: headers.findIndex((h) => ["codigo", "cod", "id", "referencia", "ref", "codigoproveedor"].includes(h)),
+          name: headers.findIndex((h) => ["descripcion", "producto", "item", "nombre", "detalle"].includes(h)),
+        };
+        continue;
+      }
+      if (!cols) continue;
+      const price = toNumber(row[cols.price]);
+      if (!Number.isFinite(price) || price <= 0) continue;
+      [["code", row[cols.code]], ["name", row[cols.name]]].forEach(([kind, value]) => {
+        const key = _normalizeForMatch(value);
+        if (key && !prices.has(`${kind}:${key}`)) prices.set(`${kind}:${key}`, price);
+      });
+    }
+  }
+  if (!prices.size) {
+    throw buildError("No se encontro una columna PRECIO con codigo o descripcion en el archivo", { code: "PRICE_FILE_EMPTY" });
+  }
+  const client = await db.getClient();
+  try {
+    await client.query("BEGIN");
+    const { rows: lines } = await client.query(
+      `SELECT l.id, l.item_name, l.units_per_box, cc.supplier_code
+         FROM public.consumable_file_lines l
+         JOIN public.consumable_file_sections s ON s.id = l.consumable_file_section_id
+         LEFT JOIN public.catalog_consumables cc ON cc.id = l.catalog_consumable_id
+        WHERE s.consumable_file_id = $1 AND l.unit_price IS NULL`,
+      [fileId],
+    );
+    const { rows: allNames } = await client.query(
+      `SELECT l.item_name, l.catalog_consumable_id, l.units_per_box FROM public.consumable_file_lines l
+         JOIN public.consumable_file_sections s ON s.id = l.consumable_file_section_id WHERE s.consumable_file_id = $1`,
+      [fileId],
+    );
+    const nameCounts = new Map();
+    allNames.forEach((row) => {
+      const key = _normalizeForMatch(row.item_name);
+      nameCounts.set(key, (nameCounts.get(key) || new Set()).add(`${row.catalog_consumable_id || ""}|${Number(row.units_per_box) || 1}`));
+    });
+    let applied = 0;
+    for (const line of lines) {
+      // Por nombre solo si apunta a un unico producto: un mismo nombre puede ser reactivo y calibrador.
+      const nameKey = _normalizeForMatch(line.item_name);
+      const kitPrice = prices.get(`code:${_normalizeForMatch(line.supplier_code)}`)
+        ?? (nameCounts.get(nameKey)?.size === 1 ? prices.get(`name:${nameKey}`) : undefined);
+      if (kitPrice === undefined) continue;
+      const unitPrice = Math.round((kitPrice / (Number(line.units_per_box) || 1)) * 10000) / 10000;
+      await client.query(
+        `UPDATE public.consumable_file_lines
+            SET unit_price = $2, updated_at = NOW(),
+                snapshot = COALESCE(snapshot, '{}'::jsonb) || jsonb_build_object('price_source', $3::jsonb)
+          WHERE id = $1 AND unit_price IS NULL`,
+        [line.id, unitPrice, JSON.stringify({ from: "price_file", kit_price: kitPrice, applied_by: user?.id || null, applied_at: new Date().toISOString() })],
+      );
+      await client.query(
+        `UPDATE public.consumable_dispatch_lines dl SET unit_price = $2
+           FROM public.consumable_order_lines ol
+          WHERE ol.id = dl.consumable_order_line_id AND ol.consumable_file_line_id = $1 AND dl.unit_price IS NULL`,
+        [line.id, unitPrice],
+      );
+      applied += 1;
+    }
+    await client.query("COMMIT");
+    return { ...(await getFileDetail(fileId)), price_import: { applied, pending: lines.length - applied } };
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;
@@ -2510,6 +2759,25 @@ async function ensureStandaloneDriveFolder(file, client = null) {
   return folder.id;
 }
 
+async function ensureConsumableDriveFolder(file, client = null) {
+  const metadata = file?.metadata && typeof file.metadata === "object" ? file.metadata : {};
+  const existingFolderId = metadata.drive_folder_id || metadata.standalone?.drive_folder_id;
+  if (existingFolderId) return existingFolderId;
+
+  const baseFolderId = process.env.DRIVE_ROOT_FOLDER_ID || process.env.DRIVE_FOLDER_ID || process.env.DRIVE_DOCS_FOLDER_ID || null;
+  const root = await ensureFolder("Control de Consumibles", baseFolderId);
+  const safeProcess = String(file?.process_name || "Expediente")
+    .trim()
+    .replace(/[/:*?"<>|]/g, "-");
+  const folder = await ensureFolder(`CC-${file.id}-${safeProcess || "Expediente"}`, root?.id || null);
+  await queryWithClient(
+    client,
+    `UPDATE public.consumable_files SET metadata = $1::jsonb, updated_at = NOW() WHERE id = $2`,
+    [JSON.stringify({ ...metadata, drive_folder_id: folder.id }), file.id],
+  );
+  return folder.id;
+}
+
 async function uploadStandaloneDocument({ fileId, docType, fileBase64, fileName, mimeType, user }) {
   if (!STANDALONE_DOC_TYPES.has(docType)) {
     throw buildError("Tipo de documento invalido", { code: "INVALID_STANDALONE_DOC_TYPE" });
@@ -2919,7 +3187,10 @@ async function importStandaloneBusinessCaseFile({ fileId, sectionId, fileBase64,
         const qtyRaw = String(row[qtyCol] || "").replace(",", ".").replace(/[^0-9.]/g, "");
         const qty = parseFloat(qtyRaw);
         if (!Number.isFinite(qty) || qty <= 0) continue;
-        const line = byNormName.get(_normalizeForMatch(rawName));
+        // Algunos BC traen los encabezados DESCRIPCION / I.D invertidos respecto de los datos:
+        // si el nombre no coincide, se prueba con las demas celdas previas a la cantidad.
+        const line = byNormName.get(_normalizeForMatch(rawName))
+          || row.slice(0, qtyCol).map((cell) => byNormName.get(_normalizeForMatch(String(cell || "")))).find(Boolean);
         if (!line) {
           unmatchedNames.push(rawName);
           continue;
@@ -3186,6 +3457,8 @@ async function createOrder({ fileId, period, notes = null, extraReason = null, l
         .map((row) => ({
           consumable_file_line_id: Number(row.consumable_file_line_id || row.file_line_id || row.id),
           requested_new_units: Number(row.requested_new_units ?? row.requested_units ?? 0),
+          request_mode: ["kit", "unit", "det"].includes(row.request_mode) ? row.request_mode : null,
+          request_qty: Number.isFinite(Number(row.request_qty)) && row.request_qty !== null && row.request_qty !== "" ? Number(row.request_qty) : null,
         }))
         .filter((row) => Number.isFinite(row.consumable_file_line_id) && Number.isFinite(row.requested_new_units) && row.requested_new_units >= 0)
       : [];
@@ -3216,6 +3489,19 @@ async function createOrder({ fileId, period, notes = null, extraReason = null, l
       throw buildError("Una o mas lineas no pertenecen al expediente", {
         code: "ORDER_LINE_NOT_ALLOWED",
       });
+    }
+
+    const splittableInOrder = await getUnitFactorMap(fileLines.map((row) => row.catalog_consumable_id), client);
+    for (const requested of normalizedLines) {
+      const fileLine = fileLines.find((row) => Number(row.id) === requested.consumable_file_line_id);
+      const perKit = Number(fileLine?.units_per_box || 0);
+      if (requested.requested_new_units > 0 && perKit > 1 && !splittableInOrder.has(Number(fileLine.catalog_consumable_id))
+        && !isWholeKits(requested.requested_new_units, perKit)) {
+        throw buildError(`${fileLine.item_name} se pide en kits completos de ${round3(perKit)} ${normalizeItemType(fileLine.item_type) === "reactivo" ? "det" : "u"}: un kit no se puede partir`, {
+          status: 400,
+          code: "ORDER_PARTIAL_KIT",
+        });
+      }
     }
 
     const baseConsumption = await getBaseConsumptionMap(fileId, client);
@@ -3287,10 +3573,12 @@ async function createOrder({ fileId, period, notes = null, extraReason = null, l
            extra_requested_units,
            approved_extra_units,
            extra_status,
+           request_mode,
+           request_qty,
            created_at,
            updated_at
          ) VALUES (
-           $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), NOW()
+           $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW(), NOW()
          )`,
         [
           order.id,
@@ -3304,6 +3592,8 @@ async function createOrder({ fileId, period, notes = null, extraReason = null, l
           // Por linea: hasExtra se acumula en el bucle y dejaba pendientes las lineas sin excedente.
           extraRequested > 0 ? null : 0,
           extraRequested > 0 ? "pending" : null,
+          requested.request_mode,
+          requested.request_mode ? requested.request_qty : null,
         ],
       );
     }
@@ -3503,7 +3793,27 @@ async function getEgresoInventoryCheck(orderId, client = null) {
 }
 
 // Egreso + factura (backoffice_comercial). Lo despacha despues jefe_logistica (shipDispatch).
-async function dispatchOrder({ orderId, lines = [], notes = null, egresoNumber = null, egresoDate = null, invoiceNumber = null, invoiceDate = null, user }) {
+function validateEgresoPdf({ base64, name, mimeType }) {
+  const content = String(base64 || "").replace(/^data:[^;]+;base64,/i, "").replace(/\s/g, "");
+  const fileName = normalizeText(name);
+  if (!content || !fileName) {
+    throw buildError("Debes subir el PDF del egreso", { status: 400, code: "EGRESO_PDF_REQUIRED" });
+  }
+  if (mimeType !== "application/pdf" || !/\.pdf$/i.test(fileName)) {
+    throw buildError("El comprobante del egreso debe ser un archivo PDF", { status: 400, code: "EGRESO_PDF_INVALID" });
+  }
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(content) || content.length % 4 !== 0) {
+    throw buildError("El PDF del egreso no tiene un formato valido", { status: 400, code: "EGRESO_PDF_INVALID" });
+  }
+  const buffer = Buffer.from(content, "base64");
+  if (buffer.length < 5 || buffer.subarray(0, 5).toString("ascii") !== "%PDF-") {
+    throw buildError("El comprobante del egreso debe ser un PDF valido", { status: 400, code: "EGRESO_PDF_INVALID" });
+  }
+  return { base64: content, fileName: fileName.slice(0, 180), mimeType };
+}
+
+async function dispatchOrder({ orderId, lines = [], notes = null, egresoNumber = null, egresoDate = null, invoiceNumber = null, invoiceDate = null,
+  egresoPdfBase64 = null, egresoPdfName = null, egresoPdfMimeType = null, user }) {
   if (!hasAnyRole(user, EGRESO_ROLES)) {
     throw buildError("Solo backoffice comercial registra egresos", {
       status: 403,
@@ -3547,13 +3857,7 @@ async function dispatchOrder({ orderId, lines = [], notes = null, egresoNumber =
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dispatchDay) || Number.isNaN(Date.parse(dispatchDay))) {
       throw buildError("Debes registrar la fecha del egreso", { status: 400, code: "EGRESO_DATE_REQUIRED" });
     }
-    const { rows: pendingShipments } = await client.query(
-      "SELECT 1 FROM public.consumable_dispatch_shipments WHERE consumable_order_id = $1 AND status = 'pending' LIMIT 1",
-      [orderId],
-    );
-    if (pendingShipments.length) {
-      throw buildError("Este pedido ya tiene un egreso esperando despacho de logistica", { status: 409, code: "EGRESO_PENDING_SHIPMENT" });
-    }
+    const egresoPdf = validateEgresoPdf({ base64: egresoPdfBase64, name: egresoPdfName, mimeType: egresoPdfMimeType });
     const inventory = await getEgresoInventoryCheck(orderId, client);
     if (!inventory.ready) {
       throw buildError("Sube el inventario del ERP actualizado antes de registrar el egreso: la ultima carga es anterior al pedido o al ultimo egreso.", {
@@ -3580,9 +3884,23 @@ async function dispatchOrder({ orderId, lines = [], notes = null, egresoNumber =
         throw buildError("Fecha de vencimiento del lote invalida", { status: 400, code: "DISPATCH_INVALID_LOT_EXPIRY" });
       }
       if (!rowsByLine.has(lineId)) rowsByLine.set(lineId, []);
-      rowsByLine.get(lineId).push({ sentUnits, packages, versionId, lot, lotExpires });
+      const erpProductCode = normalizeText(row.erp_product_code);
+      const dispatchMode = normalizeText(row.dispatch_mode);
+      if (dispatchMode && !["kit", "unit"].includes(dispatchMode)) throw buildError("Modo de salida invalido", { code: "DISPATCH_MODE_INVALID" });
+      const convertKits = row.kit_conversion_kits ? Number(row.kit_conversion_kits) : 0;
+      if (!Number.isInteger(convertKits) || convertKits < 0) throw buildError("Cantidad de kits a convertir invalida", { status: 400, code: "DISPATCH_CONVERSION_INVALID" });
+      const convertFrom = convertKits > 0 ? normalizeText(row.kit_conversion_code) : null;
+      rowsByLine.get(lineId).push({ sentUnits, packages, versionId, lot, lotExpires, erpProductCode, dispatchMode, convertKits, convertFrom });
     }
     const batchId = uuidv4();
+    const file = await getFileHeaderById(order.consumable_file_id, client);
+    const folderId = await ensureConsumableDriveFolder(file, client);
+    const storedEgresoPdf = await uploadBase64File(
+      `Egreso-${egreso.replace(/[^a-zA-Z0-9._-]/g, "-")}-${batchId}.pdf`,
+      egresoPdf.base64,
+      egresoPdf.mimeType,
+      folderId,
+    );
     const { rows: orderLines } = await client.query(
       `SELECT ol.*, COALESCE(l.unit_price, c.unit_price) AS current_unit_price,
               l.catalog_consumable_id AS file_catalog_id, l.units_per_box AS file_units_per_box, l.item_name AS file_item_name
@@ -3632,6 +3950,8 @@ async function dispatchOrder({ orderId, lines = [], notes = null, egresoNumber =
         });
       }
     }
+    await validateErpDispatch(client, rowsByLine);
+    const splittableInDispatch = await getUnitFactorMap(orderLines.map((row) => row.file_catalog_id), client);
     let hasPending = false;
     let dispatchedAnyUnits = false;
     for (const line of orderLines) {
@@ -3665,6 +3985,16 @@ async function dispatchOrder({ orderId, lines = [], notes = null, egresoNumber =
         });
       }
       if (remainingBeforeDispatch <= 0) continue;
+      if (sentUnits > 0 && !splittableInDispatch.has(Number(line.file_catalog_id))) {
+        const closesLegacy = Math.abs(sentUnits - remainingBeforeDispatch) < 0.0005;
+        const broken = parts.find((p) => p.sentUnits > 0 && Number(p.upb) > 1 && !isWholeKits(p.sentUnits, p.upb));
+        if (broken && !closesLegacy) {
+          throw buildError(`${line.file_item_name} se despacha en kits completos de ${round3(broken.upb)}: un kit no se puede partir`, {
+            status: 409,
+            code: "DISPATCH_PARTIAL_KIT",
+          });
+        }
+      }
       const pendingUnits = Math.max(0, Number((remainingBeforeDispatch - sentUnits).toFixed(3)));
       if (sentUnits > 0) dispatchedAnyUnits = true;
       if (pendingUnits > 0) hasPending = true;
@@ -3684,15 +4014,20 @@ async function dispatchOrder({ orderId, lines = [], notes = null, egresoNumber =
           `INSERT INTO public.consumable_dispatch_lines (
              consumable_order_id, consumable_order_line_id, sent_units, pending_units, notes, dispatched_by,
              dispatched_at, created_at, dispatch_date, egreso_number, dispatch_batch_id, unit_price, lot, lot_expires_at,
-             catalog_consumable_id, units_per_box, packages
-           ) VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW(), $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+             catalog_consumable_id, units_per_box, packages, erp_product_code, dispatch_mode
+           ) VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW(), $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+           RETURNING id`,
           [orderId, line.id, part.sentUnits, isLast ? pendingUnits : 0, normalizeText(notes), user.id, dispatchDay, egreso, batchId,
             line.current_unit_price !== null && line.current_unit_price !== undefined ? Number(line.current_unit_price) : null,
             part.sentUnits > 0 ? part.lot || null : null,
             part.sentUnits > 0 ? part.lotExpires || null : null,
             part.versionId, part.sentUnits > 0 ? part.upb : null,
-            part.sentUnits > 0 ? (part.packages ?? (part.upb ? Number((part.sentUnits / part.upb).toFixed(3)) : null)) : null],
-        );
+            part.sentUnits > 0 ? (part.packages ?? null) : null, part.erpProductCode || null, part.dispatchMode || null],
+        ).then(async (result) => {
+          if (part.conversion && part.sentUnits > 0) {
+            await registerKitConversion({ client, dispatchLineId: result.rows[0].id, part, user });
+          }
+        });
       }
     }
     if (!dispatchedAnyUnits) {
@@ -3710,9 +4045,12 @@ async function dispatchOrder({ orderId, lines = [], notes = null, egresoNumber =
       [orderId, hasPending ? "partially_dispatched" : "dispatched", normalizeText(notes)],
     );
     await client.query(
-      `INSERT INTO public.consumable_dispatch_shipments (dispatch_batch_id, consumable_order_id, status, egreso_number, inventory_import_id, egreso_by)
-       VALUES ($1, $2, 'pending', $3, $4, $5)`,
-      [batchId, orderId, egreso, inventory.import_id, user.id],
+      `INSERT INTO public.consumable_dispatch_shipments (
+         dispatch_batch_id, consumable_order_id, status, egreso_number, inventory_import_id, egreso_by,
+         egreso_pdf_file_id, egreso_pdf_file_name, egreso_pdf_url, egreso_pdf_uploaded_by, egreso_pdf_uploaded_at
+       ) VALUES ($1, $2, 'pending', $3, $4, $5, $6, $7, $8, $9, NOW())`,
+      [batchId, orderId, egreso, inventory.import_id, user.id, storedEgresoPdf.id, egresoPdf.fileName,
+        storedEgresoPdf.webViewLink || storedEgresoPdf.webContentLink || null, user.id],
     );
     if (invoice) {
       await client.query(
@@ -3897,14 +4235,82 @@ async function returnDispatch({ batchId, reason, user }) {
   return detail;
 }
 
-async function cancelOrder({ orderId, user, reason = null }) {
-  const ownerCancel = !hasAnyRole(user, LIFECYCLE_ROLES) && hasAnyRole(user, FILE_EDIT_ROLES)
-    ? (await db.query("SELECT requested_by FROM public.consumable_orders WHERE id = $1", [orderId])).rows[0]?.requested_by
-    : null;
-  if (!hasAnyRole(user, LIFECYCLE_ROLES) && !(ownerCancel && Number(ownerCancel) === Number(user?.id))) {
+const CANCELLATION_REQUESTABLE_ORDER_STATUSES = new Set(["draft", "submitted", "extra_pending", "approved"]);
+
+function assertOrderCanBeCancelled(order) {
+  if (order.status === "cancelled") {
+    throw buildError("El pedido ya esta cancelado", { status: 409, code: "CONSUMABLE_ORDER_ALREADY_CANCELLED" });
+  }
+  if (!CANCELLATION_REQUESTABLE_ORDER_STATUSES.has(String(order.status || "").toLowerCase())) {
+    throw buildError("No se puede cancelar un pedido con despacho registrado", {
+      status: 409,
+      code: "CONSUMABLE_ORDER_CANCEL_BLOCKED_BY_DISPATCH",
+    });
+  }
+}
+
+async function releaseCancelledOrderCarryovers(client, orderId) {
+  await client.query("UPDATE public.consumable_dispatch_lines SET carried_forward_order_id = NULL, carried_forward_at = NULL WHERE carried_forward_order_id = $1", [orderId]);
+  await client.query("UPDATE public.consumable_replenishments SET carried_forward_order_id = NULL WHERE carried_forward_order_id = $1", [orderId]);
+}
+
+async function notifyOrderCancellationRequested({ file, order, requester }) {
+  try {
+    const recipients = await listUsersByRoles(["jefe_operaciones"]);
+    if (!recipients.length) return;
+    const requesterName = requester?.fullname || requester?.name || requester?.email || `Usuario #${requester?.id}`;
+    await Promise.all(recipients.map((recipient) => notificationManager.sendNotification({
+      userId: recipient.id,
+      customTitle: "Cancelacion de pedido por revisar",
+      customMessage: `${requesterName} solicita cancelar el pedido #${order.id} del proceso ${file.process_name}. Motivo: ${order.cancellation_reason}. Abrir: ${buildWorkspacePath(file)}`,
+      type: "warning",
+      source: "consumable_files_cancellation_request",
+      priority: 2,
+      data: { consumable_file_id: file.id, consumable_order_id: order.id, workspace_path: buildWorkspacePath(file) },
+      // Campana SPI + push inmediato; no correo para no duplicar alertas operativas.
+      email: false,
+      push: true,
+      chat: false,
+      meta: { target_path: buildWorkspacePath(file), cta_label: "Revisar cancelacion" },
+    })));
+  } catch (error) {
+    logger.warn({ error: error.message, orderId: order?.id }, "No se pudo notificar solicitud de cancelacion de consumibles");
+  }
+}
+
+async function notifyOrderCancellationReviewed({ file, order, decision }) {
+  try {
+    if (!order?.requested_by) return;
+    await notificationManager.sendNotification({
+      userId: order.requested_by,
+      customTitle: decision === "approved" ? "Cancelacion de pedido aprobada" : "Cancelacion de pedido rechazada",
+      customMessage: `El pedido #${order.id} del proceso ${file.process_name} fue ${decision === "approved" ? "cancelado" : "mantenido activo"}. Revision: ${order.cancellation_review_notes}. Abrir: ${buildWorkspacePath(file)}`,
+      type: decision === "approved" ? "info" : "warning",
+      source: "consumable_files_cancellation_review",
+      priority: 2,
+      data: { consumable_file_id: file.id, consumable_order_id: order.id, decision, workspace_path: buildWorkspacePath(file) },
+      // Campana SPI + push inmediato; no correo para no duplicar alertas operativas.
+      email: false,
+      push: true,
+      chat: false,
+      meta: { target_path: buildWorkspacePath(file), cta_label: "Ver pedido" },
+    });
+  } catch (error) {
+    logger.warn({ error: error.message, orderId: order?.id }, "No se pudo notificar revision de cancelacion de consumibles");
+  }
+}
+
+async function requestOrderCancellation({ orderId, user, reason = null }) {
+  if (!hasAnyRole(user, FILE_EDIT_ROLES)) {
     throw buildError("Tu rol no puede cancelar pedidos de consumibles", {
       status: 403,
       code: "FORBIDDEN_CONSUMABLE_ORDER_CANCEL",
+    });
+  }
+  const normalizedReason = normalizeText(reason);
+  if (!normalizedReason || normalizedReason.length < 5) {
+    throw buildError("Indica el motivo de la solicitud de cancelacion (minimo 5 caracteres)", {
+      code: "CONSUMABLE_ORDER_CANCELLATION_REASON_REQUIRED",
     });
   }
   const client = await db.getClient();
@@ -3924,29 +4330,121 @@ async function cancelOrder({ orderId, user, reason = null }) {
       });
     }
     const order = rows[0];
-    if (order.status === "cancelled") {
-      throw buildError("El pedido ya esta cancelado", {
-        status: 409,
-        code: "CONSUMABLE_ORDER_ALREADY_CANCELLED",
+    if (Number(order.requested_by) !== Number(user?.id)) {
+      throw buildError("Solo quien creo el pedido puede solicitar su cancelacion", {
+        status: 403,
+        code: "FORBIDDEN_CONSUMABLE_ORDER_CANCELLATION_REQUEST",
       });
     }
-    if (["partially_dispatched", "dispatched"].includes(String(order.status || "").toLowerCase())) {
-      throw buildError("No se puede cancelar un pedido con despacho registrado", {
+    assertOrderCanBeCancelled(order);
+    if (order.cancellation_status === "pending") {
+      throw buildError("La cancelacion del pedido ya esta pendiente de autorizacion", {
         status: 409,
-        code: "CONSUMABLE_ORDER_CANCEL_BLOCKED_BY_DISPATCH",
+        code: "CONSUMABLE_ORDER_CANCELLATION_ALREADY_PENDING",
       });
     }
     await client.query(
       `UPDATE public.consumable_orders
-          SET status = 'cancelled',
-              notes = COALESCE(notes, '') || CASE WHEN $2::text IS NOT NULL THEN CONCAT(E'\\n\\nCancelado administrativamente: ', $2::text) ELSE '' END,
+          SET cancellation_status = 'pending',
+              cancellation_requested_by = $2,
+              cancellation_requested_at = NOW(),
+              cancellation_reason = $3,
+              cancellation_reviewed_by = NULL,
+              cancellation_reviewed_at = NULL,
+              cancellation_review_notes = NULL,
               updated_at = NOW()
         WHERE id = $1`,
-      [orderId, normalizeText(reason)],
+      [orderId, user.id, normalizedReason],
     );
-    // Lo que el pedido traia arrastrado (faltantes y reposiciones) vuelve a quedar pendiente para el siguiente.
-    await client.query("UPDATE public.consumable_dispatch_lines SET carried_forward_order_id = NULL, carried_forward_at = NULL WHERE carried_forward_order_id = $1", [orderId]);
-    await client.query("UPDATE public.consumable_replenishments SET carried_forward_order_id = NULL WHERE carried_forward_order_id = $1", [orderId]);
+    await client.query("COMMIT");
+    const detail = await getFileDetail(order.consumable_file_id);
+    const refreshedOrder = detail.orders.find((item) => item.id === Number(orderId));
+    await notifyOrderCancellationRequested({ file: detail.file, order: refreshedOrder, requester: user });
+    return detail;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function reviewOrderCancellation({ orderId, user, decision, notes = null }) {
+  if (!hasAnyRole(user, LIFECYCLE_ROLES)) {
+    throw buildError("Tu rol no puede revisar cancelaciones de pedidos", { status: 403, code: "FORBIDDEN_CONSUMABLE_ORDER_CANCELLATION_REVIEW" });
+  }
+  const normalizedDecision = String(decision || "").trim().toLowerCase();
+  if (!["approved", "rejected"].includes(normalizedDecision)) {
+    throw buildError("Decision de cancelacion invalida", { code: "INVALID_CONSUMABLE_ORDER_CANCELLATION_DECISION" });
+  }
+  const reviewNotes = normalizeText(notes);
+  if (!reviewNotes || reviewNotes.length < 5) {
+    throw buildError("Indica el motivo de la decision (minimo 5 caracteres)", { code: "CONSUMABLE_ORDER_CANCELLATION_REVIEW_NOTES_REQUIRED" });
+  }
+  const client = await db.getClient();
+  try {
+    await client.query("BEGIN");
+    const { rows: [order] } = await client.query("SELECT * FROM public.consumable_orders WHERE id = $1 FOR UPDATE", [orderId]);
+    if (!order) throw buildError("Pedido no encontrado", { status: 404, code: "CONSUMABLE_ORDER_NOT_FOUND" });
+    if (order.cancellation_status !== "pending") {
+      throw buildError("El pedido no tiene una cancelacion pendiente de autorizacion", { status: 409, code: "CONSUMABLE_ORDER_CANCELLATION_NOT_PENDING" });
+    }
+    assertOrderCanBeCancelled(order);
+    await client.query(
+      `UPDATE public.consumable_orders
+          SET status = CASE WHEN $2 = 'approved' THEN 'cancelled' ELSE status END,
+              cancellation_status = $2,
+              cancellation_reviewed_by = $3,
+              cancellation_reviewed_at = NOW(),
+              cancellation_review_notes = $4,
+              notes = CASE WHEN $2 = 'approved' THEN COALESCE(notes, '') || CONCAT(E'\\n\\nCancelado con autorizacion: ', COALESCE(cancellation_reason, 'sin motivo')) ELSE notes END,
+              updated_at = NOW()
+        WHERE id = $1`,
+      [orderId, normalizedDecision, user.id, reviewNotes],
+    );
+    if (normalizedDecision === "approved") await releaseCancelledOrderCarryovers(client, orderId);
+    await client.query("COMMIT");
+    const detail = await getFileDetail(order.consumable_file_id);
+    const refreshedOrder = detail.orders.find((item) => item.id === Number(orderId));
+    await notifyOrderCancellationReviewed({ file: detail.file, order: refreshedOrder, decision: normalizedDecision });
+    return detail;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function cancelOrder({ orderId, user, reason = null }) {
+  if (!hasAnyRole(user, LIFECYCLE_ROLES)) {
+    throw buildError("Tu rol no puede cancelar pedidos de consumibles", {
+      status: 403,
+      code: "FORBIDDEN_CONSUMABLE_ORDER_CANCEL",
+    });
+  }
+  const client = await db.getClient();
+  try {
+    await client.query("BEGIN");
+    const { rows: [order] } = await client.query("SELECT * FROM public.consumable_orders WHERE id = $1 FOR UPDATE", [orderId]);
+    if (!order) throw buildError("Pedido no encontrado", { status: 404, code: "CONSUMABLE_ORDER_NOT_FOUND" });
+    assertOrderCanBeCancelled(order);
+    await client.query(
+      `UPDATE public.consumable_orders
+          SET status = 'cancelled',
+              cancellation_status = 'approved',
+              cancellation_requested_by = $2,
+              cancellation_requested_at = NOW(),
+              cancellation_reason = $3,
+              cancellation_reviewed_by = $2,
+              cancellation_reviewed_at = NOW(),
+              cancellation_review_notes = 'Cancelacion administrativa por jefe de operaciones',
+              notes = COALESCE(notes, '') || CASE WHEN $3::text IS NOT NULL THEN CONCAT(E'\\n\\nCancelado administrativamente: ', $3::text) ELSE '' END,
+              updated_at = NOW()
+        WHERE id = $1`,
+      [orderId, user.id, normalizeText(reason)],
+    );
+    await releaseCancelledOrderCarryovers(client, orderId);
     await client.query("COMMIT");
     return getFileDetail(order.consumable_file_id);
   } catch (error) {
@@ -3968,6 +4466,9 @@ module.exports = {
   hasAnyRole,
   cancelFile,
   cancelOrder,
+  requestOrderCancellation,
+  reviewOrderCancellation,
+  assertOrderCanBeCancelled,
   createStandaloneFile,
   validateStandaloneRegistration,
   createFileFromPurchase,
@@ -3988,12 +4489,15 @@ module.exports = {
   getBaseConsumptionMap,
   reviewExtra,
   dispatchOrder,
+  validateEgresoPdf,
   getEgresoInventoryCheck,
   shipDispatch,
   returnDispatch,
   exportFileXlsx,
   setLinePrice,
   applyBusinessCasePricesToFile,
+  importPriceListToFile,
+  _validateErpDispatch: validateErpDispatch,
   listEconomics,
   buildControlLines,
   uploadStandaloneDocument,

@@ -20,10 +20,10 @@ const WorkspaceContent = ({
  const resolvedCompleteness = sectionCompleteness ?? workspace?.sectionCompleteness ?? {};
 
  return (
-  <div className="min-w-0 space-y-5 lg:space-y-6">
-  <div className="flex min-w-0 flex-col gap-4 sm:gap-5 lg:flex-row lg:gap-6">
+  <div className="min-w-0">
+  <div className="flex min-w-0 flex-col gap-4 lg:flex-row">
  {/* Section Navigator - Left sidebar on desktop, Top on mobile */}
-  <div className="w-full min-w-0 shrink-0 lg:w-[320px] xl:w-[340px]">
+  <div className="w-full min-w-0 shrink-0 lg:w-[300px] xl:w-[320px]">
  <SectionNavigator
  selectedSection={resolvedSelectedSection}
  uiGuidance={resolvedGuidance}
@@ -34,7 +34,7 @@ const WorkspaceContent = ({
 
  {/* Section Content - Main area */}
   <div className="min-w-0 flex-1">
-  <div className="min-w-0 overflow-hidden rounded-2xl border border-gray-100 bg-white p-3 shadow-sm sm:p-5 lg:p-6">
+  <div className="min-w-0 overflow-hidden rounded-3xl border border-slate-200 bg-white p-3 sm:p-5 lg:p-6">
  <SectionContent
  selectedSection={resolvedSelectedSection}
  businessCase={resolvedBusinessCase}

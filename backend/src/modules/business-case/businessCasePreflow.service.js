@@ -6,6 +6,7 @@ const businessCaseService = require("./businessCase.service");
 const equipmentPurchasesService = require("../equipment-purchases/equipmentPurchases.service");
 const privatePurchasesService = require("../private-purchases/privatePurchases.service");
 const { BusinessCaseDataOwnership } = require("./businessCaseDataOwnership");
+const { OWN_BC_ROLES } = require("./backofficeActingRole");
 
 const REQUIRED_SECTIONS = ["general", "lab", "requirement", "equipment", "lis"];
 const DEFAULT_DURATION_HOURS = 48;
@@ -518,8 +519,12 @@ async function ensurePreflowWorkspaceProcess({ businessCaseId, actorUser, durati
       ? `${flowSubjectPrefix} - ${clientName} - ${processCode}`
       : `${flowSubjectPrefix} - ${clientName}`;
     const { rows: recipients } = await db.query(
-      `SELECT id FROM users WHERE role = ANY($1) AND active = true`,
-      [inspectRoles],
+      // Tambien por rol adicional (backoffice_comercial de lorena/karen), sin roles propios del BC.
+      `SELECT id FROM users
+        WHERE active = true
+          AND (role = ANY($1)
+            OR (COALESCE(extra_roles, '{}'::text[]) && $1::text[] AND NOT lower(role) = ANY($2::text[])))`,
+      [inspectRoles, OWN_BC_ROLES],
     );
     await Promise.all(
       (recipients || []).map((recipient) =>

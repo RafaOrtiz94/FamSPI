@@ -10,8 +10,8 @@ export function Pagination({ offset, limit, total, shown, onChange }) {
   const from = total === 0 ? 0 : offset + 1;
   const to = Math.min(offset + (shown ?? limit), total);
   return (
-    <nav aria-label="Paginación" className="flex items-center justify-between gap-3 border-t border-fam-border px-4 py-2.5">
-      <p className="fam-numeric text-[13px] text-fam-muted">{number(from)}–{number(to)} de {number(total)}</p>
+    <nav aria-label="Paginación" className="flex items-center justify-between gap-3 border-t border-slate-200 px-4 py-2.5">
+      <p className="fam-numeric text-[13px] text-slate-600">{number(from)}–{number(to)} de {number(total)}</p>
       <div className="flex gap-1">
         <IconBtn icon={FiChevronLeft} label="Página anterior" disabled={offset <= 0} onClick={() => onChange(Math.max(0, offset - limit))} />
         <IconBtn icon={FiChevronRight} label="Página siguiente" disabled={offset + limit >= total} onClick={() => onChange(offset + limit)} />
@@ -24,8 +24,8 @@ export function Pagination({ offset, limit, total, shown, onChange }) {
 export function BulkBar({ count, onClear, children }) {
   if (!count) return null;
   return (
-    <div role="region" aria-label="Acciones para la selección" className="flex flex-wrap items-center gap-2 border-b border-fam-border bg-fam-selected px-4 py-2">
-      <p className="mr-2 text-sm font-medium text-fam-text"><span className="fam-numeric">{number(count)}</span> seleccionado{count === 1 ? "" : "s"}</p>
+    <div role="region" aria-label="Acciones para la selección" className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-sky-50 px-4 py-2">
+      <p className="mr-2 text-sm font-medium text-slate-900"><span className="fam-numeric">{number(count)}</span> seleccionado{count === 1 ? "" : "s"}</p>
       {children}
       <Btn variant="ghost" size="sm" onClick={onClear} className="ml-auto">Quitar selección</Btn>
     </div>

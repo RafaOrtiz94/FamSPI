@@ -1,8 +1,7 @@
 import React, { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { useLocation } from "react-router-dom";
-import { FiCalendar, FiCheckSquare, FiFileText, FiGlobe, FiUsers } from "react-icons/fi";
-import Card from "../../../../core/ui/components/Card";
-import Button from "../../../../core/ui/components/Button";
+import { FiAlertTriangle, FiCalendar, FiCheckCircle, FiClock, FiGift, FiCheckSquare, FiFileText, FiGlobe, FiPlus, FiSun, FiUsers, FiXCircle } from "react-icons/fi";
+import { AnimatedTabs, HeroButton, PageHero, StatTile } from "../../../../core/ui/components/PageKit";
 import PermisoVacacionModal from "../modals/PermisoVacacionModal";
 import { useUI } from "../../../../core/ui/UIContext";
 import { DATA_UPDATE_SCOPES, useScopedAutoUpdate } from "../../../../core/api";
@@ -15,6 +14,7 @@ const PermisosStatusWidget = lazy(() => import("../components/PermisosStatusWidg
 const PermisosConsolidadoView = lazy(() => import("../components/PermisosConsolidadoView"));
 const PermisosGlobalRequestsWidget = lazy(() => import("../components/PermisosGlobalRequestsWidget"));
 const PermisosColaboradoresAlbum = lazy(() => import("../components/PermisosColaboradoresAlbum"));
+const PermisosCompensatorios = lazy(() => import("../components/PermisosCompensatorios"));
 const AprobacionPermisosView = lazy(() => import("../components/AprobacionPermisosView"));
 
 const SECTION_META = {
@@ -23,6 +23,12 @@ const SECTION_META = {
     subtitle: "Personal",
     description: "Gestiona tus propios permisos, vacaciones y subida de justificantes.",
     icon: FiCalendar,
+  },
+  compensatorios: {
+    title: "Feriados trabajados",
+    subtitle: "Días compensatorios",
+    description: "Registra los feriados que trabajaste y toma el día libre a cambio.",
+    icon: FiGift,
   },
   consolidado: {
     title: "Consolidado",
@@ -51,12 +57,10 @@ const SECTION_META = {
 };
 
 const SectionLoader = ({ label }) => (
-  <Card className="border border-slate-200 shadow-soft">
-    <div className="p-8 text-center space-y-2">
-      <div className="inline-block h-8 w-8 animate-spin rounded-full border-4 border-t-transparent" style={{ borderColor: "#2563EB transparent transparent transparent" }} />
-      <p className="text-sm font-medium text-slate-700">Cargando {label}...</p>
-    </div>
-  </Card>
+  <div className="space-y-3" aria-busy="true" aria-label={`Cargando ${label}`}>
+    <div className="h-16 animate-pulse rounded-2xl bg-slate-100" />
+    <div className="h-40 animate-pulse rounded-2xl bg-slate-100" />
+  </div>
 );
 
 const PermisosPage = () => {
@@ -192,7 +196,7 @@ const PermisosPage = () => {
   }, [user]);
 
   const availableSections = useMemo(() => {
-    const sections = ["mine"]; // Siempre incluir 'mis solicitudes'
+    const sections = ["mine", "compensatorios"]; // Siempre incluir 'mis solicitudes'
 
     if (isGerenciaGeneral) return ["gerencia_album", "gerencia_approvals"];
 
@@ -231,7 +235,7 @@ const PermisosPage = () => {
  setActiveSection("mine");
  }
  }, [urlTab, availableSections]);
- const containerClass = isGerenciaGeneral ? "p-4 max-w-7xl mx-auto space-y-4" : "p-6 max-w-7xl mx-auto space-y-6";
+ const containerClass = "mx-auto flex w-full max-w-7xl flex-col gap-5";
 
   const renderActiveSection = () => {
     switch (activeSection) {
@@ -239,6 +243,12 @@ const PermisosPage = () => {
         return (
           <Suspense fallback={<SectionLoader label="mis solicitudes" />}>
             <PermisosStatusWidget />
+          </Suspense>
+        );
+      case "compensatorios":
+        return (
+          <Suspense fallback={<SectionLoader label="feriados trabajados" />}>
+            <PermisosCompensatorios isTalentoHumano={isTalentRole} />
           </Suspense>
         );
       case "consolidado":
@@ -274,177 +284,69 @@ const PermisosPage = () => {
     }
   };
 
+ const show = (v) => (loadingSummary ? "…" : v);
  return (
  <div className={containerClass}>
- <div>
- <p className="text-[11px] font-semibold uppercase tracking-widest text-slate-400 mb-0.5">
- Talento Humano
- </p>
- <h1 className="text-xl font-semibold text-slate-900">Permisos y Vacaciones</h1>
- <p className="mt-1 text-sm text-slate-500">
- Gestiona solicitudes, aprobaciones y justificantes en un solo lugar.
- </p>
- </div>
+ <PageHero
+ eyebrow="Talento Humano"
+ title="Permisos y vacaciones"
+ subtitle="Pide permisos o vacaciones, sigue su aprobación y sube tus justificantes en un solo lugar."
+ icon={FiCalendar}
+ accents={[FiSun, FiCheckCircle, FiFileText]}
+ chips={!isGerenciaGeneral && !loadingSummary ? [{ icon: FiSun, label: `${remainingDays < 0 ? "Déficit" : "Disponibles"}: ${formatVacationDaysHours(Math.abs(remainingDays)).shortText}` }] : []}
+ actions={!isGerenciaGeneral ? (
+ <HeroButton icon={FiPlus} primary onClick={() => setOpenModal(true)}>{submitted ? "Pedir otro" : "Nueva solicitud"}</HeroButton>
+ ) : null}
+ />
 
  {!isGerenciaGeneral && (
- <Card className="border border-gray-200 shadow-sm">
- <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
- <div className="flex items-center gap-3">
- <div className="p-3 bg-blue-50 rounded-xl text-blue-600">
- <FiCalendar size={20} />
- </div>
- <div>
- <p className="text-lg font-semibold text-gray-900">
- Solicita un permiso o vacaciones
- </p>
- <p className="text-sm text-gray-500">
- Abre el flujo guiado y completa tu solicitud en unos pasos.
- </p>
- </div>
- </div>
- <Button
- variant="primary"
- onClick={() => setOpenModal(true)}
- className="ml-auto"
- >
- {submitted ? "Crear otra solicitud" : "Nueva solicitud"}
- </Button>
- </div>
- </Card>
- )}
-
- {!isGerenciaGeneral && (
- <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
- <Card className={`p-4 border ${remainingDays < 0 ? "border-red-200 bg-red-50" : "border-emerald-200 bg-emerald-50"}`}>
-            <p className={`text-xs font-semibold uppercase ${remainingDays < 0 ? "text-red-700" : "text-emerald-700"}`}>
-              {remainingDays < 0 ? "Déficit" : "Disponibles"}
-            </p>
-            <p className={`text-2xl font-bold ${remainingDays < 0 ? "text-red-800" : "text-emerald-800"}`}>
-              {loadingSummary ? "..." : formatVacationDaysHours(Math.abs(remainingDays)).shortText}
-            </p>
-            <p className={`text-xs ${remainingDays < 0 ? "text-red-700/80" : "text-emerald-700/80"}`}>
-              {remainingDays < 0
-                ? `−${formatVacationDaysHours(Math.abs(remainingDays)).decimalText}`
-                : remainingVacationDisplay.decimalText}
-            </p>
-          </Card>
- <Card className="p-4 border border-blue-200 bg-blue-50">
- <p className="text-xs font-semibold uppercase text-blue-700">Solicitados</p>
- <p className="text-2xl font-bold text-blue-800">
- {loadingSummary ? "..." : requestedVacationDisplay.shortText}
- </p>
- <p className="text-xs text-blue-700/80">{requestedVacationDisplay.decimalText}</p>
- </Card>
- <Card className="p-4 border border-green-200 bg-green-50">
- <p className="text-xs font-semibold uppercase text-green-700">Aprobados</p>
- <p className="text-2xl font-bold text-green-800">
- {loadingSummary ? "..." : approvedVacationDisplay.shortText}
- </p>
- <p className="text-xs text-green-700/80">{approvedVacationDisplay.decimalText}</p>
- </Card>
- <Card className="p-4 border border-rose-200 bg-rose-50">
- <p className="text-xs font-semibold uppercase text-rose-700">Rechazados</p>
- <p className="text-2xl font-bold text-rose-800">
- {loadingSummary ? "..." : rejectedVacationDisplay.shortText}
- </p>
- <p className="text-xs text-rose-700/80">{rejectedVacationDisplay.decimalText}</p>
- </Card>
- <Card className="p-4 border border-slate-200 bg-slate-50">
- <p className="text-xs font-semibold uppercase text-slate-700">Cancelados</p>
- <p className="text-2xl font-bold text-slate-800">
- {loadingSummary ? "..." : cancelledVacationDisplay.shortText}
- </p>
- <p className="text-xs text-slate-700/80">{cancelledVacationDisplay.decimalText}</p>
- </Card>
+ <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+ <StatTile index={0} icon={remainingDays < 0 ? FiAlertTriangle : FiSun} tone={remainingDays < 0 ? "bg-rose-50 text-rose-600" : "bg-emerald-50 text-emerald-600"} label={remainingDays < 0 ? "Déficit" : "Disponibles"} value={show(formatVacationDaysHours(Math.abs(remainingDays)).shortText)} hint={remainingDays < 0 ? `−${formatVacationDaysHours(Math.abs(remainingDays)).decimalText}` : (remainingVacationDisplay.decimalText !== remainingVacationDisplay.shortText ? remainingVacationDisplay.decimalText : "Saldo de vacaciones")} />
+ <StatTile index={1} icon={FiClock} tone="bg-blue-50 text-blue-600" label="Solicitados" value={show(requestedVacationDisplay.shortText)} hint={requestedVacationDisplay.decimalText !== requestedVacationDisplay.shortText ? requestedVacationDisplay.decimalText : "Este periodo"} />
+ <StatTile index={2} icon={FiCheckCircle} tone="bg-emerald-50 text-emerald-600" label="Aprobados" value={show(approvedVacationDisplay.shortText)} hint={approvedVacationDisplay.decimalText !== approvedVacationDisplay.shortText ? approvedVacationDisplay.decimalText : "Este periodo"} />
+ <StatTile index={3} icon={FiXCircle} tone="bg-rose-50 text-rose-600" label="Rechazados" value={show(rejectedVacationDisplay.shortText)} hint={rejectedVacationDisplay.decimalText !== rejectedVacationDisplay.shortText ? rejectedVacationDisplay.decimalText : "Este periodo"} />
+ <StatTile index={4} icon={FiXCircle} tone="bg-slate-100 text-slate-600" label="Cancelados" value={show(cancelledVacationDisplay.shortText)} hint={cancelledVacationDisplay.decimalText !== cancelledVacationDisplay.shortText ? cancelledVacationDisplay.decimalText : "Este periodo"} />
  </div>
  )}
 
- {!isGerenciaGeneral &&
- vacationSummary &&
- !loadingSummary &&
- vacationSummary.eligible === false &&
- !vacationSummary.missing_hire_date && (
- <Card className="border border-blue-200 bg-blue-50">
- <div className="p-4 text-sm text-blue-700">
- Aun no cumples un año de trabajo. Tus dias de vacaciones se acreditaran desde{" "}
- <strong>{vacationSummary.eligible_from || "la fecha de aniversario"}</strong>. Puedes solicitar
- vacaciones adelantadas; saldo actual: <strong>{remainingVacationDisplay.text}</strong>.
+ {!isGerenciaGeneral && vacationSummary && !loadingSummary && vacationSummary.eligible === false && !vacationSummary.missing_hire_date && (
+ <div role="alert" className="flex items-start gap-2 rounded-2xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-700">
+ <FiAlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+ <span>Aún no cumples un año de trabajo. Tus días de vacaciones se acreditan desde{" "}
+ <strong>{vacationSummary.eligible_from || "la fecha de aniversario"}</strong>. Puedes pedir vacaciones adelantadas; saldo actual: <strong>{remainingVacationDisplay.text}</strong>.</span>
  </div>
- </Card>
  )}
 
- {!isGerenciaGeneral &&
- vacationSummary &&
- !loadingSummary &&
- vacationSummary.eligible !== false &&
- remainingDays >= 0 &&
- remainingDays <= 3 && (
- <Card className="border border-amber-200 bg-amber-50">
- <div className="p-4 text-sm text-amber-700">
- Estas cerca de completar tus dias de vacaciones. Te quedan{" "}
- <strong>{formatVacationDaysHours(Math.max(remainingDays, 0)).text}</strong> disponibles.
+ {!isGerenciaGeneral && vacationSummary && !loadingSummary && vacationSummary.eligible !== false && remainingDays >= 0 && remainingDays <= 3 && (
+ <div role="alert" className="flex items-start gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700">
+ <FiAlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+ <span>Estás cerca de agotar tus vacaciones: te quedan <strong>{formatVacationDaysHours(Math.max(remainingDays, 0)).text}</strong>.</span>
  </div>
- </Card>
  )}
 
  {!isGerenciaGeneral && vacationSummary && !loadingSummary && remainingDays < 0 && (
-        <Card className="border border-red-300 bg-red-50">
-          <div className="p-4 text-sm text-red-800">
-            Tu saldo de vacaciones es negativo. Déficit actual:{" "}
-            <strong>{formatVacationDaysHours(Math.abs(remainingDays)).text}</strong>. Consulta con Talento Humano
-            para regularizar.
-          </div>
-        </Card>
-      )}
-
- {!isGerenciaGeneral && vacationSummary?.missing_hire_date && (
- <Card className="border border-amber-200 bg-amber-50">
- <div className="p-4 text-sm text-amber-700">
- Falta registrar la <strong>fecha de ingreso</strong> en el perfil del colaborador.
- Talento humano debe completarla para calcular correctamente las vacaciones.
+ <div role="alert" className="flex items-start gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+ <FiAlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+ <span>Tu saldo de vacaciones es negativo: <strong>{formatVacationDaysHours(Math.abs(remainingDays)).text}</strong>. Consulta con Talento Humano para regularizarlo.</span>
  </div>
- </Card>
  )}
 
- <section className="space-y-4">
- <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
- {availableSections.map((sectionId) => {
- const meta = SECTION_META[sectionId];
- const Icon = meta.icon;
- const isActive = activeSection === sectionId;
+ {!isGerenciaGeneral && vacationSummary?.missing_hire_date && (
+ <div role="alert" className="flex items-start gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700">
+ <FiAlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+ <span>Falta registrar tu <strong>fecha de ingreso</strong>. Talento Humano debe completarla para calcular bien tus vacaciones.</span>
+ </div>
+ )}
 
- return (
- <button
- key={sectionId}
- type="button"
- onClick={() => setActiveSection(sectionId)}
- className="text-left rounded-2xl border p-4 transition-colors cursor-pointer"
- style={isActive
- ? { borderColor: "#2563EB", background: "#EFF6FF", boxShadow: "0 2px 10px rgba(0,0,0,0.06)" }
- : { borderColor: "#E5E7EB", background: "#FFFFFF" }
- }
- >
- <div className="flex items-start gap-3">
- <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
- style={isActive ? { background: "#2563EB", color: "#FFFFFF" } : { background: "#F3F4F6", color: "#6B7280" }}>
- <Icon size={18} />
- </div>
- <div className="min-w-0">
- <p className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">
- {meta.subtitle}
- </p>
- <h3 className="text-sm font-semibold text-slate-900 mt-0.5">
- {meta.title}
- </h3>
- <p className="text-xs text-slate-500 mt-1 leading-relaxed">
- {meta.description}
- </p>
- </div>
- </div>
- </button>
- );
- })}
- </div>
+ <section className="flex flex-col gap-4">
+ {availableSections.length > 1 && (
+ <AnimatedTabs
+ layoutId="permisos-secciones"
+ active={activeSection}
+ onChange={setActiveSection}
+ tabs={availableSections.map((id) => ({ key: id, label: SECTION_META[id].title, icon: SECTION_META[id].icon }))}
+ />
+ )}
 
  {renderActiveSection()}
  </section>

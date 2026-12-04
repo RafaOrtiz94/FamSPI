@@ -51,19 +51,19 @@ export default function ContactsPage() {
       key: "name", header: "Contacto",
       render: (c) => (
         <div className="min-w-0">
-          <button type="button" onClick={(e) => { e.stopPropagation(); setUrl({ sel: c.id }, { replace: false }); }} className="max-w-full truncate text-left font-medium text-fam-text hover:text-fam-action">{nameOf(c)}</button>
-          {c.job_title && <div className="truncate text-[13px] text-fam-muted">{c.job_title}</div>}
+          <button type="button" onClick={(e) => { e.stopPropagation(); setUrl({ sel: c.id }, { replace: false }); }} className="max-w-full truncate text-left font-medium text-slate-900 hover:text-blue-600">{nameOf(c)}</button>
+          {c.job_title && <div className="truncate text-[13px] text-slate-600">{c.job_title}</div>}
         </div>
       ),
     },
     {
       key: "account_name", header: "Cuenta",
       render: (c) => (c.account_id
-        ? <Link to={`${BASE}/accounts/${c.account_id}`} onClick={(e) => e.stopPropagation()} className="text-fam-action underline underline-offset-2">{c.account_name || "Abrir cuenta"}</Link>
-        : <span className="text-fam-muted">Sin cuenta</span>),
+        ? <Link to={`${BASE}/accounts/${c.account_id}`} onClick={(e) => e.stopPropagation()} className="text-blue-600 underline underline-offset-2">{c.account_name || "Abrir cuenta"}</Link>
+        : <span className="text-slate-600">Sin cuenta</span>),
     },
-    { key: "email", header: "Correo", hideBelow: "md", render: (c) => (c.email ? <a href={`mailto:${c.email}`} onClick={(e) => e.stopPropagation()} className="text-fam-action underline underline-offset-2">{c.email}</a> : <span className="text-fam-muted">—</span>) },
-    { key: "phone", header: "Teléfono", hideBelow: "lg", render: (c) => (c.phone || c.mobile ? <a href={`tel:${String(c.phone || c.mobile).replace(/\s+/g, "")}`} onClick={(e) => e.stopPropagation()} className="fam-numeric text-fam-action underline underline-offset-2">{c.phone || c.mobile}</a> : <span className="text-fam-muted">—</span>) },
+    { key: "email", header: "Correo", hideBelow: "md", render: (c) => (c.email ? <a href={`mailto:${c.email}`} onClick={(e) => e.stopPropagation()} className="text-blue-600 underline underline-offset-2">{c.email}</a> : <span className="text-slate-600">—</span>) },
+    { key: "phone", header: "Teléfono", hideBelow: "lg", render: (c) => (c.phone || c.mobile ? <a href={`tel:${String(c.phone || c.mobile).replace(/\s+/g, "")}`} onClick={(e) => e.stopPropagation()} className="fam-numeric text-blue-600 underline underline-offset-2">{c.phone || c.mobile}</a> : <span className="text-slate-600">—</span>) },
   ];
   const visibleColumns = selected ? columns.filter((c) => c.key !== "phone") : columns;
 
@@ -130,8 +130,8 @@ export default function ContactsPage() {
               <DefList
                 items={[
                   { label: "Cargo", value: selected.job_title },
-                  { label: "Cuenta", value: selected.account_id ? <Link to={`${BASE}/accounts/${selected.account_id}`} className="text-fam-action underline underline-offset-2">{selected.account_name || "Abrir cuenta"}</Link> : null },
-                  { label: "Correo", value: selected.email ? <a href={`mailto:${selected.email}`} className="break-all text-fam-action underline underline-offset-2">{selected.email}</a> : null },
+                  { label: "Cuenta", value: selected.account_id ? <Link to={`${BASE}/accounts/${selected.account_id}`} className="text-blue-600 underline underline-offset-2">{selected.account_name || "Abrir cuenta"}</Link> : null },
+                  { label: "Correo", value: selected.email ? <a href={`mailto:${selected.email}`} className="break-all text-blue-600 underline underline-offset-2">{selected.email}</a> : null },
                   { label: "Teléfono", value: selected.phone },
                   { label: "Móvil", value: selected.mobile },
                   { label: "Área", value: selected.department },

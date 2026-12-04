@@ -57,3 +57,10 @@ Módulo de gestión de permisos laborales (ausencias justificadas). Cubre el flu
 ## 9. Notas técnicas
 - Módulo con flujo de estado complejo (parcial → final → cancelar)
 - Integración con firma digital para cobertura legal (`legal-coverage`, `legal-verification`)
+
+## Días compensatorios (feriados trabajados) — 2026-11-30
+- Migración `374_permisos_dias_compensatorios.sql` (tabla `permisos_dias_compensatorios`, columna `permisos_vacaciones.compensatorio_id`, CHECK de `tipo_permiso` ampliado con `compensatorio`). Aplicada en Neon producción el 2026-11-30.
+- Servicio `diasCompensatorios.service.js`; rutas `/permisos/compensatorios/*` (mios, registrar, pendientes y historial y verificar solo `talento_humano`/`gerencia`).
+- Registro: el colaborador declara un feriado ya ocurrido (validado con `security.holidays.ec`). Se cruza con `user_attendance_records`: salida marcada y `total_hours` >= jornada estándar (`ATTENDANCE_STANDARD_WORK_HOURS`, 8) => se verifica solo (`verificacion_origen='asistencia'`); si no, queda `registrado` y lo verifica Talento Humano con el motivo del cruce a la vista.
+- 1 feriado = 1 día, sin caducidad. Estado efectivo derivado de la solicitud ligada: disponible / reservado / usado (rechazar o cancelar libera el día).
+- Canje: `tipo_permiso='compensatorio'`, 1 día, aprobación definitiva del jefe en un paso (`AUTO_FINAL_PERMISO_TYPES`).

@@ -3,7 +3,7 @@
 // compra y acciones. Cada cierre explica su consecuencia antes de confirmarse.
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { FiCheck, FiFileText, FiPlus } from "react-icons/fi";
+import { FiBriefcase, FiCalendar, FiCheck, FiCheckSquare, FiFileText, FiMap, FiPlus } from "react-icons/fi";
 import Modal from "../../../core/ui/components/Modal";
 import {
   changeOpportunityStage, closeOpportunityLost, closeOpportunityWon, fetchAccounts, fetchActivities, fetchLostReasons,
@@ -36,16 +36,16 @@ function StageTrack({ stages, currentId, canMove, movingId, onMove }) {
   const currentIndex = stages.findIndex((s) => s.id === currentId);
   if (!stages.length) return null;
   return (
-    <nav aria-label="Fases de la oportunidad" className="mb-6">
+    <nav aria-label="Fases de la oportunidad" className="mb-6 rounded-3xl border border-slate-200 bg-white p-4 sm:px-5">
       {/* Móvil: resumen de la fase actual + selector */}
       <div className="sm:hidden">
-        <p className="text-[13px] text-fam-muted">Fase {currentIndex >= 0 ? currentIndex + 1 : "—"} de {stages.length}</p>
+        <p className="mb-2 text-[13px] text-slate-600">Fase {currentIndex >= 0 ? currentIndex + 1 : "—"} de {stages.length}</p>
         {canMove ? (
           <SelectInput aria-label="Cambiar fase" value={currentId || ""} disabled={Boolean(movingId)} onChange={(e) => { const s = stages.find((x) => x.id === e.target.value); if (s) onMove(s); }}>
             {currentIndex < 0 && <option value="">Sin fase</option>}
             {stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </SelectInput>
-        ) : <p className="text-sm font-semibold text-fam-text">{stages[currentIndex]?.name || "Sin fase"}</p>}
+        ) : <p className="text-sm font-semibold text-slate-900">{stages[currentIndex]?.name || "Sin fase"}</p>}
       </div>
       <ol className="hidden sm:flex">
         {stages.map((s, i) => {
@@ -54,16 +54,16 @@ function StageTrack({ stages, currentId, canMove, movingId, onMove }) {
             <span className="flex min-w-0 flex-col items-start gap-1.5">
               <span className="flex w-full items-center">
                 <span className={cx(
-                  "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[11px] font-semibold",
-                  state === "done" && "border-fam-control bg-fam-subtle text-fam-text",
-                  state === "current" && "border-fam-action bg-fam-action text-fam-on-action",
-                  state === "pending" && "border-fam-border bg-fam-surface text-fam-muted",
+                  "flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-xs font-semibold",
+                  state === "done" && "border-emerald-200 bg-emerald-50 text-emerald-700",
+                  state === "current" && "border-blue-600 bg-blue-600 text-white",
+                  state === "pending" && "border-slate-200 bg-white text-slate-600",
                 )}>
                   {state === "done" ? <FiCheck className="h-3.5 w-3.5" aria-hidden="true" /> : i + 1}
                 </span>
-                {i < stages.length - 1 && <span className={cx("h-px flex-1", i < currentIndex ? "bg-fam-control" : "bg-fam-border")} aria-hidden="true" />}
+                {i < stages.length - 1 && <span className={cx("h-px flex-1", i < currentIndex ? "bg-emerald-200" : "bg-slate-200")} aria-hidden="true" />}
               </span>
-              <span className={cx("pr-3 text-left text-[13px] leading-tight", state === "current" ? "font-semibold text-fam-text" : "text-fam-muted")}>
+              <span className={cx("pr-3 text-left text-[13px] leading-tight", state === "current" ? "font-semibold text-slate-900" : "text-slate-600")}>
                 {s.name}
                 <span className="sr-only">{state === "done" ? " (completada)" : state === "current" ? " (fase actual)" : " (pendiente)"}</span>
               </span>
@@ -72,10 +72,10 @@ function StageTrack({ stages, currentId, canMove, movingId, onMove }) {
           return (
             <li key={s.id} className="min-w-0 flex-1" aria-current={state === "current" ? "step" : undefined}>
               {canMove && state !== "current" ? (
-                <button type="button" disabled={Boolean(movingId)} onClick={() => onMove(s)} title={`Mover a ${s.name}`} className="w-full rounded-md py-1 text-left transition-colors duration-100 hover:bg-fam-subtle disabled:opacity-60">
+                <button type="button" disabled={Boolean(movingId)} onClick={() => onMove(s)} title={`Mover a ${s.name}`} className="w-full rounded-xl px-1 py-1 text-left transition-colors duration-100 hover:bg-slate-50 disabled:opacity-60">
                   {node}
                 </button>
-              ) : <div className="py-1">{node}</div>}
+              ) : <div className="px-1 py-1">{node}</div>}
             </li>
           );
         })}
@@ -102,7 +102,7 @@ function WonModal({ opp, onClose, onDone }) {
   return (
     <Modal open title="Cerrar como ganada" onClose={onClose} maxWidth="max-w-md" disableClose={busy}>
       <form onSubmit={submit} noValidate>
-        <p className="mb-4 text-sm text-fam-muted">“{opp.name}” quedará cerrada y su monto contará como vendido en la cuenta. No se puede reabrir desde aquí.</p>
+        <p className="mb-4 text-sm text-slate-600">“{opp.name}” quedará cerrada y su monto contará como vendido en la cuenta. No se puede reabrir desde aquí.</p>
         <ErrorNote message={error} className="mb-4" />
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Monto ganado (USD)">{(p) => <TextInput {...p} type="number" min="0" step="0.01" value={form.won_amount} onChange={set("won_amount")} className="fam-numeric" autoFocus />}</Field>
@@ -148,7 +148,7 @@ function LostModal({ opp, onClose, onDone }) {
   return (
     <Modal open title="Cerrar como perdida" onClose={onClose} maxWidth="max-w-md" disableClose={busy}>
       <form onSubmit={submit} noValidate>
-        <p className="mb-4 text-sm text-fam-muted">“{opp.name}” saldrá del embudo. El motivo alimenta los reportes de pérdidas.</p>
+        <p className="mb-4 text-sm text-slate-600">“{opp.name}” saldrá del embudo. El motivo alimenta los reportes de pérdidas.</p>
         <ErrorNote message={error} className="mb-4" />
         {reasons !== null && reasons.length === 0 && <ErrorNote message="No hay motivos de pérdida configurados. Pide a un administrador que los cree en Configuración." className="mb-4" />}
         <div className="space-y-4">
@@ -209,7 +209,7 @@ function WorkProjectModal({ opp, onClose }) {
         <ErrorNote message={error} className="mb-4" />
         {workspaces === null ? <Skeleton className="h-40 w-full" /> : (
           <div className="grid gap-4 sm:grid-cols-2">
-            {workspaces.length === 0 && <p className="rounded-lg bg-fam-warning-bg px-3 py-2 text-sm text-fam-warning sm:col-span-2">No tienes espacios de trabajo. Crea uno primero en Work Management.</p>}
+            {workspaces.length === 0 && <p className="rounded-2xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-700 sm:col-span-2">No tienes espacios de trabajo. Crea uno primero en Work Management.</p>}
             <div className="sm:col-span-2">
               <Field label="Espacio de trabajo">
                 {(p) => (
@@ -333,16 +333,16 @@ export default function OpportunityDetailPage() {
           </>
         )}
       >
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px] text-fam-muted">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px] text-slate-600">
           <StatusBadge of={opportunityStatus} value={opp.status} />
           {opp.blue_sheet_id && (!opp.health_status || opp.health_status === "gray")
             ? <Badge tone={blueSheetStatus(opp.blue_sheet_status).tone}>Blue Sheet: {blueSheetStatus(opp.blue_sheet_status).label.toLowerCase()}</Badge>
             : <Badge tone={h.tone}>{h.label}</Badge>}
-          {opp.opportunity_code && <span className="fam-id text-fam-text">{opp.opportunity_code}</span>}
+          {opp.opportunity_code && <span className="fam-id text-slate-900">{opp.opportunity_code}</span>}
           {opp.account_id
-            ? <Link to={`${BASE}/accounts/${opp.account_id}`} className="text-fam-action underline underline-offset-2">{opp.account_name}</Link>
+            ? <Link to={`${BASE}/accounts/${opp.account_id}`} className="text-blue-600 underline underline-offset-2">{opp.account_name}</Link>
             : <span>Sin cuenta</span>}
-          {opp.owner_name && <span>Responsable: <span className="text-fam-text">{opp.owner_name}</span></span>}
+          {opp.owner_name && <span>Responsable: <span className="text-slate-900">{opp.owner_name}</span></span>}
         </div>
       </PageHeader>
 
@@ -359,21 +359,21 @@ export default function OpportunityDetailPage() {
       />
 
       {opp.status === "lost" && (
-        <p className="mb-6 rounded-lg bg-fam-danger-bg px-4 py-3 text-sm text-fam-danger">
+        <p className="mb-6 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
           Perdida{opp.lost_reason_name ? `: ${opp.lost_reason_name}` : ""}{opp.lost_reason_detail ? ` — ${opp.lost_reason_detail}` : ""}
         </p>
       )}
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
         <div className="space-y-6">
-          <Panel title="Datos del negocio" actions={isOpen && <Btn size="sm" onClick={() => setDialog("complete")}>Editar</Btn>}>
+          <Panel title="Datos del negocio" icon={FiBriefcase} actions={isOpen && <Btn size="sm" onClick={() => setDialog("complete")}>Editar</Btn>}>
             {missing.length > 0 && isOpen && (
-              <p className="mb-4 rounded-lg bg-fam-warning-bg px-3 py-2 text-[13px] text-fam-warning">Faltan: {missing.map((f) => f.label.toLowerCase()).join(", ")}.</p>
+              <p className="mb-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] text-amber-700">Faltan: {missing.map((f) => f.label.toLowerCase()).join(", ")}.</p>
             )}
             <DefList
               columns={2}
               items={[
-                { label: "Cuenta", value: opp.account_id ? <Link to={`${BASE}/accounts/${opp.account_id}`} className="text-fam-action underline underline-offset-2">{opp.account_name}</Link> : null },
+                { label: "Cuenta", value: opp.account_id ? <Link to={`${BASE}/accounts/${opp.account_id}`} className="text-blue-600 underline underline-offset-2">{opp.account_name}</Link> : null },
                 { label: "RUC de la cuenta", value: opp.account_ruc ? <span className="fam-id">{opp.account_ruc}</span> : null },
                 { label: "Fuente", value: opp.source ? opportunitySource(opp.source) : null },
                 { label: "Fase", value: stage?.name || opp.stage_name },
@@ -382,30 +382,30 @@ export default function OpportunityDetailPage() {
               ]}
             />
             {opp.description && (
-              <div className="mt-4 border-t border-fam-border pt-4">
-                <p className="mb-1 text-[13px] text-fam-muted">Descripción</p>
-                <p className="whitespace-pre-wrap text-sm text-fam-text">{opp.description}</p>
+              <div className="mt-4 border-t border-slate-200 pt-4">
+                <p className="mb-1 text-[13px] text-slate-600">Descripción</p>
+                <p className="whitespace-pre-wrap text-sm text-slate-900">{opp.description}</p>
               </div>
             )}
           </Panel>
 
-          <Panel title="Actividades" flush actions={<Btn variant="primary" size="sm" icon={FiPlus} onClick={() => setDialog("activity")}>Agregar</Btn>}>
+          <Panel title="Actividades" icon={FiCalendar} tone="bg-amber-50 text-amber-600" flush actions={<Btn variant="primary" size="sm" icon={FiPlus} onClick={() => setDialog("activity")}>Agregar</Btn>}>
             {activities === null ? <div className="p-4"><Skeleton className="h-16 w-full" /></div> : activities.length === 0 ? (
-              <p className="px-5 py-6 text-sm text-fam-muted">Aún no hay actividades en esta oportunidad. Registra la primera llamada, visita o reunión.</p>
+              <p className="mb-0 px-[1.25rem] py-6 text-sm text-slate-600">Aún no hay actividades en esta oportunidad. Registra la primera llamada, visita o reunión.</p>
             ) : (
-              <ul className="divide-y divide-fam-border">
+              <ul className="divide-y divide-slate-200">
                 {[...pending, ...done].map((a) => {
                   const d = a.scheduled_at ? daysFromToday(a.scheduled_at) : null;
                   const overdue = a.status === "scheduled" && d !== null && d < 0;
                   return (
                     <li key={a.id}>
-                      <Link to={`${BASE}/activities?view=${a.status === "scheduled" ? "pendientes" : a.status === "completed" ? "completadas" : a.status === "cancelled" ? "canceladas" : "seguimiento"}&scope=team&sel=${a.id}`} className="flex items-center gap-3 px-4 py-3 transition-colors duration-100 hover:bg-fam-subtle sm:px-5">
+                      <Link to={`${BASE}/activities?view=${a.status === "scheduled" ? "pendientes" : a.status === "completed" ? "completadas" : a.status === "cancelled" ? "canceladas" : "seguimiento"}&scope=team&sel=${a.id}`} className="flex items-center gap-3 px-4 py-3 transition-colors duration-100 hover:bg-slate-50 sm:px-5">
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-medium text-fam-text">{a.subject}</span>
-                          <span className="block text-[13px] text-fam-muted">{activityType(a.activity_type)}{a.owner_name ? ` · ${a.owner_name}` : ""}</span>
+                          <span className="block truncate text-sm font-medium text-slate-900">{a.subject}</span>
+                          <span className="block text-[13px] text-slate-600">{activityType(a.activity_type)}{a.owner_name ? ` · ${a.owner_name}` : ""}</span>
                         </span>
                         <StatusBadge of={activityStatus} value={a.status} />
-                        <span className={cx("fam-numeric hidden w-24 shrink-0 text-right text-[13px] sm:block", overdue ? "font-medium text-fam-danger" : "text-fam-muted")}>
+                        <span className={cx("fam-numeric hidden w-24 shrink-0 text-right text-[13px] sm:block", overdue ? "font-medium text-rose-700" : "text-slate-600")}>
                           {a.scheduled_at ? (a.status === "scheduled" ? relativeDay(a.scheduled_at) : date(a.completed_at || a.scheduled_at)) : "sin fecha"}
                         </span>
                       </Link>
@@ -418,9 +418,9 @@ export default function OpportunityDetailPage() {
         </div>
 
         <div className="space-y-6">
-          <Panel title="Blue Sheet del cliente" hint={opp.account_name ? `Compartido por todas las oportunidades de ${opp.account_name}` : undefined} actions={opp.account_id ? <Btn variant="link" to={blueSheetPathFor(opp)}>{opp.blue_sheet_id ? "Abrir" : "Iniciar"}</Btn> : <Btn variant="link" onClick={() => setDialog("account-link")}>Vincular cuenta</Btn>}>
+          <Panel title="Blue Sheet del cliente" icon={FiFileText} tone="bg-indigo-50 text-indigo-600" hint={opp.account_name ? `Compartido por todas las oportunidades de ${opp.account_name}` : undefined} actions={opp.account_id ? <Btn size="sm" to={blueSheetPathFor(opp)}>{opp.blue_sheet_id ? "Abrir" : "Iniciar"}</Btn> : <Btn size="sm" onClick={() => setDialog("account-link")}>Vincular cuenta</Btn>}>
             {!opp.blue_sheet_id ? (
-              <p className="text-sm text-fam-muted">
+              <p className="text-sm text-slate-600">
                 {!opp.account_id ? "El Blue Sheet es uno por cliente: vincula esta oportunidad a una cuenta para iniciarlo." : opp.requires_blue_sheet || opp.stage_requires_bs ? "Esta etapa requiere Blue Sheet y el cliente aún no lo tiene." : "El cliente aún no tiene Blue Sheet. Documenta la estrategia para medir la salud del negocio."}
               </p>
             ) : (
@@ -436,19 +436,19 @@ export default function OpportunityDetailPage() {
             )}
           </Panel>
 
-          <Panel title="Recorrido" hint="Avance del Business Case o de la compra" actions={<Btn variant="link" onClick={() => setDialog("purchase")}>Nuevo requerimiento</Btn>}>
+          <Panel title="Recorrido" icon={FiMap} tone="bg-emerald-50 text-emerald-600" hint="Avance del Business Case o de la compra" actions={<Btn size="sm" icon={FiPlus} onClick={() => setDialog("purchase")}>Nuevo requerimiento</Btn>}>
             <JourneyPanel opportunityId={opp.id} reloadKey={purchaseKey} />
           </Panel>
 
-          <Panel title="Acciones abiertas" hint="Del Blue Sheet">
-            {actionItems.length === 0 ? <p className="text-sm text-fam-muted">Sin acciones abiertas.</p> : (
+          <Panel title="Acciones abiertas" icon={FiCheckSquare} tone="bg-blue-50 text-blue-600" hint="Del Blue Sheet">
+            {actionItems.length === 0 ? <p className="text-sm text-slate-600">Sin acciones abiertas.</p> : (
               <ul className="space-y-2">
                 {actionItems.map((a) => {
                   const late = a.due_date && daysFromToday(a.due_date) < 0;
                   return (
                     <li key={a.id} className="flex items-baseline justify-between gap-3 text-sm">
-                      <span className="min-w-0 text-fam-text">{a.title}</span>
-                      {a.due_date && <span className={cx("fam-numeric shrink-0 text-[13px]", late ? "font-medium text-fam-danger" : "text-fam-muted")}>{late ? `venció ${relativeDay(a.due_date)}` : relativeDay(a.due_date)}</span>}
+                      <span className="min-w-0 text-slate-900">{a.title}</span>
+                      {a.due_date && <span className={cx("fam-numeric shrink-0 text-[13px]", late ? "font-medium text-rose-700" : "text-slate-600")}>{late ? `venció ${relativeDay(a.due_date)}` : relativeDay(a.due_date)}</span>}
                     </li>
                   );
                 })}

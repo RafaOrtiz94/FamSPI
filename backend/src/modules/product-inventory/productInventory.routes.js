@@ -22,6 +22,7 @@ router.post("/imports/preview", verifyToken, requireRole([...inventoryRoles, "ba
 router.post("/imports", verifyToken, requireRole([...inventoryRoles, "backoffice_comercial"]), ctrl.confirmImport);
 router.get("/", verifyToken, requireRole(readers), ctrl.listCurrent);
 router.get("/imports", verifyToken, requireRole(readers), ctrl.listImports);
+router.get("/kit-openings", verifyToken, requireRole(readers), ctrl.listKitOpenings);
 router.get("/alerts", verifyToken, requireRole(readers), ctrl.getAlerts);
 router.get("/planning", verifyToken, requireRole(readers), ctrl.getPlanning);
 router.get("/export", verifyToken, requireRole(readers), ctrl.exportReport);
@@ -29,6 +30,8 @@ router.get("/groups", verifyToken, requireRole(readers), ctrl.listGroups);
 // Cambios: solo Logística y Operaciones.
 router.patch("/settings/:code", verifyToken, requireRole(inventoryRoles), ctrl.setProductSettings);
 router.patch("/links/:code", verifyToken, requireRole(inventoryRoles), ctrl.setCatalogLink);
+router.patch("/presentations/:code", verifyToken, requireRole(inventoryRoles), ctrl.setPresentationEquivalence);
+router.post("/presentations/:code/pair-unit", verifyToken, requireRole(inventoryRoles), ctrl.pairUnitCode);
 router.patch("/groups/:group", verifyToken, requireRole(inventoryRoles), ctrl.setGroupExcluded);
 
 module.exports = router;

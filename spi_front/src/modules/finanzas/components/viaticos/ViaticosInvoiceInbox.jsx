@@ -71,21 +71,21 @@ export default function ViaticosInvoiceInbox({ month, allowances = [], showToast
 
   return (
     <section className={`${SURFACE} overflow-hidden`}>
-      <div className="flex flex-col gap-3 border-b border-fam-border px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
+      <div className="flex flex-col gap-3 border-b border-slate-200 px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <FiInbox size={14} className="text-fam-muted" />
-            <p className="text-sm font-semibold text-fam-text">Facturas automaticas</p>
-            {pending.length > 0 && <span className="rounded-full bg-fam-warning-bg px-2 py-0.5 text-[11px] font-bold text-fam-warning">{pending.length} sin colocar</span>}
+            <FiInbox size={14} className="text-slate-600" />
+            <p className="text-sm font-semibold text-slate-900">Facturas automaticas</p>
+            {pending.length > 0 && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-bold text-amber-700">{pending.length} sin colocar</span>}
           </div>
           {data.mailboxes.length > 0 ? (
-            <p className="mt-1 flex flex-wrap items-center gap-1 text-xs text-fam-muted">
+            <p className="mt-1 flex flex-wrap items-center gap-1 text-xs text-slate-600">
               <FiMail size={12} /> Pide al proveedor que envie la factura electronica a
-              {data.mailboxes.map((m) => <span key={m} className="font-mono font-semibold text-fam-text">{m}</span>)}
+              {data.mailboxes.map((m) => <span key={m} className="font-mono font-semibold text-slate-900">{m}</span>)}
               y se carga sola en la salida de esa fecha.
             </p>
           ) : (
-            <p className="mt-1 text-xs text-fam-muted">Sube un solo TXT de "comprobantes recibidos" del SRI y cada factura se carga en la salida de su fecha.</p>
+            <p className="mt-1 text-xs text-slate-600">Sube un solo TXT de "comprobantes recibidos" del SRI y cada factura se carga en la salida de su fecha.</p>
           )}
         </div>
         <div className="flex shrink-0 flex-wrap gap-2">
@@ -107,9 +107,9 @@ export default function ViaticosInvoiceInbox({ month, allowances = [], showToast
       </div>
 
       {loading ? (
-        <div className="flex items-center gap-2 px-5 py-3 text-sm text-fam-muted"><Spinner /> Cargando...</div>
+        <div className="flex items-center gap-2 px-5 py-3 text-sm text-slate-600"><Spinner /> Cargando...</div>
       ) : (
-        <p className="px-5 py-3 text-xs text-fam-muted">
+        <p className="px-5 py-3 text-xs text-slate-600">
           {assignedCount > 0
             ? `${assignedCount} factura(s) de este mes ya estan en sus salidas; las ves abajo, en cada salida.`
             : "Aun no hay facturas automaticas de este mes."}
@@ -118,25 +118,25 @@ export default function ViaticosInvoiceInbox({ month, allowances = [], showToast
       )}
 
       {!loading && pending.length > 0 && (
-        <div className="border-t border-fam-border">
-          <div className="bg-fam-warning-bg px-5 py-2.5">
-            <p className="text-sm font-semibold text-fam-warning">No se pudieron colocar ({pending.length})</p>
-            <p className="text-[11px] text-fam-warning">Cada una indica por que. Elige la salida o descartala.</p>
+        <div className="border-t border-slate-200">
+          <div className="bg-amber-50 px-5 py-2.5">
+            <p className="text-sm font-semibold text-amber-700">No se pudieron colocar ({pending.length})</p>
+            <p className="text-xs text-amber-700">Cada una indica por que. Elige la salida o descartala.</p>
           </div>
-          <ul className="divide-y divide-fam-border">
+          <ul className="divide-y divide-slate-200">
             {pending.map((item) => {
               const candidates = AMBIGUOUS_NOTE.test(item.note || "") ? tripsForDate(item.issue_date) : [];
               return (
                 <li key={item.id} className="px-5 py-2.5">
                   <div className="flex flex-wrap items-center gap-3">
-                    <span className="w-20 font-mono text-xs text-fam-muted">{fmtDate(item.issue_date)}</span>
-                    <span className="min-w-0 flex-1 truncate text-sm text-fam-text">{item.supplier_name || item.supplier_ruc}</span>
-                    <span className="font-mono text-xs font-semibold text-fam-text">{toMoney(item.total)}</span>
+                    <span className="w-20 font-mono text-xs text-slate-600">{fmtDate(item.issue_date)}</span>
+                    <span className="min-w-0 flex-1 truncate text-sm text-slate-900">{item.supplier_name || item.supplier_ruc}</span>
+                    <span className="font-mono text-xs font-semibold text-slate-900">{toMoney(item.total)}</span>
                     <button type="button" disabled={busy} onClick={() => run(() => discardViaticoInboxInvoice(item.id), "Factura descartada")} className={`${BTN_GHOST} text-xs`}>
                       <FiX size={12} /> Descartar
                     </button>
                   </div>
-                  <p className="mt-1 text-[11px] text-fam-muted">{item.note || "No se pudo colocar en una salida."}</p>
+                  <p className="mt-1 text-xs text-slate-600">{item.note || "No se pudo colocar en una salida."}</p>
                   {candidates.length > 0 && (
                     <div className="mt-1.5 flex flex-wrap gap-1.5">
                       {candidates.map(({ allowance, info }) => (

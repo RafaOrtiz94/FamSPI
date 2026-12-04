@@ -1,6 +1,6 @@
 import React from "react";
 import "@testing-library/jest-dom";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { deleteViaticoInvoice, listViaticoInvoices } from "../../../../core/api/viaticosApi";
 import { useUI } from "../../../../core/ui/UIContext";
 import TripInvoiceReview from "./TripInvoiceReview";
@@ -30,7 +30,6 @@ describe("TripInvoiceReview", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     useUI.mockReturnValue({ showToast });
-    window.confirm = jest.fn(() => true);
   });
 
   it("elimina una factura incorrecta y recarga la salida", async () => {
@@ -48,8 +47,10 @@ describe("TripInvoiceReview", () => {
     const removeButton = await screen.findByRole("button", { name: "Eliminar factura de Proveedor ajeno" });
     fireEvent.click(removeButton);
 
+    const dialog = await screen.findByRole("dialog", { name: "Eliminar factura" });
+    expect(dialog.textContent).toMatch(/no se volverá a asignar automáticamente/);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Eliminar factura" }));
     await waitFor(() => expect(deleteViaticoInvoice).toHaveBeenCalledWith(invoice.id));
-    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("no se volverá a asignar automáticamente"));
     expect(showToast).toHaveBeenCalledWith("Factura eliminada del viático", "success");
     expect(await screen.findByText("Sin facturas en esta salida.")).toBeInTheDocument();
   });

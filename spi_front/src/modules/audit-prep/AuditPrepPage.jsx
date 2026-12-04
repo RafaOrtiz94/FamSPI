@@ -110,7 +110,7 @@ const ExternalAuditors = ({ grants, onAdd, onRevoke }) => {
  />
  </div>
  <button
- className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white"
+ className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white"
  onClick={() => onAdd(form, () => setForm({ email: "", display_name: "", expires_at: "" }))}
  >
  Agregar acceso

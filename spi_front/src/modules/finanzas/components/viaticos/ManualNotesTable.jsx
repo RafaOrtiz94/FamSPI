@@ -18,12 +18,12 @@ const EXPENSE_MODES = [
 ];
 
 const STATUS = {
-  pendiente_clasificacion: { bg: 'bg-fam-warning-bg', text: 'text-fam-warning', Icon: FiClock, label: 'Pendiente' },
-  clasificada: { bg: 'bg-fam-success-bg', text: 'text-fam-success', Icon: FiCheckCircle, label: 'Clasificada' },
-  rechazada: { bg: 'bg-fam-danger-bg', text: 'text-fam-danger', Icon: FiXCircle, label: 'Rechazada' },
+  pendiente_clasificacion: { bg: 'bg-amber-50', text: 'text-amber-700', Icon: FiClock, label: 'Pendiente' },
+  clasificada: { bg: 'bg-emerald-50', text: 'text-emerald-700', Icon: FiCheckCircle, label: 'Clasificada' },
+  rechazada: { bg: 'bg-rose-50', text: 'text-rose-700', Icon: FiXCircle, label: 'Rechazada' },
 };
 
-const cellInput = 'w-full rounded-lg border border-fam-control bg-fam-surface px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-fam-action focus:border-fam-action';
+const cellInput = 'w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-blue-600 focus:border-blue-600';
 
 const toMoney = (value) =>
   new Intl.NumberFormat('es-EC', { style: 'currency', currency: 'USD', minimumFractionDigits: 2 })
@@ -43,8 +43,8 @@ const getExpenseModeLabel = (value) =>
 const ExpenseModeBadge = ({ value }) => {
   const isWithCard = value === 'with_card';
   return (
-    <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-      isWithCard ? 'bg-fam-info-bg text-fam-info' : 'bg-fam-warning-bg text-fam-warning'
+    <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ${
+      isWithCard ? 'bg-sky-50 text-sky-700' : 'bg-amber-50 text-amber-700'
     }`}>
       {getExpenseModeLabel(value)}
     </span>
@@ -63,7 +63,7 @@ function EditRow({ note, dateMin, dateMax, onSave, onCancel }) {
   const set = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
 
   return (
-    <tr className="bg-fam-info-bg">
+    <tr className="bg-sky-50">
       <td className="px-3 py-2">
         <input
           type="date"
@@ -129,13 +129,13 @@ function EditRow({ note, dateMin, dateMax, onSave, onCancel }) {
               iva: 0,
               total: parseFloat(form.total) || 0,
             })}
-            className="cursor-pointer rounded-lg bg-fam-success-bg p-1.5 text-fam-success transition hover:bg-emerald-200 active:scale-[0.97] focus:outline-none focus:ring-1 focus:ring-fam-action"
+            className="cursor-pointer rounded-lg bg-emerald-50 p-1.5 text-emerald-700 transition hover:bg-emerald-200 active:scale-[0.97] focus:outline-none focus:ring-1 focus:ring-blue-600"
           >
             <FiCheck size={13} />
           </button>
           <button
             onClick={onCancel}
-            className="cursor-pointer rounded-lg bg-fam-subtle p-1.5 text-fam-muted transition hover:bg-slate-200 active:scale-[0.97] focus:outline-none focus:ring-1 focus:ring-fam-action"
+            className="cursor-pointer rounded-lg bg-slate-50 p-1.5 text-slate-600 transition hover:bg-slate-200 active:scale-[0.97] focus:outline-none focus:ring-1 focus:ring-blue-600"
           >
             <FiX size={13} />
           </button>
@@ -158,9 +158,9 @@ export default function ManualNotesTable({
 
   if (!notes.length) {
     return (
-      <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-fam-border py-8 text-center">
+      <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-slate-200 py-8 text-center">
         <FiFileText className="h-8 w-8 text-slate-300" />
-        <p className="text-xs text-fam-muted">No hay notas de venta manuales</p>
+        <p className="text-xs text-slate-600">No hay notas de venta manuales</p>
       </div>
     );
   }
@@ -173,20 +173,20 @@ export default function ManualNotesTable({
   const canEdit = isRequester || isFinance;
 
   return (
-    <div className="overflow-x-auto rounded-2xl border border-fam-border">
+    <div className="overflow-x-auto rounded-2xl border border-slate-200">
       <table className="w-full">
-        <thead className="bg-fam-subtle">
+        <thead className="bg-slate-50">
           <tr>
-            <th className="px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-fam-muted">Fecha</th>
-            <th className="px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-fam-muted">RUC</th>
-            <th className="px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-fam-muted">Concepto</th>
-            <th className="px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-fam-muted">Modo</th>
-            <th className="px-3 py-2.5 text-right text-[11px] font-semibold uppercase tracking-wide text-fam-muted">Total</th>
-            <th className="px-3 py-2.5 text-center text-[11px] font-semibold uppercase tracking-wide text-fam-muted">Estado</th>
-            <th className="px-3 py-2.5 text-center text-[11px] font-semibold uppercase tracking-wide text-fam-muted">Acciones</th>
+            <th className="px-3 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-slate-600">Fecha</th>
+            <th className="px-3 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-slate-600">RUC</th>
+            <th className="px-3 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-slate-600">Concepto</th>
+            <th className="px-3 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-slate-600">Modo</th>
+            <th className="px-3 py-2.5 text-right text-xs font-semibold uppercase tracking-wide text-slate-600">Total</th>
+            <th className="px-3 py-2.5 text-center text-xs font-semibold uppercase tracking-wide text-slate-600">Estado</th>
+            <th className="px-3 py-2.5 text-center text-xs font-semibold uppercase tracking-wide text-slate-600">Acciones</th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-fam-border">
+        <tbody className="divide-y divide-slate-200">
           {notes.map((note) => {
             if (editingId === note.id) {
               return (
@@ -205,14 +205,14 @@ export default function ManualNotesTable({
             const BadgeIcon = badge.Icon;
 
             return (
-              <tr key={note.id} className="bg-fam-surface transition-colors hover:bg-fam-subtle">
-                <td className="px-3 py-2.5 font-mono text-xs text-fam-text">{fmtDate(note.issue_date)}</td>
-                <td className="px-3 py-2.5 font-mono text-xs text-fam-muted">{note.supplier_ruc || '—'}</td>
-                <td className="px-3 py-2.5 text-xs text-fam-text">{getCategoryLabel(note.details_text || note.expense_description)}</td>
+              <tr key={note.id} className="bg-white transition-colors hover:bg-slate-50">
+                <td className="px-3 py-2.5 font-mono text-xs text-slate-900">{fmtDate(note.issue_date)}</td>
+                <td className="px-3 py-2.5 font-mono text-xs text-slate-600">{note.supplier_ruc || '—'}</td>
+                <td className="px-3 py-2.5 text-xs text-slate-900">{getCategoryLabel(note.details_text || note.expense_description)}</td>
                 <td className="px-3 py-2.5"><ExpenseModeBadge value={note.expense_mode} /></td>
-                <td className="px-3 py-2.5 text-right font-mono text-sm font-semibold text-fam-text">{toMoney(note.total)}</td>
+                <td className="px-3 py-2.5 text-right font-mono text-sm font-semibold text-slate-900">{toMoney(note.total)}</td>
                 <td className="px-3 py-2.5 text-center">
-                  <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${badge.bg} ${badge.text}`}>
+                  <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold ${badge.bg} ${badge.text}`}>
                     <BadgeIcon size={11} />
                     {badge.label}
                   </span>
@@ -224,7 +224,7 @@ export default function ManualNotesTable({
                         href={note.drive_link}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="cursor-pointer text-fam-muted transition hover:text-fam-info focus:outline-none"
+                        className="cursor-pointer text-slate-600 transition hover:text-sky-700 focus:outline-none"
                       >
                         <FiFileText size={14} />
                       </a>
@@ -232,7 +232,7 @@ export default function ManualNotesTable({
                     {canEdit && onUpdate && (
                       <button
                         onClick={() => setEditingId(note.id)}
-                        className="cursor-pointer text-fam-muted transition hover:text-fam-info active:scale-[0.97] focus:outline-none"
+                        className="cursor-pointer text-slate-600 transition hover:text-sky-700 active:scale-[0.97] focus:outline-none"
                       >
                         <FiEdit2 size={14} />
                       </button>
@@ -240,7 +240,7 @@ export default function ManualNotesTable({
                     {isRequester && onDelete && (
                       <button
                         onClick={() => onDelete(note.id)}
-                        className="cursor-pointer text-fam-muted transition hover:text-fam-danger active:scale-[0.97] focus:outline-none"
+                        className="cursor-pointer text-slate-600 transition hover:text-rose-700 active:scale-[0.97] focus:outline-none"
                       >
                         <FiTrash2 size={14} />
                       </button>

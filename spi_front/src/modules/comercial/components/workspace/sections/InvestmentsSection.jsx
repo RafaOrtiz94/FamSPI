@@ -8,7 +8,7 @@ import { useAutoEditSection } from "../BusinessCaseWorkspaceContext";
 import Modal from "../../../../../core/ui/components/Modal";
 import SectionEditorBadge from "../SectionEditorBadge";
 import TiAssetReservationPanel from "./TiAssetReservationPanel";
-import { applyRequiredInvestmentItems, getActiveTriggersFor, normalizeInvestmentName } from "./investmentRequiredItems";
+import { getActiveTriggersFor, getPendingRequiredItems, normalizeInvestmentName } from "./investmentRequiredItems";
 
 // "Otros" ya no es una sola fila: agrupa items propios del BC (parent_catalog_id),
 // cada uno con su fila en la UI y en el Sheet.
@@ -207,13 +207,12 @@ const InvestmentsSection = ({ businessCase = {}, permissions = {}, ownership = {
     const updated = items.map((row) => (row.id === targetId
       ? { ...row, quantity: nextQty, characteristics, notes: qtyModal.notes.trim() || null, selected: nextQty > 0 }
       : row));
-    const { items: withRequired, added } = applyRequiredInvestmentItems(updated);
-    setItems(withRequired);
+    setItems(updated);
     markDirty(targetId);
-    added.forEach(({ item }) => markDirty(item.id));
-    if (added.length) {
+    const newlyPending = getPendingRequiredItems(updated).filter(({ trigger }) => trigger.id === targetId);
+    if (newlyPending.length) {
       showToast(
-        `Se agrego ${added.map(({ item }) => item.name).join(" y ")} (obligatorio con ${added[0].trigger.name}). Puedes ajustar la cantidad.`,
+        `${newlyPending.map(({ item }) => item.name).join(" y ")} queda pendiente de cantidad (obligatorio con ${newlyPending[0].trigger.name}).`,
         "info",
       );
     }
@@ -317,6 +316,10 @@ const InvestmentsSection = ({ businessCase = {}, permissions = {}, ownership = {
     return map;
   }, [items]);
 
+  // Obligatorios (tinta, papel, etiquetas) con su disparador en la lista pero sin cantidad.
+  const pendingRequired = useMemo(() => getPendingRequiredItems(items), [items]);
+  const pendingIds = useMemo(() => new Set(pendingRequired.map(({ item }) => item.id)), [pendingRequired]);
+
   const filteredItems = useMemo(() => items.filter((item) => {
     if (item.parent_catalog_id != null) return false;
     if (isOtrosParent(item)) {
@@ -325,9 +328,9 @@ const InvestmentsSection = ({ businessCase = {}, permissions = {}, ownership = {
       if (showOnlyWithQuantity && !hasContent) return false;
       return matchesSearch(item) || children.some(matchesSearch) || newOtherItems.some(matchesSearch);
     }
-    if (showOnlyWithQuantity && !(Number(item.quantity) > 0)) return false;
+    if (showOnlyWithQuantity && !(Number(item.quantity) > 0) && !pendingIds.has(item.id)) return false;
     return matchesSearch(item);
-  }), [items, otherItemsByParent, newOtherItems, matchesSearch, showOnlyWithQuantity]);
+  }), [items, otherItemsByParent, newOtherItems, matchesSearch, showOnlyWithQuantity, pendingIds]);
 
   const withQuantityCount = useMemo(
     () => items.filter((item) => Number(item.quantity) > 0).length + newOtherItems.length,
@@ -357,12 +360,13 @@ const InvestmentsSection = ({ businessCase = {}, permissions = {}, ownership = {
     const isDirty = Boolean(dirtyMap[String(item.id)]);
     const hasQuantity = Number(item.quantity) > 0;
     const requiredBy = getActiveTriggersFor(items, item);
+    const isPendingQty = !hasQuantity && requiredBy.length > 0;
     return (
       <div key={item.id} className="p-4 flex flex-col gap-2 border-b last:border-b-0 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
           <div className="text-sm font-semibold text-gray-900">{label || item.name}</div>
           {requiredBy.length > 0 && (
-            <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
+            <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-700">
               <FiLock size={10} />
               Obligatorio con {requiredBy.map((trigger) => trigger.name).join(" / ")}
             </span>
@@ -387,7 +391,7 @@ const InvestmentsSection = ({ businessCase = {}, permissions = {}, ownership = {
         <div className="flex shrink-0 items-center gap-3">
           <span
             className={`inline-flex items-center gap-1 text-xs font-semibold px-2 py-1 rounded-full ${
-              isDirty
+              isDirty || isPendingQty
                 ? "text-amber-700 bg-amber-50"
                 : hasQuantity
                 ? "text-emerald-700 bg-emerald-50"
@@ -404,13 +408,18 @@ const InvestmentsSection = ({ businessCase = {}, permissions = {}, ownership = {
                 <FiCheckCircle size={12} />
                 En la lista
               </>
+            ) : isPendingQty ? (
+              <>
+                <FiAlertTriangle size={12} />
+                Pendiente de cantidad
+              </>
             ) : (
               "Sin cantidad"
             )}
           </span>
           <div className="text-center">
             <div className="text-lg font-bold text-gray-900">{item.quantity ?? 0}</div>
-            <div className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">cantidad</div>
+            <div className="text-xs font-semibold uppercase tracking-wide text-gray-400">cantidad</div>
           </div>
           <button
             type="button"
@@ -469,7 +478,7 @@ const InvestmentsSection = ({ businessCase = {}, permissions = {}, ownership = {
                 </span>
                 <div className="text-center">
                   <div className="text-lg font-bold text-gray-900">{draft.quantity}</div>
-                  <div className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">cantidad</div>
+                  <div className="text-xs font-semibold uppercase tracking-wide text-gray-400">cantidad</div>
                 </div>
                 <button
                   type="button"
@@ -619,8 +628,22 @@ const InvestmentsSection = ({ businessCase = {}, permissions = {}, ownership = {
       <div className="rounded-2xl border border-emerald-100 bg-emerald-50 p-4 text-sm leading-6 text-emerald-900">
         El catalogo de inversiones es fijo. Si necesitas registrar algo que no aparece en la lista, agregalo como un
         item nuevo dentro de <span className="font-bold">Otros</span> (puedes agregar varios). Al elegir una impresora
-        se agregan solos sus consumibles obligatorios (tinta y papel; etiquetas para la Zebra).
+        sus consumibles obligatorios (tinta y papel; etiquetas para la Zebra) quedan pendientes de cantidad hasta que
+        alguien la registre.
       </div>
+
+      {pendingRequired.length > 0 && (
+        <div className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <FiAlertTriangle className="mt-0.5 shrink-0" size={18} aria-hidden="true" />
+          <p>
+            <span className="font-semibold">
+              {pendingRequired.length} {pendingRequired.length === 1 ? "obligatorio pendiente" : "obligatorios pendientes"} de cantidad:
+            </span>{" "}
+            {pendingRequired.map(({ item, trigger }) => `${item.name} (con ${trigger.name})`).join(", ")}.
+            Registra la cantidad real; jefe financiero recibe el aviso al guardar.
+          </p>
+        </div>
+      )}
 
       {canEdit && (
         <div className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-900">

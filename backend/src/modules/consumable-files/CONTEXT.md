@@ -23,8 +23,10 @@ Prefijo: `/api/v1/consumable-files`
 - `POST /api/v1/consumable-files/:id/cancel` - cancelacion administrativa del expediente
 - `POST /api/v1/consumable-files/:id/orders` - crear pedido mensual
 - `POST /api/v1/consumable-files/orders/:orderId/review-extra` - aprobar o rechazar excedentes
-- `POST /api/v1/consumable-files/orders/:orderId/dispatch` - registrar despacho parcial o total
+- `POST /api/v1/consumable-files/orders/:orderId/dispatch` - backoffice_comercial registra el egreso parcial o total; requiere `egreso_pdf_base64`, `egreso_pdf_name` y `egreso_pdf_mime_type: "application/pdf"`. El PDF queda trazado en el envio pendiente de logistica.
 - `POST /api/v1/consumable-files/orders/:orderId/cancel` - cancelacion administrativa del pedido
+- `POST /api/v1/consumable-files/orders/:orderId/cancel-request` - el creador solicita cancelar su pedido: `{ reason }`
+- `POST /api/v1/consumable-files/orders/:orderId/review-cancellation` - jefe_operaciones aprueba o rechaza: `{ decision, notes }`
 - `GET /api/v1/consumable-files/catalog/search` - buscar consumibles
 - `GET /api/v1/consumable-files/:id/swaps` - canjes del expediente
 - `GET /api/v1/consumable-files/:id/swaps/suggest?target_line_id=&target_units=` - sugiere que ceder (items con mas saldo sin usar, unidades enteras)
@@ -43,8 +45,9 @@ Reforzar un item cediendo saldo libre de otros del mismo expediente registrado. 
 5. Registra el expediente y queda inmutable.
 6. Crea pedidos mensuales con saldo visible en tiempo real.
 7. Jefe de operaciones aprueba o rechaza excedentes, incluso por linea.
-8. Jefe de logistica registra uno o varios despachos parciales hasta completar el pedido.
+8. Backoffice comercial registra uno o varios egresos con PDF obligatorio hasta completar el pedido, incluso si egresos anteriores esperan despacho; cada egreso queda como un envio separado para jefe de logistica.
 9. Los pendientes no enviados se arrastran al siguiente pedido.
+10. El creador del pedido solicita su cancelacion con motivo; `jefe_operaciones` la aprueba o rechaza. El pedido conserva su estado hasta la aprobacion y solo entonces queda `cancelled`.
 
 ## 4. Base de datos
 
@@ -54,6 +57,7 @@ Reforzar un item cediendo saldo libre de otros del mismo expediente registrado. 
 - `consumable_orders`
 - `consumable_order_lines`
 - `consumable_dispatch_lines`
+- `consumable_dispatch_shipments` (incluye el respaldo PDF del egreso desde migracion 368)
 
 ## 5. Relaciones
 
@@ -122,3 +126,10 @@ Plan: docs/plans/versionamiento_producto.md · migracion 353_product_versions.sq
 - consumable_dispatch_lines guarda catalog_consumable_id, units_per_box y packages; el detalle expone version_code/version_label, y el Excel y el acta publica muestran "codigo (cajas x DET/KIT)".
 - Inventario y planificacion agrupan por familia con la vista catalog_consumable_family (factor = DET/KIT del item / DET/KIT de la version vigente; sin versiones, factor 1).
 - UI: boton "Versiones" en el control de consumo (jefe_operaciones) que abre ProductVersionsModal; el modal de despacho muestra un selector de version, las cajas y la conversion, y "+ Otra version o lote".
+
+## Kit / unidad suelta: pedido, egreso y conversion (2026-12-01, mig 376)
+- Detalle: cada linea trae `order_units` (Kit + Unidad si la familia tiene codigo ERP `unit` revisado; si no Kit + Determinaciones) y `base_unit_label` ("unidades" si la unidad suelta = 1 unidad base, si no "det").
+- Pedido: `request_mode`/`request_qty` por linea; el saldo sigue en unidades base. En productos Kit/Unidad la presentacion NO se preselecciona (o toma la del ultimo pedido) y el envio se bloquea si falta elegirla; la confirmacion lista lo pedido en su presentacion.
+- Egreso (`validateErpDispatch`, servidor): del codigo kit solo salen kits completos si existe codigo de unidad (409 DISPATCH_UNITS_FROM_KIT); ningun codigo revisado sale por encima del CSV vigente (409 DISPATCH_OVER_ERP_STOCK); si las sueltas no alcanzan, backoffice declara la conversion hecha en el ERP (`kit_conversion_kits` + `kit_conversion_code`) y se suma a la existencia del codigo de unidad.
+- `registerKitConversion` guarda en `consumable_kit_openings` kits convertidos, unidades que salieron, sueltas que quedan y la foto del CSV (kit/unidad antes) para verificarla con la carga siguiente.
+- Despacho: la lista de picking muestra codigo ERP y cantidad en su presentacion, y la instruccion "usa las sueltas, abre N kit(s), envia X, guarda Y". Acta y recepcion del cliente en kits/unidades (no fracciones de caja).

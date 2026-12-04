@@ -33,7 +33,7 @@ export default function MonthTxtUpload({ compact = false, onIngested }) {
   const trips = summary ? Object.keys(summary.por_viatico || {}).length : 0;
 
   return (
-    <div className="rounded-xl border border-dashed border-fam-control bg-fam-subtle px-4 py-4">
+    <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-4">
       <input
         ref={fileRef}
         type="file"
@@ -44,8 +44,8 @@ export default function MonthTxtUpload({ compact = false, onIngested }) {
       />
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <p className="text-sm font-semibold text-fam-text">{compact ? "¿Falta alguna factura? Sube el TXT del mes" : "Sube el TXT del mes"}</p>
-          <p className="mt-0.5 text-xs leading-5 text-fam-muted">
+          <p className="text-sm font-semibold text-slate-900">{compact ? "¿Falta alguna factura? Sube el TXT del mes" : "Sube el TXT del mes"}</p>
+          <p className="mt-0.5 text-xs leading-5 text-slate-600">
             Descarga en el SRI los <span className="font-semibold">comprobantes recibidos</span> del mes (RUC_Recibidos.txt) y súbelo una sola vez:
             cada factura se coloca sola en la salida de su fecha. Las de días sin salida se descartan y las repetidas se ignoran.
           </p>
@@ -56,17 +56,17 @@ export default function MonthTxtUpload({ compact = false, onIngested }) {
       </div>
 
       {summary && (
-        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-fam-border pt-3 text-xs" role="status">
-          <FiCheckCircle size={14} className="text-fam-success" aria-hidden="true" />
-          <span className="rounded-full bg-fam-success-bg px-2 py-0.5 font-semibold text-fam-success">
+        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-3 text-xs" role="status">
+          <FiCheckCircle size={14} className="text-emerald-700" aria-hidden="true" />
+          <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">
             {summary.asignadas} en {trips} salida{trips !== 1 ? "s" : ""}
           </span>
-          {summary.duplicadas > 0 && <span className="rounded-full bg-fam-surface px-2 py-0.5 text-fam-muted">{summary.duplicadas} ya estaban</span>}
-          {summary.descartadas > 0 && <span className="rounded-full bg-fam-surface px-2 py-0.5 text-fam-muted">{summary.descartadas} sin salida (descartadas)</span>}
-          {summary.pendientes > 0 && <span className="rounded-full bg-fam-warning-bg px-2 py-0.5 font-semibold text-fam-warning">{summary.pendientes} sin colocar</span>}
-          {summary.ignoradas > 0 && <span className="rounded-full bg-fam-surface px-2 py-0.5 text-fam-muted">{summary.ignoradas} no son facturas</span>}
+          {summary.duplicadas > 0 && <span className="rounded-full bg-white px-2 py-0.5 text-slate-600">{summary.duplicadas} ya estaban</span>}
+          {summary.descartadas > 0 && <span className="rounded-full bg-white px-2 py-0.5 text-slate-600">{summary.descartadas} sin salida (descartadas)</span>}
+          {summary.pendientes > 0 && <span className="rounded-full bg-amber-50 px-2 py-0.5 font-semibold text-amber-700">{summary.pendientes} sin colocar</span>}
+          {summary.ignoradas > 0 && <span className="rounded-full bg-white px-2 py-0.5 text-slate-600">{summary.ignoradas} no son facturas</span>}
           {summary.pendientes > 0 && (
-            <p className="w-full text-[11px] text-fam-muted">
+            <p className="w-full text-xs text-slate-600">
               Las "sin colocar" no entraron a ninguna salida; en la pantalla de viaticos, en "Facturas automaticas", ves el motivo de cada una y eliges la salida o la descartas.
             </p>
           )}

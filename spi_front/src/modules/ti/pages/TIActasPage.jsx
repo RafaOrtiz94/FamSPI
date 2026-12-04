@@ -5,14 +5,20 @@ import {
   FiCheck,
   FiClock,
   FiDownload,
+  FiEdit2,
   FiFileText,
   FiFilter,
+  FiInbox,
   FiPlus,
   FiRefreshCw,
+  FiSearch,
   FiTrash2,
   FiUploadCloud,
+  FiXCircle,
 } from "react-icons/fi";
 import Modal from "../../../core/ui/components/Modal";
+import { TiActaEditModal } from "../components/TiActaModals";
+import { EmptyIllustrated, HeroButton, PageHero, SectionCard, StatTile } from "../../../core/ui/components/PageKit";
 import { useUI } from "../../../core/ui/UIContext";
 import { useAuth } from "../../../core/auth/AuthContext";
 import {
@@ -34,7 +40,7 @@ const TIPO_CONFIG = {
 
 const ESTADO_CONFIG = {
   true: { label: "Firmada", icon: FiCheck, bg: "bg-green-50", text: "text-green-700" },
-  false: { label: "Pendiente firma", icon: FiClock, bg: "bg-amber-50", text: "text-amber-700" },
+  false: { label: "Espera firma", icon: FiClock, bg: "bg-amber-50", text: "text-amber-700" },
 };
 
 const WORKFLOW_STATUS_CONFIG = {
@@ -188,7 +194,7 @@ function StartWorkflowModal({ acta, users, loadingUsers, saving, onClose, onSubm
     >
       <div className="space-y-5">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-400">Actas TI</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Actas TI</p>
           <p className="mt-2 text-sm text-slate-500">
             {acta?.acta_code || `Acta #${acta?.id || "-"}`} · {acta?.tipo || "-"} · selecciona los firmantes en el orden exacto para este documento.
           </p>
@@ -197,15 +203,15 @@ function StartWorkflowModal({ acta, users, loadingUsers, saving, onClose, onSubm
         <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
           <div className="grid gap-3 sm:grid-cols-3">
             <div>
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Acta</p>
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Acta</p>
               <p className="mt-1 text-sm font-medium text-slate-800">{acta?.acta_code || "-"}</p>
             </div>
             <div>
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Tipo</p>
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Tipo</p>
               <p className="mt-1 text-sm font-medium text-slate-800">{acta?.tipo || "-"}</p>
             </div>
             <div>
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Colaborador</p>
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Colaborador</p>
               <p className="mt-1 text-sm font-medium text-slate-800">{acta?.recipient_nombre || "-"}</p>
             </div>
           </div>
@@ -229,12 +235,12 @@ function StartWorkflowModal({ acta, users, loadingUsers, saving, onClose, onSubm
                   className="grid gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 lg:grid-cols-[80px_minmax(0,1fr)_156px_56px]"
                 >
                   <div>
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Paso</p>
+                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Paso</p>
                     <p className="mt-1 text-lg font-semibold text-slate-900">{index + 1}</p>
                   </div>
 
                   <div>
-                    <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                    <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">
                       Firmante
                     </label>
                     <select
@@ -250,7 +256,7 @@ function StartWorkflowModal({ acta, users, loadingUsers, saving, onClose, onSubm
                       ))}
                     </select>
                     {selectedUser ? (
-                      <p className="mt-1 text-xs text-slate-400">
+                      <p className="mt-1 text-xs text-slate-500">
                         {selectedUser.email} · {selectedUser.department_name || "Sin departamento"}
                       </p>
                     ) : null}
@@ -348,7 +354,9 @@ const TIActasPage = () => {
 
   const [actas, setActas] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [uploadingId, setUploadingId] = useState(null);
+  const [editingActa, setEditingActa] = useState(null);
   const [downloadingFinalPdfId, setDownloadingFinalPdfId] = useState(null);
   const [downloadingReport, setDownloadingReport] = useState(false);
   const [showWorkflowModal, setShowWorkflowModal] = useState(false);
@@ -363,6 +371,7 @@ const TIActasPage = () => {
 
   const loadActas = useCallback(async () => {
     setLoading(true);
+    setLoadError(false);
     try {
       const params = { limit: 5000, sort: "acta_code" };
       if (filterTipo) params.tipo = filterTipo;
@@ -371,6 +380,7 @@ const TIActasPage = () => {
       const rows = await listTiAllActas(params);
       setActas(Array.isArray(rows) ? rows : []);
     } catch {
+      setLoadError(true);
       showToast("No se pudieron cargar las actas", "error");
     } finally {
       setLoading(false);
@@ -511,113 +521,120 @@ const TIActasPage = () => {
 
   return (
     <>
-      <div className="flex min-w-0 flex-col space-y-5 p-4 sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-bold text-slate-900">Actas de entrega y retiro</h1>
-            <p className="mt-0.5 text-xs text-slate-500">
-              {total} acta{total !== 1 ? "s" : ""} generada{total !== 1 ? "s" : ""} · {firmadas} firmada{firmadas !== 1 ? "s" : ""} · {pendientes} pendiente{pendientes !== 1 ? "s" : ""} · {anuladas} anulada{anuladas !== 1 ? "s" : ""}
-            </p>
+      <div className="mx-auto flex w-full min-w-0 max-w-[1400px] flex-col gap-5">
+        <PageHero
+          eyebrow="Tecnología · Equipos"
+          title="Actas de entrega y retiro"
+          subtitle="Cada vez que se asigna o se retira un equipo se genera un acta. Aquí ves cuáles ya se firmaron y cuáles esperan firma."
+          icon={FiFileText}
+          accents={[FiCheck, FiClock, FiUploadCloud]}
+          chips={[
+            !loading && pendientes > 0 ? { icon: FiClock, label: `${pendientes} esperan firma` } : null,
+            !loading && anuladas > 0 ? { icon: FiXCircle, label: `${anuladas} anulada${anuladas !== 1 ? "s" : ""}` } : null,
+          ]}
+          actions={
+            <HeroButton icon={FiRefreshCw} onClick={loadActas} disabled={loading}>
+              {loading ? "Actualizando…" : "Actualizar"}
+            </HeroButton>
+          }
+        />
+
+        {loadError ? (
+          <div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+            No se pudieron cargar las actas. Intenta con Actualizar.
           </div>
-          <button
-            type="button"
-            onClick={loadActas}
-            disabled={loading}
-            className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 active:scale-[0.97] disabled:opacity-50"
-          >
-            <FiRefreshCw size={14} className={loading ? "animate-spin" : ""} />
-            Actualizar
-          </button>
+        ) : null}
+
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <StatTile index={0} loading={loading} icon={FiFileText} tone="bg-sky-50 text-sky-600" label="Total" value={total} hint="Actas generadas" />
+          <StatTile index={1} loading={loading} icon={FiCheck} tone="bg-emerald-50 text-emerald-600" label="Firmadas" value={firmadas} hint="Con firma completa" />
+          <StatTile index={2} loading={loading} icon={FiClock} tone="bg-amber-50 text-amber-600" label="Esperan firma" value={pendientes} hint="Falta subir o firmar" onClick={() => setFilterEstado(filterEstado === "false" ? "" : "false")} />
+          <StatTile index={3} loading={loading} icon={FiXCircle} tone="bg-rose-50 text-rose-600" label="Anuladas" value={anuladas} hint="Sin efecto" />
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-4">
-          {[
-            { label: "Total", value: total, color: "text-slate-800" },
-            { label: "Firmadas", value: firmadas, color: "text-green-700" },
-            { label: "Pendientes", value: pendientes, color: "text-amber-700" },
-            { label: "Anuladas", value: anuladas, color: "text-red-700" },
-          ].map((item) => (
-            <div key={item.label} className="rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-[0_2px_10px_rgba(0,0,0,0.06)]">
-              <p className="text-xs text-slate-400">{item.label}</p>
-              <p className={`mt-0.5 text-2xl font-bold ${item.color}`}>{item.value}</p>
+        <SectionCard index={2} icon={FiFileText} tone="bg-blue-50 text-blue-600" title="Todas las actas" subtitle={`${filteredActas.length} resultado${filteredActas.length !== 1 ? "s" : ""}`}>
+          <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-5 py-3">
+            <FiFilter size={14} className="shrink-0 text-slate-500" aria-hidden="true" />
+            <select
+              value={filterTipo}
+              onChange={(event) => setFilterTipo(event.target.value)}
+              aria-label="Filtrar por tipo de acta"
+              className="min-h-[36px] rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none transition focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+            >
+              <option value="">Todos los tipos</option>
+              <option value="entrega">Entrega</option>
+              <option value="retiro">Retiro</option>
+            </select>
+            <select
+              value={filterEstado}
+              onChange={(event) => setFilterEstado(event.target.value)}
+              aria-label="Filtrar por estado de firma"
+              className="min-h-[36px] rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none transition focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+            >
+              <option value="">Todos los estados</option>
+              <option value="true">Firmadas</option>
+              <option value="false">Esperan firma</option>
+            </select>
+            <div className="relative min-w-[220px] flex-1">
+              <FiSearch size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" aria-hidden="true" />
+              <input
+                type="text"
+                value={filterNumero}
+                onChange={(event) => setFilterNumero(event.target.value)}
+                placeholder="N.º de acta (ej. ACTA-ET-2026-000001 o 000001)"
+                aria-label="Buscar por número de acta"
+                className="min-h-[36px] w-full rounded-full border border-slate-200 bg-white py-1.5 pl-8 pr-3 text-sm text-slate-800 outline-none transition focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+              />
             </div>
-          ))}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-[0_2px_10px_rgba(0,0,0,0.06)]">
-          <FiFilter size={14} className="shrink-0 text-slate-400" />
-          <select
-            value={filterTipo}
-            onChange={(event) => setFilterTipo(event.target.value)}
-            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm text-slate-700 outline-none transition focus:border-blue-600 focus:ring-2 focus:ring-sky-500/20"
-          >
-            <option value="">Todos los tipos</option>
-            <option value="entrega">Entrega</option>
-            <option value="retiro">Retiro</option>
-          </select>
-          <select
-            value={filterEstado}
-            onChange={(event) => setFilterEstado(event.target.value)}
-            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm text-slate-700 outline-none transition focus:border-blue-600 focus:ring-2 focus:ring-sky-500/20"
-          >
-            <option value="">Todos los estados</option>
-            <option value="true">Firmadas</option>
-            <option value="false">Pendientes</option>
-          </select>
-          <input
-            type="text"
-            value={filterNumero}
-            onChange={(event) => setFilterNumero(event.target.value)}
-            placeholder="N° de acta (ej. ACTA-ET-2026-000001 o 000001)"
-            className="w-72 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm text-slate-700 outline-none transition focus:border-blue-600 focus:ring-2 focus:ring-sky-500/20"
-          />
-          {(filterTipo || filterEstado || filterNumero) && (
+            {(filterTipo || filterEstado || filterNumero) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFilterTipo("");
+                  setFilterEstado("");
+                  setFilterNumero("");
+                }}
+                className="rounded-full px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 active:scale-[0.97]"
+              >
+                Quitar filtros
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => {
-                setFilterTipo("");
-                setFilterEstado("");
-                setFilterNumero("");
-              }}
-              className="text-xs text-slate-400 transition-colors hover:text-slate-700"
+              onClick={handleDownloadReport}
+              disabled={downloadingReport}
+              title="Descarga un PDF con las actas que cumplen los filtros de arriba (tipo, estado, N.º de acta)"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 active:scale-[0.97] disabled:cursor-wait disabled:opacity-60"
             >
-              Limpiar filtros
+              {downloadingReport ? <FiRefreshCw size={13} className="animate-spin" /> : <FiDownload size={13} />}
+              {downloadingReport ? "Generando…" : "Reporte PDF"}
             </button>
-          )}
-          <button
-            type="button"
-            onClick={handleDownloadReport}
-            disabled={downloadingReport}
-            title="Descarga un PDF con las actas que cumplen los filtros de arriba (tipo, estado, N° de acta)"
-            className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 active:scale-[0.97] disabled:cursor-wait disabled:opacity-60"
-          >
-            {downloadingReport ? <FiRefreshCw size={13} className="animate-spin" /> : <FiDownload size={13} />}
-            Reporte PDF
-          </button>
-          <span className="ml-auto text-xs text-slate-400">
-            {filteredActas.length} resultado{filteredActas.length !== 1 ? "s" : ""}
-          </span>
-        </div>
+          </div>
 
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_2px_10px_rgba(0,0,0,0.06)]">
           {loading ? (
-            <div className="flex items-center justify-center py-16">
-              <FiRefreshCw size={20} className="animate-spin text-slate-300" />
+            <div className="space-y-2 p-4" aria-busy="true">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="h-12 animate-pulse rounded-2xl bg-slate-100" />
+              ))}
             </div>
-          ) : filteredActas.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-14 text-center">
-              <FiFileText size={32} className="mb-3 text-slate-200" />
-              <p className="text-sm font-medium text-slate-500">Sin actas generadas</p>
-              <p className="mt-1 text-xs text-slate-400">
-                Las actas se crean automáticamente al asignar o retirar equipos.
-              </p>
-            </div>
+          ) : filteredActas.length === 0 && !loadError ? (
+            <EmptyIllustrated
+              icon={filterTipo || filterEstado || filterNumero ? FiSearch : FiInbox}
+              accents={[FiFileText]}
+              tone="slate"
+              title={filterTipo || filterEstado || filterNumero ? "Ningún acta coincide" : "Aún no hay actas"}
+              description={
+                filterTipo || filterEstado || filterNumero
+                  ? "Quita los filtros para ver todas las actas."
+                  : "Las actas se crean solas al asignar o retirar un equipo."
+              }
+            />
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className="w-full min-w-[920px] text-sm">
                 <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-400">
-                    <th className="px-4 py-3 text-left font-medium">N° Acta</th>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                    <th className="px-4 py-3 text-left font-semibold">N.º de acta</th>
                     <th className="px-4 py-3 text-left font-medium">Tipo</th>
                     <th className="px-4 py-3 text-left font-medium">Activo</th>
                     <th className="px-4 py-3 text-left font-medium">Colaborador</th>
@@ -635,7 +652,7 @@ const TIActasPage = () => {
                     return (
                       <tr key={acta.id} className={`transition-colors hover:bg-slate-50 ${isAnnulled ? "bg-red-50/30" : ""}`}>
                         <td className="px-4 py-3">
-                          <span className="font-mono text-xs font-semibold text-slate-700">
+                          <span className="whitespace-nowrap font-mono text-xs font-semibold text-slate-700">
                             {acta.acta_code || `#${String(acta.id).padStart(6, "0")}`}
                           </span>
                         </td>
@@ -645,14 +662,14 @@ const TIActasPage = () => {
                         <td className="px-4 py-3">
                           <p className="text-xs font-medium text-slate-800">{acta.asset_name || "-"}</p>
                           {acta.asset_code ? (
-                            <p className="font-mono text-[10px] text-slate-400">{acta.asset_code}</p>
+                            <p className="font-mono text-xs text-slate-500">{acta.asset_code}</p>
                           ) : null}
                         </td>
                         <td className="px-4 py-3">
                           <p className="text-xs font-medium text-slate-800">
-                            {acta.recipient_nombre || <span className="italic text-slate-400">Sin nombre</span>}
+                            {acta.recipient_nombre || <span className="italic text-slate-500">Sin nombre</span>}
                           </p>
-                          <p className="text-[10px] text-slate-400">{acta.notes || ""}</p>
+                          <p className="text-xs text-slate-500">{acta.notes || ""}</p>
                         </td>
                         <td className="px-4 py-3 text-xs text-slate-600">{acta.recipient_cargo || "-"}</td>
                         <td className="px-4 py-3">
@@ -662,12 +679,12 @@ const TIActasPage = () => {
                         <td className="px-4 py-3">
                           <WorkflowBadge status={acta.signature_workflow_status} isComplete={acta.is_complete} isAnnulled={isAnnulled} />
                           {isAnnulled && acta.annulment_reason ? (
-                            <p className="mt-0.5 max-w-[220px] text-[10px] text-red-500">
+                            <p className="mt-0.5 max-w-[220px] text-xs text-red-600">
                               {acta.annulment_reason}
                             </p>
                           ) : null}
                           {acta.is_complete && acta.signed_at ? (
-                            <p className="mt-0.5 text-[10px] text-slate-400">
+                            <p className="mt-0.5 text-xs text-slate-500">
                               {new Date(acta.signed_at).toLocaleDateString("es-EC")}
                             </p>
                           ) : null}
@@ -708,6 +725,17 @@ const TIActasPage = () => {
                               </button>
                             ) : null}
 
+                            {canManage && !isAnnulled && !acta.is_complete ? (
+                              <button
+                                type="button"
+                                onClick={() => setEditingActa(acta)}
+                                title="Corregir los datos de quien recibe el equipo"
+                                className="flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 active:scale-[0.97] whitespace-nowrap"
+                              >
+                                <FiEdit2 size={11} /> Editar
+                              </button>
+                            ) : null}
+
                             <button
                               type="button"
                               onClick={() => handleDownload(acta)}
@@ -734,7 +762,7 @@ const TIActasPage = () => {
                                 <span
                                   className={`flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                                     isUploading
-                                      ? "cursor-wait border-slate-200 bg-slate-100 text-slate-400"
+                                      ? "cursor-wait border-slate-200 bg-slate-100 text-slate-500"
                                       : "cursor-pointer border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100"
                                   }`}
                                 >
@@ -770,8 +798,18 @@ const TIActasPage = () => {
               </table>
             </div>
           )}
-        </div>
+        </SectionCard>
       </div>
+
+      <TiActaEditModal
+        open={Boolean(editingActa)}
+        acta={editingActa}
+        onClose={() => setEditingActa(null)}
+        onSaved={() => {
+          setEditingActa(null);
+          loadActas();
+        }}
+      />
 
       {showWorkflowModal && workflowActa ? (
         <StartWorkflowModal

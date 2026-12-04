@@ -56,14 +56,14 @@ function AccountPeek({ id }) {
           { label: "Ciudad", value: a.city },
           { label: "Propietario", value: a.owner_name },
           { label: "Teléfono", value: a.phone },
-          { label: "Correo", value: a.email ? <a href={`mailto:${a.email}`} className="text-fam-action underline">{a.email}</a> : null },
+          { label: "Correo", value: a.email ? <a href={`mailto:${a.email}`} className="text-blue-600 underline">{a.email}</a> : null },
           { label: "Industria", value: a.industry },
         ]}
       />
 
       {s && (
-        <div className="border-t border-fam-border pt-4">
-          <h3 className="mb-3 text-[13px] font-semibold text-fam-text">{s.plan ? `Plan: ${s.plan.name}` : "Sin plan de cuenta"}</h3>
+        <div className="border-t border-slate-200 pt-4">
+          <h3 className="mb-3 text-[13px] font-semibold text-slate-900">{s.plan ? `Plan: ${s.plan.name}` : "Sin plan de cuenta"}</h3>
           <DefList
             columns={2}
             items={[
@@ -76,31 +76,31 @@ function AccountPeek({ id }) {
         </div>
       )}
 
-      <div className="border-t border-fam-border pt-4">
-        <h3 className="mb-2 text-[13px] font-semibold text-fam-text">Oportunidades abiertas</h3>
+      <div className="border-t border-slate-200 pt-4">
+        <h3 className="mb-2 text-[13px] font-semibold text-slate-900">Oportunidades abiertas</h3>
         {(a.open_opportunities || []).length === 0 ? (
-          <p className="text-sm text-fam-muted">Ninguna en curso.</p>
+          <p className="text-sm text-slate-600">Ninguna en curso.</p>
         ) : (
-          <ul className="divide-y divide-fam-border">
+          <ul className="divide-y divide-slate-200">
             {a.open_opportunities.map((o) => (
               <li key={o.id} className="flex items-center justify-between gap-3 py-2">
-                <Link to={`${BASE}/opportunities/${o.id}`} className="min-w-0 truncate text-sm text-fam-action underline underline-offset-2">{o.name}</Link>
-                <span className="fam-numeric shrink-0 text-sm text-fam-text">{money(o.estimated_amount)}</span>
+                <Link to={`${BASE}/opportunities/${o.id}`} className="min-w-0 truncate text-sm text-blue-600 underline underline-offset-2">{o.name}</Link>
+                <span className="fam-numeric shrink-0 text-sm text-slate-900">{money(o.estimated_amount)}</span>
               </li>
             ))}
           </ul>
         )}
       </div>
 
-      <div className="border-t border-fam-border pt-4">
-        <h3 className="mb-2 text-[13px] font-semibold text-fam-text">Contactos</h3>
+      <div className="border-t border-slate-200 pt-4">
+        <h3 className="mb-2 text-[13px] font-semibold text-slate-900">Contactos</h3>
         {(a.contacts || []).length === 0 ? (
-          <p className="text-sm text-fam-muted">Sin contactos registrados.</p>
+          <p className="text-sm text-slate-600">Sin contactos registrados.</p>
         ) : (
           <ul className="space-y-1.5">
             {a.contacts.map((c) => (
-              <li key={c.id} className="text-sm text-fam-text">
-                {c.full_name}{c.job_title ? <span className="text-fam-muted"> · {c.job_title}</span> : null}
+              <li key={c.id} className="text-sm text-slate-900">
+                {c.full_name}{c.job_title ? <span className="text-slate-600"> · {c.job_title}</span> : null}
               </li>
             ))}
           </ul>
@@ -157,15 +157,15 @@ export default function AccountsPage() {
       key: "account_name", header: "Cuenta", sortable: true,
       render: (r) => (
         <div className="min-w-0">
-          <button type="button" onClick={(e) => { e.stopPropagation(); setUrl({ sel: r.id }, { replace: false }); }} className="max-w-full truncate text-left font-medium text-fam-text hover:text-fam-action">
+          <button type="button" onClick={(e) => { e.stopPropagation(); setUrl({ sel: r.id }, { replace: false }); }} className="max-w-full truncate text-left font-medium text-slate-900 hover:text-blue-600">
             {r.account_name}
           </button>
-          {r.ruc && <div className="fam-id text-xs text-fam-muted">{r.ruc}</div>}
+          {r.ruc && <div className="fam-id text-xs text-slate-600">{r.ruc}</div>}
         </div>
       ),
     },
-    { key: "classification", header: "Clasificación", sortable: true, hideBelow: "sm", render: (r) => (r.classification ? <StatusBadge of={accountClassification} value={r.classification} /> : <span className="text-fam-muted">—</span>) },
-    { key: "account_type", header: "Tipo", hideBelow: "lg", render: (r) => (r.account_type ? accountType(r.account_type) : <span className="text-fam-muted">—</span>) },
+    { key: "classification", header: "Clasificación", sortable: true, hideBelow: "sm", render: (r) => (r.classification ? <StatusBadge of={accountClassification} value={r.classification} /> : <span className="text-slate-600">—</span>) },
+    { key: "account_type", header: "Tipo", hideBelow: "lg", render: (r) => (r.account_type ? accountType(r.account_type) : <span className="text-slate-600">—</span>) },
     { key: "city", header: "Ciudad", sortable: true, hideBelow: "md" },
     { key: "owner_name", header: "Propietario", sortable: true, hideBelow: "lg", render: (r) => <span className="block max-w-[180px] truncate" title={r.owner_name || undefined}>{r.owner_name || "—"}</span> },
     { key: "contact_count", header: "Contactos", align: "right", sortable: true, hideBelow: "md", render: (r) => number(r.contact_count) },
@@ -229,7 +229,7 @@ export default function AccountsPage() {
                 onRowClick={(r) => setUrl({ sel: r.id === url.sel ? "" : r.id }, { replace: false })}
               />
               {state.total > rows.length && (
-                <p className="border-t border-fam-border px-4 py-3 text-[13px] text-fam-muted">
+                <p className="border-t border-slate-200 px-4 py-3 text-[13px] text-slate-600">
                   Se muestran las primeras {number(rows.length)} de {number(state.total)}. Usa la búsqueda o los filtros para acotar.
                 </p>
               )}

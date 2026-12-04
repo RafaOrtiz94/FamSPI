@@ -825,12 +825,28 @@ async function assignInvestmentQuotation(businessCaseId, catalogId, assigneeId, 
         }
     }
 
+    const previous = await db.query(
+        `SELECT quotation_assignee_id FROM bc_investment_selections
+         WHERE business_case_id = $1 AND catalog_id = $2 AND selected = true LIMIT 1`,
+        [businessCaseId, normalizedCatalogId],
+    );
+    // Asignar a una persona nueva ES solicitarle la cotizacion: queda 'requested' y el controlador le avisa
+    // (push + correo). Antes la asignacion no avisaba y el aviso dependia de un segundo boton.
+    const assigneeChanged = Boolean(assignee)
+        && String(previous.rows[0]?.quotation_assignee_id ?? '') !== String(assignee.id);
+
     const { rows } = await db.query(
         `UPDATE bc_investment_selections
          SET quotation_assignee_id = $1,
              quotation_assignee_email = $2,
              quotation_assignee_name = $3,
-             quotation_status = CASE WHEN $1::integer IS NULL THEN 'not_requested' ELSE quotation_status END,
+             quotation_status = CASE
+               WHEN $1::integer IS NULL THEN 'not_requested'
+               WHEN $8::boolean AND COALESCE(quotation_status, '') <> 'received' THEN 'requested'
+               ELSE quotation_status END,
+             quotation_requested_at = CASE WHEN $8::boolean THEN now() ELSE quotation_requested_at END,
+             quotation_requested_by = CASE WHEN $8::boolean THEN $9::integer ELSE quotation_requested_by END,
+             quotation_requested_by_email = CASE WHEN $8::boolean THEN $5 ELSE quotation_requested_by_email END,
              updated_by_role = $4,
              updated_by_email = $5,
              updated_at = now()
@@ -846,6 +862,8 @@ async function assignInvestmentQuotation(businessCaseId, catalogId, assigneeId, 
             user?.email || null,
             businessCaseId,
             normalizedCatalogId,
+            assigneeChanged,
+            user?.id || null,
         ],
     );
     if (!rows.length) {
@@ -853,7 +871,12 @@ async function assignInvestmentQuotation(businessCaseId, catalogId, assigneeId, 
         error.status = 404;
         throw error;
     }
-    return { selection: rows[0], assignee };
+    // Datos del catalogo para el aviso (nombre, codigo y categoria del item).
+    const { rows: [catalog] } = await db.query(
+        'SELECT name, category, code FROM bc_investment_catalog WHERE id = $1',
+        [normalizedCatalogId],
+    );
+    return { selection: { ...rows[0], ...(catalog || {}) }, assignee, assigneeChanged };
 }
 
 async function requestInvestmentQuotation(businessCaseId, catalogId, user) {

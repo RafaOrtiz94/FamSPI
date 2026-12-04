@@ -32,6 +32,7 @@ const deliveryCeilingsRoutes = require("../modules/delivery-ceilings/deliveryCei
 const publicDeliveryPlansRoutes = require("../modules/public-delivery-plans/publicDeliveryPlans.routes");
 const consumableFilesRoutes = require("../modules/consumable-files/consumableFiles.routes");
 const productInventoryRoutes = require("../modules/product-inventory/productInventory.routes");
+const orgStructureRoutes = require("../modules/org-structure/orgStructure.routes");
 const applicantsRoutes = require("../modules/applicants/applicants.routes");
 // LEGACY (2026-08-12): Mundial 2026 termino, modulo desactivado. Codigo
 // intacto en modules/world-cup-2026 por si se reutiliza en el futuro.
@@ -62,6 +63,8 @@ const externalCasesRoutes = require("../modules/servicio/externalCases.routes");
 const calidadRoutes = require("../modules/calidad/ca0101.routes");
 const calidadCleaningRoutes = require("../modules/calidad/ca0102.routes");
 const calidadGoodPracticesRoutes = require("../modules/calidad/ca0103.routes");
+const calidadPestControlRoutes = require("../modules/calidad/ca0104.routes");
+const calidadRegistrosRoutes = require("../modules/calidad/registros/registros.routes");
 const calidadDocumentManagementRoutes = require("../modules/calidad/ca0105.routes");
 const calidadRecallRoutes = require("../modules/calidad/ca0106.routes");
 const calidadComplaintsRoutes = require("../modules/calidad/ca0107.routes");
@@ -156,9 +159,11 @@ function mountPrivateRoutes(app) {
   app.use("/api/v1/integrations", integrationsRoutes);
   app.use("/internal/integration", integrationsRoutes);
   app.use("/api/v1/servicio/external-cases", externalCasesRoutes);
+app.use("/api/v1/calidad/registros", calidadRegistrosRoutes); // registros comunes CA-01-xx (tabla calidad_registros)
 app.use("/api/v1/calidad", calidadRoutes);
   app.use("/api/v1/calidad/cleaning", calidadCleaningRoutes);
   app.use("/api/v1/calidad/buenas-practicas", calidadGoodPracticesRoutes);
+  app.use("/api/v1/calidad/pest-control", calidadPestControlRoutes); // CA-01-04: existia pero no estaba montada (la pantalla recibia 404)
   app.use("/api/v1/calidad/documentos", calidadDocumentManagementRoutes);
   app.use("/api/v1/calidad/recall", calidadRecallRoutes);
   app.use("/api/v1/calidad/quejas", calidadComplaintsRoutes);
@@ -190,6 +195,7 @@ app.use("/api/v1/calidad/capa", calidadCapaRoutes);
   app.use("/api/v1/public-delivery-plans", publicDeliveryPlansRoutes);
   app.use("/api/v1/consumable-files", consumableFilesRoutes);
   app.use("/api/v1/product-inventory", productInventoryRoutes);
+  app.use("/api/v1/org-structure", orgStructureRoutes);
   app.use("/api/v1/personnel-requests", personnelRequestsRoutes);
   app.use("/api/v1/permisos", permisosRoutes);
   app.use("/api/v1/vacaciones", vacacionesRoutes);

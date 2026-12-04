@@ -1,4 +1,5 @@
 import React from "react";
+import personFirstName from "../../../../core/utils/personName";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { motion, useReducedMotion } from "framer-motion";
@@ -29,15 +30,7 @@ export const MONTHS = [
 ];
 export const monthName = (m) => MONTHS[(Number(m) || 1) - 1] || "";
 
-export const firstName = (user) => {
-  const raw = String(user?.fullname || user?.name || "").trim();
-  if (!raw) return "";
-  // Los nombres del registro vienen como "APELLIDO APELLIDO NOMBRE NOMBRE" en mayusculas:
-  // ahi el nombre es la tercera palabra. En nombres escritos normal, la primera.
-  const parts = raw.split(/\s+/);
-  const pick = raw === raw.toUpperCase() && parts.length >= 3 ? parts[2] : parts[0];
-  return pick.charAt(0).toUpperCase() + pick.slice(1).toLowerCase();
-};
+export const firstName = (user) => personFirstName(user);
 
 export const greeting = () => {
   const h = new Date().getHours();

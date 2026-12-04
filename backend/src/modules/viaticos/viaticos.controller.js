@@ -550,6 +550,24 @@ async function listPurchasesNoInvoice(req, res) {
   }
 }
 
+async function updatePurchaseNoInvoice(req, res) {
+  try {
+    const data = await service.updatePurchaseNoInvoice({
+      purchaseId: Number(req.params.id), description: req.body?.description, total: req.body?.total,
+      purchaseDate: req.body?.purchase_date, justification: req.body?.justification,
+      expenseMode: req.body?.expense_mode, actorUser: req.user, viaWizard: isWizardFlow(req),
+    });
+    return res.status(200).json({ ok: true, data });
+  } catch (error) { return handleError(res, error, "No se pudo actualizar la compra sin factura"); }
+}
+
+async function deletePurchaseNoInvoice(req, res) {
+  try {
+    const data = await service.deletePurchaseNoInvoice({ purchaseId: Number(req.params.id), actorUser: req.user, viaWizard: isWizardFlow(req) });
+    return res.status(200).json({ ok: true, data });
+  } catch (error) { return handleError(res, error, "No se pudo eliminar la compra sin factura"); }
+}
+
 async function approvePurchaseNoInvoice(req, res) {
   try {
     const purchaseId = Number(req.params.id);
@@ -1017,6 +1035,8 @@ module.exports = {
    createPurchaseNoInvoice,
    listPurchasesNoInvoice,
    approvePurchaseNoInvoice,
+   updatePurchaseNoInvoice,
+   deletePurchaseNoInvoice,
    submitForReview,
    requestAnticipo,
    listAnticipos,

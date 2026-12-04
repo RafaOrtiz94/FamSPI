@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { FiExternalLink, FiFileText, FiRefreshCw, FiSearch } from "react-icons/fi";
+import { PageHero } from "../../../core/ui/components/PageKit";
+import { FiExternalLink, FiFileText, FiRefreshCw, FiSearch, FiUsers } from "react-icons/fi";
 import { getQualityHrDocuments } from "../api/qualityHrDocumentsApi";
 
 const DOCUMENTS = [
@@ -40,13 +41,9 @@ export default function QualityHrDocumentsPage() {
   }[type] || "Título o certificado");
 
   return (
-    <main className="min-h-screen bg-slate-50 p-4 sm:p-6">
-      <div className="mx-auto max-w-7xl space-y-5">
-        <header>
-          <p className="text-xs font-semibold uppercase tracking-wider text-blue-600">Calidad</p>
-          <h1 className="text-2xl font-bold text-slate-900">Documentos de RRHH</h1>
-          <p className="mt-1 text-sm text-slate-600">Consulta de solo lectura de documentos, títulos y certificados del personal.</p>
-        </header>
+    <main>
+      <div className="mx-auto flex w-full max-w-7xl flex-col gap-5">
+        <PageHero eyebrow="Calidad" title="Documentos de RR. HH." subtitle="Consulta de solo lectura de documentos, títulos y certificados del personal." icon={FiFileText} accents={[FiUsers, FiSearch]} />
 
         <div className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white p-2">
           {[['active', 'Activos'], ['disassociated', 'Desvinculados']].map(([value, label]) => (
@@ -66,7 +63,7 @@ export default function QualityHrDocumentsPage() {
         </form>
 
         {error && <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div>}
-        {loading ? <div className="rounded-xl bg-white p-10 text-center text-sm text-slate-500">Cargando documentos...</div> : (
+        {loading ? <div className="rounded-xl bg-white p-10 text-center text-sm text-slate-500">Cargando documentos…</div> : (
           <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
             <table className="min-w-[1100px] w-full text-left text-sm">
               <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="px-4 py-3">Personal</th>{DOCUMENTS.map(([, label]) => <th key={label} className="px-4 py-3">{label}</th>)}<th className="px-4 py-3">Títulos y certificados</th></tr></thead>

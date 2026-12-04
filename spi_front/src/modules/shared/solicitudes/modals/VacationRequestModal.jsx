@@ -159,7 +159,7 @@ const VacationRequestModal = ({ open, onClose, onSuccess }) => {
  initial={{ opacity: 0, scale: 0.95 }}
  animate={{ opacity: 1, scale: 1 }}
  exit={{ opacity: 0, scale: 0.95 }}
- className="max-h-[calc(100vh-3rem)] overflow-y-auto rounded-2xl bg-white dark:bg-gray-900 shadow-2xl"
+ className="max-h-[calc(100vh-3rem)] overflow-y-auto rounded-2xl bg-white shadow-2xl"
  >
  {/* Header */}
  <div className="flex items-center justify-between border-b border-gray-200 px-6 py-5">
@@ -168,7 +168,7 @@ const VacationRequestModal = ({ open, onClose, onSuccess }) => {
  <FiCalendar className="w-6 h-6 text-emerald-600" />
  </div>
  <div>
- <h2 className="text-xl font-bold text-gray-900 dark:text-white">
+ <h2 className="text-xl font-bold text-gray-900">
  Solicitar Vacaciones
  </h2>
  <p className="text-sm text-gray-500">
@@ -178,9 +178,9 @@ const VacationRequestModal = ({ open, onClose, onSuccess }) => {
  </div>
  <button
  onClick={handleClose}
- className="p-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg transition-colors"
+ className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
  >
- <FiX className="w-5 h-5 text-gray-500 dark:text-gray-200" />
+ <FiX className="w-5 h-5 text-gray-500" />
  </button>
  </div>
 

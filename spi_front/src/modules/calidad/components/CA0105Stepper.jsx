@@ -60,7 +60,7 @@ export default function CA0105Stepper({ record, onClose }) {
         </h3>
         <button
           onClick={onClose}
-          className="p-1 text-gray-400 hover:text-gray-600 rounded"
+          className="p-1 text-slate-600 hover:text-gray-600 rounded"
         >
           <FiX className="w-5 h-5" />
         </button>
@@ -72,14 +72,7 @@ export default function CA0105Stepper({ record, onClose }) {
             <React.Fragment key={step.key}>
               <div className="flex flex-col items-center">
                 <div
-                  className={`
-                    w-10 h-10 rounded-full flex items-center justify-center
-                    ${
-                      index <= activeStepIndex
-                        ? "bg-blue-600 text-white"
-                        : "bg-gray-100 text-gray-400"
-                    }
-                  `}
+                  className={`w-10 h-10 rounded-full flex items-center justify-center ${ index <= activeStepIndex ? "bg-blue-600 text-white" : "bg-gray-100 text-slate-600" }`}
                 >
                   {index < activeStepIndex ? (
                     <FiCheck className="w-5 h-5" />
@@ -88,28 +81,14 @@ export default function CA0105Stepper({ record, onClose }) {
                   )}
                 </div>
                 <span
-                  className={`
-                    text-xs font-medium mt-2
-                    ${
-                      index <= activeStepIndex
-                        ? "text-gray-900"
-                        : "text-gray-400"
-                    }
-                  `}
+                  className={`text-xs font-medium mt-2 ${ index <= activeStepIndex ? "text-gray-900" : "text-slate-600" }`}
                 >
                   {step.label}
                 </span>
               </div>
               {index < steps.length - 1 && (
                 <div
-                  className={`
-                    flex-1 h-0.5 mx-2
-                    ${
-                      index < activeStepIndex
-                        ? "bg-blue-600"
-                        : "bg-gray-200"
-                    }
-                  `}
+                  className={`flex-1 h-0.5 mx-2 ${ index < activeStepIndex ? "bg-blue-600" : "bg-gray-200" }`}
                 />
               )}
             </React.Fragment>
@@ -122,25 +101,25 @@ export default function CA0105Stepper({ record, onClose }) {
           </h4>
           <div className="grid grid-cols-2 gap-3 text-sm">
             <div>
-              <span className="text-gray-500">Código:</span>
+              <span className="text-slate-600">Código:</span>
               <span className="ml-2 font-medium text-gray-900">
                 {record?.documentCode || "N/A"}
               </span>
             </div>
             <div>
-              <span className="text-gray-500">Título:</span>
+              <span className="text-slate-600">Título:</span>
               <span className="ml-2 font-medium text-gray-900">
                 {record?.title || "N/A"}
               </span>
             </div>
             <div>
-              <span className="text-gray-500">Estado:</span>
+              <span className="text-slate-600">Estado:</span>
               <span className="ml-2 font-medium text-gray-900 capitalize">
                 {currentStatus}
               </span>
             </div>
             <div>
-              <span className="text-gray-500">Versión:</span>
+              <span className="text-slate-600">Versión:</span>
               <span className="ml-2 font-medium text-gray-900">
                 {record?.currentVersion || 1}
               </span>

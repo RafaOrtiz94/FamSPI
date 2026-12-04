@@ -36,28 +36,28 @@ function ScorecardForm({ bs, criteria, initial, editable, redFlags, onSaved }) {
 
   return (
     <div>
-      <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
+      <div className="mb-[1.25rem] flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-xl font-semibold tracking-tight text-fam-text">Scorecard</h2>
-          <p className="mt-1 max-w-2xl text-sm text-fam-muted">Califica de 0 a 5 qué tan bien estamos en cada criterio. Cuenta para la salud del negocio; con cinco criterios calificados ya suma a la completitud.</p>
+          <h2 className="text-xl font-semibold tracking-tight text-slate-900">Scorecard</h2>
+          <p className="mt-1 max-w-2xl text-sm text-slate-600">Califica de 0 a 5 qué tan bien estamos en cada criterio. Cuenta para la salud del negocio; con cinco criterios calificados ya suma a la completitud.</p>
         </div>
         <SaveStatus autosave={autosave} editable={editable} />
       </div>
 
-      <div className="mb-4 flex flex-wrap items-baseline gap-x-6 gap-y-1 rounded-xl bg-fam-selected px-4 py-3">
-        <p className="fam-numeric text-2xl font-semibold tracking-tight text-fam-text">{score}<span className="text-base font-normal text-fam-muted"> / 100</span></p>
-        <p className="text-[13px] text-fam-muted">{answered} de {criteria.length} criterios calificados</p>
+      <div className="mb-4 flex flex-wrap items-baseline gap-x-6 gap-y-1 rounded-xl bg-sky-50 px-4 py-3">
+        <p className="fam-numeric text-2xl font-semibold tracking-tight text-slate-900">{score}<span className="text-base font-normal text-slate-600"> / 100</span></p>
+        <p className="text-[13px] text-slate-600">{answered} de {criteria.length} criterios calificados</p>
       </div>
 
-      <ul className="divide-y divide-fam-border rounded-xl border border-fam-border bg-fam-surface">
+      <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
         {criteria.map((c) => {
           const value = answers[c.id];
           return (
             <li key={c.id} className="px-4 py-3 sm:px-5">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-fam-text">{c.criterion_name}</p>
-                  {c.criterion_description && <p className="mt-0.5 text-[13px] text-fam-muted">{c.criterion_description}</p>}
+                  <p className="text-sm font-medium text-slate-900">{c.criterion_name}</p>
+                  {c.criterion_description && <p className="mt-0.5 text-[13px] text-slate-600">{c.criterion_description}</p>}
                 </div>
                 <FlagToggle active={redFlags.isFlagged("scorecard_criterion", c.id)} label={c.criterion_name} onClick={() => redFlags.toggle("scorecard_criterion", c.id, `Respuesta baja en scorecard: ${c.criterion_name}`)} />
               </div>
@@ -74,13 +74,13 @@ function ScorecardForm({ bs, criteria, initial, editable, redFlags, onSaved }) {
                     onClick={() => setAnswers((a) => ({ ...a, [c.id]: n }))}
                     className={cx(
                       "fam-numeric inline-flex h-9 w-9 items-center justify-center rounded-lg border text-sm font-medium transition-colors duration-100 disabled:cursor-not-allowed",
-                      value === n ? "border-fam-action bg-fam-action text-fam-on-action" : "border-fam-border bg-fam-surface text-fam-text hover:bg-fam-subtle disabled:opacity-60",
+                      value === n ? "border-blue-600 bg-blue-600 text-white" : "border-slate-200 bg-white text-slate-900 hover:bg-slate-50 disabled:opacity-60",
                     )}
                   >
                     {n}
                   </button>
                 ))}
-                <span className="ml-2 text-[13px] text-fam-muted">{value === undefined ? "Sin calificar" : SCORE_HINTS[value]}</span>
+                <span className="ml-2 text-[13px] text-slate-600">{value === undefined ? "Sin calificar" : SCORE_HINTS[value]}</span>
               </div>
             </li>
           );
@@ -98,8 +98,8 @@ export function StepScorecard({ bs, editable, redFlags, onSaved }) {
   if (!criteria.length) {
     return (
       <div>
-        <h2 className="mb-2 text-xl font-semibold tracking-tight text-fam-text">Scorecard</h2>
-        <p className="text-sm text-fam-muted">No hay criterios de scorecard configurados. Un administrador puede crearlos en Configuración del CRM.</p>
+        <h2 className="mb-2 text-xl font-semibold tracking-tight text-slate-900">Scorecard</h2>
+        <p className="text-sm text-slate-600">No hay criterios de scorecard configurados. Un administrador puede crearlos en Configuración del CRM.</p>
       </div>
     );
   }
@@ -153,30 +153,30 @@ export function StepReview({ bs, editable, requirements, counts, onGoTo }) {
   return (
     <div className="space-y-8">
       <div>
-        <h2 className="text-xl font-semibold tracking-tight text-fam-text">Revisión</h2>
-        <p className="mt-1 max-w-2xl text-sm text-fam-muted">Lo mínimo para enviar el Blue Sheet a tu jefe, los comentarios del equipo y las versiones aprobadas.</p>
+        <h2 className="text-xl font-semibold tracking-tight text-slate-900">Revisión</h2>
+        <p className="mt-1 max-w-2xl text-sm text-slate-600">Lo mínimo para enviar el Blue Sheet a tu jefe, los comentarios del equipo y las versiones aprobadas.</p>
       </div>
 
       <section aria-label="Requisitos para enviar a revisión">
-        <h3 className="mb-2 text-base font-semibold text-fam-text">Para enviar a revisión</h3>
-        <ul className="divide-y divide-fam-border rounded-xl border border-fam-border bg-fam-surface">
+        <h3 className="mb-2 text-base font-semibold text-slate-900">Para enviar a revisión</h3>
+        <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
           {requirements.map((r) => (
             <li key={r.label} className="flex flex-wrap items-center gap-3 px-4 py-2.5 sm:px-5">
-              <span className={cx("inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full", r.met ? "bg-fam-success-bg text-fam-success" : "bg-fam-subtle text-fam-muted")}>
+              <span className={cx("inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full", r.met ? "bg-emerald-50 text-emerald-700" : "bg-slate-50 text-slate-600")}>
                 {r.met ? <FiCheck className="h-3 w-3" aria-hidden="true" /> : <FiX className="h-3 w-3" aria-hidden="true" />}
               </span>
-              <span className="min-w-0 flex-1 text-sm text-fam-text">{r.label}<span className="sr-only">{r.met ? " (cumplido)" : " (pendiente)"}</span></span>
+              <span className="min-w-0 flex-1 text-sm text-slate-900">{r.label}<span className="sr-only">{r.met ? " (cumplido)" : " (pendiente)"}</span></span>
               {!r.met && r.step && <Btn variant="link" onClick={() => onGoTo(r.step)}>Completar</Btn>}
             </li>
           ))}
         </ul>
-        {counts === null && <p className="mt-2 text-[13px] text-fam-muted">Verificando compradores y acciones…</p>}
+        {counts === null && <p className="mt-2 text-[13px] text-slate-600">Verificando compradores y acciones…</p>}
       </section>
 
       <section aria-label="Comentarios del equipo">
-        <h3 className="mb-2 text-base font-semibold text-fam-text">Comentarios <span className="fam-numeric text-sm font-normal text-fam-muted">{comments.filter((c) => !c.is_resolved).length} pendiente(s)</span></h3>
+        <h3 className="mb-2 text-base font-semibold text-slate-900">Comentarios <span className="fam-numeric text-sm font-normal text-slate-600">{comments.filter((c) => !c.is_resolved).length} pendiente(s)</span></h3>
         <ErrorNote message={error} onRetry={reload} className="mb-3" />
-        <div className="mb-4 rounded-xl border border-fam-border bg-fam-surface p-4">
+        <div className="mb-4 rounded-xl border border-slate-200 bg-white p-4">
           <div className="grid gap-3 sm:grid-cols-[220px_minmax(0,1fr)]">
             <Field label="Sección">
               {(p) => <SelectInput {...p} value={draft.section_name} onChange={(e) => setDraft((d) => ({ ...d, section_name: e.target.value }))}>{SECTION_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</SelectInput>}
@@ -190,9 +190,9 @@ export function StepReview({ bs, editable, requirements, counts, onGoTo }) {
           </div>
         </div>
         {loading && !data ? <Skeleton className="h-16 w-full" /> : ordered.length === 0 ? (
-          <p className="text-sm text-fam-muted">Sin comentarios todavía.</p>
+          <p className="text-sm text-slate-600">Sin comentarios todavía.</p>
         ) : (
-          <ul className="divide-y divide-fam-border rounded-xl border border-fam-border bg-fam-surface">
+          <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
             {ordered.map((c) => (
               <li key={c.id} className={cx("flex flex-wrap items-start justify-between gap-3 px-4 py-3 sm:px-5", c.is_resolved && "opacity-60")}>
                 <div className="min-w-0 flex-1">
@@ -202,8 +202,8 @@ export function StepReview({ bs, editable, requirements, counts, onGoTo }) {
                     {c.requires_correction && !c.is_resolved && <Badge tone="danger">Requiere corrección</Badge>}
                     {c.is_resolved && <Badge tone="success">Resuelto</Badge>}
                   </div>
-                  <p className="whitespace-pre-wrap text-sm text-fam-text">{c.comment_text}</p>
-                  <p className="mt-1 text-xs text-fam-muted">{c.created_by_name || "—"} · <span className="fam-numeric">{date(c.created_at)}</span></p>
+                  <p className="whitespace-pre-wrap text-sm text-slate-900">{c.comment_text}</p>
+                  <p className="mt-1 text-xs text-slate-600">{c.created_by_name || "—"} · <span className="fam-numeric">{date(c.created_at)}</span></p>
                 </div>
                 {!c.is_resolved && editable && <Btn size="sm" loading={resolving === c.id} onClick={() => resolve(c)}>Marcar resuelto</Btn>}
               </li>
@@ -213,11 +213,11 @@ export function StepReview({ bs, editable, requirements, counts, onGoTo }) {
       </section>
 
       <section aria-label="Historial de versiones">
-        <h3 className="mb-2 text-base font-semibold text-fam-text">Versiones aprobadas</h3>
+        <h3 className="mb-2 text-base font-semibold text-slate-900">Versiones aprobadas</h3>
         {loading && !data ? <Skeleton className="h-12 w-full" /> : versions.length === 0 ? (
-          <p className="text-sm text-fam-muted">Aún no hay versiones: se guarda una cada vez que el Blue Sheet es aprobado.</p>
+          <p className="text-sm text-slate-600">Aún no hay versiones: se guarda una cada vez que el Blue Sheet es aprobado.</p>
         ) : (
-          <div className="rounded-xl border border-fam-border bg-fam-surface">
+          <div className="rounded-xl border border-slate-200 bg-white">
             <DataTable
               caption="Versiones aprobadas"
               columns={[

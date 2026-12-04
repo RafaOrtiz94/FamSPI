@@ -17,6 +17,7 @@ Prefijo `/api/v1/product-inventory`. Roles: `jefe_logistica`, `logistica`, `jefe
 - `GET /by-catalog?ids=1,2` - existencia vigente por `catalog_consumable_id` (suma codigos ERP enlazados al mismo item). Lo usa el modal de despacho, solo informativo
 - `PATCH /settings/:code` - `{ min_stock?, ignore_alerts? }` - solo cambia los campos enviados; `min_stock: null` lo borra
 - `PATCH /links/:code` - `{ catalog_consumable_id }` - enlace manual al catalogo (prioridad sobre el automatico); `null` vuelve al automatico. Reaplica enlaces en la carga vigente
+- `PATCH /presentations/:code` - equivalencia revisada ERP -> presentacion del catalogo: `{ catalog_consumable_id, base_units_per_erp_unit, presentation_kind, notes? }`. El factor debe coincidir con `units_per_kit` de la presentacion; nunca se infiere por el sufijo del codigo.
 - `GET /groups` / `PATCH /groups/:group` `{ excluded }` - grupos del ERP excluidos de alertas (alquileres/servicios por defecto)
 
 ## 3. Formato del CSV (ERP)
@@ -28,6 +29,7 @@ Prefijo `/api/v1/product-inventory`. Roles: `jefe_logistica`, `logistica`, `jefe
 ## 4. Base de datos (migraciones 345, 346 y 347)
 - `product_inventory_settings` (346, 347) - `min_stock` (opcional) e `ignore_alerts` por `product_code`; sobrevive entre cargas.
 - `product_inventory_links` (347) - enlace manual codigo ERP -> catalogo. Orden al aplicar: limpiar, automatico por `supplier_code`, manual.
+- `product_inventory_presentations` (369) - equivalencia revisada por codigo ERP: presentacion, unidades base, tipo y trazabilidad de quien la aprobo.
 - `product_inventory_excluded_groups` (347) - sembrada con ALEQRE, ALQELECT, ALQEMAT, ALQGSS, ALQINM, ALQQUI, VARS, SERVICIOS LOGISTICA, SERVICIOS VARIOS.
 - Pendiente de despacho (cruce): misma formula que `dispatchOrder` de consumable-files, pedidos `approved`/`partially_dispatched`.
 - **Unidades**: el expediente cuenta unidades internas (`units_per_box`, p. ej. 750 tests por kit) y el ERP cuenta empaques (UND). El cruce compara en empaques (`pending_units / units_per_box`); el modal de despacho muestra la bodega en empaques y su equivalente en unidades.
@@ -59,3 +61,10 @@ Prefijo `/api/v1/product-inventory`. Roles: `jefe_logistica`, `logistica`, `jefe
 ## Gerencia en solo lectura (2026-11-28)
 
 Decisión del usuario: Gerencia General consulta existencias, alertas, planificación, historial de cargas, grupos y el reporte (`readOnlyRoles = ["gerencia"]`, grupo que incluye gerencia_general). La carga de CSV y los PATCH (ajustes, vínculo al catálogo, grupos excluidos) siguen solo para Logística y Operaciones. La pantalla oculta esas acciones (`readOnly`), abre en Existencias y el aviso de inventario viejo no le pide subirlo.
+
+## Kit / unidad suelta (2026-12-01, mig 376)
+- Cada codigo ERP se revisa en `product_inventory_presentations` (kit/unidad). La unidad suelta es una version de la familia con DET/KIT = unidades base por unidad.
+- `POST /presentations/:code/pair-unit` `{ kit_code, units_per_kit }` (inventoryRoles): crea o reutiliza esa version y registra la equivalencia. `GET /` sugiere `pair_suggestion` para `CODIGO-FAM` sin revisar cuyo `CODIGO` es un kit revisado (unidades por kit leidas de "N X" en el nombre); logistica confirma.
+- `GET /by-catalog` devuelve `family[]`: codigos revisados de la familia con existencia del CSV vigente.
+- `GET /kit-openings`: conversiones de los ultimos 60 dias con `erp_status`: `pending` (sin CSV posterior), `reflected` (el kit bajo lo convertido), `check` (hay CSV posterior y el kit no bajo). Tarjeta "Kits convertidos a unidades" en Existencias.
+- Alertas: el codigo de unidad suelta en 0 no genera "sin existencia" (es normal hasta convertir un kit). El detalle de producto muestra "N kits + M sueltas (= X unidades base)".

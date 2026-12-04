@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { getStockByCatalog } from "../../../../../core/api/productInventoryApi";
+import { KitSize, UnitEq } from "../../../consumables/UnitEquivalence";
 import { FiAlertTriangle, FiCheck, FiDownload, FiLoader, FiPieChart, FiSearch } from "react-icons/fi";
 
 const fmt = (value) => Number(value || 0).toLocaleString("es-EC", { maximumFractionDigits: 3 });
@@ -114,7 +115,7 @@ const pct = (part, total) => (total > 0 ? Math.min(100, (part / total) * 100) : 
  * Control de consumo por item (solo lectura): maximo contratado vs pedido, enviado y saldo.
  * Reemplaza el seguimiento por colores del Sheets de Logistica.
  */
-const ConsumableControlPanel = ({ control = [], onExport, canEditPrice = false, showMoney = false, onSetPrice, contractStart = null, contractEnd = null, canEditTerm = false, onSaveTerm, onApplyBcPrices = null, showStock = false, onVersions = null }) => {
+const ConsumableControlPanel = ({ control = [], onExport, canEditPrice = false, showMoney = false, onSetPrice, contractStart = null, contractEnd = null, canEditTerm = false, onSaveTerm, onApplyBcPrices = null, onImportPrices = null, showStock = false, onVersions = null }) => {
   const [stock, setStock] = useState(null);
   const catalogKey = showStock ? [...new Set(control.map((row) => row.catalog_consumable_id).filter(Boolean))].sort().join(",") : "";
   useEffect(() => {
@@ -181,6 +182,16 @@ const ConsumableControlPanel = ({ control = [], onExport, canEditPrice = false, 
           </p>}
         </div>
         <div className="flex flex-wrap gap-2">
+        {canEditPrice && onImportPrices && control.some((row) => row.unit_price === null || row.unit_price === undefined) && (
+          <label
+            title="Excel o CSV con columnas CODIGO o DESCRIPCION y PRECIO (por caja/kit). Solo completa los items sin precio."
+            className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-2xl border border-soft-border px-4 text-xs font-semibold text-ink-slate hover:bg-paper-white"
+          >
+            Cargar lista de precios
+            <input type="file" accept=".xlsx,.xls,.csv" className="hidden"
+              onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) onImportPrices(file); }} />
+          </label>
+        )}
         {canEditPrice && onApplyBcPrices && control.some((row) => row.unit_price === null || row.unit_price === undefined) && (
           <button
             type="button"
@@ -260,6 +271,7 @@ const ConsumableControlPanel = ({ control = [], onExport, canEditPrice = false, 
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="min-w-0">
                         <p className="truncate text-sm font-medium text-ink-slate">{row.item_name}</p>
+                        <KitSize perKit={row.units_per_box} baseLabel={row.base_unit_label} />
                         <p className="text-xs text-warm-ash">{row.item_type}</p>
                       </div>
                       <span className="flex items-center gap-2">
@@ -285,11 +297,11 @@ const ConsumableControlPanel = ({ control = [], onExport, canEditPrice = false, 
                       <div className="bg-amber-400" style={{ width: `${pendingPct}%` }} />
                     </div>
                     <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-xs sm:grid-cols-4 lg:grid-cols-8">
-                      <div><dt className="text-warm-ash">Maximo</dt><dd className="font-mono text-ink-slate">{fmt(row.max_units)}</dd></div>
-                      <div><dt className="text-warm-ash">Pedido</dt><dd className="font-mono text-ink-slate">{fmt(row.ordered_units)}{row.extra_units > 0 && <span className="text-alert-red"> (+{fmt(row.extra_units)} extra)</span>}</dd></div>
-                      <div><dt className="text-warm-ash">Enviado</dt><dd className="font-mono text-teal-700">{fmt(row.dispatched_units)}</dd></div>
-                      <div><dt className="text-warm-ash">Por enviar</dt><dd className="font-mono text-caution-amber">{fmt(row.pending_dispatch_units)}</dd></div>
-                      <div><dt className="text-warm-ash">Saldo libre</dt><dd className={`font-mono ${row.available_units > 0 ? "text-operative-green" : "text-alert-red"}`}>{fmt(row.available_units)}</dd></div>
+                      <div><dt className="text-warm-ash">Maximo</dt><dd className="font-mono text-ink-slate">{fmt(row.max_units)}<UnitEq units={row.max_units} perKit={row.units_per_box} baseLabel={row.base_unit_label} /></dd></div>
+                      <div><dt className="text-warm-ash">Pedido</dt><dd className="font-mono text-ink-slate">{fmt(row.ordered_units)}{row.extra_units > 0 && <span className="text-alert-red"> (+{fmt(row.extra_units)} extra)</span>}<UnitEq units={row.ordered_units} perKit={row.units_per_box} baseLabel={row.base_unit_label} /></dd></div>
+                      <div><dt className="text-warm-ash">Enviado</dt><dd className="font-mono text-teal-700">{fmt(row.dispatched_units)}<UnitEq units={row.dispatched_units} perKit={row.units_per_box} baseLabel={row.base_unit_label} /></dd></div>
+                      <div><dt className="text-warm-ash">Por enviar</dt><dd className="font-mono text-caution-amber">{fmt(row.pending_dispatch_units)}<UnitEq units={row.pending_dispatch_units} perKit={row.units_per_box} baseLabel={row.base_unit_label} /></dd></div>
+                      <div><dt className="text-warm-ash">Saldo libre</dt><dd className={`font-mono ${row.available_units > 0 ? "text-operative-green" : "text-alert-red"}`}>{fmt(row.available_units)}<UnitEq units={row.available_units} perKit={row.units_per_box} baseLabel={row.base_unit_label} /></dd></div>
                       {showStock && <div>
                         <dt className="text-warm-ash">Bodega</dt>
                         <dd className="font-mono text-ink-slate" title="Existencia del ultimo inventario del ERP, en empaques">

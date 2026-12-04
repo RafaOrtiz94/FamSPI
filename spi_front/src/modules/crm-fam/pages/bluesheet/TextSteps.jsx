@@ -21,7 +21,7 @@ function Flaggable({ redFlags, field, label, text, editable, auto = false, child
         )}
       </div>
       {flag && (
-        <p className="mt-1 text-xs text-fam-danger">
+        <p className="mt-1 text-xs text-rose-700">
           {flag.is_auto_generated ? `Red flag automática: ${flag.flag_title}. Quítala con la bandera si no aplica.` : "Marcado como red flag."}
         </p>
       )}
@@ -39,7 +39,7 @@ function CountedArea({ label, value, onChange, min, disabled, rows = 3, placehol
         <>
           <TextArea {...p} rows={rows} value={value} onChange={onChange} disabled={disabled} placeholder={placeholder} />
           {min > 0 && (
-            <p className={cx("mt-1 text-xs", ok ? "text-fam-success" : "text-fam-muted")}>
+            <p className={cx("mt-1 text-xs", ok ? "text-emerald-700" : "text-slate-600")}>
               {ok ? "Cumple el mínimo" : `${len} de ${min + 1} caracteres mínimos`}
             </p>
           )}
@@ -53,10 +53,10 @@ function CountedArea({ label, value, onChange, min, disabled, rows = 3, placehol
 function StepFrame({ title, intro, autosave, editable, children }) {
   return (
     <div>
-      <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
+      <div className="mb-[1.25rem] flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-xl font-semibold tracking-tight text-fam-text">{title}</h2>
-          {intro && <p className="mt-1 max-w-2xl text-sm text-fam-muted">{intro}</p>}
+          <h2 className="text-xl font-semibold tracking-tight text-slate-900">{title}</h2>
+          {intro && <p className="mt-1 max-w-2xl text-sm text-slate-600">{intro}</p>}
         </div>
         <SaveStatus autosave={autosave} editable={editable} />
       </div>
@@ -156,10 +156,10 @@ export function StepBuyingProcess({ bs, editable, onSaved, redFlags }) {
         </Flaggable>
       </div>
       <fieldset>
-        <legend className="mb-2 text-[13px] font-medium text-fam-text">Áreas que intervienen</legend>
+        <legend className="mb-2 text-[13px] font-medium text-slate-900">Áreas que intervienen</legend>
         <div className="flex flex-wrap gap-x-6 gap-y-2">
-          <label className="flex items-center gap-2 text-sm text-fam-text"><input type="checkbox" checked={form.procurement_involved} onChange={set("procurement_involved")} disabled={!editable} /> Compras</label>
-          <label className="flex items-center gap-2 text-sm text-fam-text"><input type="checkbox" checked={form.legal_involved} onChange={set("legal_involved")} disabled={!editable} /> Legal</label>
+          <label className="flex items-center gap-2 text-sm text-slate-900"><input type="checkbox" checked={form.procurement_involved} onChange={set("procurement_involved")} disabled={!editable} /> Compras</label>
+          <label className="flex items-center gap-2 text-sm text-slate-900"><input type="checkbox" checked={form.legal_involved} onChange={set("legal_involved")} disabled={!editable} /> Legal</label>
         </div>
       </fieldset>
       <Flaggable redFlags={redFlags} field="buying_process_notes" label="Notas del proceso de compra" text={form.buying_process_notes} editable={editable}>

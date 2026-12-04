@@ -75,12 +75,12 @@ function ObserveModal({ sections, onClose, onSubmit }) {
   return (
     <Modal open title="Observar Blue Sheet" onClose={onClose} maxWidth="max-w-2xl" disableClose={busy}>
       <form onSubmit={submit} noValidate>
-        <p className="mb-4 text-sm text-fam-muted">El comercial verá cada comentario en el paso Revisión y podrá corregir y volver a enviar.</p>
+        <p className="mb-4 text-sm text-slate-600">El comercial verá cada comentario en el paso Revisión y podrá corregir y volver a enviar.</p>
         <ErrorNote message={error} className="mb-4" />
         <div className="space-y-4">
           {comments.map((c, i) => (
-            <fieldset key={i} className="rounded-xl border border-fam-border p-4">
-              <legend className="px-1 text-[13px] font-medium text-fam-text">Comentario {i + 1}</legend>
+            <fieldset key={i} className="rounded-xl border border-slate-200 p-4">
+              <legend className="px-1 text-[13px] font-medium text-slate-900">Comentario {i + 1}</legend>
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Sección">
                   {(p) => <SelectInput {...p} value={c.section_name} onChange={(e) => setField(i, "section_name", e.target.value)}><option value="">Todo el Blue Sheet</option>{sections.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}</SelectInput>}
@@ -93,7 +93,7 @@ function ObserveModal({ sections, onClose, onSubmit }) {
                 </div>
               </div>
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                <label className="flex items-center gap-2 text-sm text-fam-text"><input type="checkbox" checked={c.requires_correction} onChange={(e) => setField(i, "requires_correction", e.target.checked)} /> Requiere corrección</label>
+                <label className="flex items-center gap-2 text-sm text-slate-900"><input type="checkbox" checked={c.requires_correction} onChange={(e) => setField(i, "requires_correction", e.target.checked)} /> Requiere corrección</label>
                 {comments.length > 1 && <Btn variant="ghost" size="sm" onClick={() => setComments((prev) => prev.filter((_, idx) => idx !== i))}>Quitar</Btn>}
               </div>
             </fieldset>
@@ -127,9 +127,9 @@ function OpportunityBlueSheetRedirect({ opportunityId }) {
       <PageHeader title="Blue Sheet" context={<Link to={`${BASE}/opportunities`} className="underline underline-offset-2">Embudo</Link>} />
       {state.error ? <ErrorNote message={state.error} /> : (
         <Panel className="max-w-2xl">
-          <h2 className="text-base font-semibold text-fam-text">Esta oportunidad no tiene cliente</h2>
-          <p className="mt-1 text-sm text-fam-muted">El Blue Sheet es uno por cliente y lo comparten todas sus oportunidades. Vincula la oportunidad a una cuenta para poder trabajarlo.</p>
-          <div className="mt-5"><Btn variant="primary" to={`${BASE}/opportunities/${opportunityId}`}>Ir a la oportunidad</Btn></div>
+          <h2 className="text-base font-semibold text-slate-900">Esta oportunidad no tiene cliente</h2>
+          <p className="mt-1 text-sm text-slate-600">El Blue Sheet es uno por cliente y lo comparten todas sus oportunidades. Vincula la oportunidad a una cuenta para poder trabajarlo.</p>
+          <div className="mt-[1.25rem]"><Btn variant="primary" to={`${BASE}/opportunities/${opportunityId}`}>Ir a la oportunidad</Btn></div>
         </Panel>
       )}
     </div>
@@ -215,14 +215,14 @@ function AccountBlueSheet({ accountId }) {
       <div className="flex min-w-0 flex-col">
         <PageHeader title={`Blue Sheet · ${account.account_name}`} context={context} />
         <Panel className="max-w-2xl">
-          <h2 className="text-base font-semibold text-fam-text">Este cliente aún no tiene Blue Sheet</h2>
-          <p className="mt-1 text-sm text-fam-muted">Es la hoja de estrategia con el cliente: quién decide, qué gana cada uno, contra quién competimos y qué haremos. Hay uno solo por cliente y lo comparten todas sus oportunidades. Se completa en {STEPS.length} pasos y se guarda solo.</p>
+          <h2 className="text-base font-semibold text-slate-900">Este cliente aún no tiene Blue Sheet</h2>
+          <p className="mt-1 text-sm text-slate-600">Es la hoja de estrategia con el cliente: quién decide, qué gana cada uno, contra quién competimos y qué haremos. Hay uno solo por cliente y lo comparten todas sus oportunidades. Se completa en {STEPS.length} pasos y se guarda solo.</p>
           <div className="mt-4 max-w-xs">
             <Field label="Empezar con" hint="La plantilla solo sugiere un texto inicial que luego editas.">
               {(p) => <SelectInput {...p} value={template} onChange={(e) => setTemplate(e.target.value)}>{Object.entries(TEMPLATES).map(([k, t]) => <option key={k} value={k}>{t.label}</option>)}</SelectInput>}
             </Field>
           </div>
-          <div className="mt-5"><Btn variant="primary" loading={busy === "create"} onClick={create}>{busy === "create" ? "Creando…" : "Crear Blue Sheet"}</Btn></div>
+          <div className="mt-[1.25rem]"><Btn variant="primary" loading={busy === "create"} onClick={create}>{busy === "create" ? "Creando…" : "Crear Blue Sheet"}</Btn></div>
         </Panel>
       </div>
     );
@@ -289,33 +289,33 @@ function AccountBlueSheet({ accountId }) {
           </>
         )}
       >
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px] text-fam-muted">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px] text-slate-600">
           <StatusBadge of={blueSheetStatus} value={bs.status} />
-          {bs.version_number > 1 && <span>Versión <span className="fam-numeric text-fam-text">{bs.version_number}</span></span>}
+          {bs.version_number > 1 && <span>Versión <span className="fam-numeric text-slate-900">{bs.version_number}</span></span>}
           {redFlags.count > 0 && <Badge tone="danger">{redFlags.count} elemento(s) con red flag</Badge>}
-          {editable && !canSubmit && counts !== null && <button type="button" onClick={() => goTo("revision")} className="text-fam-action underline underline-offset-2">Ver qué falta para enviar</button>}
+          {editable && !canSubmit && counts !== null && <button type="button" onClick={() => goTo("revision")} className="inline-flex min-h-[40px] items-center font-medium text-blue-600 hover:text-blue-700 sm:min-h-0">Ver qué falta para enviar</button>}
         </div>
       </PageHeader>
 
-      {bs.status === "needs_update" && bs.reopen_reason && <p className="mb-4 rounded-lg bg-fam-danger-bg px-4 py-3 text-sm text-fam-danger"><strong>Reabierto:</strong> {bs.reopen_reason}</p>}
-      {bs.status === "needs_update" && !bs.reopen_reason && <p className="mb-4 rounded-lg bg-fam-warning-bg px-4 py-3 text-sm text-fam-warning">Una oportunidad de este cliente cambió de monto o de fecha de cierre: revisa el Blue Sheet y vuelve a enviarlo.</p>}
-      {bs.status === "observed" && <p className="mb-4 rounded-lg bg-fam-warning-bg px-4 py-3 text-sm text-fam-warning">Tu jefe observó este Blue Sheet. Revisa los comentarios en el paso <button type="button" onClick={() => goTo("revision")} className="underline underline-offset-2">Revisión</button>, corrige y vuelve a enviarlo.</p>}
-      {bs.status === "ready_for_review" && !manager && <p className="mb-4 rounded-lg bg-fam-info-bg px-4 py-3 text-sm text-fam-info">En revisión: no se puede editar hasta que sea aprobado u observado.</p>}
-      {bs.status === "approved" && bs.approval_notes && <p className="mb-4 rounded-lg bg-fam-success-bg px-4 py-3 text-sm text-fam-success"><strong>Aprobado:</strong> {bs.approval_notes}</p>}
+      {bs.status === "needs_update" && bs.reopen_reason && <p className="mb-4 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"><strong>Reabierto:</strong> {bs.reopen_reason}</p>}
+      {bs.status === "needs_update" && !bs.reopen_reason && <p className="mb-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700">Una oportunidad de este cliente cambió de monto o de fecha de cierre: revisa el Blue Sheet y vuelve a enviarlo.</p>}
+      {bs.status === "observed" && <p className="mb-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700">Tu jefe observó este Blue Sheet. Revisa los comentarios en el paso <button type="button" onClick={() => goTo("revision")} className="underline underline-offset-2">Revisión</button>, corrige y vuelve a enviarlo.</p>}
+      {bs.status === "ready_for_review" && !manager && <p className="mb-4 rounded-2xl border border-sky-100 bg-sky-50 px-4 py-3 text-sm text-sky-700">En revisión: no se puede editar hasta que sea aprobado u observado.</p>}
+      {bs.status === "approved" && bs.approval_notes && <p className="mb-4 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700"><strong>Aprobado:</strong> {bs.approval_notes}</p>}
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[272px_minmax(0,1fr)]">
         {/* Pasos + completitud */}
-        <aside aria-label="Pasos del Blue Sheet">
+        <aside aria-label="Pasos del Blue Sheet" className="self-start rounded-3xl border border-slate-200 bg-white p-4">
           <div className="mb-4">
             <div className="flex items-baseline justify-between gap-2">
-              <span className="text-[13px] text-fam-muted">Completitud</span>
-              <span className="fam-numeric text-sm font-semibold text-fam-text">{score}%</span>
+              <span className="text-[13px] text-slate-600">Completitud</span>
+              <span className="fam-numeric text-sm font-semibold text-slate-900">{score}%</span>
             </div>
-            <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-fam-subtle" role="progressbar" aria-valuenow={score} aria-valuemin={0} aria-valuemax={100} aria-label="Completitud del Blue Sheet">
-              <div className="h-full rounded-full bg-fam-action transition-[width] duration-200" style={{ width: `${score}%` }} />
+            <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-valuenow={score} aria-valuemin={0} aria-valuemax={100} aria-label="Completitud del Blue Sheet">
+              <div className="h-full rounded-full bg-blue-600 transition-[width] duration-200" style={{ width: `${score}%` }} />
             </div>
             {nextPending && nextPending.id !== step.id && (
-              <button type="button" onClick={() => goTo(nextPending.id)} className="mt-2 text-left text-[13px] text-fam-action underline underline-offset-2">Siguiente pendiente: {nextPending.label}</button>
+              <button type="button" onClick={() => goTo(nextPending.id)} className="mt-1 inline-flex min-h-[40px] items-center text-left text-[13px] font-medium text-blue-600 hover:text-blue-700 lg:min-h-0 lg:mt-2">Siguiente pendiente: {nextPending.label}</button>
             )}
           </div>
 
@@ -336,16 +336,16 @@ function AccountBlueSheet({ accountId }) {
                     type="button"
                     onClick={() => goTo(s.id)}
                     aria-current={current ? "step" : undefined}
-                    className={cx("flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-sm transition-colors duration-100", current ? "bg-fam-selected font-semibold text-fam-text" : "text-fam-text hover:bg-fam-subtle")}
+                    className={cx("flex min-h-[40px] w-full items-center gap-3 rounded-xl px-2.5 py-1.5 text-left text-sm transition-colors duration-100", current ? "bg-blue-50 font-semibold text-slate-900" : "text-slate-900 hover:bg-slate-50")}
                   >
                     <span className={cx(
-                      "fam-numeric flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[11px] font-semibold",
-                      st === "done" ? "border-transparent bg-fam-success-bg text-fam-success" : current ? "border-fam-action text-fam-action" : "border-fam-border text-fam-muted",
+                      "fam-numeric flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-xs font-semibold",
+                      st === "done" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : current ? "border-blue-600 bg-blue-600 text-white" : "border-slate-200 text-slate-600",
                     )}>
                       {st === "done" ? <FiCheck className="h-3.5 w-3.5" aria-hidden="true" /> : i + 1}
                     </span>
                     <span className="min-w-0 flex-1 truncate">{s.label}</span>
-                    {st === "partial" && <span className="shrink-0 text-xs font-normal text-fam-warning">a medias</span>}
+                    {st === "partial" && <span className="shrink-0 text-xs font-normal text-amber-700">a medias</span>}
                     <span className="sr-only">{st === "done" ? " (completo)" : st === "todo" ? " (pendiente)" : ""}</span>
                   </button>
                 </li>
@@ -354,16 +354,16 @@ function AccountBlueSheet({ accountId }) {
           </ol>
 
           {/* El Blue Sheet cubre todo el negocio con el cliente: sus oportunidades a la vista. */}
-          <div className="mt-6 hidden border-t border-fam-border pt-4 lg:block">
-            <p className="text-[13px] font-medium text-fam-text">Oportunidades abiertas del cliente</p>
+          <div className="mt-6 hidden border-t border-slate-200 pt-4 lg:block">
+            <p className="text-[13px] font-medium text-slate-900">Oportunidades abiertas del cliente</p>
             {openOpps.length === 0 ? (
-              <p className="mt-1 text-[13px] text-fam-muted">Ninguna en curso.</p>
+              <p className="mt-1 text-[13px] text-slate-600">Ninguna en curso.</p>
             ) : (
               <ul className="mt-2 space-y-1.5">
                 {openOpps.map((o) => (
                   <li key={o.id} className="flex items-baseline justify-between gap-2 text-[13px]">
-                    <Link to={`${BASE}/opportunities/${o.id}`} className="min-w-0 truncate text-fam-action underline underline-offset-2">{o.name}</Link>
-                    <span className="fam-numeric shrink-0 text-fam-muted">{money(o.estimated_amount)}</span>
+                    <Link to={`${BASE}/opportunities/${o.id}`} className="min-w-0 truncate text-blue-600 underline underline-offset-2">{o.name}</Link>
+                    <span className="fam-numeric shrink-0 text-slate-600">{money(o.estimated_amount)}</span>
                   </li>
                 ))}
               </ul>
@@ -373,7 +373,7 @@ function AccountBlueSheet({ accountId }) {
 
         {/* Contenido del paso */}
         <div className="min-w-0">
-          <div key={step.id} className="rounded-xl border border-fam-border bg-fam-surface p-4 sm:p-6">
+          <div key={step.id} className="rounded-3xl border border-slate-200 bg-white p-4 sm:p-6">
             {step.id === "objetivo" && <StepObjective bs={bs} editable={editable} redFlags={redFlags} onSaved={onChanged} />}
             {step.id === "proceso" && <StepBuyingProcess bs={bs} editable={editable} redFlags={redFlags} onSaved={onChanged} />}
             {step.id === "compradores" && <StepBuyers bs={bs} editable={editable} redFlags={redFlags} onChanged={onChanged} />}
@@ -388,7 +388,7 @@ function AccountBlueSheet({ accountId }) {
           </div>
           <div className="mt-4 flex items-center justify-between gap-3">
             <Btn icon={FiChevronLeft} disabled={stepIndex === 0} onClick={() => goTo(STEPS[stepIndex - 1].id)}>Anterior</Btn>
-            <span className="fam-numeric text-[13px] text-fam-muted">Paso {stepIndex + 1} de {STEPS.length}</span>
+            <span className="fam-numeric text-[13px] text-slate-600">Paso {stepIndex + 1} de {STEPS.length}</span>
             {stepIndex < STEPS.length - 1
               ? <Btn variant="primary" onClick={() => goTo(STEPS[stepIndex + 1].id)}>Siguiente <FiChevronRight className="h-4 w-4" aria-hidden="true" /></Btn>
               : <span className="w-[104px]" aria-hidden="true" />}

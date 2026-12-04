@@ -3,7 +3,7 @@
 // La pestaña activa y el plan seleccionado viven en la URL.
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { FiEdit2, FiFileText } from "react-icons/fi";
+import { FiBookOpen, FiEdit2, FiFileText, FiTrendingUp } from "react-icons/fi";
 import {
   fetchAccountById, fetchAccountDuplicates, fetchAccountPlans, fetchAccountSalesStats, mergeAccounts,
 } from "../../../core/api/crmFamApi";
@@ -63,14 +63,14 @@ function Duplicates({ accountId, accountName, canMerge, onMerged }) {
   });
 
   return (
-    <div className="mb-5 rounded-xl bg-fam-warning-bg px-4 py-3">
-      <p className="text-sm font-semibold text-fam-warning">Posibles cuentas duplicadas</p>
+    <div className="mb-[1.25rem] rounded-xl bg-amber-50 px-4 py-3">
+      <p className="text-sm font-semibold text-amber-700">Posibles cuentas duplicadas</p>
       <ul className="mt-2 space-y-2">
         {candidates.map((c) => (
           <li key={c.id} className="flex flex-wrap items-center justify-between gap-3">
-            <span className="min-w-0 text-sm text-fam-text">
+            <span className="min-w-0 text-sm text-slate-900">
               <Link to={`${BASE}/accounts/${c.id}`} className="underline underline-offset-2">{c.account_name}</Link>
-              <span className="text-fam-muted"> · {c.ruc || "sin RUC"}{c.city ? ` · ${c.city}` : ""}</span>
+              <span className="text-slate-600"> · {c.ruc || "sin RUC"}{c.city ? ` · ${c.city}` : ""}</span>
             </span>
             {canMerge && <Btn size="sm" onClick={() => merge(c)} loading={mergingId === c.id}>{mergingId === c.id ? "Fusionando…" : "Fusionar aquí"}</Btn>}
           </li>
@@ -146,12 +146,12 @@ export default function AccountDetailPage() {
           </>
         )}
       >
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px] text-fam-muted">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px] text-slate-600">
           {a.classification && <StatusBadge of={accountClassification} value={a.classification} />}
           {a.account_type && <Badge>{accountType(a.account_type)}</Badge>}
-          {a.ruc && <span>RUC <span className="fam-id text-fam-text">{a.ruc}</span></span>}
+          {a.ruc && <span>RUC <span className="fam-id text-slate-900">{a.ruc}</span></span>}
           {a.city && <span>{a.city}</span>}
-          {a.owner_name && <span>Propietario: <span className="text-fam-text">{a.owner_name}</span></span>}
+          {a.owner_name && <span>Propietario: <span className="text-slate-900">{a.owner_name}</span></span>}
           {a.blue_sheet && <Badge tone={blueSheetStatus(a.blue_sheet.status).tone}>Blue Sheet: {blueSheetStatus(a.blue_sheet.status).label.toLowerCase()}</Badge>}
         </div>
       </PageHeader>
@@ -169,22 +169,22 @@ export default function AccountDetailPage() {
         ]}
       />
 
-      <div className="mb-5">
+      <div className="mb-[1.25rem]">
         <Tabs label="Secciones de la cuenta" tabs={TABS} value={tab} onChange={(v) => setUrl({ tab: v }, { replace: false })} />
       </div>
 
       {tab === "resumen" && (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
           <div className="space-y-6">
-            <Panel title="Oportunidades abiertas" actions={<Btn variant="link" onClick={() => setUrl({ tab: "oportunidades" })}>Ver todas</Btn>}>
+            <Panel title="Oportunidades abiertas" icon={FiTrendingUp} actions={<Btn size="sm" onClick={() => setUrl({ tab: "oportunidades" })}>Ver todas</Btn>}>
               {(a.open_opportunities || []).length === 0 ? (
-                <p className="text-sm text-fam-muted">No hay negocio en curso con esta cuenta.</p>
+                <p className="mb-0 text-sm text-slate-600">No hay negocio en curso con esta cuenta.</p>
               ) : (
-                <ul className="divide-y divide-fam-border">
+                <ul className="divide-y divide-slate-200">
                   {a.open_opportunities.map((o) => (
                     <li key={o.id} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
-                      <Link to={`${BASE}/opportunities/${o.id}`} className="min-w-0 truncate text-sm font-medium text-fam-action underline underline-offset-2">{o.name}</Link>
-                      <span className="fam-numeric shrink-0 text-sm text-fam-text">{money(o.estimated_amount)}</span>
+                      <Link to={`${BASE}/opportunities/${o.id}`} className="min-w-0 truncate text-sm font-medium text-blue-600 hover:text-blue-700 hover:underline">{o.name}</Link>
+                      <span className="fam-numeric shrink-0 text-sm text-slate-900">{money(o.estimated_amount)}</span>
                     </li>
                   ))}
                 </ul>
@@ -193,7 +193,7 @@ export default function AccountDetailPage() {
             <AccountTimeline accountId={id} limit={6} title="Últimos movimientos" />
           </div>
           <div className="space-y-6">
-          <Panel title="Blue Sheet" hint="Una sola estrategia para todas sus oportunidades" actions={<Btn variant="link" to={accountBlueSheetPath(id)}>{a.blue_sheet ? "Abrir" : "Iniciar"}</Btn>}>
+          <Panel title="Blue Sheet" icon={FiFileText} tone="bg-indigo-50 text-indigo-600" hint="Una sola estrategia para todas sus oportunidades" actions={<Btn size="sm" to={accountBlueSheetPath(id)}>{a.blue_sheet ? "Abrir" : "Iniciar"}</Btn>}>
             {a.blue_sheet ? (
               <DefList
                 columns={2}
@@ -205,17 +205,17 @@ export default function AccountDetailPage() {
                 ]}
               />
             ) : (
-              <p className="text-sm text-fam-muted">Aún no tiene Blue Sheet. Inícialo para documentar quién decide, contra quién competimos y qué haremos.</p>
+              <p className="text-sm text-slate-600">Aún no tiene Blue Sheet. Inícialo para documentar quién decide, contra quién competimos y qué haremos.</p>
             )}
           </Panel>
-          <Panel title="Ficha">
+          <Panel title="Ficha" icon={FiBookOpen} tone="bg-slate-100 text-slate-600">
             <DefList
               items={[
                 { label: "Razón social", value: a.legal_name },
                 { label: "Industria", value: a.industry },
-                { label: "Correo", value: a.email ? <a href={`mailto:${a.email}`} className="text-fam-action underline underline-offset-2">{a.email}</a> : null },
-                { label: "Teléfono", value: a.phone ? <a href={`tel:${a.phone}`} className="fam-numeric text-fam-action underline underline-offset-2">{a.phone}</a> : null },
-                { label: "Sitio web", value: a.website ? <a href={a.website} target="_blank" rel="noopener noreferrer" className="break-all text-fam-action underline underline-offset-2">{a.website}</a> : null },
+                { label: "Correo", value: a.email ? <a href={`mailto:${a.email}`} className="text-blue-600 underline underline-offset-2">{a.email}</a> : null },
+                { label: "Teléfono", value: a.phone ? <a href={`tel:${a.phone}`} className="fam-numeric text-blue-600 underline underline-offset-2">{a.phone}</a> : null },
+                { label: "Sitio web", value: a.website ? <a href={a.website} target="_blank" rel="noopener noreferrer" className="break-all text-blue-600 underline underline-offset-2">{a.website}</a> : null },
                 { label: "Ubicación", value: [a.address, a.city, a.province, a.country].filter(Boolean).join(", ") || null },
                 { label: "Notas", value: a.notes ? <span className="whitespace-pre-wrap">{a.notes}</span> : null },
               ]}

@@ -8,6 +8,7 @@
  *   OVERTIME_REPORT_USER_EMAIL            correo del colaborador del informe
  *   OVERTIME_REPORT_RECIPIENTS            destinatarios separados por coma
  *   OVERTIME_REPORT_DRIVE_ROOT_FOLDER_ID  carpeta raiz en Drive (cae a DRIVE_ROOT_FOLDER_ID)
+ *   OVERTIME_REPORT_MONTHLY_SALARY        opcional: sueldo mensual bruto para valorizar las horas (sin el, solo horas)
  */
 
 const logger = require("../config/logger");
@@ -43,7 +44,11 @@ function readConfig() {
 async function runOnce({ year, month } = {}) {
   const config = readConfig();
   const target = year && month ? { year, month } : previousMonth();
-  const report = await generateOvertimeJustificationReport({ email: config.email, ...target });
+  const report = await generateOvertimeJustificationReport({
+    email: config.email,
+    ...target,
+    monthlySalary: Number(process.env.OVERTIME_REPORT_MONTHLY_SALARY) || null,
+  });
   const contentBase64 = report.buffer.toString("base64");
   const result = { file_name: report.fileName, period: report.period.key, drive_link: null, emailed: false, errors: [] };
 

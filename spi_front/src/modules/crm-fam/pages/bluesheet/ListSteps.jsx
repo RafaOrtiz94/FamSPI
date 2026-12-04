@@ -32,10 +32,10 @@ const asList = (res) => (Array.isArray(res) ? res : []);
 function ListFrame({ title, intro, count, addLabel, onAdd, editable, loading, error, onRetry, emptyTitle, emptyHint, children }) {
   return (
     <div>
-      <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
+      <div className="mb-[1.25rem] flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-xl font-semibold tracking-tight text-fam-text">{title} {!loading && <span className="fam-numeric text-base font-normal text-fam-muted">{count}</span>}</h2>
-          {intro && <p className="mt-1 max-w-2xl text-sm text-fam-muted">{intro}</p>}
+          <h2 className="text-xl font-semibold tracking-tight text-slate-900">{title} {!loading && <span className="fam-numeric text-base font-normal text-slate-600">{count}</span>}</h2>
+          {intro && <p className="mt-1 max-w-2xl text-sm text-slate-600">{intro}</p>}
         </div>
         {editable && onAdd && <Btn variant="primary" icon={FiPlus} onClick={onAdd}>{addLabel}</Btn>}
       </div>
@@ -43,9 +43,9 @@ function ListFrame({ title, intro, count, addLabel, onAdd, editable, loading, er
       {loading ? <div className="space-y-2"><Skeleton className="h-14 w-full" /><Skeleton className="h-14 w-full" /></div>
         : error ? null
         : count === 0 ? (
-          <div className="rounded-xl border border-dashed border-fam-border px-6 py-10 text-center">
-            <p className="text-base font-semibold text-fam-text">{emptyTitle}</p>
-            <p className="mx-auto mt-1 max-w-md text-sm text-fam-muted">{emptyHint}</p>
+          <div className="rounded-xl border border-dashed border-slate-200 px-6 py-10 text-center">
+            <p className="text-base font-semibold text-slate-900">{emptyTitle}</p>
+            <p className="mx-auto mt-1 max-w-md text-sm text-slate-600">{emptyHint}</p>
             {editable && onAdd && <div className="mt-4 flex justify-center"><Btn variant="primary" icon={FiPlus} onClick={onAdd}>{addLabel}</Btn></div>}
           </div>
         ) : children}
@@ -61,7 +61,7 @@ function Row({ children, actions }) {
     </li>
   );
 }
-const ROWS = "divide-y divide-fam-border rounded-xl border border-fam-border bg-fam-surface";
+const ROWS = "divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white";
 
 // Diálogo de alta genérico: maneja envío, error del servidor y bloqueo mientras guarda.
 function AddModal({ title, submitLabel = "Agregar", validate, onSubmit, onClose, children }) {
@@ -140,7 +140,7 @@ export function StepBuyers({ bs, editable, redFlags, onChanged }) {
       emptyTitle="Aún no hay compradores" emptyHint="Empieza por quien da la aprobación final (comprador económico) y por tu coach dentro de la cuenta."
     >
       {missingRoles.length > 0 && (
-        <p className="mb-3 rounded-lg bg-fam-warning-bg px-3 py-2 text-[13px] text-fam-warning">Falta identificar: {missingRoles.map((r) => ROLES[r].toLowerCase()).join(" y ")}.</p>
+        <p className="mb-3 rounded-2xl border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-700">Falta identificar: {missingRoles.map((r) => ROLES[r].toLowerCase()).join(" y ")}.</p>
       )}
       <ul className={ROWS}>
         {list.map((b) => (
@@ -153,7 +153,7 @@ export function StepBuyers({ bs, editable, redFlags, onChanged }) {
               </>
             )}
           >
-            <p className="text-sm font-medium text-fam-text">{b.full_name}{b.job_title && <span className="font-normal text-fam-muted"> · {b.job_title}</span>}</p>
+            <p className="text-sm font-medium text-slate-900">{b.full_name}{b.job_title && <span className="font-normal text-slate-600"> · {b.job_title}</span>}</p>
             <div className="mt-1.5 flex flex-wrap gap-1.5">
               <Badge tone="info">{ROLES[b.influence_role] || b.influence_role}</Badge>
               {b.receptivity && <Badge>{RECEPTIVITY[b.receptivity] || b.receptivity}</Badge>}
@@ -222,19 +222,19 @@ export function StepResults({ bs, editable, onChanged }) {
 
   return (
     <div>
-      <div className="mb-5">
-        <h2 className="text-xl font-semibold tracking-tight text-fam-text">Resultados y Wins {data && <span className="fam-numeric text-base font-normal text-fam-muted">{results.length}</span>}</h2>
-        <p className="mt-1 max-w-2xl text-sm text-fam-muted">El Resultado es lo que gana la empresa del cliente; el Win, lo que gana cada persona. Sin un Win propio, ese comprador no está asegurado.</p>
+      <div className="mb-[1.25rem]">
+        <h2 className="text-xl font-semibold tracking-tight text-slate-900">Resultados y Wins {data && <span className="fam-numeric text-base font-normal text-slate-600">{results.length}</span>}</h2>
+        <p className="mt-1 max-w-2xl text-sm text-slate-600">El Resultado es lo que gana la empresa del cliente; el Win, lo que gana cada persona. Sin un Win propio, ese comprador no está asegurado.</p>
       </div>
       <ErrorNote message={error} onRetry={reload} className="mb-4" />
       {loading && !data ? <Skeleton className="h-24 w-full" /> : error ? null : buyers.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-fam-border px-6 py-10 text-center">
-          <p className="text-base font-semibold text-fam-text">Primero registra a los compradores</p>
-          <p className="mx-auto mt-1 max-w-md text-sm text-fam-muted">Los resultados y Wins se registran por comprador: agrégalos en el paso Compradores.</p>
+        <div className="rounded-xl border border-dashed border-slate-200 px-6 py-10 text-center">
+          <p className="text-base font-semibold text-slate-900">Primero registra a los compradores</p>
+          <p className="mx-auto mt-1 max-w-md text-sm text-slate-600">Los resultados y Wins se registran por comprador: agrégalos en el paso Compradores.</p>
         </div>
       ) : (
         <>
-          <p className={cx("mb-3 text-sm", covered === buyers.length ? "text-fam-success" : "text-fam-warning")}>
+          <p className={cx("mb-3 text-sm", covered === buyers.length ? "text-emerald-700" : "text-amber-700")}>
             <span className="fam-numeric font-semibold">{covered} de {buyers.length}</span> compradores con Win propio registrado.
           </p>
           <ul className={ROWS}>
@@ -244,8 +244,8 @@ export function StepResults({ bs, editable, onChanged }) {
               return (
                 <li key={b.id} className="px-4 py-3 sm:px-5">
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <p className="min-w-0 text-sm font-medium text-fam-text">
-                      {b.full_name} <span className="font-normal text-fam-muted">· {ROLES[b.influence_role] || b.influence_role}</span>
+                    <p className="min-w-0 text-sm font-medium text-slate-900">
+                      {b.full_name} <span className="font-normal text-slate-600">· {ROLES[b.influence_role] || b.influence_role}</span>
                       {!hasWin && <Badge tone="warning" className="ml-2">Sin Win</Badge>}
                     </p>
                     {editable && <Btn size="sm" icon={FiPlus} onClick={() => { setForm({ result_type: hasWin ? "result" : "win", description: "", importance_level: "medium" }); setAdding(b); }}>Agregar</Btn>}
@@ -253,13 +253,13 @@ export function StepResults({ bs, editable, onChanged }) {
                   {own.length > 0 && (
                     <ul className="mt-2 space-y-2">
                       {own.map((r) => (
-                        <li key={r.id} className="flex items-start justify-between gap-3 rounded-lg bg-fam-canvas px-3 py-2">
+                        <li key={r.id} className="flex items-start justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2">
                           <div className="min-w-0">
                             <div className="mb-0.5 flex flex-wrap gap-1.5">
                               <Badge tone={r.result_type === "win" ? "success" : "info"}>{r.result_type === "win" ? "Win" : "Resultado"}</Badge>
                               <Badge tone={levelTone(r.importance_level)}>Importancia {levelLabel(r.importance_level).toLowerCase()}</Badge>
                             </div>
-                            <p className="whitespace-pre-wrap text-sm text-fam-text">{r.description || r.result_description}</p>
+                            <p className="whitespace-pre-wrap text-sm text-slate-900">{r.description || r.result_description}</p>
                           </div>
                           {editable && <Btn variant="ghost" size="sm" onClick={() => askRemove({ id: r.id, title: "Eliminar este registro", description: r.description || r.result_description })}>Eliminar</Btn>}
                         </li>
@@ -333,9 +333,9 @@ export function StepCompetitors({ bs, editable, redFlags, onChanged }) {
               </>
             )}
           >
-            <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-fam-text">{c.competitor_name}<Badge tone={levelTone(c.threat_level)}>Amenaza {levelLabel(c.threat_level).toLowerCase()}</Badge></p>
-            {c.known_strengths && <p className="mt-1 text-[13px] text-fam-muted"><span className="text-fam-text">Fortalezas:</span> {c.known_strengths}</p>}
-            {c.known_weaknesses && <p className="mt-0.5 text-[13px] text-fam-muted"><span className="text-fam-text">Debilidades:</span> {c.known_weaknesses}</p>}
+            <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-slate-900">{c.competitor_name}<Badge tone={levelTone(c.threat_level)}>Amenaza {levelLabel(c.threat_level).toLowerCase()}</Badge></p>
+            {c.known_strengths && <p className="mt-1 text-[13px] text-slate-600"><span className="text-slate-900">Fortalezas:</span> {c.known_strengths}</p>}
+            {c.known_weaknesses && <p className="mt-0.5 text-[13px] text-slate-600"><span className="text-slate-900">Debilidades:</span> {c.known_weaknesses}</p>}
           </Row>
         ))}
       </ul>
@@ -384,7 +384,7 @@ export function StepStrengths({ bs, editable, onChanged }) {
       <ul className={ROWS}>
         {list.map((s) => (
           <Row key={s.id} actions={editable && <Btn variant="ghost" size="sm" onClick={() => askRemove({ id: s.id, title: "Eliminar fortaleza", description: s.strength_description })}>Eliminar</Btn>}>
-            <p className="text-sm text-fam-text">{s.strength_description}</p>
+            <p className="text-sm text-slate-900">{s.strength_description}</p>
             <div className="mt-1.5 flex flex-wrap gap-1.5">
               {s.strength_category && <Badge>{s.strength_category}</Badge>}
               <Badge tone={Number(s.relevance_score) >= 4 ? "success" : "neutral"}>Relevancia {Number(s.relevance_score) || 0} de 5</Badge>
@@ -447,7 +447,7 @@ export function StepRedFlags({ bs, editable, canAccept, onChanged }) {
       loading={loading && !data} error={error} onRetry={reload}
       emptyTitle="Sin red flags" emptyHint="Si de verdad no hay ninguna, perfecto. Si dudas, regístrala: es mejor una alerta de más que una sorpresa."
     >
-      {openCritical > 0 && <p className="mb-3 rounded-lg bg-fam-danger-bg px-3 py-2 text-[13px] text-fam-danger">{openCritical} red flag(s) crítica(s) abierta(s): hay que resolverlas o aceptarlas antes de aprobar.</p>}
+      {openCritical > 0 && <p className="mb-3 rounded-2xl border border-rose-200 bg-rose-50 px-3 py-2 text-[13px] text-rose-700">{openCritical} red flag(s) crítica(s) abierta(s): hay que resolverlas o aceptarlas antes de aprobar.</p>}
       <ul className={ROWS}>
         {list.map((f) => (
           <Row
@@ -459,13 +459,13 @@ export function StepRedFlags({ bs, editable, canAccept, onChanged }) {
               </>
             )}
           >
-            <p className="text-sm text-fam-text">{f.flag_description || f.flag_title}</p>
+            <p className="text-sm text-slate-900">{f.flag_description || f.flag_title}</p>
             <div className="mt-1.5 flex flex-wrap gap-1.5">
               <Badge tone={levelTone(f.severity)}>Severidad {levelLabel(f.severity).toLowerCase()}</Badge>
               <Badge tone={f.status === "open" ? "warning" : "success"}>{f.status === "open" ? "Abierta" : f.status === "accepted" ? "Aceptada" : f.status === "resolved" ? "Resuelta" : f.status}</Badge>
               {f.related_entity_type && <Badge>Marcada en {ELEMENT_LABELS[f.related_entity_type] || f.related_entity_type}</Badge>}
             </div>
-            {f.mitigation_plan && <p className="mt-1.5 text-[13px] text-fam-muted"><span className="text-fam-text">Mitigación:</span> {f.mitigation_plan}</p>}
+            {f.mitigation_plan && <p className="mt-1.5 text-[13px] text-slate-600"><span className="text-slate-900">Mitigación:</span> {f.mitigation_plan}</p>}
           </Row>
         ))}
       </ul>
@@ -541,12 +541,12 @@ export function StepActions({ bs, editable, redFlags, onChanged }) {
                 </>
               )}
             >
-              <p className={cx("text-sm font-medium", open ? "text-fam-text" : "text-fam-muted line-through")}>{a.title}</p>
-              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[13px] text-fam-muted">
+              <p className={cx("text-sm font-medium", open ? "text-slate-900" : "text-slate-600 line-through")}>{a.title}</p>
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[13px] text-slate-600">
                 <Badge tone={a.priority === "urgent" || a.priority === "high" ? "warning" : "neutral"}>Prioridad {priorityLabel(a.priority).toLowerCase()}</Badge>
                 {!open && <Badge tone="success">Completada</Badge>}
                 {a.owner_name && <span>{a.owner_name}</span>}
-                {a.due_date && <span className={late ? "font-medium text-fam-danger" : undefined}>· {late ? `venció ${relativeDay(a.due_date)}` : `vence ${date(a.due_date)}`}</span>}
+                {a.due_date && <span className={late ? "font-medium text-rose-700" : undefined}>· {late ? `venció ${relativeDay(a.due_date)}` : `vence ${date(a.due_date)}`}</span>}
               </div>
             </Row>
           );

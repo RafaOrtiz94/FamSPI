@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect } from "react";
+import React, { useState, useEffect } from "react";
 import { FiX, FiCalendar, FiClock, FiFileText, FiChevronDown, FiChevronUp, FiUpload } from "react-icons/fi";
 import { motion, AnimatePresence } from "framer-motion";
 import { Dialog } from "@headlessui/react";
@@ -521,7 +521,7 @@ const PermisoVacacionModal = ({ open, onClose, onSuccess }) => {
  onChange={handleSelectExternalCoordinationFile}
  className="block w-full text-xs text-slate-700 file:mr-3 file:rounded-xl file:border-0 file:bg-slate-900 file:px-3 file:py-2 file:text-xs file:font-medium file:text-white hover:file:bg-slate-700"
  />
- <p className="mt-2 text-[11px] text-slate-500">
+ <p className="mt-2 text-xs text-slate-500">
  Formato libre. Se conserva como respaldo de la aprobación externa.
  </p>
  </div>
@@ -530,14 +530,14 @@ const PermisoVacacionModal = ({ open, onClose, onSuccess }) => {
  <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
  <div className="min-w-0">
  <p className="truncate text-xs font-medium text-slate-800">{externalCoordinationFile.name}</p>
- <p className="text-[11px] text-slate-500">
+ <p className="text-xs text-slate-500">
  {(externalCoordinationFile.size / (1024 * 1024)).toFixed(2)} MB
  </p>
  </div>
  <button
  type="button"
  onClick={clearExternalCoordinationFile}
- className="rounded-lg px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-200"
+ className="rounded-lg px-2 py-2 text-xs font-medium text-slate-600 hover:bg-slate-200"
  >
  Quitar
  </button>
@@ -1231,7 +1231,7 @@ const requiresActiveEnrollmentSelection = !isExternalCoordinationRole && needsEn
  </option>
  ))}
  </select>
- <p className="text-[11px] text-sky-800">
+ <p className="text-xs text-sky-800">
  Puedes seguir usando una matrícula activa o cargar otra adicional para validación.
  </p>
  </>
@@ -2000,13 +2000,13 @@ Saldo resultante:{" "}
  )}
  {tipoPermiso === "calamidad" && formData.observaciones && (
  <div className="mt-2 pt-2 border-t border-gray-200">
- <p className="text-[11px] text-gray-500 uppercase font-bold tracking-wider mb-1">Observaciones:</p>
+ <p className="text-xs text-gray-500 uppercase font-bold tracking-wider mb-1">Observaciones:</p>
  <p className="text-sm text-gray-700 italic">"{formData.observaciones}"</p>
  </div>
  )}
  {isExternalCoordinationRole && externalCoordinationFile && (
  <div className="mt-2 pt-2 border-t border-gray-200">
- <p className="text-[11px] text-gray-500 uppercase font-bold tracking-wider mb-1">Respaldo:</p>
+ <p className="text-xs text-gray-500 uppercase font-bold tracking-wider mb-1">Respaldo:</p>
  <p className="text-sm text-gray-700">Coordinación externa adjunta: {externalCoordinationFile.name}</p>
  </div>
  )}
@@ -2073,7 +2073,7 @@ Saldo resultante:{" "}
  onChange={handleSelectSaludJustificantes}
  className="block w-full text-xs text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-blue-600 file:px-3 file:py-2 file:text-xs file:font-medium file:text-white hover:file:bg-blue-700"
  />
- <p className="text-[11px] text-blue-700">
+ <p className="text-xs text-blue-700">
  Formatos permitidos: PDF, JPG, PNG. Máximo 10MB por archivo. Máximo {MAX_SALUD_JUSTIFICANTES} archivos.
  </p>
  {saludJustificantesFiles.length > 0 && (

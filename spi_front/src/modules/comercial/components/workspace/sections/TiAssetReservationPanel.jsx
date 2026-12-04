@@ -106,7 +106,7 @@ const TiAssetReservationPanel = ({ bcId, catalogId, quantity, showToast, canMana
         )}
         <div className="min-w-0">
           <p className="truncate text-xs font-semibold text-slate-900">{asset.asset_code ? `${asset.asset_code} — ` : ""}{asset.name}</p>
-          <p className="text-[11px] text-slate-500">
+          <p className="text-xs text-slate-500">
             {asset.brand || asset.model ? `${asset.brand || ""} ${asset.model || ""}`.trim() + " · " : ""}
             Serie: {asset.serial_number || "sin serie"}
           </p>
@@ -151,7 +151,7 @@ const TiAssetReservationPanel = ({ bcId, catalogId, quantity, showToast, canMana
                   type="button"
                   onClick={() => release(r.id)}
                   disabled={busyAssetId === r.id}
-                  className="shrink-0 rounded-lg border border-red-200 px-2 py-1 text-[11px] font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50"
+                  className="shrink-0 rounded-lg border border-red-200 px-2 py-1 text-xs font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50"
                 >
                   {busyAssetId === r.id ? "..." : "Liberar"}
                 </button>
@@ -203,7 +203,7 @@ const TiAssetReservationPanel = ({ bcId, catalogId, quantity, showToast, canMana
                         type="button"
                         onClick={() => reserve(asset.id)}
                         disabled={busyAssetId === asset.id}
-                        className="shrink-0 rounded-lg bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                        className="shrink-0 rounded-lg bg-emerald-600 px-2 py-1 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                       >
                         {busyAssetId === asset.id ? "..." : "Reservar"}
                       </button>

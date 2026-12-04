@@ -147,7 +147,7 @@ const AccordionSection = ({
  onInteraction,
 }) => (
  <div
- className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm hover:shadow-md transition-all duration-300"
+ className="overflow-hidden rounded-3xl border border-slate-200 bg-white"
  onFocusCapture={() => onInteraction?.(id)}
  >
  <button
@@ -155,15 +155,16 @@ const AccordionSection = ({
  onClick={() => onToggle(id)}
  aria-expanded={isOpen}
  aria-controls={`section-panel-${id}`}
- className="flex w-full items-center justify-between gap-4 px-4 sm:px-5 py-4 text-left transition-colors hover:bg-gray-50 focus:outline-none"
+ className="flex min-h-[56px] w-full items-center justify-between gap-3 px-4 py-4 text-left transition-colors hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-200 sm:px-5"
  >
- <div>
- <p className="text-base font-bold text-gray-900 tracking-tight">{title}</p>
- {description && <p className="text-sm text-gray-500 mt-1">{description}</p>}
+ <div className="min-w-0 flex-1">
+ <p className="text-base font-semibold text-slate-900">{title}</p>
+ {description && <p className="mt-0.5 text-sm text-slate-600">{description}</p>}
+ {statusBadge && <div className="mt-2 sm:hidden">{statusBadge}</div>}
  </div>
- <div className="flex items-center gap-4">
- {statusBadge}
- <div className={`p-2 rounded-full transition-all duration-200 ${isOpen ? "bg-blue-50 text-blue-600 rotate-180" : "bg-gray-100 text-gray-500"}`}>
+ <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+ {statusBadge && <div className="hidden sm:block">{statusBadge}</div>}
+ <div className={`flex h-10 w-10 items-center justify-center rounded-xl transition-all duration-200 ${isOpen ? "bg-blue-50 text-blue-600 rotate-180" : "bg-slate-100 text-slate-600"}`}>
  <FiChevronDown size={16} />
  </div>
  </div>
@@ -372,7 +373,7 @@ const watchProvinceCity = watch("provinceCity");
  : requiredFilled
  ? ["bg-emerald-50 text-emerald-600", "Listo"]
  : ["bg-amber-50 text-amber-700", "Faltan datos obligatorios"];
- return <span className={`text-xs font-bold px-3 py-1 rounded-full ${cls}`}>{label}</span>;
+ return <span className={`whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold ${cls}`}>{label}</span>;
  };
 
  const toggleNA = (field) => {
@@ -389,7 +390,9 @@ const watchProvinceCity = watch("provinceCity");
  <button
  type="button"
  onClick={() => toggleNA(field)}
- className="text-[10px] font-bold text-gray-400 hover:text-gray-600 px-2 py-0.5 rounded-md border border-transparent hover:border-gray-200 hover:bg-gray-50 transition-all"
+ aria-pressed={isNA(field)}
+ title={isNA(field) ? "Quitar No aplica" : "Marcar como No aplica"}
+ className={`min-h-[40px] rounded-full border px-3 text-xs font-semibold transition active:scale-[0.97] sm:min-h-[28px] ${isNA(field) ? "border-blue-200 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}
  >
  N/A
  </button>
@@ -398,8 +401,8 @@ const watchProvinceCity = watch("provinceCity");
  const naInputClass = (field) =>
  `w-full border rounded-xl px-4 py-2.5 transition-all outline-none ${
  isNA(field) 
- ? "bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed" 
- : "bg-gray-50 border-gray-200 focus:bg-white focus:ring-2 focus:ring-blue-100 focus:border-blue-400 text-gray-900 placeholder-gray-400"
+ ? "bg-slate-100 text-slate-500 border-slate-200 cursor-not-allowed" 
+ : "bg-white border-slate-200 focus:ring-2 focus:ring-blue-100 focus:border-blue-300 text-slate-900 placeholder-slate-400"
  }`;
 
  useEffect(() => {
@@ -798,33 +801,33 @@ const watchProvinceCity = watch("provinceCity");
  return (
  <div className="space-y-4">
  <div className="flex items-center gap-3">
- <div className="p-3 bg-gray-100 rounded-xl animate-pulse">
- <FiCheckCircle className="text-gray-400" size={24} />
+ <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100 animate-pulse">
+ <FiCheckCircle className="text-slate-600" size={24} />
  </div>
  <div>
- <div className="h-5 w-48 bg-gray-200 rounded-md animate-pulse mb-2"></div>
- <div className="h-4 w-32 bg-gray-100 rounded-md animate-pulse"></div>
+ <div className="h-5 w-48 bg-slate-200 rounded-md animate-pulse mb-2"></div>
+ <div className="h-4 w-32 bg-slate-100 rounded-md animate-pulse"></div>
  </div>
  </div>
- <div className="animate-pulse bg-white border border-gray-100 h-32 rounded-2xl shadow-sm"></div>
+ <div className="h-32 animate-pulse rounded-3xl bg-slate-100"></div>
  </div>
  );
  }
 
  return (
  <div className="space-y-5">
- <div className="flex flex-col sm:flex-row sm:items-start gap-3">
- <div className="p-3 rounded-xl bg-blue-50 text-blue-600 shadow-sm">
- <FiCheckCircle size={24} />
+ <div className="flex items-start gap-3">
+ <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600">
+ <FiCheckCircle size={19} aria-hidden="true" />
  </div>
- <div>
- <h2 className="text-xl font-bold text-gray-900 tracking-tight">Datos Comerciales y Operativos</h2>
- <p className="text-sm text-gray-500 mt-1">
+ <div className="min-w-0">
+ <h2 className="text-base font-semibold text-slate-900 sm:text-lg">Datos comerciales y operativos</h2>
+ <p className="mt-0.5 text-sm text-slate-600">
  Captura lo necesario para que operaciones pueda continuar con el Business Case.
  {!canEdit() && " (Solo lectura)"}
  </p>
  <div className="mt-2 flex flex-wrap items-center gap-2">
- <div className="inline-flex items-center rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700">
+ <div className="inline-flex items-center rounded-full border border-sky-100 bg-white px-3 py-1 text-xs font-semibold text-slate-700">
  Origen del flujo: {originLabel}
  </div>
  <SectionEditorBadge ownership={ownership} />
@@ -834,8 +837,8 @@ const watchProvinceCity = watch("provinceCity");
 
  {/* Permission warning */}
  {!canEdit() && (
- <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
- <span className="text-sm text-amber-800 font-medium">
+ <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+ <span className="text-sm font-medium text-amber-700">
  {ownership?.isLocked
  ? "Comercial ya guardó esta sección y quedó en solo lectura."
  : "No tienes permisos para editar datos del cliente en el estado actual."}
@@ -845,7 +848,7 @@ const watchProvinceCity = watch("provinceCity");
   type="button"
   onClick={handleReopenGeneral}
   disabled={saving}
-  className="inline-flex items-center justify-center gap-2 rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50 w-full sm:w-auto"
+  className="inline-flex items-center justify-center gap-2 min-h-[40px] rounded-xl border border-amber-200 bg-white px-3 py-2 text-sm font-semibold text-amber-700 hover:bg-amber-100 active:scale-[0.97] disabled:opacity-50 w-full sm:w-auto sm:min-h-[36px]"
  >
   Reabrir para edición
  </button>
@@ -866,14 +869,14 @@ const watchProvinceCity = watch("provinceCity");
  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5 pt-2">
 
  <label className="flex flex-col gap-1.5">
- <span className="text-sm font-bold text-gray-700 flex items-center gap-2">
- <FiUsers className="text-gray-400" /> Nombre del cliente
+ <span className="text-sm font-semibold text-slate-700 flex items-center gap-2">
+ <FiUsers className="text-slate-600" /> Nombre del cliente
  </span>
  <div className="relative">
  <input
  type="text"
- className={`w-full border rounded-xl px-4 py-2.5 transition-all outline-none bg-gray-50 border-gray-200 focus:bg-white focus:ring-2 focus:ring-blue-100 focus:border-blue-400 text-gray-900 ${
- selectedClient ? "bg-emerald-50" : isNewClient ? "bg-blue-50" : ""
+ className={`w-full border rounded-xl px-4 py-2.5 transition-all outline-none border-slate-200 focus:ring-2 focus:ring-blue-100 focus:border-blue-300 text-slate-900 placeholder-slate-400 ${
+ selectedClient ? "bg-emerald-50" : isNewClient ? "bg-blue-50" : "bg-white"
  }`}
  placeholder={loadingClients ? "Cargando clientes..." : "Escribe o selecciona un cliente"}
  disabled={!isEditing}
@@ -891,12 +894,12 @@ const watchProvinceCity = watch("provinceCity");
  }, 120)}
  />
  {selectedClient && (
- <span className="absolute right-2 top-2 rounded bg-emerald-100 px-2 py-1 text-[11px] font-semibold text-emerald-800">
+ <span className="absolute right-2 top-2 rounded bg-emerald-100 px-2 py-1 text-xs font-semibold text-emerald-800">
  Registrado
  </span>
  )}
  {isNewClient && !selectedClient && (
- <span className="absolute right-2 top-2 rounded bg-blue-100 px-2 py-1 text-[11px] font-semibold text-blue-800">
+ <span className="absolute right-2 top-2 rounded bg-blue-100 px-2 py-1 text-xs font-semibold text-blue-800">
  Nuevo
  </span>
  )}
@@ -936,7 +939,7 @@ const watchProvinceCity = watch("provinceCity");
  </p>
  </div>
  <span
- className={`rounded-full px-2 py-1 text-[10px] font-semibold flex-shrink-0 ${
+ className={`rounded-full px-2 py-1 text-xs font-semibold flex-shrink-0 ${
  assignment.tone === "emerald"
  ? "bg-emerald-100 text-emerald-800"
  : assignment.tone === "amber"
@@ -1002,10 +1005,10 @@ const watchProvinceCity = watch("provinceCity");
 
  <label className="flex flex-col gap-1.5">
  <div className="flex items-center justify-between">
- <span className="text-sm font-bold text-gray-700">Tipo de Cliente</span>
+ <span className="text-sm font-semibold text-slate-700">Tipo de Cliente</span>
  </div>
  <select
- className="w-full border rounded-xl px-4 py-2.5 transition-all outline-none bg-gray-50 border-gray-200 focus:bg-white focus:ring-2 focus:ring-blue-100 focus:border-blue-400 text-gray-900 disabled:bg-gray-100 disabled:text-gray-500"
+ className="w-full border rounded-xl px-4 py-2.5 transition-all outline-none bg-slate-50 border-slate-200 focus:bg-white focus:ring-2 focus:ring-blue-100 focus:border-blue-400 text-slate-900 disabled:bg-slate-100 disabled:text-slate-600"
  {...register("clientType", { required: "El tipo de cliente es obligatorio" })}
  disabled={!isEditing ||startedAsPublic}
  >
@@ -1024,7 +1027,7 @@ const watchProvinceCity = watch("provinceCity");
  {startedAsPublic && (
  <label className="flex flex-col gap-1.5">
  <div className="flex items-center justify-between">
- <span className="text-sm font-bold text-gray-700">Entidad contratante</span>
+ <span className="text-sm font-semibold text-slate-700">Entidad contratante</span>
  {renderNAButton("contractingEntity")}
  </div>
  <input
@@ -1038,7 +1041,7 @@ const watchProvinceCity = watch("provinceCity");
 
  <label className="flex flex-col gap-1.5">
  <div className="flex items-center justify-between">
- <span className="text-sm font-bold text-gray-700">Provincia / Ciudad</span>
+ <span className="text-sm font-semibold text-slate-700">Provincia / Ciudad</span>
  </div>
  <ProvinciaCiudadInput
  value={watchProvinceCity || ""}
@@ -1063,7 +1066,7 @@ const watchProvinceCity = watch("provinceCity");
  {startedAsPublic && (
  <label className="flex flex-col gap-1.5">
  <div className="flex items-center justify-between">
- <span className="text-sm font-bold text-gray-700">Código del proceso</span>
+ <span className="text-sm font-semibold text-slate-700">Código del proceso</span>
  {renderNAButton("processCode")}
  </div>
  <input
@@ -1077,7 +1080,7 @@ const watchProvinceCity = watch("provinceCity");
 
  <label className="flex flex-col gap-1.5">
  <div className="flex items-center justify-between">
- <span className="text-sm font-bold text-gray-700">Objeto de contratación</span>
+ <span className="text-sm font-semibold text-slate-700">Objeto de contratación</span>
  </div>
  <textarea
  className={naInputClass("contractObject")}
@@ -1094,7 +1097,7 @@ const watchProvinceCity = watch("provinceCity");
  {errors.contractObject && <p className="ml-1 text-xs font-medium text-rose-500">{errors.contractObject.message}</p>}
  </label>
  <label className="flex flex-col gap-1.5">
- <span className="text-sm font-bold text-gray-700">Modalidad</span>
+ <span className="text-sm font-semibold text-slate-700">Modalidad</span>
  <select
  className={naInputClass("contractObjectType")}
  disabled={!isEditing}
@@ -1109,19 +1112,19 @@ const watchProvinceCity = watch("provinceCity");
   </option>
  ))}
  </select>
- <p className="text-xs text-gray-500">La modalidad define el montaje de la oferta; no modifica el texto del objeto.</p>
+ <p className="text-xs text-slate-600">La modalidad define el montaje de la oferta; no modifica el texto del objeto.</p>
  {errors.contractObjectType && <p className="ml-1 text-xs font-medium text-rose-500">{errors.contractObjectType.message}</p>}
  </label>
  <label className="flex flex-col gap-1.5">
  <div className="flex items-center justify-between">
- <span className="text-sm font-bold text-gray-700">Presupuesto Referencial del proceso</span>
+ <span className="text-sm font-semibold text-slate-700">Presupuesto Referencial del proceso</span>
  </div>
  <input
  type="number"
  min={0}
  step="0.01"
  inputMode="decimal"
- className="w-full border rounded-xl px-4 py-2.5 transition-all outline-none bg-gray-50 border-gray-200 focus:bg-white focus:ring-2 focus:ring-blue-100 focus:border-blue-400 text-gray-900 placeholder-gray-400 disabled:bg-gray-100 disabled:text-gray-500"
+ className="w-full border rounded-xl px-4 py-2.5 transition-all outline-none bg-slate-50 border-slate-200 focus:bg-white focus:ring-2 focus:ring-blue-100 focus:border-blue-400 text-slate-900 placeholder-slate-400 disabled:bg-slate-100 disabled:text-slate-600"
  placeholder="Solo numeros"
  disabled={!isEditing}
  {...register("referentialBudget", {
@@ -1133,7 +1136,7 @@ const watchProvinceCity = watch("provinceCity");
 
  <label className="flex flex-col gap-1.5">
  <div className="flex items-center justify-between">
- <span className="text-sm font-bold text-gray-700">Porcentaje máximo de canje</span>
+ <span className="text-sm font-semibold text-slate-700">Porcentaje máximo de canje</span>
  </div>
  <input
  type="number"
@@ -1141,7 +1144,7 @@ const watchProvinceCity = watch("provinceCity");
  max={100}
  step="0.01"
  inputMode="decimal"
- className="w-full border rounded-xl px-4 py-2.5 transition-all outline-none bg-gray-50 border-gray-200 focus:bg-white focus:ring-2 focus:ring-blue-100 focus:border-blue-400 text-gray-900 placeholder-gray-400 disabled:bg-gray-100 disabled:text-gray-500"
+ className="w-full border rounded-xl px-4 py-2.5 transition-all outline-none bg-slate-50 border-slate-200 focus:bg-white focus:ring-2 focus:ring-blue-100 focus:border-blue-400 text-slate-900 placeholder-slate-400 disabled:bg-slate-100 disabled:text-slate-600"
  placeholder="Solo numeros, 0-100"
  disabled={!isEditing}
  {...register("maxTradeInPercent", {
@@ -1154,11 +1157,11 @@ const watchProvinceCity = watch("provinceCity");
 
  <label className="flex flex-col gap-1.5 md:col-span-2">
  <div className="flex items-center justify-between">
- <span className="text-sm font-bold text-gray-700">Objetivo SMART</span>
+ <span className="text-sm font-semibold text-slate-700">Objetivo SMART</span>
  </div>
  <textarea
  rows={3}
- className="w-full border rounded-xl px-4 py-2.5 transition-all outline-none bg-gray-50 border-gray-200 focus:bg-white focus:ring-2 focus:ring-blue-100 focus:border-blue-400 text-gray-900 placeholder-gray-400 disabled:bg-gray-100 disabled:text-gray-500"
+ className="w-full border rounded-xl px-4 py-2.5 transition-all outline-none bg-slate-50 border-slate-200 focus:bg-white focus:ring-2 focus:ring-blue-100 focus:border-blue-400 text-slate-900 placeholder-slate-400 disabled:bg-slate-100 disabled:text-slate-600"
  disabled={!isEditing}
  placeholder="Ejemplo: Incrementar cobertura diagnostica en 20% en 12 meses con trazabilidad mensual."
  {...register("smartObjective", { required: "El objetivo SMART es obligatorio" })}
@@ -1167,7 +1170,7 @@ const watchProvinceCity = watch("provinceCity");
  </label>
  <label className="flex flex-col gap-1.5 md:col-span-2">
  <div className="flex items-center justify-between">
- <span className="text-sm font-bold text-gray-700">Notas / contexto</span>
+ <span className="text-sm font-semibold text-slate-700">Notas / contexto</span>
  {renderNAButton("notes")}
  </div>
  <textarea
@@ -1182,8 +1185,8 @@ const watchProvinceCity = watch("provinceCity");
 
  {/* Section Actions */}
  {canEdit() && (
- <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-4 border-t border-gray-100">
- <p className="text-xs text-gray-400 font-medium">
+ <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-4 border-t border-slate-100">
+ <p className="text-xs text-slate-600">
   {isEditing ? "Los cambios se guardan al presionar Guardar." : "Sección en modo solo lectura."}
  </p>
  {isEditing ? (
@@ -1191,23 +1194,23 @@ const watchProvinceCity = watch("provinceCity");
   <button
   type="button"
   onClick={() => { initializeForm(); setIsEditing(false); }}
-  className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-gray-50 transition-all w-full sm:w-auto"
+  className="inline-flex items-center justify-center gap-2 min-h-[40px] px-4 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-sm font-semibold hover:bg-slate-50 active:scale-[0.97] transition-all w-full sm:w-auto sm:min-h-[36px]"
   >
   Cancelar
   </button>
   <button
   type="submit"
   disabled={saving}
-  className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 active:scale-[0.99] shadow-sm transition-all disabled:opacity-60 disabled:scale-100 w-full sm:w-auto"
+  className="inline-flex items-center justify-center gap-2 min-h-[40px] px-4 py-2 rounded-xl bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 active:scale-[0.97] transition-all disabled:opacity-60 disabled:scale-100 w-full sm:w-auto sm:min-h-[36px]"
   >
-  {saving ? "Guardando..." : "Guardar"}
+  {saving ? "Guardando…" : "Guardar"}
   </button>
   </div>
  ) : (
   <button
   type="button"
   onClick={() => setIsEditing(true)}
-  className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl border border-gray-300 bg-white text-gray-700 text-sm font-semibold hover:bg-gray-50 transition-all w-full sm:w-auto"
+  className="inline-flex items-center justify-center gap-2 min-h-[40px] px-4 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-sm font-semibold hover:bg-slate-50 active:scale-[0.97] transition-all w-full sm:w-auto sm:min-h-[36px]"
   >
   Editar
   </button>

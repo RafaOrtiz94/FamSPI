@@ -178,7 +178,7 @@ return (
 
  <div className="grid grid-cols-2 gap-2">
  <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-100 group-hover:border-slate-200 transition-colors">
- <p className="text-[10px] uppercase tracking-wider font-semibold text-slate-400 mb-0.5">
+ <p className="text-xs uppercase tracking-wider font-semibold text-slate-400 mb-0.5">
  Permisos
  </p>
  <p className="text-lg font-bold text-slate-700">
@@ -186,33 +186,33 @@ return (
  </p>
  </div>
  <div className="bg-emerald-50/50 rounded-xl p-2.5 border border-emerald-100/50 group-hover:border-emerald-200/50 transition-colors">
- <p className="text-[10px] uppercase tracking-wider font-semibold text-emerald-600/70 mb-1">
+ <p className="text-xs uppercase tracking-wider font-semibold text-emerald-600/70 mb-1">
  Vacaciones
  </p>
- <div className="grid grid-cols-3 gap-1 text-[10px] text-emerald-700/80">
+ <div className="grid grid-cols-3 gap-1 text-xs text-emerald-700/80">
  <div>
  <p className="font-semibold text-emerald-700">{formatVacationDaysHours(row.vacaciones.dias_disponibles).shortText}</p>
- <p className="text-[9px] uppercase tracking-wide">Asignados</p>
+ <p className="text-xs uppercase tracking-wide">Asignados</p>
  </div>
  <div>
  <p className="font-semibold text-emerald-700">{formatVacationDaysHours(row.vacaciones.dias_aprobados).shortText}</p>
- <p className="text-[9px] uppercase tracking-wide">Ocupados</p>
+ <p className="text-xs uppercase tracking-wide">Ocupados</p>
  </div>
  <div>
  <p className="font-semibold text-emerald-700">{formatVacationDaysHours(row.vacaciones.dias_restantes).shortText}</p>
- <p className="text-[9px] uppercase tracking-wide">Restantes</p>
+ <p className="text-xs uppercase tracking-wide">Restantes</p>
  </div>
  </div>
  </div>
  </div>
 
  {!hasRequests && (
- <div className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 bg-gray-50 border border-gray-100 rounded-lg px-2 py-1 text-center">
+ <div className="text-xs font-semibold uppercase tracking-wider text-gray-400 bg-gray-50 border border-gray-100 rounded-lg px-2 py-1 text-center">
  Sin solicitudes registradas
  </div>
  )}
  {row.vacaciones?.missing_hire_date && (
- <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-2 py-1 text-center">
+ <div className="text-xs font-semibold uppercase tracking-wider text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-2 py-1 text-center">
  Falta fecha de ingreso
  </div>
  )}
@@ -258,7 +258,7 @@ return (
  <div className="bg-slate-50 rounded-2xl p-4 border border-slate-100">
  <div className="flex items-center justify-between mb-2">
  <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">Permisos</p>
- <span className="bg-slate-200 text-slate-600 text-[10px] px-1.5 py-0.5 rounded font-medium">Total</span>
+ <span className="bg-slate-200 text-slate-600 text-xs px-1.5 py-0.5 rounded font-medium">Total</span>
  </div>
  <p className="text-2xl font-bold text-slate-800">{active.permisos.total}</p>
  <p className="text-xs text-slate-400 mt-1">
@@ -269,7 +269,7 @@ return (
  <div className="bg-blue-50/50 rounded-2xl p-4 border border-blue-100/50">
  <div className="flex items-center justify-between mb-2">
  <p className="text-xs font-medium text-blue-500 uppercase tracking-wide">Asignados</p>
- <span className="bg-blue-100 text-blue-600 text-[10px] px-1.5 py-0.5 rounded font-medium">Vacaciones</span>
+ <span className="bg-blue-100 text-blue-600 text-xs px-1.5 py-0.5 rounded font-medium">Vacaciones</span>
  </div>
  <p className="text-2xl font-bold text-blue-700">{formatVacationDaysHours(active.vacaciones.dias_disponibles).shortText}</p>
  </div>
@@ -277,7 +277,7 @@ return (
  <div className="bg-emerald-50/50 rounded-2xl p-4 border border-emerald-100/50">
  <div className="flex items-center justify-between mb-2">
  <p className="text-xs font-medium text-emerald-600 uppercase tracking-wide">Restantes</p>
- <span className="bg-emerald-100 text-emerald-700 text-[10px] px-1.5 py-0.5 rounded font-medium">Vacaciones</span>
+ <span className="bg-emerald-100 text-emerald-700 text-xs px-1.5 py-0.5 rounded font-medium">Vacaciones</span>
  </div>
  <p className="text-2xl font-bold text-emerald-700">{formatVacationDaysHours(active.vacaciones.dias_restantes).shortText}</p>
  <p className="text-xs text-emerald-600/70 mt-1">
@@ -320,7 +320,7 @@ return (
  <span className="font-semibold text-xs text-gray-900 capitalize">
  {item.tipo_permiso || "Permiso"}
  </span>
- <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium capitalize
+ <span className={`text-xs px-1.5 py-0.5 rounded font-medium capitalize
  ${item.status === 'approved' ? 'bg-green-100 text-green-700' : 
  item.status === 'rejected' ? 'bg-red-100 text-red-700' : 'bg-yellow-100 text-yellow-700'}`}>
  {item.status}
@@ -341,7 +341,7 @@ return (
  href={url}
  target="_blank"
  rel="noopener noreferrer"
- className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-1 text-[10px] font-medium text-blue-600 shadow-sm border border-blue-100 hover:border-blue-300 transition-colors"
+ className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-1 text-xs font-medium text-blue-600 shadow-sm border border-blue-100 hover:border-blue-300 transition-colors"
  >
  <FiEye className="h-3 w-3" />
  Doc {idx + 1}
@@ -357,7 +357,7 @@ key={`${item.id}-coord-${idx}`}
 href={url}
 target="_blank"
 rel="noopener noreferrer"
-className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-1 text-[10px] font-medium text-slate-700 shadow-sm border border-slate-200 hover:border-slate-300 transition-colors"
+className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-1 text-xs font-medium text-slate-700 shadow-sm border border-slate-200 hover:border-slate-300 transition-colors"
 >
 <FiEye className="h-3 w-3" />
 Coordinación {idx + 1}
@@ -392,7 +392,7 @@ Coordinación {idx + 1}
  <span className="font-semibold text-xs text-gray-900">
  {item.duracion_dias} días
  </span>
- <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium capitalize
+ <span className={`text-xs px-1.5 py-0.5 rounded font-medium capitalize
  ${item.status === 'approved' ? 'bg-green-100 text-green-700' : 
  item.status === 'rejected' ? 'bg-red-100 text-red-700' : 'bg-yellow-100 text-yellow-700'}`}>
  {item.status}

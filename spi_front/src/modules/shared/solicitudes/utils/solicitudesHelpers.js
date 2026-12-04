@@ -124,6 +124,7 @@ export const getTipoLabel = (solicitud = {}) => {
     personal: "Personal",
     salud: "Salud",
     calamidad: "Calamidad",
+    compensatorio: "Día compensatorio",
   };
   return tipos[solicitud.tipo_permiso] || "Permiso";
 };

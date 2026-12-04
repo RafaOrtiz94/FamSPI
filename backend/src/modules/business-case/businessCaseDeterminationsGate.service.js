@@ -267,10 +267,16 @@ function buildGateInfo({
     : rawDeadlineAt;
   const hasDocument = Boolean(document?.drive_file_id || document?.drive_link);
   const enabled = Boolean(rawGate?.enabled && hasDocument && uploadedAt);
-  const quantitiesLocked = Boolean(rawGate?.quantities_locked || phase === "locked");
   const rawSectionLocks = rawGate?.section_locks && typeof rawGate.section_locks === "object"
     ? rawGate.section_locks
     : {};
+  // Las 4 subsecciones bloqueadas = determinaciones cerrada, aunque la fase no
+  // haya pasado a "locked" (BC atascados antes del cierre automatico).
+  const quantitiesLocked = Boolean(
+    rawGate?.quantities_locked
+    || phase === "locked"
+    || ["reactivos", "controles", "calibradores", "materiales"].every((key) => rawSectionLocks[key] === true),
+  );
   const sectionLocks = {
     reactivos: Boolean(rawSectionLocks.reactivos || phase === "technical_review" || phase === "locked"),
     controles: Boolean(rawSectionLocks.controles || phase === "locked"),

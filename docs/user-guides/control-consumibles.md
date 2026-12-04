@@ -1,539 +1,559 @@
-# Guía de uso — Control de Consumibles
+# Guía de uso — Control de consumibles
 
-> **Para quién es esta guía:** asesores comerciales, jefe comercial, jefe de operaciones, operaciones, jefe de logística, logística, backoffice comercial (facturación) y gerencia. También explica lo que ve el cliente cuando confirma que recibió un envío.
+> **Para quién es esta guía:** asesores comerciales, jefe de operaciones, backoffice comercial, jefe de logística y logística, y para quienes solo consultan: operaciones, gerencia, jefe comercial y jefe financiero.
 >
-> Las capturas se tomaron el 25/11/2026 en el ambiente de pruebas con las cuentas de prueba de cada rol, recorriendo un caso completo de principio a fin: expediente → pedido → excedente → canje → despacho → factura → recepción del cliente → diferencia resuelta.
+> **Actualizada:** diciembre 2026. Incluye el inventario del ERP, los pedidos en kits o unidades sueltas y la conversión de kits a unidades.
 
 ---
 
 ## ¿Para qué sirve este módulo?
 
-Control de Consumibles reemplaza la hoja de cálculo que usaba Logística. Por cada contrato con un cliente se crea un **expediente**, que fija las **cantidades máximas** de reactivos, calibradores, controles y materiales que el contrato permite entregar.
+Cada contrato de reactivos, calibradores, controles y materiales tiene un **máximo**: lo que el cliente puede recibir durante todo el contrato. El Control de consumibles lleva la cuenta de ese máximo, mes a mes, desde que el asesor pide hasta que el cliente confirma que recibió.
 
-Sobre ese máximo, el asesor hace un **pedido mensual**. Operaciones aprueba lo que pase del máximo (**excedente**). Logística registra cada **despacho** con su número de egreso y el lote. Backoffice comercial **factura cada egreso** en el ERP y anota el número de factura. El cliente confirma lo que recibió. El sistema lleva el saldo en tiempo real: cuánto se pidió, cuánto se envió, cuánto falta por enviar y cuánto queda libre del contrato.
+En un solo lugar ves:
 
-El orden del proceso es: **pedido → (excedente aprobado) → despacho → factura → confirmación del cliente**. Se factura lo que realmente salió de bodega, no lo pedido.
+- cuánto se pidió, cuánto se envió y cuánto queda por enviar;
+- qué salió de bodega en cada egreso, con su lote, su código del ERP y el PDF del egreso;
+- si el cliente recibió completo o reportó una diferencia;
+- si cada egreso ya se facturó.
 
-Dos reglas importantes:
+El ERP sigue siendo el que manda sobre las existencias. SPI no descuenta stock por su cuenta: compara contra el inventario que se sube del ERP cada día y no deja sacar más de lo que hay.
 
-- **Lo registrado no se modifica.** Un expediente registrado, un pedido enviado y un despacho confirmado quedan fijos, igual que el registro de una bodega. Si algo está mal, se cancela y se vuelve a hacer; no se edita.
-- **Lo que no se envía no se pierde.** Si un despacho sale incompleto, lo que falta queda pendiente y aparece solo en el pedido del mes siguiente, como "Pendiente". Nadie tiene que acordarse de volver a pedirlo.
-
----
-
-## ¿Dónde está?
-
-Menú **Compras y Equipos → Control de Consumibles**. Es el único lugar donde se trabajan los consumibles: la ficha de una compra de equipos solo sirve para crear el expediente o enlazarlo.
+**¿Dónde está?** Menú **Compras y Equipos › Control de consumibles**. El inventario del ERP está en **Compras y Equipos › Inventario de producto**.
 
 ---
 
-## ¿Quién puede usarlo y qué hace cada uno?
+## El recorrido completo en una mirada
 
-| Rol | Qué ve al entrar | Qué puede hacer |
+| # | Quién | Qué hace | Dónde en esta guía |
+|---|---|---|---|
+| 0 | Logística / Operaciones | Sube el inventario del ERP del día y revisa los códigos de cada producto | [Inventario de producto](#0-inventario-de-producto-logística-y-operaciones) |
+| 1 | Asesor comercial | Crea el expediente con el business case y lo registra | [Crear el expediente](#1-crear-el-expediente-asesor-comercial) |
+| 2 | Asesor comercial | Hace pedidos cuando el cliente los necesita (uno o varios en el mes), en kits completos o, si el ERP la tiene, en unidades sueltas | [Pedidos](#2-hacer-pedidos-asesor-comercial) |
+| 3 | Jefe de operaciones | Aprueba o rechaza el excedente y carga los precios | [Excedentes y precios](#3-excedentes-y-precios-jefe-de-operaciones) |
+| 4 | Backoffice comercial | Registra el egreso tal como salió en el ERP | [Registrar el egreso](#4-registrar-el-egreso-backoffice-comercial) |
+| 5 | Jefe de logística | Arma el pedido con la lista de picking y confirma el despacho | [Despachar](#5-despachar-jefe-de-logística) |
+| 6 | Cliente | Confirma desde su celular lo que recibió | [Recepción del cliente](#6-el-cliente-confirma-la-recepción) |
+| 7 | Jefe de logística | Resuelve las diferencias que reporte el cliente | [Diferencias](#7-resolver-una-diferencia-jefe-de-logística) |
+| 8 | Backoffice comercial | Registra la factura de cada egreso | [Facturar](#8-facturar-el-egreso-backoffice-comercial) |
+| 9 | Todos | Consultan saldos, historial y conversiones de kits | [Consultas y control](#9-consultas-y-control) |
+
+---
+
+## ¿Quién hace qué?
+
+| Rol | Puede hacer | Solo consulta |
 |---|---|---|
-| **Comercial (asesor)** | Borradores · Expedientes | Crear expedientes, cargar cantidades, registrar, hacer pedidos mensuales, cancelar sus propios pedidos mientras no tengan despachos, solicitar canjes. **Solo ve sus propios expedientes** y nunca ve precios ni valores. |
-| **Jefe comercial** | Borradores · Expedientes · Trazabilidad de lotes | **Solo consulta:** ve los expedientes y borradores de todo el equipo. No hace pedidos ni canjes. No ve precios. |
-| **Jefe de operaciones** | Excedentes y canjes · Expedientes · Trazabilidad de lotes · Resumen económico | Fijar precios, aprobar o rechazar excedentes y canjes (siempre con motivo), cancelar pedidos o expedientes, crear versiones de producto. |
-| **Operaciones** | Expedientes · Trazabilidad de lotes · Resumen económico | Consulta: saldos, precios, valor enviado y trazabilidad. |
-| **Jefe de logística** | Por despachar · Expedientes · Trazabilidad de lotes | **Única persona que registra despachos.** Imprime el acta de entrega y resuelve las diferencias que reporta el cliente. |
-| **Logística** | Por despachar · Expedientes · Trazabilidad de lotes | Consulta lo que hay por despachar. No registra despachos. |
-| **Backoffice comercial** | Por facturar · Expedientes | **Factura cada egreso** en el ERP y registra el número de factura. Ve precios, valores y existencias. No hace pedidos ni edita expedientes. Funciona igual si el rol se asignó como **rol extra** a otra persona (por ejemplo, alguien de Finanzas). |
-| **Jefe financiero** | Expedientes · Trazabilidad de lotes · Resumen económico | **Solo consulta:** ve todos los expedientes registrados, existencias, precios y valores, igual que Operaciones para fines de control financiero. No aprueba excedentes, no fija precios y no modifica expedientes. |
-| **Gerencia** | Expedientes · Trazabilidad de lotes · Resumen económico | **Solo consulta:** ve todo, valores incluidos. No hace pedidos ni canjes. |
-| **Cliente** | Una página pública abierta con el código del acta | Confirma lo que recibió o reporta una diferencia. No necesita usuario. |
+| **Asesor comercial** | Crear y registrar expedientes, hacer pedidos, pedir excedentes, cancelar su pedido mientras no tenga despachos | Saldos e historial de sus expedientes |
+| **Jefe de operaciones** | Aprobar o rechazar excedentes, cargar precios, cancelar pedidos o expedientes, revisar códigos del inventario | Todo el módulo, con valores en dinero |
+| **Backoffice comercial** | Registrar egresos (con el inventario del día y el PDF) y facturas | Precios y existencias |
+| **Jefe de logística** | Confirmar despachos, devolver egresos a backoffice, resolver diferencias, subir el inventario del ERP, revisar códigos | Todo lo operativo |
+| **Logística** | Subir el inventario del ERP y revisar códigos | Lo que está por despachar |
+| **Operaciones, gerencia, jefe comercial, jefe financiero** | — | Saldos, historial, tablero y, según el rol, valores |
 
-Así se ve la pantalla de entrada para cada rol:
-
-| Comercial | Jefe de operaciones |
-|---|---|
-| ![Inicio comercial](img/control-consumibles/00-inicio-comercial.png) | ![Inicio jefe de operaciones](img/control-consumibles/00-inicio-jefe_operaciones.png) |
-| **Jefe de logística** | **Backoffice comercial** |
-| ![Inicio jefe de logística](img/control-consumibles/00-inicio-jefe_logistica.png) | ![Inicio backoffice comercial](img/control-consumibles/00-inicio-backoffice_comercial.png) |
+> Cada persona ve primero la bandeja con su trabajo pendiente. Si no tienes nada pendiente, se abre la lista de expedientes.
 
 ---
 
-## Pantalla principal
+## Palabras que vas a ver
 
-Arriba de las bandejas hay **indicadores** que cambian según tu rol:
-
-- **Comercial:** Expedientes activos, Sin pedido este mes, Pedidos en revisión y Borradores.
-- **Jefe de operaciones / operaciones / jefe financiero:** Excedentes por revisar, Canjes por revisar, Valor despachado del mes, Líneas sin precio y Diferencias en entregas (30 días). Para jefe financiero son indicadores de consulta.
-- **Logística:** pedidos por despachar, días del pedido más antiguo, despachos del mes, recepciones sin confirmar y diferencias.
-- **Backoffice comercial:** egresos por facturar, días del más antiguo y facturados del mes.
-
-Las bandejas de trabajo vacías (Por despachar, Por facturar, Excedentes y canjes) muestran un ✓ con **"Todo despachado"**, **"Nada por facturar"** o **"Sin pendientes de revisión"**: significa que estás al día.
-
-Debajo están las **bandejas**. El número de cada botón indica cuántos casos tiene. A la izquierda se listan los expedientes de esa bandeja; al hacer clic en uno, su detalle se abre a la derecha.
-
-Cada tarjeta de expediente muestra el responsable, el último pedido, cuántos ítems tiene y unas etiquetas de color:
-
-| Etiqueta | Qué significa |
+| Palabra | Qué significa |
 |---|---|
-| **listo(s)** (celeste) | Pedidos aprobados que Logística todavía no envía |
-| **parcial(es)** (naranja) | Pedidos enviados en parte; queda algo por despachar |
-| **excedente(s)** (ámbar) | Pedidos que piden más del máximo y esperan a Operaciones |
-| **canje(s)** (violeta) | Canjes que esperan a Operaciones |
-| **por facturar** (azul, solo backoffice) | Egresos despachados que aún no tienen número de factura |
+| **Expediente** | El contrato de consumibles de un cliente: equipos, ítems y máximos. |
+| **Máximo** | Lo que el cliente puede recibir de un ítem en todo el contrato. |
+| **Saldo / Disponible** | Lo que queda del máximo después de lo ya pedido. |
+| **Determinaciones (det)** | Pruebas que rinde un reactivo. Un kit de TSH trae 300 determinaciones. |
+| **Kit** | La caja completa como la vende el fabricante (por ejemplo, PRECINORM PUC trae 4 frascos). |
+| **Unidad suelta** | Un frasco o pieza que se vende por separado, fuera de su kit. |
+| **Código ERP** | El código con que el ERP controla el producto. Un mismo producto puede tener dos: uno para el kit (`3121313122`) y otro para la unidad suelta (`3121313122-FAM`). |
+| **Conversión de kits** | Abrir un kit en el ERP: baja 1 kit y suben sus unidades al código de unidad suelta. |
+| **Egreso** | La salida de bodega registrada en el ERP, con su número y su PDF. |
+| **Despacho** | La salida física hacia el cliente, que confirma logística. |
+| **Diferencia** | Lo que el cliente dice que no recibió completo. |
+| **Reposición** | Lo que falta por una diferencia; entra solo en el siguiente pedido sin gastar el máximo. |
 
-Si tu rol carga el inventario del ERP (operaciones y logística) y la carga de hoy no se ha hecho, verás el aviso **"Sube el inventario del ERP de hoy"** con el botón **Subir CSV**. Sin esa carga, la columna "Bodega" y la sugerencia de lotes no estarán al día.
+### ¿En qué están los números?
 
-### Estados del expediente
+Las cantidades se guardan en la **unidad base** de cada producto: **determinaciones (det)** en los reactivos y **unidades (u)** en calibradores, controles y materiales. En la **ventana de pedido** los reactivos se muestran solo en kits (sin determinaciones). En el resto de pantallas (historial de pedidos, consumo y saldos, egreso y excedentes para operaciones) el sistema muestra:
 
-| Lo que ves | Qué significa |
-|---|---|
-| **borrador** | Lo estás armando. Puedes cambiar cantidades, agregar o quitar ítems y subir documentos. |
-| **registrado** | Quedó fijo. Ya se pueden hacer pedidos. Las cantidades máximas solo cambian mediante un canje aprobado. |
-| **cancelado** | Operaciones lo anuló. Queda guardado como historia. |
-
-### Estados del pedido
-
-| Lo que ves | Qué significa |
-|---|---|
-| **excedente por aprobar** | Pediste más de lo que queda en el contrato en algún ítem. Espera a Operaciones. |
-| **aprobado** | Listo para que Logística lo despache. |
-| **despacho parcial** | Salió una parte; el resto sigue pendiente. |
-| **despachado** | Todo enviado. |
-| **cancelado** | Anulado por Operaciones antes de que se despachara. |
+- bajo el nombre del ítem, cuánto trae un kit: *"Kit = 300 det"* o *"Kit = 4 u"*;
+- bajo cada cantidad, su equivalencia en kits: *"1.854 = 6 kits + 54 det"*, *"5 = 1 kit + 1 u"*;
+- en el historial de cada pedido, lo que pidió el asesor: *"Pidió: 1 kit(s)"* o *"Pidió: 4 unidad(es)"*.
 
 ---
 
-## 1. Crear un expediente (Comercial)
+## 0. Inventario de producto (Logística y Operaciones)
+
+Todo el control depende de que SPI conozca lo que hay en bodega. Por eso hay dos tareas de logística que van antes del resto.
+
+### 0.1 Subir el inventario del ERP cada día
+
+1. Entra a **Inventario de producto** y abre la pestaña **Cargas**.
+2. Haz clic en **Seleccionar CSV** y elige el reporte de existencias del ERP del día.
+3. Revisa la vista previa: SPI te muestra qué productos cambiaron, cuáles desaparecieron y si falta alguna bodega.
+4. Confirma la carga.
+
+![Pestaña Cargas del inventario](img/control-consumibles/v2/g-20-inventario-cargas.png)
+
+**¿Por qué es obligatorio?** Backoffice no puede registrar un egreso con un inventario más viejo que el pedido o que el último egreso. Así nadie saca producto mirando existencias de ayer.
+
+### 0.2 Unir el kit y su unidad suelta (una sola vez por producto)
+
+Cuando el ERP tiene un código para el kit y otro para la unidad suelta, SPI necesita saber que son el mismo producto. Sin eso, el asesor solo puede pedir en kits o determinaciones y no en unidades.
+
+1. En **Existencias**, busca el código (por ejemplo `3121313122`).
+2. Abre el código de la unidad suelta (`3121313122-FAM`).
+3. Si SPI reconoce el par, verás el aviso amarillo **"Parece la unidad suelta del kit…"** con las **Unidades por kit** ya llenas: las toma del nombre, por ejemplo "4 X 3 ML" = 4 unidades.
+4. Revisa que el número sea correcto y haz clic en **Confirmar como unidad suelta**.
+
+![Sugerencia para unir el kit con su unidad suelta](img/control-consumibles/v2/g-22-emparejar-sugerencia.png)
+
+> **Confirma solo si es así.** SPI sugiere el par, pero no lo da por hecho: el código `-FAM` podría usarse para otra cosa. Si el kit no tiene su equivalencia revisada como kit, primero revisa el kit.
+
+Desde ese momento, al abrir el producto ves el total de las dos presentaciones juntas:
+
+![Resumen del producto: kits completos y unidades sueltas](img/control-consumibles/v2/g-23-producto-kits-sueltas.png)
+
+*"5 kits completos + 2 unidades sueltas (= 22 unidades base)"*. Cada código sigue saliendo por separado en el egreso: el resumen es solo para que veas el total.
+
+### 0.3 Alertas
+
+La pestaña **Alertas** reúne los lotes por vencer, los productos sin existencia o bajo el mínimo y los pedidos que no alcanzan a despacharse con lo que hay.
+
+![Alertas del inventario](img/control-consumibles/v2/g-21-inventario-alertas.png)
+
+> El código de unidad suelta en **0** no genera alerta: es normal que esté vacío hasta que se convierta un kit.
+
+---
+
+## 1. Crear el expediente (Asesor comercial)
+
+Al entrar ves tus bandejas (**Borradores**, **Expedientes**) y el botón **Nuevo expediente**.
+
+![Inicio del asesor](img/control-consumibles/v2/g-01-inicio-comercial.png)
 
 ### Paso 1 — Abrir el formulario
 
-Haz clic en **Nuevo expediente**, arriba a la derecha.
+Haz clic en **Nuevo expediente**.
 
-![Formulario de nuevo expediente](img/control-consumibles/01-nuevo-expediente-formulario.png)
+![Formulario vacío](img/control-consumibles/v2/g-02-nuevo-expediente.png)
 
-> **Atajo:** si ya tienes el business case resuelto en Excel o CSV, usa **Subir archivo** en el recuadro verde **"Leer business case resuelto"**. El sistema llena solo el código, cliente, entidad, objeto, equipos y cantidades máximas. Después revisa lo que trajo.
+### Paso 2 — Leer el business case
 
-### Paso 2 — Llenar los datos del proceso
+Haz clic en **Subir archivo** y elige el Excel del business case resuelto. SPI completa solo:
 
-- **Nombre del proceso \*** — cómo lo vas a reconocer. Ej.: *Reactivos Laboratorio Clínico 2026*.
-- **Código del proceso** — el del portal de compras públicas, si existe. Ej.: *SIE-HGP-2026-014*.
-- **Entidad contratante \*** — quien firma el contrato. Ej.: *Hospital General Puyo*. Si es la misma institución que el cliente, marca **"Cliente y entidad contratante son la misma"**.
-- **Cliente** — escribe **al menos 2 letras** y elige el cliente con **Elegir**. Solo aparecen los clientes de tu cartera.
-  - Si el cliente no existe, usa **Registrar cliente**.
-  - Si existe pero lo tiene asignado otro asesor, puedes pedir que te lo asignen. La solicitud llega al jefe de operaciones.
-- **Objeto de contratación \*** — un párrafo con lo que se contrató. Ej.: *Adquisición de reactivos, calibradores y controles para química clínica, con equipo en comodato, por 12 meses.*
+- **Nombre del proceso**, a partir del nombre del archivo; puedes cambiarlo;
+- **Código del proceso**, **Entidad contratante** y **Objeto de contratación**;
+- los **equipos vinculados** y las **cantidades máximas** de todas las hojas, incluida Inmunología.
 
-![Datos llenos](img/control-consumibles/02-nuevo-expediente-lleno-arriba.png)
+![Business case leído](img/control-consumibles/v2/g-03-bc-leido.png)
 
-**¿Por qué el cliente es obligatorio?** Sin cliente, el expediente no queda en la cartera del asesor y no se puede saber a quién se le entrega.
+**Si el cliente del business case no coincide** con ninguno registrado, verás un aviso amarillo y un buscador. Búscalo por otro nombre o razón social, o usa **Registrar cliente** si de verdad es nuevo.
 
-### Paso 3 — Elegir los equipos
+**Si algunos ítems no coinciden con el catálogo**, al crear el expediente un aviso te dice cuántos y te da ejemplos. Esos ítems no se cargan solos: agrégalos desde el catálogo antes de registrar.
 
-En **Equipos vinculados \*** busca el equipo (nombre, modelo o área) y pulsa **Agregar**. A la derecha, la **Vista previa de consumibles** muestra cuántos reactivos, calibradores, controles y materiales trae ese equipo, agrupados por área.
+### Paso 3 — Revisar, poner el plazo y registrar
 
-![Equipos y vista previa](img/control-consumibles/04-borrador-creado.png)
+1. Revisa las cantidades máximas por área. Las cajas se pueden corregir en la misma fila.
+2. Sube los documentos obligatorios.
+3. Llena el **Plazo del contrato** (inicio y fin). **Es obligatorio:** con él SPI calcula el ritmo de consumo y avisa si el saldo se acabará antes de tiempo. Si intentas registrar sin plazo, SPI te lo pide antes de mostrar la confirmación.
+4. Haz clic en **Registrar** y confirma.
 
-Pulsa **Crear expediente**. Queda en la bandeja **Borradores**.
+> **Después de registrar ya no se pueden cambiar** cantidades ni líneas. Los ítems sugeridos que quedaron sin cantidad quedan fuera del control.
 
-> Los datos del encabezado (cliente, entidad, equipos) **quedan fijos desde la creación** para no perder la trazabilidad. Si te equivocaste de cliente o de equipo, crea otro expediente.
-
-### Paso 4 — Subir los documentos previos
-
-Estos expedientes corresponden a procesos que ocurrieron fuera del sistema, por eso se pide la evidencia. Hay cuatro documentos obligatorios (\*) y uno opcional:
-
-1. Oferta firmada por el cliente \*
-2. Contrato firmado por el cliente \*
-3. Inspección de ambiente (F.ST-07) \*
-4. Acta de entrega (F.ST-10) \*
-5. Evidencia de recepción visual (F.ST-14), opcional
-
-Pulsa **Subir** en cada uno. Arriba a la derecha verás **"Faltan N"** hasta que estén todos. Entonces cambia a **Completo**, y con **Ver documentos** puedes revisarlos.
-
-| Faltan documentos | Completo |
-|---|---|
-| ![Faltan documentos](img/control-consumibles/05-borrador-documentos-previos.png) | ![Documentos completos](img/control-consumibles/06-documentos-completos.png) |
-
-### Paso 5 — Cargar las cantidades máximas
-
-Debajo de los datos aparece una pestaña por área (ej. **Química (0)**; el número indica cuántos ítems ya tienen cantidad). Al abrirla se muestra la ventana **Subexpediente: Química**.
-
-El sistema ya trae como sugerencia todos los insumos de los equipos elegidos, **pero con cantidad 0**, para que no entre al contrato nada que no se vendió. Para cargarlos:
-
-1. Pulsa **Mostrar sugeridos sin cantidad (N)**.
-2. En **Cantidades máximas / caja**, escribe las cajas que permite el contrato en cada ítem que sí se vendió. El sistema calcula solo las **unidades** (cajas × DET/KIT).
-3. Los que dejes en 0 quedan fuera del control.
-
-![Sugeridos sin cantidad](img/control-consumibles/08-sugeridos-sin-cantidad.png)
-
-![Cajas cargadas](img/control-consumibles/09-cajas-cargadas.png)
-
-**¿Falta un ítem?** En **Agregar desde catálogo**, busca por nombre o código del proveedor (mínimo 2 letras), pon las **Cajas** y pulsa **Agregar**. Si el ítem ya estaba en la lista, el sistema suma a esa línea y no la duplica.
-
-![Agregar desde catálogo](img/control-consumibles/11-agregar-desde-catalogo.png)
-
-Otras formas de cargar:
-
-- **Importar desde equipo**: trae los insumos de un equipo de la compra con una cantidad de cajas.
-- **Traer consumos del business case**: cuando el expediente nace de una compra con business case.
-- **Nuevo subexpediente**: para separar por área. Ej.: *Hematología, gases arteriales, microbiología*.
-
-Para quitar un ítem, usa el ícono de basura de su fila.
-
-### Paso 6 — Plazo del contrato
-
-En el borrador aparece la tarjeta **Plazo del contrato (obligatorio para registrar)**. Pulsa **Editar**, pon la fecha de **inicio** y de **fin** del contrato y **Guardar**.
-
-**¿Por qué es obligatorio?** Con esas fechas el sistema calcula el ritmo de consumo, propone el pedido sugerido de cada mes y avisa con **"Quiebre proyectado"** si el saldo de un ítem se va a acabar antes del fin del contrato. Sin plazo, nada de eso funciona.
-
-![Plazo en el borrador](img/control-consumibles/f8-plazo-en-borrador.png)
-
-### Paso 7 — Registrar
-
-Pulsa **Registrar**. El sistema muestra un resumen antes de congelar el expediente:
-
-![Confirmar registro](img/control-consumibles/13-confirmar-registro.png)
-
-> *"Se congelarán 6 línea(s) con cantidad máxima; 123 sugerido(s) sin cantidad quedarán fuera del control. Después no se podrán editar cantidades ni líneas."*
-
-Pulsa **Confirmar**. El expediente pasa a la bandeja **Expedientes** con la etiqueta **registrado**.
-
-![Expediente registrado](img/control-consumibles/14-expediente-registrado.png)
-
-**El sistema no te deja registrar si falta algo de esto, y te dice qué falta:**
-
-- el cliente,
-- la entidad contratante,
-- el objeto de contratación,
-- al menos un equipo,
-- los 4 documentos obligatorios,
-- al menos un ítem con cantidad mayor a 0,
-- el plazo del contrato (inicio y fin).
+![Expediente registrado](img/control-consumibles/v2/g-04-expediente-detalle.png)
 
 ---
 
-## 2. Hacer el pedido mensual (Comercial)
+## 2. Hacer pedidos (Asesor comercial)
 
-1. Abre el expediente en **Expedientes** → pestaña **Pedidos y despachos** → **Nuevo pedido**.
-2. Revisa el **Periodo** (por defecto, el mes actual).
-3. En cada ítem verás:
-   - **Disponible**: lo que queda del máximo del contrato.
-   - **Pendiente**: lo que se pidió antes y todavía no se envía, más lo que Logística decidió **reponer** por una diferencia de entrega. Se agrega solo a este pedido, aunque no pidas nada nuevo de ese ítem.
-   - **Sugerido**: promedio de tus últimos pedidos. Si aún no hay historia, es el máximo dividido para los meses del contrato. A ese valor se le resta lo pendiente.
-   - **Bodega**: si hay existencia según el último inventario del ERP: **Disponible**, **Parcial** (alcanza solo en parte) o **Sin stock**. No muestra cantidades. Te sirve para avisar al cliente si algo puede llegar incompleto.
-4. Escribe en **Solicitar** lo que necesita el cliente este mes, o pulsa **Usar sugeridos** para llenar todo con la sugerencia.
-5. Añade **Notas del pedido** si hace falta. Ej.: *El cliente aumentó la demanda de colesterol por una campaña de salud.*
-6. Pulsa **Enviar pedido**. El sistema muestra un resumen (periodo, cuántos ítems, cuántas unidades nuevas y cuáles van con excedente). Revisa y pulsa **Confirmar**.
+**No hay un solo pedido al mes.** Pides cada vez que el cliente lo necesita: puede haber varios pedidos en el mismo mes, y cada uno sigue su propio camino (egreso, despacho, recepción y factura).
 
-![Semáforo de bodega en el pedido](img/control-consumibles/f6-semaforo-bodega.png)
+![Sección de pedidos del expediente](img/control-consumibles/v2/h-01-pedidos-card.png)
 
-![Confirmar pedido](img/control-consumibles/f3-confirmar-pedido.png)
+### Paso 1 — Abrir el pedido
 
-**Si pides más de lo disponible**, la fila muestra *"N excedente: requiere aprobación de operaciones"* y, abajo, el aviso *"El pedido supera el saldo en algunos ítems: quedará en 'excedente por aprobar'…"*. Puedes enviarlo igual; el pedido espera a que el jefe de operaciones decida.
+Dentro del expediente, haz clic en **Nuevo pedido**. El **Periodo** es el mes en curso; puedes cambiarlo si el pedido corresponde a otro mes.
 
-**Si pides más del doble de tu promedio**, el sistema te avisa. No te bloquea: solo te pide revisar si es un error de dedo.
+![Ventana del pedido](img/control-consumibles/v2/g-05-pedido-modal.png)
 
-**¿Te equivocaste?** El pedido no se edita, pero puedes **cancelarlo tú mismo** con **Cancelar pedido** mientras Logística no haya despachado nada. El sistema pide el motivo. Lo que ese pedido traía pendiente de meses anteriores vuelve a quedar pendiente para el siguiente pedido: no se pierde.
+Para no perderte entre muchos ítems:
 
-Si Operaciones revisó un excedente, verás su motivo debajo del periodo: *Revisión de operaciones: "…"*.
+- escribe en **Buscar item…** (por ejemplo "TSH");
+- elige un área en **Todas las áreas** (Química, Inmunología…);
+- **Usar sugeridos** llena cada ítem con lo que falta para cubrir **un mes de consumo**, redondeado a cajas completas.
 
-![Pedido enviado](img/control-consumibles/17-pedido-enviado.png)
+Columnas: **Disponible** (lo que queda del máximo), **Pendiente** (lo que no se alcanzó a enviar y las reposiciones por diferencias; se suma solo), **Sugerido**, **Bodega** (si hay existencia en el ERP) y **Solicitar**.
 
-La tabla del pedido se lee así:
+**¿Cómo se calcula el sugerido?**
 
-| Columna | Qué significa |
+| Parte | De dónde sale |
 |---|---|
-| **Pendiente previo** | Lo que arrastra de pedidos anteriores sin despachar |
-| **Nuevo** | Lo que pediste este mes |
-| **Extra** | La parte que excede el saldo del contrato |
-| **Aprobado** | Lo que Logística puede despachar |
-| **Enviado** | Lo que ya salió |
-| **Restante** | Lo que falta despachar |
+| Consumo de un mes | El promedio de lo pedido en los últimos meses (sumando todos los pedidos de cada mes). Si todavía no hay al menos dos meses con pedidos: el máximo dividido entre los meses del contrato. |
+| − Lo ya pedido este mes | Todo lo que ya pediste en el mes en curso, enviado o no. |
+| − Lo pendiente | Lo que quedó sin enviar de meses anteriores. |
 
-### El mes siguiente: los faltantes se arrastran solos
+Así, un segundo pedido en el mismo mes sugiere **solo lo que falta**, y no se pide dos veces lo mismo. Ejemplo: si TSH consume 300 determinaciones al mes y este mes ya pediste 27, el sugerido es 273.
 
-Si el despacho anterior salió incompleto, en el nuevo pedido esos ítems aparecen en la columna **Pendiente**. En el ejemplo: 4 cajas de colesterol y 1 de Cfas que no salieron en noviembre. **No tienes que volver a pedirlos.** La sugerencia ya los descuenta.
+### Paso 2 — Elegir en qué pides: kits o unidades sueltas
 
-![Pedido siguiente con arrastre](img/control-consumibles/41-pedido-diciembre-arrastre.png)
+**El kit no se parte.** Un reactivo es como un cartucho de tinta de 5.000 páginas: no se pueden entregar solo 4.000. Por eso:
+
+| Si el producto… | Se pide en |
+|---|---|
+| no tiene unidad suelta en el ERP (todos los reactivos, la mayoría de calibradores y materiales) | **solo kits completos** |
+| tiene unidad suelta en el ERP (por ejemplo, controles de 4 frascos que se venden por frasco) | **Kit** o **Unidad** |
+
+**Ejemplo con unidades:** PRECINORM PUC, **Unidad**, 4. Debajo verás *"Kit de 4 unidades"*.
+
+![Pedido en unidades sueltas](img/control-consumibles/v2/g-06-pedido-unidad.png)
+
+**Ejemplo con kits:** TSH, 2. Debajo verás *"2 kit(s)"*. En la ventana de pedido **no aparecen determinaciones**: los reactivos se ven en kits (Disponible *"6 kits"*, Pendiente y Sugerido en kits) y los productos que se venden por unidad, en unidades. Si escribes más kits de los que caben en el saldo, SPI te deja solo los kits completos que alcanzan.
+
+![Pedido en kits](img/control-consumibles/v2/g-07-pedido-kit.png)
+
+> **¿Por qué a veces dice "Elegir…"?** En productos que se piden en Kit o Unidad, SPI **no elige por ti**: 3 kits son 12 unidades, y esa confusión cuesta caro. Toma lo que pediste la vez anterior; si es la primera vez, tienes que elegir antes de escribir la cantidad.
+
+**Si el saldo no completa un kit** (por ejemplo, quedan 54 det de un kit de 300), verás *"El saldo no completa un kit: pide el kit con Solicitar excedente"*. El último kit se pide como excedente y lo aprueba operaciones.
+
+En el excedente de un producto que no se parte, escribes **Kits adicionales** y SPI te dice cómo queda el pedido: *"El pedido de este ítem será de 7 kit(s). El kit no se parte."*
+
+En el egreso pasa lo mismo: esos productos salen solo en **Kits completos**, y SPI no deja registrar fracciones de kit.
+
+### Paso 3 — Si necesitas más del máximo: pide un excedente
+
+Cuando un ítem llegó a su máximo, verás *"Máximo del contrato alcanzado"*. Haz clic en **Solicitar excedente**, escribe las unidades extra y el **motivo** (mínimo 10 caracteres; lo lee operaciones) y pulsa **Agregar excedente**.
+
+![Solicitar excedente](img/control-consumibles/v2/g-08-excedente.png)
+
+Ejemplo de motivo: *"El hospital amplió la campaña de control renal y duplicó las pruebas de albúmina este mes."*
+
+### Paso 4 — Confirmar y enviar
+
+Haz clic en **Enviar pedido**. La confirmación repite cada ítem **en la presentación que elegiste** (por ejemplo, "PRECINORM PUC: 4 unidad(es); TSH: 1 kit(s)"). Léela antes de confirmar.
+
+![Confirmación del pedido](img/control-consumibles/v2/g-09-pedido-confirmar.png)
+
+> **El pedido no se puede editar.** Puedes cancelarlo mientras no tenga despachos. Si lleva excedente, queda **en espera** hasta que operaciones lo revise.
+
+![Pedido enviado](img/control-consumibles/v2/g-10-pedido-enviado.png)
 
 ---
 
-## 3. Precios, excedentes y cancelaciones (Jefe de operaciones)
+### Canjes: reforzar un ítem con el saldo de otro
 
-### Tu bandeja
+Si un ítem se va a quedar corto y otro tiene saldo que no se usará, puedes pedir un **canje** en vez de un excedente:
 
-**Excedentes y canjes** reúne todo lo que espera tu decisión. Los indicadores de arriba te dicen cuántos excedentes y canjes hay por revisar, cuántas líneas siguen sin precio y cuántas entregas tuvieron diferencias en los últimos 30 días.
+1. En **Consumo y saldos**, baja hasta **Canjes** y haz clic en **Solicitar canje**.
+2. Elige el **ítem que necesitas reforzar** y las **unidades extra**.
+3. Agrega los **ítems que cedes** (o usa **Sugerir automáticamente**) hasta que la **Cobertura del valor necesario** llegue al 100 %.
+4. Escribe el motivo (ejemplo: *"El cliente consume más ALB2 y no usa CREA"*) y haz clic en **Enviar a aprobación**.
 
-![Bandeja de excedentes](img/control-consumibles/18-jefe-ops-bandeja-excedentes.png)
+![Sección de canjes](img/control-consumibles/v2/h-05-canjes-panel.png)
 
-### Fijar precios
+![Solicitar canje](img/control-consumibles/v2/h-06-solicitar-canje.png)
 
-En el expediente → **Consumo y saldos**, cada ítem tiene el campo **Precio unit.** Escribe el precio por caja del contrato y pulsa el visto azul que aparece a la derecha (**Guardar precio**).
+> Solo aparecen ítems con precio, porque el canje se hace por igual o mayor valor. Si falta un precio, pídele a operaciones que lo cargue. El canje lo aprueba el jefe de operaciones.
 
-- Si el expediente vino de un business case, el botón **Tomar precios del BC** llena los que falten.
-- Cambiar un precio **no altera el valor de lo que ya se despachó**.
-- **¿Por qué importa?** Sin precio, ese ítem no suma al resumen económico y no se puede usar en un canje.
+---
 
-![Consumo y saldos con precios](img/control-consumibles/21-consumo-y-saldos-con-precio.png)
+## 3. Excedentes y precios (Jefe de operaciones)
+
+![Inicio de operaciones](img/control-consumibles/v2/g-11-inicio-operaciones.png)
 
 ### Aprobar o rechazar un excedente
 
-En **Pedidos y despachos**, el pedido en estado **excedente por aprobar** tiene una columna **Aprobar extra**, con el excedente ya escrito. Puedes bajar esa cifra para **aprobar solo una parte** de lo pedido de más.
+1. Abre la bandeja **Excedentes y canjes** y entra al expediente.
+2. Lee el bloque **"Excedente solicitado"**: qué ítems, cuánto y la **nota del asesor** con su motivo.
+3. Escribe el **motivo de tu decisión** (es obligatorio: queda en el historial).
+4. Haz clic en **Aprobar excedente** o en **Rechazar excedente**.
 
-Escribe el **motivo de la decisión** en el cuadro bajo el periodo. Es obligatorio, tanto para aprobar como para rechazar: el asesor lo ve en su pedido y queda en el historial. Ej.: *Campaña de diabetes confirmada por el laboratorio del hospital.* Luego:
+![Revisar el excedente](img/control-consumibles/v2/g-12-aprobar-excedente.png)
 
-- **Aprobar excedente**: el pedido pasa a **aprobado** y le llega a Logística.
-- **Rechazar excedente**: se despacha solo lo que estaba dentro del saldo.
+Al aprobar, el pedido pasa a backoffice para el egreso. Si rechazas, el pedido sigue solo con lo que estaba dentro del máximo.
 
-![Excedente con motivo](img/control-consumibles/f5-excedente-con-motivo.png)
+### Cargar los precios
 
-> Lo aprobado como excedente **no consume el máximo del contrato**: es una entrega adicional autorizada por Operaciones. Para que no crezca sin control, en **Consumo y saldos** cada ítem muestra **"Excedente +N · X % del máximo"**. La etiqueta se pone roja cuando lo aprobado de más supera el 10 % del máximo. En contratos públicos conviene revisarlo antes de seguir aprobando.
+Los expedientes creados sin compra no traen precios. En **Consumo y saldos**:
 
-Si un pedido sin excedente aparece como aprobado en el historial, verás **"Automático (sin excedente)"**: no requiere revisión.
+- **Cargar lista de precios**: sube un Excel o CSV con las columnas **CODIGO** o **DESCRIPCION** y **PRECIO** (precio por caja o kit). SPI solo completa los ítems **sin precio**, así que no pisa lo que ya revisaste.
+- **Tomar precios del BC**: aparece si el expediente viene de una compra con oferta.
+- También puedes poner el precio ítem por ítem.
 
-### Cancelar
+![Consumo y saldos con la carga de precios](img/control-consumibles/v2/g-13-consumo-precios.png)
 
-- **Cancelar pedido**: solo si todavía no tiene despachos. Si ya salió algo, el sistema lo rechaza, porque lo enviado no se puede deshacer. Lo que el pedido traía pendiente vuelve a quedar pendiente para el siguiente.
-- **Cancelar expediente**: cancelación administrativa del contrato completo.
+> El precio de una **unidad suelta** es el precio del kit dividido entre sus unidades. Si un mismo nombre corresponde a productos distintos (por ejemplo, reactivo y calibrador "Colesterol"), SPI no le pone precio por nombre: ponlo a mano.
 
-El jefe de operaciones puede cancelar cualquier pedido. El asesor solo puede cancelar **sus propios** pedidos sin despachos. Los expedientes solo los cancela el jefe de operaciones.
+### Tablero operativo y cancelaciones
 
-### Tablero operativo
+En el expediente, la pestaña **Tablero operativo** resume **Extras pendientes**, **Pedidos por despachar**, **Faltantes acumulados** y **Líneas al máximo**, y debajo los excedentes en revisión, los faltantes por entregar y las líneas que ya agotaron su máximo.
 
-En la pestaña **Tablero operativo** del expediente verás los **Extras pendientes**, los **Pedidos por despachar**, los **Faltantes acumulados** y las **Líneas al máximo** (ítems que ya agotaron el contrato).
+![Tablero operativo](img/control-consumibles/v2/h-07-tablero-operativo.png)
 
-![Tablero operativo](img/control-consumibles/44-tablero-operativo.png)
+Desde el expediente también puedes **Cancelar pedido** (si no tiene despachos) o **Cancelar expediente**, siempre con motivo.
 
 ---
 
-## 4. Canjes: reforzar un ítem con saldo de otro
+## 4. Registrar el egreso (Backoffice comercial)
 
-Un canje sirve cuando el cliente usa más de un reactivo y menos de otro. Se cede saldo que no se va a usar de algunos ítems para reforzar otro **del mismo expediente**, por un valor igual o mayor.
+El egreso en SPI debe decir **exactamente** lo mismo que el egreso del ERP: los mismos códigos y las mismas cantidades.
 
-### Solicitar (Comercial)
+![Inicio de backoffice](img/control-consumibles/v2/g-14-inicio-backoffice.png)
 
-1. En el expediente → **Consumo y saldos** → sección **Canjes** → **Solicitar canje**.
-2. **Ítem que necesitas reforzar \***: elige el ítem. Solo aparecen los que tienen precio; si falta alguno, pide a Operaciones que lo fije.
-3. **Unidades extra \***: cuántas unidades más necesitas.
-4. **Ítems que cedes**: pulsa **Sugerir automáticamente**. El sistema propone los ítems con más saldo libre. También puedes elegirlos a mano con **Agregar ítem**.
-5. Revisa la **Cobertura del valor necesario**: debe llegar a **100 % o más**. Lo que pase del 100 % no se aprovecha.
-6. Escribe el **Motivo**. Ej.: *El cliente consume más colesterol por la campaña; la albúmina se usa menos de lo previsto.*
-7. **Enviar a aprobación**.
+### Paso 1 — Inventario del día
 
-![Formulario de canje](img/control-consumibles/f5-canje-cobertura-servidor.png)
+Haz clic en **Registrar egreso**. Si el inventario cargado es más viejo que el pedido o que el último egreso, SPI te pide subir el CSV del ERP actual (botón **Seleccionar CSV**).
 
-El comercial ve el porcentaje de cobertura, **no los montos**: el cálculo lo hace el servidor con los precios del contrato, y estos nunca llegan a su navegador.
+![Paso 1: inventario actualizado](img/control-consumibles/v2/g-15-egreso-paso1-inventario.png)
 
-### Aprobar (Jefe de operaciones)
+### Paso 2 — Datos del egreso
 
-El canje aparece en **Excedentes y canjes** con la etiqueta violeta. Dentro del expediente → **Consumo y saldos** → **Canjes** verás el valor de lo que se pide y de lo que se cede, el motivo, y los botones **Aprobar** o **Rechazar**. Al **rechazar**, el sistema pide el motivo (obligatorio, mínimo 5 caracteres) para que el asesor sepa qué corregir. Al aprobar puedes dejar una nota opcional.
+1. **Número de egreso** (como en el ERP; por ejemplo EG-2027-0105).
+2. **Fecha de egreso**.
+3. **PDF del egreso** (obligatorio: queda como respaldo).
+4. **Número de factura** (opcional; si todavía no hay, se registra después).
+5. **Enviar lo disponible en bodega** llena cada línea con lo que queda por enviar, **sin pasar de lo que hay en el ERP**.
 
-![Revisar canje](img/control-consumibles/28-revisar-canje.png)
+![Datos del egreso](img/control-consumibles/v2/g-16-egreso-datos.png)
 
-Al aprobar, el sistema vuelve a comprobar el saldo de ese momento, baja el máximo de los ítems cedidos y sube el del ítem reforzado. Es la única forma de cambiar el máximo de un expediente registrado, y queda en el historial.
+En cada línea verás **Código ERP que sale**, **Modo de salida**, lote y vencimiento (se propone el lote que vence primero) y **El asesor pidió**.
 
-![Canje aprobado](img/control-consumibles/29-canje-aprobado.png)
+### Paso 3 — Kits y unidades sueltas: las reglas
+
+| Si el asesor pidió… | Sale del código… | Modo |
+|---|---|---|
+| Kits | del **kit** (`3121313122`) | Kits completos |
+| Unidades | de la **unidad suelta** (`3121313122-FAM`) | Unidades |
+
+- Del código del kit **solo salen kits completos**. Para unidades sueltas, el código siempre es el de la unidad.
+- **Si las unidades sueltas no alcanzan**, primero conviertes kits en el ERP y después registras el egreso.
+
+**Ejemplo:** el asesor pidió 7 unidades y en el ERP hay 2 sueltas. SPI te pide la conversión:
+
+![Conversión pendiente](img/control-consumibles/v2/g-17-egreso-conversion-pendiente.png)
+
+1. En el ERP, convierte **2 kits** del código `3121313122` a unidades (`3121313122-FAM`): baja 2 kits y suben 8 unidades.
+2. Vuelve a SPI y marca **"Ya convertí en el ERP 2 kit(s)…"**. SPI te dice cuántas sueltas quedan después del egreso (aquí, 3).
+
+![Conversión confirmada](img/control-consumibles/v2/g-18-egreso-conversion-confirmada.png)
+
+> **¿Por qué no deja seguir sin marcarlo?** Porque si no conviertes en el ERP, el egreso del ERP no cuadra con lo que dice SPI y la bodega queda descuadrada. SPI además comprueba la conversión con el siguiente inventario (ver [Kits convertidos](#kits-convertidos-a-unidades)).
+
+### Paso 4 — Confirmar
+
+1. Revisa el **Resumen**.
+2. Marca **"Confirmo que el egreso ya está registrado en el ERP con estos datos…"**.
+3. Haz clic en **Registrar egreso**.
+
+![Resumen y confirmación del egreso](img/control-consumibles/v2/g-19-egreso-resumen.png)
+
+El botón **no se activa** si:
+
+- falta el lote de un ítem que tiene lotes en el ERP (sin lote no se puede rastrear un retiro de producto);
+- falta confirmar una conversión, o no hay kits suficientes para convertir;
+- una cantidad supera lo que hay en el ERP;
+- falta el número, la fecha o el PDF.
 
 ---
 
 ## 5. Despachar (Jefe de logística)
 
-### Tu bandeja
+![Inicio de logística](img/control-consumibles/v2/g-24-inicio-logistica.png)
 
-**Por despachar** muestra los expedientes con pedidos aprobados (**listo**) o a medio despachar (**parcial**). El número cuenta pedidos, no expedientes.
+### Paso 1 — Arma el pedido con la lista de picking
 
-![Bandeja por despachar](img/control-consumibles/31-jefe-log-por-despachar.png)
+En **Por despachar** abre el egreso. Cada línea dice el ítem, el lote, el **código ERP** y la cantidad **en su presentación** (cajas, kits o unidades), no en fracciones.
 
-### Registrar un despacho
+Si hubo conversión de kits, verás la instrucción en amarillo:
 
-1. Abre el expediente → pedido aprobado → **Registrar despacho** (o **Continuar despacho** si ya salió una parte).
-2. Llena **Fecha de envío \*** (por defecto, hoy) y **Número de egreso \*** (ej. *EG-004512*). **¿Por qué son obligatorios?** Son los datos que permiten cruzar el despacho con la salida registrada en el ERP.
-3. En cada ítem, escribe en **Enviar** lo que sale **físicamente** en este egreso. Lo que no envíes queda pendiente. **Enviar todo el restante** llena todo de una vez.
-4. **Lote / vence**: si el inventario del ERP está cargado, el sistema propone el lote que vence primero. **Si el inventario tiene lotes de ese ítem, el lote es obligatorio**: sin él aparece *"Falta el lote de …"* y no se puede confirmar. **¿Por qué?** Es lo que permite encontrar a qué clientes llegó un lote si hay que retirarlo del mercado. Para ítems sin lotes en el inventario solo verás un aviso.
-5. Revisa el **Resumen** y marca **"Confirmo que los datos son correctos. El despacho registrado no se podrá modificar."**
-6. **Confirmar despacho**. El botón solo se activa con la casilla marcada, un egreso, una fecha y al menos una unidad.
+> *"Usa primero las 2 unidad(es) sueltas que ya hay; abre 2 kit(s) de 3121313122 (ya convertidos en el ERP), envía 7 unidad(es) en total y guarda 3 unidad(es) sueltas en bodega como 3121313122-FAM."*
 
-![Despacho lleno](img/control-consumibles/34-despacho-modal-lleno.png)
+![Lista de picking](img/control-consumibles/v2/g-25-picking.png)
 
-![Resumen y confirmación](img/control-consumibles/34b-despacho-resumen-confirmacion.png)
-
-![Lote obligatorio](img/control-consumibles/f6-lote-obligatorio.png)
-
-Al confirmar el despacho, el sistema:
-
-- crea el **enlace de recepción** del cliente y se lo envía por correo, si el cliente tiene correo registrado;
-- avisa al asesor, a operaciones y a **backoffice** (para que facture ese egreso).
-
-En el despacho verás **Recepción pendiente** y el botón **Enlace de recepción**, que copia el enlace para enviarlo por WhatsApp si hace falta.
-
-**El sistema no te deja enviar más que el Restante.** Si lo intentas, aparece *"Hay cantidades mayores al restante o inválidas"*.
-
-Si la existencia en bodega es menor que lo pedido o el inventario no está actualizado, verás un aviso para **verificar físicamente** antes de despachar.
-
-![Despacho registrado](img/control-consumibles/35-despacho-registrado.png)
+Guarda las unidades que sobran **con su lote**, en la ubicación de unidades sueltas: el próximo pedido en unidades sale de ahí.
 
 ### Acta de entrega
 
-En **Despachos registrados**, pulsa **Acta de entrega**. Se abre una hoja lista para imprimir o guardar como PDF con:
+Haz clic en **Acta de entrega** en el egreso. Se abre el acta con cliente, egreso, ítems, lotes y cantidades (sin precios) y un código QR que lleva a la página de recepción del cliente. Usa **Imprimir / guardar PDF** y que la firme quien recibe.
 
-- el cliente, el proceso, el egreso, la fecha y el pedido;
-- cada ítem con su lote, su vencimiento y las unidades;
-- un **código QR con el enlace** para que el cliente confirme lo que recibió (el mismo enlace que ya se envió por correo);
-- espacios de firma de quien entrega y de quien recibe.
+![Acta de entrega](img/control-consumibles/v2/h-11-acta-entrega.png)
 
-El acta **no muestra precios**.
+### Paso 2 — Confirmar el despacho
 
-![Acta de entrega](img/control-consumibles/37-acta-de-entrega.png)
+1. Revisa la **Fecha de envío** y escribe las **Notas del envío** (por ejemplo, *"Sale con transporte propio, guía 4581"*).
+2. Haz clic en **Confirmar despacho**. SPI te pide confirmar porque **no se puede deshacer**.
 
-> **Logística** (sin jefatura) ve la misma bandeja y el detalle, pero no tiene el botón de despacho.
+![Confirmar despacho](img/control-consumibles/v2/g-26-confirmar-despacho.png)
 
----
+Al confirmar se genera el **enlace de recepción** para el cliente (botón **Enlace de recepción** para copiarlo).
 
-## 6. Facturar cada egreso (Backoffice comercial)
+![Egreso despachado](img/control-consumibles/v2/g-27-despachado.png)
 
-Primero se despacha y luego se factura **lo que salió**, egreso por egreso. Así la factura siempre coincide con lo que recibió el cliente, aunque el despacho haya sido parcial.
+### Si no se puede despachar: devolver
 
-1. Entra a la bandeja **Por facturar**. Lista los expedientes con egresos sin factura; el número cuenta egresos. Los indicadores te dicen cuántos faltan y desde hace cuántos días.
-2. Abre el expediente. En **Pedidos y despachos** → **Despachos registrados**, cada egreso muestra su fecha, el número de egreso, los ítems con lote, el **Valor** (unidades enviadas × precio del contrato) y la etiqueta **Por facturar**.
-3. En la tabla del pedido tienes además **Precio unit.**, **Valor enviado** y **Bodega** por ítem.
-4. Emite la factura en el ERP. Luego, en ese egreso, escribe el **N.º de factura** (ej. *001-002-000004512*) y la **Fecha**, y pulsa **Registrar factura**.
-5. El egreso pasa a **Factura 001-002-… · fecha**, sale de tu bandeja y queda en el historial y en el Excel.
+¿Falta un lote en bodega o el código no coincide? Haz clic en **Devolver**, escribe el motivo y pulsa **Devolver a backoffice**. El egreso se anula en SPI y el pedido vuelve a backoffice para registrar uno nuevo.
 
-| Bandeja Por facturar | Registrar factura |
-|---|---|
-| ![Por facturar](img/control-consumibles/f1-bandeja-por-facturar.png) | ![Registrar factura](img/control-consumibles/f1-registrar-factura.png) |
+![Devolver el egreso a backoffice](img/control-consumibles/v2/h-12-devolver-egreso.png)
 
-![Factura registrada](img/control-consumibles/f1-factura-registrada.png)
-
-- **Una factura por egreso, y no se modifica.** Si te equivocaste de número, avisa a TI.
-- Si un egreso lleva más de un día sin factura, recibes un **recordatorio** de lunes a viernes a las 9:00.
-- Si el cliente reporta una **diferencia** en un egreso que ya facturaste, te llega un aviso por si corresponde una nota de crédito.
+> Backoffice también debe anular ese egreso en el ERP.
 
 ---
 
-## 7. Confirmación del cliente y diferencias
+## 6. El cliente confirma la recepción
 
-Quien recibe abre el enlace que le llegó por correo, o escanea el QR del acta, desde su celular. No necesita usuario.
+El cliente abre el enlace en su celular, sin usuario ni contraseña, y ve lo que se le envió **en cajas, kits o unidades**:
 
-1. Ve la lista de lo enviado, con lote y vencimiento.
-2. Si algo no llegó completo, escribe en **Llegó** la cantidad recibida.
-3. Llena **Nombre de quien recibe \*** y, si quiere, la **Cédula**.
-4. **Observaciones**: obligatorias si hay diferencia. Ej.: *Llegaron 3 cajas de PreciControl; una vino golpeada y se devolvió al transportista.*
-5. Pulsa **Recibí todo conforme** o **Reportar diferencia**.
+![Recepción del cliente](img/control-consumibles/v2/g-28-recepcion-cliente.png)
 
-| Lo que ve el cliente | Diferencia reportada |
-|---|---|
-| ![Recepción en celular](img/control-consumibles/38-recepcion-cliente-movil.png) | ![Recepción enviada](img/control-consumibles/40-recepcion-enviada.png) |
+- Si todo llegó bien: **Recibí todo conforme**.
+- Si algo no llegó completo: escribe en **Llegó** la cantidad recibida, su nombre y una nota, y pulsa **Reportar diferencia**.
 
-La respuesta aparece enseguida dentro del sistema, en el despacho (**"Diferencia reportada: …"**), y suma al indicador **Diferencias en entregas (30 d)** de Operaciones. Si es una diferencia, avisa al jefe de logística, al asesor, a operaciones y a backoffice. Mientras el cliente no responda, el despacho muestra **Recepción pendiente**. Si pasan 3 días sin respuesta, el jefe de logística recibe un recordatorio.
+![El cliente reporta una diferencia](img/control-consumibles/v2/g-29-recepcion-diferencia.png)
 
-![Diferencia visible en el sistema](img/control-consumibles/49-diferencia-en-sistema.png)
-
-### Resolver una diferencia (Jefe de logística)
-
-Toda diferencia reportada se resuelve. Debajo del despacho aparecen dos botones:
-
-- **Reponer**: el sistema ya trae lo que falta por ítem (lo enviado menos lo que el cliente dijo que llegó) y puedes ajustarlo. Escribe el motivo y pulsa **Confirmar reposición**. Esas unidades aparecen como **Pendiente** en el siguiente pedido del asesor y **no descuentan del máximo del contrato**: es una reposición, no un consumo nuevo.
-- **Cerrar con motivo**: cuando no corresponde reponer. Ej.: *el cliente encontró la caja en su bodega; llegó completo.*
-
-En los dos casos el motivo es obligatorio y queda en el historial. Avisa al asesor, a operaciones y a backoffice.
-
-![Reponer diferencia](img/control-consumibles/f9-reponer-precargado.png)
+![Diferencia registrada](img/control-consumibles/v2/g-30-recepcion-enviada.png)
 
 ---
 
-## 8. Consultas para todos los roles
+## 7. Resolver una diferencia (Jefe de logística)
+
+Las diferencias reportadas aparecen en la bandeja **Diferencias**, con el número de casos pendientes.
+
+![Bandeja de diferencias](img/control-consumibles/v2/g-31-bandeja-diferencias.png)
+
+1. Abre el egreso con la diferencia.
+2. Elige:
+   - **Reponer**: lo que falta entra solo en el **siguiente pedido**, sin gastar el máximo del contrato;
+   - **Cerrar diferencia**: no se repone (por ejemplo, el cliente se equivocó al contar).
+3. Escribe el motivo y confirma.
+
+![Resolver la diferencia](img/control-consumibles/v2/g-32-resolver-diferencia.png)
+
+Ejemplo de motivo: *"Una unidad se quedó en bodega al armar el pedido; sale en el próximo envío."*
+
+---
+
+## 8. Facturar el egreso (Backoffice comercial)
+
+Cuando el egreso está despachado y tienes la factura del ERP:
+
+1. Abre el egreso (bandeja **Por facturar**).
+2. Escribe el número de factura (por ejemplo, 001-002-000004875) y la fecha.
+3. Haz clic en **Registrar factura**.
+
+![Registrar la factura](img/control-consumibles/v2/g-34-factura.png)
+
+El egreso queda con su factura, su despacho y lo que respondió el cliente:
+
+![Egreso completo](img/control-consumibles/v2/g-35-facturado.png)
+
+---
+
+## 9. Consultas y control
 
 ### Consumo y saldos
 
-Por cada ítem: **Máximo**, **Pedido**, **Enviado**, **Por enviar**, **Saldo libre** y una barra de uso con su estado (*En rango*, *En alerta*, *Saldo agotado*). Si se aprobaron excedentes, la etiqueta **Excedente +N · X % del máximo**. Operaciones, jefe financiero, logística y backoffice ven además **Bodega** (existencia según el último inventario del ERP). Operaciones, jefe financiero, gerencia y backoffice ven también **Precio unit.** y **Valor enviado**.
+Por ítem: máximo, pedido, enviado, saldo libre, alertas (*sin saldo*, *sobre el 80 %*, *se agotaría antes del fin del contrato*) y, para operaciones y gerencia, el valor enviado. **Exportar Excel** descarga el control completo.
 
-Los filtros de arriba son: Todos, En alerta, Agotados, Por enviar y Quiebre proyectado. **Quiebre proyectado** significa que, al ritmo actual, el saldo se acabará antes del fin del contrato.
-
-**Plazo del contrato**: con **Editar** se fijan las fechas de inicio y de fin. Con ellas, el sistema calcula el ritmo de consumo y la fecha estimada en que se agotará cada ítem.
-
-**Versiones**: el jefe de operaciones puede registrar versiones de un producto (por ejemplo, un cambio de presentación). Logística elige la versión al despachar.
-
-**Exportar Excel**: descarga el control y los despachos, con la **factura** de cada egreso. Comercial, jefe comercial y logística lo reciben **sin columnas de precio ni de valor**.
+![Consumo y saldos](img/control-consumibles/v2/h-04-consumo-saldos.png)
 
 ### Historial
 
-En la pestaña **Historial** → **Historial del expediente** (pulsa para desplegar) aparece todo lo que pasó, con fecha y quién lo hizo:
+En la pestaña **Historial**, abre **Historial del expediente**: todo lo que pasó (pedidos, excedentes con su motivo, egresos, despachos, recepciones, diferencias y facturas), con quién y cuándo, del más nuevo al más viejo.
 
-- creación y registro (con quién registró);
-- pedidos, aprobaciones con el motivo de operaciones, y cancelaciones;
-- canjes;
-- despachos con su egreso y facturas;
-- respuestas del cliente y resoluciones de diferencias;
-- cambios de precio (estos solo los ven operaciones, gerencia y backoffice).
+![Historial del expediente](img/control-consumibles/v2/h-03-historial.png)
 
-![Historial](img/control-consumibles/f9-historial-completo.png)
+### Trazabilidad de lotes (operaciones, logística, comercial y gerencia)
 
-### Trazabilidad de lotes
+En la pestaña **Trazabilidad de lotes**, escribe el número de lote (mínimo 3 caracteres) y pulsa **Buscar**: ves a qué clientes, en qué egresos y cuántas unidades salieron de ese lote. Es la herramienta para un retiro de producto; por eso el lote es obligatorio en el egreso cuando el ERP lo tiene.
 
-Bandeja **Trazabilidad de lotes**: escribe el **Número de lote** y pulsa **Buscar**. Verás a qué clientes y expedientes llegó ese lote, con el egreso, la fecha y las unidades. Úsala ante una alerta de retiro de producto.
+![Trazabilidad de un lote](img/control-consumibles/v2/h-09-trazabilidad-lote.png)
 
-![Trazabilidad de lote](img/control-consumibles/45-trazabilidad-lote.png)
+### Resumen económico (operaciones, finanzas y gerencia)
 
-### Resumen económico (operaciones y gerencia)
+La pestaña **Resumen económico** muestra el valor enviado por expediente y periodo, y avisa cuántas unidades salieron **sin precio** (no suman al valor). Para que el valor sea real, operaciones debe cargar los precios.
 
-El **valor enviado** se puede ver por periodo o para todos los periodos, desglosado por expediente. Las unidades sin precio se muestran aparte y no suman al valor.
+![Resumen económico](img/control-consumibles/v2/h-08-resumen-economico.png)
 
-![Resumen económico](img/control-consumibles/46-resumen-economico.png)
+### Planificación del inventario (logística y operaciones)
+
+En **Inventario de producto › Planificación** ves los **días de cobertura** de cada producto (existencia menos lo pendiente, dividida por la demanda diaria), los lotes en riesgo de vencer antes de usarse y la conciliación entre los egresos de SPI y lo que bajó en el ERP. **Exportar Excel** descarga la pestaña abierta.
+
+![Planificación del inventario](img/control-consumibles/v2/h-10-planificacion.png)
+
+### Kits convertidos a unidades
+
+En **Inventario de producto › Existencias**, la tarjeta **Kits convertidos a unidades** lista cada conversión registrada en un egreso:
+
+![Kits convertidos](img/control-consumibles/v2/g-33-kits-convertidos.png)
+
+| Estado | Qué significa | Qué hacer |
+|---|---|---|
+| **Por verificar** | Todavía no se ha subido un inventario posterior a la conversión. | Subir el CSV del día. |
+| **Reflejado en ERP** | En el inventario siguiente, el kit bajó al menos lo convertido. | Nada. |
+| **Revisar en ERP** | Hay un inventario posterior y el kit **no** bajó. | Revisar en el ERP si se hizo la conversión. Ojo: un ingreso de compra del mismo kit también puede tapar la baja. |
+
+---
+
+## Cuando algo sale mal
+
+| Mensaje | Por qué pasa | Qué hacer |
+|---|---|---|
+| *"Sube el inventario del ERP actualizado antes de registrar el egreso"* | El último CSV es anterior al pedido o al último egreso. | Subir el CSV del día (paso 1 del egreso). |
+| *"Las unidades sueltas salen del código …-FAM, no del kit"* | Se intentó sacar unidades desde el código del kit. | Elegir el código de unidad y, si no alcanza, convertir kits. |
+| *"Supera la existencia del ERP del código …"* | Sale más de lo que hay en el inventario. | Ajustar la cantidad, convertir kits o subir el inventario actualizado. |
+| *"Falta confirmar la conversión de kits en el ERP"* | Faltan unidades sueltas y no se marcó la conversión. | Convertir en el ERP y marcar la casilla. |
+| *"Falta el lote de …"* | El ERP tiene lotes de ese ítem. | Escribir o escanear el lote. |
+| *"Elige Kit o Unidad en: …"* | Un ítem kit/unidad no tiene presentación elegida. | Elegirla en la fila. |
+| *"Máximo del contrato alcanzado"* | Ya se pidió todo el máximo de ese ítem. | Pedir un excedente con su motivo. |
+| *"Registra el plazo del contrato…"* | El expediente no tiene inicio y fin. | Llenar el plazo y volver a registrar. |
 
 ---
 
 ## Preguntas frecuentes
 
-**Busco el cliente y no aparece.**
-Escribe al menos 2 letras. Si sigue sin aparecer, no está en tu cartera: regístralo con **Registrar cliente** o pide su asignación.
+**¿Puedo hacer más de un pedido en el mismo mes?**
+Sí. Pide cada vez que el cliente lo necesite. Cada pedido sigue su camino (egreso, despacho, factura) y el sugerido descuenta lo que ya pediste en el mes.
 
-**Me equivoqué en una cantidad máxima después de registrar.**
-Ya no se puede editar. Si necesitas más de un ítem, solicita un **canje**. Si el error es grande, el jefe de operaciones puede cancelar el expediente para que crees uno nuevo.
+**¿Por qué no puedo pedir en unidades un producto que sí se vende suelto?**
+Porque logística todavía no unió su código de kit con el de unidad suelta en Inventario de producto ([paso 0.2](#02-unir-el-kit-y-su-unidad-suelta-una-sola-vez-por-producto)). Pídeselo; hasta entonces pide en kits.
 
-**Envié un pedido con un número mal escrito.**
-Cancélalo tú mismo con **Cancelar pedido**, siempre que Logística no haya despachado nada todavía, y vuelve a hacerlo. Lo que traía pendiente no se pierde.
+**Pedí 7 unidades y había 2 sueltas. ¿Qué pasa con las que sobran?**
+Backoffice convierte 2 kits en el ERP (8 unidades), salen 7 en total y quedan 3 sueltas en el código de unidad. El siguiente pedido en unidades sale de esas 3 antes de abrir otro kit.
 
-**No me deja registrar el expediente.**
-El mensaje dice qué falta. Lo más común es el **plazo del contrato**: complétalo en la tarjeta del borrador.
+**¿El saldo del contrato se descuenta en kits o en unidades?**
+Siempre en la unidad base del producto (determinaciones o unidades). Kit y Unidad son solo la forma de pedir: SPI hace la cuenta.
 
-**Soy jefe comercial (o gerencia) y no veo "Nuevo pedido".**
-Es lo esperado: esos roles son de consulta. Los pedidos y canjes los hace el asesor dueño del expediente.
+**¿Puedo cambiar un pedido ya enviado?**
+No. Cancélalo (si aún no tiene despachos) y haz uno nuevo.
 
-**¿Por qué el pedido dice "Sin stock" en un ítem?**
-Según el último inventario del ERP no hay existencia. Puedes pedirlo igual; Logística lo enviará cuando llegue y quedará pendiente para el mes siguiente.
+**¿Qué pasa con lo que no alcanzó a salir este mes?**
+Queda **Pendiente** y se suma solo al siguiente pedido.
 
-**¿Qué pasa con lo que Logística no alcanzó a enviar?**
-Queda como **Restante** en ese pedido y aparece como **Pendiente** en tu siguiente pedido. No hay que volver a pedirlo.
+**El cliente reportó una diferencia, ¿eso gasta el máximo?**
+No. La reposición entra en el siguiente pedido sin consumir el máximo del contrato.
 
-**¿Por qué no aparece un ítem al solicitar un canje?**
-Porque no tiene precio. Pide al jefe de operaciones que lo fije.
+**¿Por qué el código de unidad suelta aparece en 0 y no hay alerta?**
+Es normal: las unidades sueltas aparecen cuando se convierte un kit en el ERP.
 
-**El botón "Confirmar despacho" está gris.**
-Falta marcar la casilla de confirmación, el número de egreso, la fecha, al menos una cantidad en **Enviar**, o el **lote** de un ítem que tiene lotes en el inventario.
-
-**Facturé un egreso con el número equivocado.**
-La factura registrada no se edita; avisa a TI para corregirla.
-
-**¿Puedo despachar un pedido que tiene excedente por aprobar?**
-No. Aparece en **Por despachar** cuando el jefe de operaciones lo aprueba o rechaza el excedente.
-
-**El cliente dice que no le llegó algo.**
-Pídele que lo reporte con el enlace que le llegó por correo o con el QR del acta. Después, el jefe de logística decide si se **repone** (va al siguiente pedido) o se **cierra con motivo**.
+**¿Quién ve los precios?**
+Operaciones, gerencia y backoffice comercial. El acta y la página del cliente no muestran precios.
 
 ---
 
 ## Resumen rápido
 
-| Necesito… | Quién | Dónde |
-|---|---|---|
-| Crear un expediente | Comercial | **Nuevo expediente** |
-| Cargar cantidades máximas | Comercial | Borrador → pestaña del área → **Mostrar sugeridos sin cantidad** |
-| Fijar el plazo del contrato | Comercial | Borrador → **Plazo del contrato** → **Editar** |
-| Congelar el contrato | Comercial | **Registrar** → **Confirmar** |
-| Pedir el mes | Comercial | Expediente → **Nuevo pedido** → **Enviar pedido** → **Confirmar** |
-| Corregir un pedido sin despachos | Comercial (el suyo) / Jefe de operaciones | **Cancelar pedido** y volver a pedir |
-| Reforzar un ítem | Comercial | **Consumo y saldos** → **Solicitar canje** |
-| Fijar precios | Jefe de operaciones | **Consumo y saldos** → Precio unit. → ✓ |
-| Aprobar excedentes y canjes | Jefe de operaciones | Bandeja **Excedentes y canjes** (motivo obligatorio) |
-| Cancelar un expediente | Jefe de operaciones | **Cancelar expediente** |
-| Despachar | Jefe de logística | **Por despachar** → **Registrar despacho** |
-| Imprimir el acta o copiar el enlace | Jefe de logística / logística | **Despachos registrados** → **Acta de entrega** / **Enlace de recepción** |
-| Facturar un egreso | Backoffice comercial | **Por facturar** → **Registrar factura** |
-| Confirmar la recepción | Cliente | Enlace del correo o QR del acta |
-| Resolver una diferencia | Jefe de logística | Despacho → **Reponer** / **Cerrar con motivo** |
-| Rastrear un lote | Operaciones, logística, jefe comercial, gerencia | **Trazabilidad de lotes** |
-| Ver valores | Operaciones, gerencia, backoffice | **Resumen económico** (operaciones, gerencia) · pedido y despachos (backoffice) |
+| Si necesitas… | Haz esto |
+|---|---|
+| Subir las existencias del día | Inventario de producto › Cargas › **Seleccionar CSV** |
+| Que un producto se pueda pedir en unidades | Inventario › Existencias › código `-FAM` › **Confirmar como unidad suelta** |
+| Crear un contrato | Control de consumibles › **Nuevo expediente** › **Subir archivo** (BC) › plazo › **Registrar** |
+| Pedir (las veces que haga falta) | Expediente › **Nuevo pedido** › kits completos (o Kit / Unidad si hay unidad suelta) › **Enviar pedido** |
+| Reforzar un ítem con saldo de otro | Consumo y saldos › **Solicitar canje** |
+| Pedir más del máximo | En la fila › **Solicitar excedente** con motivo |
+| Aprobar un excedente | Bandeja **Excedentes y canjes** › motivo › **Aprobar excedente** |
+| Poner precios | Consumo y saldos › **Cargar lista de precios** |
+| Registrar la salida del ERP | **Registrar egreso** › número, fecha, PDF › convertir kits si hace falta › **Registrar egreso** |
+| Despachar | **Por despachar** › lista de picking › **Confirmar despacho** |
+| Atender una diferencia | Bandeja **Diferencias** › **Reponer** o **Cerrar diferencia** |
+| Facturar | **Por facturar** › número de factura › **Registrar factura** |
+| Revisar las conversiones de kits | Inventario › Existencias › **Kits convertidos a unidades** |

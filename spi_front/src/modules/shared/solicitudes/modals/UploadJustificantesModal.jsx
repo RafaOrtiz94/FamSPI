@@ -103,16 +103,16 @@ const UploadJustificantesModal = ({ open, onClose, solicitud, onSuccess }) => {
  initial={{ opacity: 0, scale: 0.95 }}
  animate={{ opacity: 1, scale: 1 }}
  exit={{ opacity: 0, scale: 0.95 }}
- className="relative max-h-[90vh] overflow-y-auto rounded-2xl bg-white dark:bg-gray-900 shadow-2xl"
+ className="relative max-h-[90vh] overflow-y-auto rounded-2xl bg-white shadow-2xl"
  >
  {/* Header */}
- <div className="flex items-center justify-between p-6 border-b border-gray-200 sticky top-0 bg-white dark:bg-gray-900 z-10">
+ <div className="flex items-center justify-between p-6 border-b border-gray-200 sticky top-0 bg-white z-10">
  <div className="flex items-center gap-3">
  <div className="p-2 bg-blue-100 rounded-lg">
  <FiUpload className="w-6 h-6 text-blue-600" />
  </div>
  <div>
- <h2 className="text-xl font-bold text-gray-900 dark:text-white">
+ <h2 className="text-xl font-bold text-gray-900">
  Subir Justificantes
  </h2>
  <p className="text-sm text-gray-500">
@@ -122,10 +122,10 @@ const UploadJustificantesModal = ({ open, onClose, solicitud, onSuccess }) => {
  </div>
  <button
  onClick={handleClose}
- className="p-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg transition-colors"
+ className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
  disabled={uploading}
  >
- <FiX className="w-5 h-5 text-gray-500 dark:text-gray-200" />
+ <FiX className="w-5 h-5 text-gray-500" />
  </button>
  </div>
 
@@ -206,7 +206,7 @@ const UploadJustificantesModal = ({ open, onClose, solicitud, onSuccess }) => {
  </div>
 
  {/* Footer */}
- <div className="flex gap-3 p-6 border-t border-gray-200 bg-gray-50 dark:bg-gray-900/60">
+ <div className="flex gap-3 p-6 border-t border-gray-200 bg-gray-50">
  <Button
  type="button"
  variant="secondary"

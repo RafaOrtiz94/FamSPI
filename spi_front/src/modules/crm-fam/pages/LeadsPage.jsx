@@ -12,7 +12,7 @@ import {
   SearchInput, SelectInput, SkeletonRows, StatusBadge, Tabs, TextInput,
 } from "../ui/kit";
 import { BulkBar, Pagination, runBulk, useSelection } from "../ui/listParts";
-import { date, daysFromToday, errorMessage, money, number, relativeDay } from "../ui/format";
+import { date, daysFromToday, money, number, relativeDay } from "../ui/format";
 import { canSeeAllLeads } from "../ui/roles";
 import { leadStatus } from "../ui/status";
 import { listOf, totalOf, useAdvisors, useLoad } from "../ui/useLoad";
@@ -46,8 +46,8 @@ function LeadPeek({ lead }) {
         items={[
           { label: "Empresa", value: lead.company_name },
           { label: "Ciudad", value: lead.city },
-          { label: "Correo", value: lead.email ? <a href={`mailto:${lead.email}`} className="break-all text-fam-action underline underline-offset-2">{lead.email}</a> : null },
-          { label: "Teléfono", value: lead.phone ? <a href={`tel:${lead.phone.replace(/\s+/g, "")}`} className="fam-numeric text-fam-action underline underline-offset-2">{lead.phone}</a> : null },
+          { label: "Correo", value: lead.email ? <a href={`mailto:${lead.email}`} className="break-all text-blue-600 underline underline-offset-2">{lead.email}</a> : null },
+          { label: "Teléfono", value: lead.phone ? <a href={`tel:${lead.phone.replace(/\s+/g, "")}`} className="fam-numeric text-blue-600 underline underline-offset-2">{lead.phone}</a> : null },
           { label: "Fuente", value: lead.source ? leadSource(lead.source) : null },
           { label: "Asesor", value: lead.owner_name },
           { label: "Recibido", value: `${date(lead.created_at)} (${relativeDay(lead.created_at)})` },
@@ -55,19 +55,19 @@ function LeadPeek({ lead }) {
         ]}
       />
       {lead.interest_description && (
-        <div className="border-t border-fam-border pt-4">
-          <h3 className="mb-1 text-[13px] font-semibold text-fam-text">Interés o necesidad</h3>
-          <p className="whitespace-pre-wrap text-sm text-fam-text">{lead.interest_description}</p>
+        <div className="border-t border-slate-200 pt-4">
+          <h3 className="mb-1 text-[13px] font-semibold text-slate-900">Interés o necesidad</h3>
+          <p className="whitespace-pre-wrap text-sm text-slate-900">{lead.interest_description}</p>
         </div>
       )}
       {lead.converted_account_id && (
-        <div className="border-t border-fam-border pt-4">
-          <h3 className="mb-1 text-[13px] font-semibold text-fam-text">Cuenta vinculada</h3>
-          <Link to={`${BASE}/accounts/${lead.converted_account_id}`} className="text-sm text-fam-action underline underline-offset-2">{lead.converted_account_name || "Abrir cuenta"}</Link>
+        <div className="border-t border-slate-200 pt-4">
+          <h3 className="mb-1 text-[13px] font-semibold text-slate-900">Cuenta vinculada</h3>
+          <Link to={`${BASE}/accounts/${lead.converted_account_id}`} className="text-sm text-blue-600 underline underline-offset-2">{lead.converted_account_name || "Abrir cuenta"}</Link>
         </div>
       )}
       {lead.status === "qualified" && (
-        <p className="rounded-lg bg-fam-info-bg px-3 py-2 text-[13px] text-fam-info">
+        <p className="rounded-2xl border border-sky-100 bg-sky-50 px-3 py-2 text-[13px] text-sky-700">
           Este lead está calificado: promuévelo a oportunidad desde el <Link to={`${BASE}/opportunities`} className="underline underline-offset-2">embudo de ventas</Link>.
         </p>
       )}
@@ -111,7 +111,8 @@ export default function LeadsPage() {
   const picked = rows.filter((r) => selection.ids.has(r.id));
 
   // Cambiar de vista o de página invalida la selección.
-  useEffect(() => { selection.clear(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [url.status, url.page, url.q]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { selection.clear(); }, [url.status, url.page, url.q]);
 
   const setFilter = (patch) => setUrl({ ...patch, page: "0" });
   const secondary = [
@@ -149,8 +150,8 @@ export default function LeadsPage() {
       key: "name", header: "Lead",
       render: (l) => (
         <div className="min-w-0">
-          <button type="button" onClick={(e) => { e.stopPropagation(); setUrl({ sel: l.id }, { replace: false }); }} className="max-w-full truncate text-left font-medium text-fam-text hover:text-fam-action">{nameOf(l)}</button>
-          {l.company_name && <div className="truncate text-[13px] text-fam-muted">{l.company_name}</div>}
+          <button type="button" onClick={(e) => { e.stopPropagation(); setUrl({ sel: l.id }, { replace: false }); }} className="max-w-full truncate text-left font-medium text-slate-900 hover:text-blue-600">{nameOf(l)}</button>
+          {l.company_name && <div className="truncate text-[13px] text-slate-600">{l.company_name}</div>}
         </div>
       ),
     },
@@ -162,7 +163,7 @@ export default function LeadsPage() {
       key: "created_at", header: "Recibido", hideBelow: "sm",
       render: (l) => {
         const waiting = l.status === "new" && daysFromToday(l.created_at) <= -3;
-        return <span className={waiting ? "text-fam-warning" : undefined} title={date(l.created_at)}>{relativeDay(l.created_at)}</span>;
+        return <span className={waiting ? "text-amber-700" : undefined} title={date(l.created_at)}>{relativeDay(l.created_at)}</span>;
       },
     },
   ];
@@ -188,7 +189,7 @@ export default function LeadsPage() {
       </div>
 
       {moreFilters && (
-        <div id="lead-filters" className="mb-4 grid gap-3 rounded-xl border border-fam-border bg-fam-surface p-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+        <div id="lead-filters" className="mb-4 grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
           {seesAll && (
             <Field label="Asesor">
               {(p) => (

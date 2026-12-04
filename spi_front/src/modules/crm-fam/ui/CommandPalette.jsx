@@ -89,11 +89,11 @@ export default function CommandPalette({ open, onClose }) {
         role="dialog"
         aria-modal="true"
         aria-label="Buscar en el CRM"
-        className="w-full max-w-xl overflow-hidden rounded-2xl border border-fam-border bg-fam-raised shadow-[var(--shadow-overlay)]"
+        className="w-full max-w-xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl shadow-slate-300/50"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center gap-3 border-b border-fam-border px-4">
-          <FiSearch className="h-4 w-4 shrink-0 text-fam-muted" aria-hidden="true" />
+        <div className="flex items-center gap-3 border-b border-slate-200 px-4">
+          <FiSearch className="h-4 w-4 shrink-0 text-slate-600" aria-hidden="true" />
           <input
             ref={inputRef}
             value={q}
@@ -105,16 +105,16 @@ export default function CommandPalette({ open, onClose }) {
             aria-activedescendant={items[active] ? `crm-palette-${items[active].id}` : undefined}
             aria-label="Buscar cuentas, contactos, leads u oportunidades"
             placeholder="Buscar cuentas, contactos, leads u oportunidades…"
-            className="h-12 w-full border-0 bg-transparent text-base text-fam-text outline-none placeholder:text-fam-muted focus:outline-none focus:ring-0 focus-visible:outline-none"
+            className="h-12 w-full border-0 bg-transparent text-base text-slate-900 outline-none placeholder:text-slate-600 focus:outline-none focus:ring-0 focus-visible:outline-none"
           />
-          <kbd className="hidden shrink-0 rounded-md border border-fam-border px-1.5 py-0.5 text-[11px] text-fam-muted sm:block">Esc</kbd>
+          <kbd className="hidden shrink-0 rounded-md border border-slate-200 px-1.5 py-0.5 text-xs text-slate-600 sm:block">Esc</kbd>
         </div>
 
         <ul id="crm-palette-list" role="listbox" className="max-h-[52vh] overflow-y-auto p-2">
-          {searching && <li className="px-3 py-2 text-sm text-fam-muted" role="status">Buscando…</li>}
-          {!searching && failed && <li className="px-3 py-2 text-sm text-fam-danger" role="alert">No se pudo buscar. Revisa tu conexión.</li>}
+          {searching && <li className="px-3 py-2 text-sm text-slate-600" role="status">Buscando…</li>}
+          {!searching && failed && <li className="px-3 py-2 text-sm text-rose-700" role="alert">No se pudo buscar. Revisa tu conexión.</li>}
           {!searching && !failed && term.length >= 2 && results.length === 0 && (
-            <li className="px-3 py-2 text-sm text-fam-muted">Sin coincidencias para “{q.trim()}”.</li>
+            <li className="px-3 py-2 text-sm text-slate-600">Sin coincidencias para “{q.trim()}”.</li>
           )}
           {items.map((item, i) => {
             const header = item.group !== lastGroup ? item.group : null;
@@ -122,7 +122,7 @@ export default function CommandPalette({ open, onClose }) {
             const Icon = item.icon;
             return (
               <li key={item.id} role="presentation">
-                {header && <p className="px-3 pb-1 pt-2 text-xs font-medium uppercase tracking-wide text-fam-muted">{header}</p>}
+                {header && <p className="px-3 pb-1 pt-2 text-xs font-medium uppercase tracking-wide text-slate-600">{header}</p>}
                 <button
                   id={`crm-palette-${item.id}`}
                   type="button"
@@ -130,19 +130,19 @@ export default function CommandPalette({ open, onClose }) {
                   aria-selected={i === active}
                   onMouseEnter={() => setActive(i)}
                   onClick={() => go(item)}
-                  className={cx("flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left", i === active ? "bg-fam-selected" : "")}
+                  className={cx("flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left", i === active ? "bg-sky-50" : "")}
                 >
-                  <Icon className="h-4 w-4 shrink-0 text-fam-muted" aria-hidden="true" />
+                  <Icon className="h-4 w-4 shrink-0 text-slate-600" aria-hidden="true" />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm text-fam-text">{item.label}</span>
-                    {item.meta && <span className="block truncate text-xs text-fam-muted">{item.meta}</span>}
+                    <span className="block truncate text-sm text-slate-900">{item.label}</span>
+                    {item.meta && <span className="block truncate text-xs text-slate-600">{item.meta}</span>}
                   </span>
                 </button>
               </li>
             );
           })}
         </ul>
-        <p className="border-t border-fam-border px-4 py-2 text-xs text-fam-muted">↑ ↓ para moverte · Enter para abrir</p>
+        <p className="border-t border-slate-200 px-4 py-2 text-xs text-slate-600">↑ ↓ para moverte · Enter para abrir</p>
       </div>
     </div>
   );

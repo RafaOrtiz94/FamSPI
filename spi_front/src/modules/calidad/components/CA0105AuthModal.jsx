@@ -28,18 +28,18 @@ const CA0105AuthModal = ({ isOpen, onClose, onAuthenticated, actionLabel }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-sm">
-      <div className="relative w-[420px] rounded-2xl border border-indigo-500/20 bg-slate-950 p-8 shadow-[0_0_50px_rgba(99,102,241,0.15)]">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-50">
+      <div className="relative w-[420px] rounded-2xl border border-indigo-200 bg-white p-8 shadow-[0_0_50px_rgba(99,102,241,0.15)]">
         <button
           type="button"
           onClick={onClose}
-          className="absolute right-4 top-4 text-slate-500 transition hover:text-white"
+          className="absolute right-4 top-4 text-slate-600 transition hover:text-slate-900"
         >
           ×
         </button>
 
         <div className="mb-6 flex flex-col items-center">
-          <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-full border border-indigo-500/40 bg-indigo-500/10 text-indigo-300">
+          <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-full border border-indigo-200 bg-indigo-50 text-indigo-700">
             <svg className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path
                 strokeLinecap="round"
@@ -49,31 +49,31 @@ const CA0105AuthModal = ({ isOpen, onClose, onAuthenticated, actionLabel }) => {
               />
             </svg>
           </div>
-          <h2 className="text-xl font-semibold text-white">
+          <h2 className="text-xl font-semibold text-slate-900">
             Verificación de Seguridad
           </h2>
-          <p className="mt-1 text-center text-sm text-slate-400">
+          <p className="mt-1 text-center text-sm text-slate-600">
             Confirma tu identidad para {actionLabel || "aprobar el documento"}
           </p>
         </div>
 
         <form onSubmit={handleVerify}>
           <div className="mb-4">
-            <label className="mb-2 block text-sm font-medium text-slate-300">
+            <label className="mb-2 block text-sm font-medium text-slate-700">
               Token 2FA / Clave de Seguridad
             </label>
             <input
               type="password"
               value={token}
               onChange={(e) => setToken(e.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-4 py-3 text-white placeholder-slate-500 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
+              className="w-full rounded-lg border border-slate-200 bg-white px-4 py-3 text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
               placeholder="Ingresa tu token de 2FA..."
               autoFocus
             />
           </div>
 
           {errorDesc && (
-            <div className="mb-4 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">
+            <div className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
               {errorDesc}
             </div>
           )}
@@ -109,7 +109,7 @@ const CA0105AuthModal = ({ isOpen, onClose, onAuthenticated, actionLabel }) => {
           </button>
         </form>
 
-        <p className="mt-4 text-center text-xs text-slate-500">
+        <p className="mt-4 text-center text-xs text-slate-600">
           Este proceso deja auditoría trazable en la bitácora GXP.
         </p>
       </div>

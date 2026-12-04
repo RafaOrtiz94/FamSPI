@@ -23,43 +23,20 @@ const buildSnapshot = (record, flowName) => {
   };
 };
 
-const transitionRecord = async (record, { flowName, toStatus, qaNotes, userId }) => {
-  const current = buildSnapshot(record, flowName).record;
-  stateMachine.assertTransition({
-    flowName,
-    fromStatus: current.status,
-    toStatus,
-  });
-
+// El estado actual se lee de la base (no del navegador) y se actualiza la tabla del flujo.
+const transitionRecord = async (recordId, { flowName, toStatus, qaNotes, userId }) => {
   const normalizedFlow = stateMachine.normalizeFlowName(flowName);
-  let updated = null;
-
-  if (normalizedFlow === "traps_map") {
-    updated = await repo.updateInspectionStatus(current.id, { status: toStatus, qaNotes });
-  } else if (normalizedFlow === "inspections") {
-    updated = await repo.updateInspectionStatus(current.id, { status: toStatus, qaNotes });
-  } else if (normalizedFlow === "vendor_api") {
-    updated = await repo.updateToxicityStatus(current.id, { status: toStatus, qaNotes });
-  } else if (normalizedFlow === "toxicity") {
-    updated = await repo.updateToxicityStatus(current.id, { status: toStatus, qaNotes });
-  } else {
-    const error = new Error(`Flujo CA-01-04 no soportado: ${flowName}`);
-    error.status = 400;
-    error.code = "CA0104_FLOW_NOT_SUPPORTED";
+  const record = await repo.getRecordByFlow(normalizedFlow, recordId);
+  if (!record) {
+    const error = new Error("El registro no existe o fue eliminado.");
+    error.status = 404;
+    error.code = "CA0104_RECORD_NOT_FOUND";
     throw error;
   }
-
-  logger.info(
-    {
-      flowName: normalizedFlow,
-      recordId: current.id || null,
-      fromStatus: current.status,
-      toStatus,
-      userId: userId || null,
-    },
-    "CA-01-04: transicion de workflow validada."
-  );
-
+  const current = buildSnapshot(record, normalizedFlow).record;
+  stateMachine.assertTransition({ flowName: normalizedFlow, fromStatus: current.status, toStatus });
+  const updated = await repo.updateStatusByFlow(normalizedFlow, current.id, { status: toStatus, qaNotes });
+  logger.info({ flowName: normalizedFlow, recordId: current.id, fromStatus: current.status, toStatus, userId }, "CA-01-04: transicion aplicada.");
   return updated;
 };
 

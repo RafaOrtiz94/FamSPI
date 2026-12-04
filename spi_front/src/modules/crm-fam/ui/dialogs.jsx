@@ -25,7 +25,7 @@ export function ReasonDialog({ title, description, label = "Motivo", placeholder
   return (
     <Modal open title={title} onClose={onClose} maxWidth="max-w-md" disableClose={busy}>
       <form onSubmit={submit}>
-        {description && <p className="mb-4 text-sm text-fam-muted">{description}</p>}
+        {description && <p className="mb-4 text-sm text-slate-600">{description}</p>}
         <ErrorNote message={error} className="mb-4" />
         <Field label={label} optional={!required}>
           {(p) => <TextArea {...p} value={text} onChange={(e) => setText(e.target.value)} placeholder={placeholder} autoFocus />}
@@ -49,7 +49,7 @@ export function ConfirmDialog({ title, description, confirmLabel = "Confirmar", 
   };
   return (
     <Modal open title={title} onClose={onClose} maxWidth="max-w-md" disableClose={busy}>
-      {description && <p className="text-sm text-fam-text">{description}</p>}
+      {description && <p className="text-sm text-slate-900">{description}</p>}
       <ErrorNote message={error} className="mt-4" />
       <div className="mt-6 flex flex-wrap justify-end gap-2">
         <Btn onClick={onClose} disabled={busy}>Cancelar</Btn>

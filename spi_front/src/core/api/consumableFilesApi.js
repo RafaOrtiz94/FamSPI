@@ -182,6 +182,16 @@ export const cancelConsumableOrder = async (orderId, payload = {}) => {
   return data.data;
 };
 
+export const requestConsumableOrderCancellation = async (orderId, payload) => {
+  const { data } = await api.post(`/consumable-files/orders/${orderId}/cancel-request`, payload);
+  return data.data;
+};
+
+export const reviewConsumableOrderCancellation = async (orderId, payload) => {
+  const { data } = await api.post(`/consumable-files/orders/${orderId}/review-cancellation`, payload);
+  return data.data;
+};
+
 export const downloadConsumableFileExport = async (fileId, fallbackName = "") => {
   const response = await api.get(`/consumable-files/${fileId}/export`, { responseType: "blob" });
   const disposition = response.headers?.["content-disposition"] || "";
@@ -206,6 +216,11 @@ export const setConsumableLinePrice = async (lineId, unitPrice) => {
 
 export const applyConsumableBusinessCasePrices = async (fileId) => {
   const { data } = await api.post(`/consumable-files/${fileId}/prices/from-business-case`);
+  return data.data;
+};
+
+export const importConsumablePriceList = async (fileId, fileBase64) => {
+  const { data } = await api.post(`/consumable-files/${fileId}/prices/from-file`, { fileBase64 });
   return data.data;
 };
 

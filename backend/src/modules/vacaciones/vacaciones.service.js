@@ -1637,7 +1637,9 @@ async function reviewVacationCancellation(id, decision, reason, user) {
 async function summary(user, includeAll = false) {
   await ensureTable();
   const role = (user.role || "").toLowerCase();
-  const canSeeAll = includeAll || HR_ROLES.includes(role) || MGMT_ROLES.includes(role);
+  // La lista de todos (incluye sueldo) solo se entrega si se pide all=true y el rol lo permite;
+  // con all=false TH y gerencia también reciben su propio saldo.
+  const canSeeAll = includeAll && (HR_ROLES.includes(role) || MGMT_ROLES.includes(role) || ["admin", "administrador"].includes(role));
 
   if (!canSeeAll) {
     const year = new Date().getFullYear();
@@ -1762,7 +1764,7 @@ async function summary(user, includeAll = false) {
        LEFT JOIN departments d ON d.id = u.department_id
       WHERE (COALESCE(cp.profile->'extra'->>'applicant_source','') <> 'google_forms'
         AND COALESCE((cp.profile->'extra' ? 'preguntas_adicionales'), false) = false)
-      GROUP BY u.id, u.fullname, u.email, d.name
+      GROUP BY u.id, u.fullname, u.email, d.name, cp.profile
       ORDER BY u.fullname`);
 
   return Promise.all(rows.map(async (r) => {

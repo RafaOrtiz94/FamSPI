@@ -120,21 +120,27 @@ describe("constructor de roles", () => {
     expect(screen.getByLabelText("viaticos.root.read").checked).toBe(false);
   });
 
-  it("archivar pide motivo y muestra el error del servidor (rol en uso)", async () => {
-    jest.spyOn(window, "prompt").mockReturnValue("ya no se usa");
+  it("archivar pide motivo en un modal y muestra el error del servidor (rol en uso)", async () => {
     api.archiveRbacRole.mockRejectedValue({ response: { data: { message: "El rol lo tienen 2 usuario(s). Retiraselo primero." } } });
     await open();
     fireEvent.click(screen.getByRole("button", { name: "Archivar Ventas" }));
+    const dialog = await screen.findByRole("dialog", { name: "Archivar rol" });
+    fireEvent.change(within(dialog).getByLabelText(/Motivo/), { target: { value: "ya no se usa" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Archivar rol" }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("El rol lo tienen 2 usuario(s). Retiraselo primero."));
     expect(api.archiveRbacRole).toHaveBeenCalledWith(9, "ya no se usa");
   });
 
-  it("archivar sin motivo no llama al servidor", async () => {
-    jest.spyOn(window, "prompt").mockReturnValue("  ");
+  it("archivar sin motivo suficiente no llama al servidor", async () => {
     await open();
     fireEvent.click(screen.getByRole("button", { name: "Archivar Ventas" }));
+    const dialog = await screen.findByRole("dialog", { name: "Archivar rol" });
+    const confirm = within(dialog).getByRole("button", { name: "Archivar rol" });
+    expect(confirm.disabled).toBe(true);
+    fireEvent.change(within(dialog).getByLabelText(/Motivo/), { target: { value: "  " } });
+    expect(confirm.disabled).toBe(true);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
     expect(api.archiveRbacRole).not.toHaveBeenCalled();
-    expect(toast.error).toHaveBeenCalled();
   });
 
   it("editar un rol personalizado envia solo los cambios con su motivo", async () => {

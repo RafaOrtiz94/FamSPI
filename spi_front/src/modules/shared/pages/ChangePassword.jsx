@@ -108,7 +108,7 @@ export default function ChangePassword() {
           <button
             type="submit"
             disabled={loading}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-primary py-2.5 text-sm font-medium text-white transition-colors hover:bg-primary-dark disabled:opacity-60"
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:opacity-60"
           >
             {loading ? <FiLoader className="animate-spin" /> : null}
             {loading ? "Guardando..." : "Guardar contraseña"}

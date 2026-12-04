@@ -1,7 +1,8 @@
 // Accesorios obligatorios de inversiones adicionales: si un item "disparador"
 // tiene cantidad > 0, sus items requeridos deben estar en la lista con
-// cantidad > 0. Se agregan solos (cantidad 1) y no se pueden quitar mientras
-// el disparador siga en la lista. Las reglas usan el NOMBRE del catalogo
+// cantidad > 0. Mientras no la tengan quedan "pendientes de cantidad" (no se
+// inventa una cantidad; la UI y el aviso a jefe_financiero los muestran) y una
+// cantidad ya puesta no se puede quitar mientras el disparador siga en la lista. Las reglas usan el NOMBRE del catalogo
 // (normalizado) porque los ids cambian entre ambientes y el catalogo se
 // sincroniza desde la plantilla. Debe coincidir con
 // spi_front/src/modules/comercial/components/workspace/sections/investmentRequiredItems.js
@@ -23,8 +24,8 @@ function normalizeInvestmentName(value) {
 
 // catalog: filas { id, name, quantity } del BC (estado guardado).
 // incoming: selecciones que se van a guardar ({ catalog_id, quantity, ... }).
-// Devuelve { additions, violations }: items requeridos que faltan (se agregan
-// con cantidad 1) y requeridos que el payload intenta dejar en 0.
+// Devuelve { pending, violations }: requeridos sin cantidad (pendientes) y
+// requeridos con cantidad que el payload intenta dejar en 0.
 function resolveRequiredInvestmentItems({ catalog = [], incoming = [] }) {
   const byName = new Map();
   catalog.forEach((row) => {
@@ -34,13 +35,13 @@ function resolveRequiredInvestmentItems({ catalog = [], incoming = [] }) {
   });
   const incomingById = new Map(incoming.map((item) => [String(item.catalog_id), item]));
   const finalQuantity = (row) => {
-    const pending = incomingById.get(String(row.id));
-    const value = pending ? pending.quantity : row.quantity;
+    const incomingRow = incomingById.get(String(row.id));
+    const value = incomingRow ? incomingRow.quantity : row.quantity;
     const number = Number(value);
     return Number.isFinite(number) ? number : 0;
   };
 
-  const additions = [];
+  const pending = [];
   const violations = [];
   REQUIRED_INVESTMENT_RULES.forEach((rule) => {
     const trigger = byName.get(rule.trigger);
@@ -48,21 +49,16 @@ function resolveRequiredInvestmentItems({ catalog = [], incoming = [] }) {
     rule.required.forEach((requiredName) => {
       const required = byName.get(requiredName);
       if (!required || finalQuantity(required) > 0) return;
-      const pending = incomingById.get(String(required.id));
-      if (pending && Number(required.quantity) > 0) {
+      const incomingRow = incomingById.get(String(required.id));
+      if (incomingRow && Number(required.quantity) > 0) {
         violations.push({ trigger: trigger.name, required: required.name });
         return;
       }
-      if (additions.some((item) => String(item.catalog_id) === String(required.id))) return;
-      additions.push({
-        catalog_id: required.id,
-        quantity: 1,
-        characteristics: `Obligatorio con ${trigger.name}`,
-        notes: pending?.notes ?? null,
-      });
+      if (pending.some((item) => String(item.catalog_id) === String(required.id))) return;
+      pending.push({ catalog_id: required.id, name: required.name, trigger: trigger.name });
     });
   });
-  return { additions, violations };
+  return { pending, violations };
 }
 
 module.exports = {

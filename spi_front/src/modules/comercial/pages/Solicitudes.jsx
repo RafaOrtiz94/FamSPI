@@ -70,7 +70,6 @@ const SolicitudesPage = () => {
   const [newPurchaseSource, setNewPurchaseSource] = useState('dashboard');
   const [newPurchaseIntent, setNewPurchaseIntent] = useState('provider_handoff');
   const [createCompraModalOpen, setCreateCompraModalOpen] = useState(false);
-  const [createClienteModalOpen, setCreateClienteModalOpen] = useState(false);
   const [creditModalOpen, setCreditModalOpen] = useState(false);
   const [permisosModalOpen, setPermisosModalOpen] = useState(false);
   const [personnelModalOpen, setPersonnelModalOpen] = useState(false);
@@ -127,7 +126,8 @@ const SolicitudesPage = () => {
 
   const handleQuickAction = useCallback((actionId) => {
     switch (actionId) {
-      case 'cliente':    setCreateClienteModalOpen(true); break;
+      // Un solo camino para pedir clientes nuevos: Gestion de clientes (pestaña Solicitudes).
+      case 'cliente':    navigate('/dashboard/comercial/clientes?nuevo=1'); break;
       case 'credito':    setCreditModalOpen(true); break;
       case 'compra':     setPurchaseTypeSelectionModalOpen(true); break;
       case 'permisos':   setPermisosModalOpen(true); break;
@@ -136,7 +136,7 @@ const SolicitudesPage = () => {
       case 'retiro':     setCreateRetiroModalOpen(true); break;
       default: break;
     }
-  }, []);
+  }, [navigate]);
 
   const handlePurchaseTypeSelection = useCallback(async (selection) => {
     const family = selection?.purchaseFamily || selection;
@@ -404,28 +404,6 @@ const SolicitudesPage = () => {
           onSuccess={() => setPersonnelModalOpen(false)}
         />
       )}
-
-      <CreateRequestModal
-        open={createClienteModalOpen}
-        onClose={() => setCreateClienteModalOpen(false)}
-        onSubmit={async (data) => {
-          try {
-            showLoader();
-            const { request_type_id, payload: rawPayload, files = [] } = data || {};
-            const payload = rawPayload && typeof rawPayload === "object" ? { ...rawPayload } : {};
-            if (payload.observacion && !payload.observaciones) payload.observaciones = payload.observacion;
-            delete payload.observacion;
-            await createRequest({ request_type_id: request_type_id || "F.ST-22", payload, files });
-            showToast("Solicitud de cliente enviada correctamente", "success");
-            setCreateClienteModalOpen(false);
-          } catch {
-            showToast("No se pudo enviar la solicitud de cliente. Verifica tu conexión.", "error");
-          } finally {
-            hideLoader();
-          }
-        }}
-        presetType="cliente"
-      />
 
       <CreateRequestModal
         open={createCompraModalOpen}

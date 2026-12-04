@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import personFirstName from "../../../core/utils/personName";
 import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
 import { FiCalendar, FiRefreshCw } from "react-icons/fi";
@@ -58,7 +59,7 @@ const MyDayView = () => {
     [upcoming],
   );
   const shownUpcoming = dayFilter ? upcoming.filter((e) => e.activity_date === dayFilter) : upcoming.slice(0, 8);
-  const firstName = String(user?.fullname || user?.name || "").split(" ")[0];
+  const firstName = personFirstName(user);
 
   const onToggle = async () => {
     setBusy(true);

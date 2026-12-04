@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   FiAlertCircle,
+  FiAlertTriangle,
   FiCalendar,
   FiCamera,
   FiCheck,
@@ -15,6 +16,7 @@ import {
   FiImage,
   FiLock,
   FiPackage,
+  FiPhone,
   FiPlus,
   FiPrinter,
   FiRefreshCw,
@@ -27,6 +29,7 @@ import {
 } from "react-icons/fi";
 import { TiActaEditModal, TiWorkflowStartModal } from "../components/TiActaModals";
 import Button from "../../../core/ui/components/Button";
+import { AnimatedTabs, HeroButton, PageHero, StatTile } from "../../../core/ui/components/PageKit";
 import Modal from "../../../core/ui/components/Modal";
 import { useUI } from "../../../core/ui/UIContext";
 import { useAuth } from "../../../core/auth/AuthContext";
@@ -47,7 +50,6 @@ import {
   deleteTiAccessory,
   getTiActaPdf,
   getTiActaRecipientInfo,
-  listTiAllActas,
   downloadTiMaintenanceReport,
   startTiActaSignatureWorkflow,
   uploadTiActaSigned,
@@ -154,181 +156,6 @@ function getAssetCustodyLocation(asset = {}) {
 }
 
 // Subcomponent: Todas las actas
-function TIActasView() {
-  const { showToast } = useUI();
-  const [allActas, setAllActas] = useState([]);
-  const [actasLoading, setActasLoading] = useState(false);
-  const [downloadingPdf, setDownloadingPdf] = useState(null);
-  const [editingActa, setEditingActa] = useState(null);
-  const [workflowActa, setWorkflowActa] = useState(null);
-  const [startingWorkflow, setStartingWorkflow] = useState(false);
-  const [users, setUsers] = useState([]);
-
-  const reload = useCallback(() => {
-    setActasLoading(true);
-    listTiAllActas()
-      .then((rows) => setAllActas(rows || []))
-      .catch(() => showToast("Error al cargar actas", "error"))
-      .finally(() => setActasLoading(false));
-  }, [showToast]);
-
-  useEffect(() => {
-    reload();
-    getUsers().then((rows) => setUsers(rows || [])).catch(() => {});
-  }, [reload]);
-
-  const handleDownloadPdf = async (actaId, tipo) => {
-    setDownloadingPdf(actaId);
-    try {
-      const res = await getTiActaPdf(actaId, tipo);
-      const blobUrl = window.URL.createObjectURL(res.blob);
-      const link = document.createElement("a");
-      link.href = blobUrl;
-      link.download = res.filename;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(blobUrl);
-    } catch (e) {
-      showToast(e?.response?.data?.message || "No se pudo generar el PDF", "error");
-    } finally {
-      setDownloadingPdf(null);
-    }
-  };
-
-  const handleStartWorkflow = async (payloadSigners) => {
-    if (!payloadSigners?.length) return showToast("Selecciona al menos un firmante", "warning");
-    if (!workflowActa) return;
-    setStartingWorkflow(true);
-    try {
-      await startTiActaSignatureWorkflow(workflowActa.id, { signers: payloadSigners });
-      showToast("Flujo de firma iniciado", "success");
-      reload();
-      setWorkflowActa(null);
-    } catch (e) {
-      showToast(e?.response?.data?.message || "No se pudo iniciar el flujo de firma", "error");
-    } finally {
-      setStartingWorkflow(false);
-    }
-  };
-
-  if (actasLoading) {
-    return (
-      <div className="flex items-center justify-center py-16">
-        <FiRefreshCw size={20} className="animate-spin text-slate-300" />
-      </div>
-    );
-  }
-
-  if (allActas.length === 0) {
-    return (
-      <div className="flex flex-col items-center justify-center py-14 text-center">
-        <FiFileText size={32} className="text-slate-200 mb-3" />
-        <p className="text-sm font-medium text-slate-500">Sin actas generadas</p>
-        <p className="text-xs text-slate-400 mt-1">Las actas se crean automáticamente al asignar o retirar equipos.</p>
-      </div>
-    );
-  }
-
-  return (
-    <>
-      <div className="space-y-3">
-        {allActas.map((acta) => {
-          const isSigned = acta.is_complete || acta.signed_at || acta.signed_pdf_drive_file_id || acta.signed_pdf_sha256;
-          const isAnnulled = Boolean(acta.is_annulled);
-          return (
-            <div key={acta.id} className={`rounded-xl border p-4 flex items-start justify-between gap-3 ${isAnnulled ? "border-red-100 bg-red-50/40" : "border-slate-200 bg-white"}`}>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2 flex-wrap mb-1">
-                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
-                    acta.tipo === "entrega" ? "bg-blue-50 text-blue-700" : "bg-amber-50 text-amber-700"
-                  }`}>
-                    {acta.tipo}
-                  </span>
-                  <span className="text-xs font-mono font-semibold text-slate-600">{acta.acta_code || `#${String(acta.id).padStart(6, "0")}`}</span>
-                  {isAnnulled ? (
-                    <span className="flex items-center gap-1 rounded-full bg-red-50 px-2 py-0.5 text-[10px] font-semibold text-red-700">
-                      <FiAlertCircle size={9} /> Anulada
-                    </span>
-                  ) : isSigned ? (
-                    <span className="flex items-center gap-1 rounded-full bg-green-50 px-2 py-0.5 text-[10px] font-semibold text-green-700">
-                      <FiCheck size={9} /> Firmada
-                    </span>
-                  ) : acta.signature_workflow_id ? (
-                    <span className="flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
-                      <FiRefreshCw size={9} /> En firma
-                    </span>
-                  ) : (
-                    <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
-                      Pendiente
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs font-medium text-slate-800">{acta.recipient_nombre || "Sin nombre"}</p>
-                <p className="text-[10px] text-slate-500 mt-0.5">{acta.recipient_cargo || "-"} · {acta.asset_name || "-"}</p>
-                <p className="text-[10px] text-slate-400">{new Date(acta.generated_at).toLocaleString("es-EC", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}</p>
-              </div>
-              <div className="flex items-center gap-1.5 flex-wrap shrink-0">
-                <button
-                  type="button"
-                  onClick={() => handleDownloadPdf(acta.id, acta.tipo)}
-                  disabled={downloadingPdf === acta.id}
-                  className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 transition-colors whitespace-nowrap disabled:cursor-wait disabled:opacity-60"
-                >
-                  {downloadingPdf === acta.id ? <FiRefreshCw size={12} className="animate-spin" /> : <FiDownload size={12} />} PDF
-                </button>
-                {!isAnnulled && !isSigned && (
-                  <button
-                    type="button"
-                    onClick={() => setEditingActa(acta)}
-                    className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 transition-colors whitespace-nowrap"
-                  >
-                    <FiEdit2 size={12} /> Editar
-                  </button>
-                )}
-                {!isAnnulled && !isSigned && !acta.signature_workflow_id && (
-                  <button
-                    type="button"
-                    onClick={() => setWorkflowActa(acta)}
-                    className="flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-100 transition-colors whitespace-nowrap"
-                  >
-                    <FiShield size={12} /> Firma
-                  </button>
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      <TiActaEditModal
-        open={Boolean(editingActa)}
-        acta={editingActa}
-        onClose={() => setEditingActa(null)}
-        onSaved={() => { setEditingActa(null); reload(); }}
-      />
-      <TiWorkflowStartModal
-        open={Boolean(workflowActa)}
-        acta={workflowActa}
-        users={users}
-        submitting={startingWorkflow}
-        onClose={() => setWorkflowActa(null)}
-        onSubmit={handleStartWorkflow}
-      />
-      {downloadingPdf !== null && (
-        <div className="fixed inset-0 z-[30] flex items-center justify-center bg-[#0F172A]/60">
-          <div className="z-[40] flex flex-col items-center gap-5 rounded-2xl border border-[#E5E7EB] bg-white px-10 py-8 shadow-[0_20px_60px_rgba(15,23,42,0.18),0_4px_16px_rgba(15,23,42,0.10)]">
-            <FiRefreshCw size={28} className="animate-spin text-[#2563EB]" />
-            <div className="flex flex-col items-center gap-1 text-center">
-              <span className="text-[17px] font-semibold leading-snug tracking-tight text-[#1F2937]">Generando PDF</span>
-              <span className="max-w-[260px] text-[13px] leading-relaxed text-[#6B7280]">Preparando el acta en Google Docs. Esto puede tomar unos segundos.</span>
-            </div>
-          </div>
-        </div>
-      )}
-    </>
-  );
-}
-
 const STATUS_COLORS = {
   unassigned: "bg-slate-100 text-slate-600",
   assigned: "bg-blue-50 text-blue-700",
@@ -403,7 +230,7 @@ const FieldInput = ({ label, required, ...props }) => (
   <div>
     <Label required={required}>{label}</Label>
     <input
-      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-400 focus:bg-white focus:outline-none transition-colors"
+      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:border-slate-400 focus:bg-white focus:outline-none transition-colors"
       {...props}
     />
   </div>
@@ -437,7 +264,7 @@ const DepreciationBar = ({ pct, days }) => {
           style={{ width: `${Math.min(pct, 100)}%` }}
         />
       </div>
-      <p className="mt-1 text-xs text-slate-400">
+      <p className="mt-1 text-xs text-slate-500">
         {years > 0 ? `${years}a ` : ""}
         {months > 0 ? `${months}m` : days === 0 ? "Recién adquirido" : `${days % 30}d`}
         {" · "}
@@ -459,8 +286,8 @@ const StatusBadge = ({ status }) => (
 
 const SectionTitle = ({ icon: Icon, children }) => (
   <div className="flex items-center gap-2 mb-3">
-    {Icon && <Icon size={14} className="text-slate-400" />}
-    <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+    {Icon && <Icon size={14} className="text-slate-500" />}
+    <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
       {children}
     </span>
   </div>
@@ -518,6 +345,7 @@ const isMobileTiAsset = (asset) => {
 
 const TIDeviceManagementPage = () => {
   const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
   const qrAssetCode = String(searchParams.get("asset_code") || "").trim();
   const { showToast } = useUI();
   const { user } = useAuth();
@@ -527,6 +355,7 @@ const TIDeviceManagementPage = () => {
   const canManageCorporateNumber = TI_CORPORATE_MANAGE_ROLES.includes(userRole);
   const canUploadLegacyActa = ["financiero", "jefe_financiero", "finanzas", "jefe_finanzas", "contador", "ti", "jefe_ti", "admin_ti", "gerencia"].includes(userRole);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [assets, setAssets] = useState([]);
   const [users, setUsers] = useState([]);
@@ -657,6 +486,7 @@ const TIDeviceManagementPage = () => {
 
   const loadAll = useCallback(async () => {
     setLoading(true);
+    setLoadError(false);
     try {
       const [assetsRows, usersRows, maintRows, clientRows] = await Promise.all([
         listTiAssets(custodyFilter === "all" ? {} : { custody_type: custodyFilter }),
@@ -678,6 +508,7 @@ const TIDeviceManagementPage = () => {
         }, {})
       );
     } catch (error) {
+      setLoadError(true);
       showToast(error?.response?.data?.message || "No se pudo cargar activos TI", "error");
     } finally {
       setLoading(false);
@@ -1814,6 +1645,8 @@ const TIDeviceManagementPage = () => {
     return map;
   }, [maintenance]);
 
+  const maintOverdueCount = maintenance.filter((m) => m.status === "overdue").length;
+
   const dep = selected
     ? {
         pct: selected.depreciation_pct,
@@ -1822,113 +1655,74 @@ const TIDeviceManagementPage = () => {
     : null;
 
   return (
-    <div className="space-y-5 p-4 sm:p-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900">Activos TI</h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            {assets.length} equipo{assets.length !== 1 ? "s" : ""} registrado
-            {assets.length !== 1 ? "s" : ""}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={loadAll}
-            icon={FiRefreshCw}
-          >
-            Recargar
-          </Button>
-          {canCreate && (
-            <Button
-              type="button"
-              variant="primary"
-              icon={FiPlus}
-              onClick={() => setShowCreate(true)}
-            >
-              Nuevo equipo
-            </Button>
-          )}
-        </div>
-      </div>
+    <div className="space-y-5">
+      <PageHero
+        eyebrow="Tecnología · Equipos"
+        title="Activos TI"
+        subtitle="Registra y asigna equipos, controla su custodia, programa los mantenimientos y genera las actas de entrega y retiro."
+        icon={FiCpu}
+        accents={[FiCalendar, FiFileText, FiShield]}
+        chips={[
+          !loading && assets.length ? { icon: FiPackage, label: `${assets.length} equipo${assets.length !== 1 ? "s" : ""} registrado${assets.length !== 1 ? "s" : ""}` } : null,
+          !loading && maintOverdueCount > 0 ? { icon: FiAlertTriangle, label: `${maintOverdueCount} mantenimiento${maintOverdueCount !== 1 ? "s" : ""} vencido${maintOverdueCount !== 1 ? "s" : ""}` } : null,
+        ]}
+        actions={
+          <>
+            <HeroButton icon={FiRefreshCw} onClick={loadAll} disabled={loading}>{loading ? "Actualizando…" : "Actualizar"}</HeroButton>
+            {canCreate && (
+              <HeroButton icon={FiPlus} primary onClick={() => setShowCreate(true)}>Nuevo equipo</HeroButton>
+            )}
+          </>
+        }
+      />
 
-      {/* Tabs */}
-      <div className="flex items-center gap-1 border-b border-slate-200">
-        <button
-          type="button"
-          onClick={() => { setActiveTab('dispositivos'); setShowCreate(false); }}
-          className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
-            activeTab === 'dispositivos'
-              ? 'border-blue-500 text-blue-600'
-              : 'border-transparent text-slate-500 hover:text-slate-700'
-          }`}
-        >
-          Dispositivos
-        </button>
-        <button
-          type="button"
-          onClick={() => { setActiveTab('numeros-corporativos'); setShowCreate(false); }}
-          className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
-            activeTab === 'numeros-corporativos'
-              ? 'border-blue-500 text-blue-600'
-              : 'border-transparent text-slate-500 hover:text-slate-700'
-          }`}
-        >
-          Numeros corporativos
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('cronograma')}
-          className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
-            activeTab === 'cronograma'
-              ? 'border-blue-500 text-blue-600'
-              : 'border-transparent text-slate-500 hover:text-slate-700'
-          }`}
-        >
-          Cronograma
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('todas-actas')}
-          className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
-            activeTab === 'todas-actas'
-              ? 'border-blue-500 text-blue-600'
-              : 'border-transparent text-slate-500 hover:text-slate-700'
-          }`}
-        >
-          Actas generadas
-        </button>
-      </div>
+      {loadError ? (
+        <div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          No se pudieron cargar los equipos. Intenta con Actualizar.
+        </div>
+      ) : null}
+
+      <AnimatedTabs
+        layoutId="ti-devices-tabs"
+        active={activeTab}
+        onChange={(key) => {
+          if (key === "todas-actas") {
+            navigate("/dashboard/ti/actas");
+            return;
+          }
+          setActiveTab(key);
+          if (key === "dispositivos" || key === "numeros-corporativos") setShowCreate(false);
+        }}
+        tabs={[
+          { key: "dispositivos", label: "Dispositivos", icon: FiCpu, count: assets.length },
+          { key: "numeros-corporativos", label: "Números corporativos", icon: FiPhone },
+          { key: "cronograma", label: "Cronograma", icon: FiCalendar, count: maintOverdueCount },
+          { key: "todas-actas", label: "Actas generadas", icon: FiFileText, title: "Abre la pantalla de actas de entrega y retiro" },
+        ]}
+      />
 
       {activeTab === 'dispositivos' && (
       <>
 
       {/* KPIs */}
-      {!loading && assets.length > 0 && (() => {
+      {(loading || assets.length > 0) && (() => {
         const total       = assets.length;
         const assigned    = assets.filter((a) => a.status === "assigned").length;
         const available   = assets.filter((a) => a.status === "unassigned" || a.status === "available").length;
-        const maintenance = assets.filter((a) => a.status === "in_maintenance").length;
+        const inMaint     = assets.filter((a) => a.status === "in_maintenance").length;
         const damaged     = assets.filter((a) => a.status === "damaged").length;
         const kpis = [
-          { label: "Total",             value: total,       color: "text-slate-900" },
-          { label: "Asignados",         value: assigned,    color: "text-blue-700"  },
-          { label: "Disponibles",       value: available,   color: "text-green-700" },
-          { label: "En mantenimiento",  value: maintenance, color: "text-amber-700", hide: maintenance === 0 },
-          { label: "Dañados",           value: damaged,     color: "text-red-700",   hide: damaged === 0 },
+          { label: "Total",            value: total,     icon: FiCpu,           tone: "bg-sky-50 text-sky-600",         hint: "Equipos registrados" },
+          { label: "Asignados",        value: assigned,  icon: FiUser,          tone: "bg-blue-50 text-blue-600",       hint: "Con un colaborador" },
+          { label: "Disponibles",      value: available, icon: FiCheck,         tone: "bg-emerald-50 text-emerald-600", hint: "Listos para entregar" },
+          { label: "En mantenimiento", value: inMaint,   icon: FiClock,         tone: "bg-amber-50 text-amber-600",     hint: "Fuera de servicio un tiempo", hide: inMaint === 0 },
+          { label: "Dañados",          value: damaged,   icon: FiAlertTriangle, tone: "bg-rose-50 text-rose-600",       hint: "Necesitan revisión", hide: damaged === 0 },
         ].filter((k) => !k.hide);
         return (
-          <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
-            <div className={`grid divide-x divide-slate-100`} style={{ gridTemplateColumns: `repeat(${kpis.length}, minmax(0, 1fr))` }}>
-              {kpis.map((k) => (
-                <div key={k.label} className="flex flex-col items-center justify-center px-4 py-5 text-center">
-                  <span className={`text-2xl font-semibold tracking-tight leading-none ${k.color}`}>{k.value}</span>
-                  <span className="mt-1.5 text-xs font-medium text-slate-400">{k.label}</span>
-                </div>
-              ))}
-            </div>
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+            {kpis.map((k, i) => (
+              <StatTile key={k.label} index={i} loading={loading} icon={k.icon} tone={k.tone} label={k.label} value={k.value} hint={k.hint} />
+            ))}
           </div>
         );
       })()}
@@ -1944,7 +1738,7 @@ const TIDeviceManagementPage = () => {
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <p className="text-xs font-semibold uppercase tracking-[0.14em]">{CUSTODY_LABELS[type]}</p>
-                    <p className="mt-1 text-[11px] leading-snug opacity-80">{meta.description}</p>
+                    <p className="mt-1 text-xs leading-snug opacity-80">{meta.description}</p>
                   </div>
                   <span className="rounded-full bg-white/80 px-2.5 py-1 text-sm font-semibold">{count}</span>
                 </div>
@@ -2035,7 +1829,7 @@ const TIDeviceManagementPage = () => {
             <div className="sm:col-span-2 lg:col-span-3">
               <Label required>Fotos del estado inicial ({form.condition_photos.length}/2)</Label>
               <div className="grid gap-2 sm:grid-cols-2">
-                <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-900 bg-slate-900 px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-slate-800">
+                <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-blue-600 px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-700 active:scale-[0.97]">
                   <FiCamera size={15} />
                   Tomar foto
                   <input
@@ -2064,19 +1858,19 @@ const TIDeviceManagementPage = () => {
                   />
                 </label>
               </div>
-              <p className="mt-1 text-[11px] text-slate-400">Toma 2 fotos desde la cÃ¡mara. La selecciÃ³n de archivo queda como respaldo.</p>
+              <p className="mt-1 text-xs text-slate-500">Toma 2 fotos desde la cÃ¡mara. La selecciÃ³n de archivo queda como respaldo.</p>
               {form.condition_photo_previews.length > 0 && (
                 <div className="mt-3 grid grid-cols-2 gap-3">
                   {form.condition_photo_previews.map((src, index) => (
                     <div key={src} className="relative overflow-hidden rounded-xl border border-slate-200 bg-white">
                       <img src={src} alt={`Estado inicial ${index + 1}`} className="h-28 w-full object-cover" />
-                      <span className="absolute left-2 top-2 rounded-full bg-slate-950/80 px-2 py-0.5 text-[10px] font-semibold text-white">
+                      <span className="absolute left-2 top-2 rounded-full bg-white/90 px-2 py-0.5 text-xs font-semibold text-slate-700 shadow-sm">
                         Foto {index + 1}
                       </span>
                       <button
                         type="button"
                         onClick={() => removeConditionPhoto(index)}
-                        className="absolute right-2 top-2 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-semibold text-slate-700 shadow-sm hover:bg-white"
+                        className="absolute right-2 top-2 rounded-full bg-white/90 px-2 py-0.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-white"
                       >
                         Quitar
                       </button>
@@ -2088,7 +1882,7 @@ const TIDeviceManagementPage = () => {
             <div className="sm:col-span-2 lg:col-span-2">
               <Label>Características</Label>
               <input
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-400 focus:bg-white focus:outline-none transition-colors"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:border-slate-400 focus:bg-white focus:outline-none transition-colors"
                 placeholder="RAM, disco, procesador, etc."
                 value={form.characteristics}
                 onChange={setField("characteristics")}
@@ -2163,10 +1957,10 @@ const TIDeviceManagementPage = () => {
             <div className="relative">
               <FiSearch
                 size={14}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500"
               />
               <input
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-3 py-2 text-sm placeholder:text-slate-400 focus:border-slate-400 focus:bg-white focus:outline-none transition-colors"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-3 py-2 text-sm placeholder:text-slate-500 focus:border-slate-400 focus:bg-white focus:outline-none transition-colors"
                 placeholder="Buscar por nombre, serie, IMEI, factura o usuario..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -2198,11 +1992,11 @@ const TIDeviceManagementPage = () => {
           </div>
           <div className="flex-1 overflow-auto p-3 space-y-1.5 max-h-[500px]">
             {loading ? (
-              <p className="text-sm text-slate-400 text-center py-8">Cargando...</p>
+              <p className="text-sm text-slate-500 text-center py-8">Cargando...</p>
             ) : filteredAssets.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-10 text-center">
                 <FiCpu size={28} className="text-slate-200 mb-2" />
-                <p className="text-sm text-slate-400">
+                <p className="text-sm text-slate-500">
                   {search ? "Sin resultados" : "No hay equipos registrados"}
                 </p>
               </div>
@@ -2217,10 +2011,10 @@ const TIDeviceManagementPage = () => {
                   <div className={`rounded-xl border px-3 py-2 ${CUSTODY_META[custodyType]?.tone || CUSTODY_META.unknown.tone}`}>
                     <div className="flex items-center justify-between gap-3">
                       <div>
-                        <p className="text-[11px] font-semibold uppercase tracking-[0.14em]">
+                        <p className="text-xs font-semibold uppercase tracking-[0.14em]">
                           {CUSTODY_META[custodyType]?.title || CUSTODY_META.unknown.title}
                         </p>
-                        <p className="mt-0.5 text-[11px] opacity-80">
+                        <p className="mt-0.5 text-xs opacity-80">
                           {CUSTODY_META[custodyType]?.description || CUSTODY_META.unknown.description}
                         </p>
                       </div>
@@ -2268,7 +2062,7 @@ const TIDeviceManagementPage = () => {
                         {[a.brand, a.model].filter(Boolean).join(" · ") || "Sin especificar"}
                       </p>
                       {a.serial_number && (
-                        <p className="text-xs text-slate-400 font-mono mt-0.5">
+                        <p className="text-xs text-slate-500 font-mono mt-0.5">
                           {a.serial_number}
                         </p>
                       )}
@@ -2276,14 +2070,14 @@ const TIDeviceManagementPage = () => {
                         {getAssetCustodyOwner(a)}
                       </p>
                       {getAssetCustodyLocation(a) && (
-                        <p className="text-[11px] text-slate-400 truncate">
+                        <p className="text-xs text-slate-500 truncate">
                           {getAssetCustodyLocation(a)}
                         </p>
                       )}
                     </div>
                     <div className="flex flex-col items-end gap-1">
                       <StatusBadge status={a.status} />
-                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500">
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500">
                         {CUSTODY_LABELS[resolveAssetCustodyType(a)] || "Sin definir"}
                       </span>
                     </div>
@@ -2316,7 +2110,7 @@ const TIDeviceManagementPage = () => {
           {!selected ? (
             <div className="flex flex-col items-center justify-center h-full min-h-[300px] text-center p-6">
               <FiCpu size={36} className="text-slate-200 mb-3" />
-              <p className="text-sm text-slate-400">
+              <p className="text-sm text-slate-500">
                 Selecciona un equipo para ver sus detalles
               </p>
             </div>
@@ -2417,11 +2211,11 @@ const TIDeviceManagementPage = () => {
                       ["Frec. mantenimiento", `${selected.maintenance_frequency_months || 12} meses`],
                     ].map(([lbl, val]) => (
                       <div key={lbl} className="flex flex-col">
-                        <span className="text-xs text-slate-400">{lbl}</span>
+                        <span className="text-xs text-slate-500">{lbl}</span>
                         <span className="text-slate-800 font-medium truncate">{val}</span>
                       </div>
                     ))}
-                    <div className="col-span-2 flex items-center gap-1.5 mt-1 text-xs text-slate-400">
+                    <div className="col-span-2 flex items-center gap-1.5 mt-1 text-xs text-slate-500">
                       <FiLock size={10} /> Bloqueado — usa "Habilitar edición" para modificar
                     </div>
                   </div>
@@ -2462,7 +2256,7 @@ const TIDeviceManagementPage = () => {
                     Este activo fue registrado sin evidencia fotogrÃ¡fica inicial. Carga exactamente 2 fotos para completar la trazabilidad.
                   </p>
                   <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                    <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-900 bg-slate-900 px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-slate-800">
+                    <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-blue-600 px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-700 active:scale-[0.97]">
                       <FiCamera size={15} />
                       Tomar foto
                       <input
@@ -2496,13 +2290,13 @@ const TIDeviceManagementPage = () => {
                       {conditionBackfill.previews.map((src, index) => (
                         <div key={src} className="relative overflow-hidden rounded-xl border border-slate-200 bg-white">
                           <img src={src} alt={`Foto de regularizaciÃ³n ${index + 1}`} className="h-36 w-full object-cover" />
-                          <span className="absolute left-2 top-2 rounded-full bg-slate-950/80 px-2 py-0.5 text-[10px] font-semibold text-white">
+                          <span className="absolute left-2 top-2 rounded-full bg-white/90 px-2 py-0.5 text-xs font-semibold text-slate-700 shadow-sm">
                             Foto {index + 1}
                           </span>
                           <button
                             type="button"
                             onClick={() => removeBackfillConditionPhoto(index)}
-                            className="absolute right-2 top-2 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-semibold text-slate-700 shadow-sm hover:bg-white"
+                            className="absolute right-2 top-2 rounded-full bg-white/90 px-2 py-0.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-white"
                           >
                             Quitar
                           </button>
@@ -2579,14 +2373,14 @@ const TIDeviceManagementPage = () => {
                   </div>
                 )}
                 {accessoriesLoading ? (
-                  <p className="text-xs text-slate-400 text-center py-3">Cargando...</p>
+                  <p className="text-xs text-slate-500 text-center py-3">Cargando...</p>
                 ) : accessories.length === 0 ? (
-                  <p className="text-xs text-slate-400 text-center py-3">Sin accesorios registrados</p>
+                  <p className="text-xs text-slate-500 text-center py-3">Sin accesorios registrados</p>
                 ) : (
                   <div className="rounded-xl border border-slate-100 overflow-hidden">
                     <table className="w-full text-xs">
                       <thead>
-                        <tr className="bg-slate-50 text-slate-400 uppercase text-[10px]">
+                        <tr className="bg-slate-50 text-slate-500 uppercase text-xs">
                           <th className="px-3 py-2 text-left font-medium">Nombre</th>
                           <th className="px-3 py-2 text-left font-medium">Marca/Modelo</th>
                           <th className="px-3 py-2 text-left font-medium">Nuevo/Usado</th>
@@ -2599,12 +2393,12 @@ const TIDeviceManagementPage = () => {
                           <tr key={acc.id} className={`border-t border-slate-100 ${i % 2 === 1 ? "bg-slate-50" : ""}`}>
                             <td className="px-3 py-2 font-medium text-slate-800">{acc.name}</td>
                             <td className="px-3 py-2 text-slate-500">{[acc.brand, acc.model].filter(Boolean).join(" ") || "-"}</td>
-                            <td className="px-3 py-2"><span className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${acc.is_new ? "bg-green-50 text-green-700" : "bg-slate-100 text-slate-600"}`}>{acc.is_new ? "Nuevo" : "Usado"}</span></td>
+                            <td className="px-3 py-2"><span className={`rounded-full px-1.5 py-0.5 text-xs font-medium ${acc.is_new ? "bg-green-50 text-green-700" : "bg-slate-100 text-slate-600"}`}>{acc.is_new ? "Nuevo" : "Usado"}</span></td>
                             <td className="px-3 py-2 text-slate-600">{acc.physical_condition != null ? `${acc.physical_condition}/10` : "-"}</td>
                             <td className="px-3 py-2">
                               <div className="flex items-center gap-1">
-                                <button type="button" onClick={() => startEditAccessory(acc)} className="p-1 rounded hover:bg-slate-100 text-slate-400 hover:text-slate-700"><FiEdit2 size={11} /></button>
-                                <button type="button" onClick={() => deleteAccessory(acc.id)} className="p-1 rounded hover:bg-red-50 text-slate-400 hover:text-red-500"><FiTrash2 size={11} /></button>
+                                <button type="button" onClick={() => startEditAccessory(acc)} className="p-1 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-700"><FiEdit2 size={11} /></button>
+                                <button type="button" onClick={() => deleteAccessory(acc.id)} className="p-1 rounded hover:bg-red-50 text-slate-500 hover:text-red-500"><FiTrash2 size={11} /></button>
                               </div>
                             </td>
                           </tr>
@@ -2618,7 +2412,7 @@ const TIDeviceManagementPage = () => {
               <div className="border-t border-slate-100 pt-5">
                 <div className="flex items-center justify-between mb-3">
                   <SectionTitle icon={FiTruck}>Custodia y ubicación</SectionTitle>
-                  <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-600">
+                  <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600">
                     {CUSTODY_LABELS[selected.custody_type] || "Sin definir"}
                   </span>
                 </div>
@@ -2649,14 +2443,14 @@ const TIDeviceManagementPage = () => {
                   {custodyForm.custody_type === "client" && (
                     <div>
                       <Label required>Cliente custodio</Label>
-                      <input value={custodyClientSearch} onChange={(e) => setCustodyClientSearch(e.target.value)} placeholder="Buscar por razón social, nombre o RUC" disabled={!canWrite} className="mb-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-400 focus:bg-white focus:outline-none disabled:opacity-60" />
+                      <input value={custodyClientSearch} onChange={(e) => setCustodyClientSearch(e.target.value)} placeholder="Buscar por razón social, nombre o RUC" disabled={!canWrite} className="mb-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:border-slate-400 focus:bg-white focus:outline-none disabled:opacity-60" />
                       <select value={custodyForm.client_id} onChange={(e) => setCustodyForm((p) => ({ ...p, client_id: e.target.value }))} disabled={!canWrite || custodyClientsLoading} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus:border-slate-400 focus:bg-white focus:outline-none disabled:opacity-60">
                         <option value="">Selecciona un cliente</option>
                         {custodyClients.map((c) => <option key={c.id} value={c.id}>{c.razon_social || c.nombre_comercial} {c.ruc ? `(${c.ruc})` : ""}</option>)}
                       </select>
-                      {custodyClientsLoading && <p className="mt-1 text-[11px] text-slate-500">Cargando clientes...</p>}
-                      {!custodyClientsLoading && custodyClientsError && <p className="mt-1 text-[11px] text-rose-600">{custodyClientsError}</p>}
-                      {!custodyClientsLoading && !custodyClientsError && !custodyClients.length && <p className="mt-1 text-[11px] text-amber-600">No hay clientes aprobados que coincidan con la búsqueda.</p>}
+                      {custodyClientsLoading && <p className="mt-1 text-xs text-slate-500">Cargando clientes...</p>}
+                      {!custodyClientsLoading && custodyClientsError && <p className="mt-1 text-xs text-rose-600">{custodyClientsError}</p>}
+                      {!custodyClientsLoading && !custodyClientsError && !custodyClients.length && <p className="mt-1 text-xs text-amber-600">No hay clientes aprobados que coincidan con la búsqueda.</p>}
                     </div>
                   )}
                   <FieldInput label="Ubicación / sede" value={custodyForm.custody_type === "client" ? custodyForm.client_location_label : custodyForm.location_label} onChange={(e) => setCustodyForm((p) => custodyForm.custody_type === "client" ? ({ ...p, client_location_label: e.target.value }) : ({ ...p, location_label: e.target.value }))} />
@@ -2669,7 +2463,7 @@ const TIDeviceManagementPage = () => {
                   <FieldInput label="Motivo del movimiento" value={custodyForm.reason} onChange={(e) => setCustodyForm((p) => ({ ...p, reason: e.target.value }))} />
                 </div>
                 {canWrite && <div className="mt-3 flex justify-end"><Button type="button" variant="primary" icon={FiTruck} disabled={saving} onClick={moveCustody}>Registrar movimiento</Button></div>}
-                {custodyHistory.length > 0 && <p className="mt-2 text-[11px] text-slate-400">{custodyHistory.length} movimiento{custodyHistory.length !== 1 ? "s" : ""} registrado{custodyHistory.length !== 1 ? "s" : ""}.</p>}
+                {custodyHistory.length > 0 && <p className="mt-2 text-xs text-slate-500">{custodyHistory.length} movimiento{custodyHistory.length !== 1 ? "s" : ""} registrado{custodyHistory.length !== 1 ? "s" : ""}.</p>}
               </div>
 
               {/* Assignment */}
@@ -2678,7 +2472,7 @@ const TIDeviceManagementPage = () => {
                 <div className="flex items-center justify-between gap-3 mb-2">
                   <div>
                     <p className="text-sm font-medium text-slate-800">{selected.assigned_to_name || "Sin asignación"}</p>
-                    {selected.assigned_at && <p className="text-xs text-slate-400">Desde {new Date(selected.assigned_at).toLocaleDateString("es-EC")}</p>}
+                    {selected.assigned_at && <p className="text-xs text-slate-500">Desde {new Date(selected.assigned_at).toLocaleDateString("es-EC")}</p>}
                   </div>
                   {canWrite && (
                     <>
@@ -2726,7 +2520,7 @@ const TIDeviceManagementPage = () => {
                   <div className="space-y-4 rounded-2xl border border-slate-200 bg-slate-50 p-4">
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                       <div>
-                        <p className="text-xs font-medium uppercase tracking-[0.01em] text-slate-400">Estado actual</p>
+                        <p className="text-xs font-medium uppercase tracking-[0.01em] text-slate-500">Estado actual</p>
                         {corporateNumbersLoading ? (
                           <p className="mt-2 text-sm text-slate-500">Cargando numeros corporativos...</p>
                         ) : currentCorporateNumber ? (
@@ -2768,7 +2562,7 @@ const TIDeviceManagementPage = () => {
                               value={selectedCorporateNumberId}
                               onChange={(e) => setSelectedCorporateNumberId(e.target.value)}
                               disabled={corporateNumbersLoading || availableCorporateNumbers.length === 0}
-                              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-400 focus:bg-white focus:outline-none transition-colors disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
+                              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-400 focus:bg-white focus:outline-none transition-colors disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
                             >
                               <option value="">
                                 {corporateNumbersLoading
@@ -2792,7 +2586,7 @@ const TIDeviceManagementPage = () => {
                                 value={corporateChangeReason}
                                 onChange={(e) => setCorporateChangeReason(e.target.value)}
                                 placeholder="Ej: reposicion de linea o cambio operativo"
-                                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-400 focus:bg-white focus:outline-none transition-colors"
+                                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:border-slate-400 focus:bg-white focus:outline-none transition-colors"
                               />
                             </div>
                           ) : null}
@@ -2847,11 +2641,11 @@ const TIDeviceManagementPage = () => {
                 <SectionTitle icon={FiClock}>Historial de eventos</SectionTitle>
                 <div className="max-h-48 overflow-auto rounded-xl border border-slate-100 bg-slate-50">
                   {historyLoading ? (
-                    <p className="text-xs text-slate-400 text-center py-4">
+                    <p className="text-xs text-slate-500 text-center py-4">
                       Cargando...
                     </p>
                   ) : history.length === 0 ? (
-                    <p className="text-xs text-slate-400 text-center py-4">
+                    <p className="text-xs text-slate-500 text-center py-4">
                       Sin eventos registrados
                     </p>
                   ) : (
@@ -2866,7 +2660,7 @@ const TIDeviceManagementPage = () => {
                         {h.notes && (
                           <p className="text-slate-500 mt-0.5">{h.notes}</p>
                         )}
-                        <p className="text-slate-400 mt-0.5">
+                        <p className="text-slate-500 mt-0.5">
                           {new Date(h.created_at).toLocaleString("es-EC", {
                             day: "2-digit",
                             month: "short",
@@ -2885,9 +2679,9 @@ const TIDeviceManagementPage = () => {
                 <SectionTitle icon={FiUser}>Historial de asignación</SectionTitle>
                 <div className="max-h-56 overflow-auto rounded-xl border border-slate-100 bg-slate-50">
                   {historyLoading ? (
-                    <p className="text-xs text-slate-400 text-center py-4">Cargando...</p>
+                    <p className="text-xs text-slate-500 text-center py-4">Cargando...</p>
                   ) : assignmentsHistory.length === 0 ? (
-                    <p className="text-xs text-slate-400 text-center py-4">Sin movimientos de asignación</p>
+                    <p className="text-xs text-slate-500 text-center py-4">Sin movimientos de asignación</p>
                   ) : (
                     assignmentsHistory.map((a, i) => (
                       <div key={a.id} className={`px-3 py-2.5 text-xs ${i < assignmentsHistory.length - 1 ? "border-b border-slate-100" : ""}`}>
@@ -2901,9 +2695,9 @@ const TIDeviceManagementPage = () => {
                             <p className="text-slate-500 mt-0.5">Antes: {a.previous_user_name || "Sin asignación"} · Ahora: {a.assigned_to_name || "Sin asignación"}</p>
                             {a.reason ? <p className="text-slate-500 mt-0.5">Motivo: {a.reason}</p> : null}
                             <div className="flex items-center gap-2 mt-0.5 flex-wrap">
-                              <p className="text-slate-400">{new Date(a.created_at).toLocaleString("es-EC", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}</p>
+                              <p className="text-slate-500">{new Date(a.created_at).toLocaleString("es-EC", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}</p>
                               {a.sin_acta && (
-                                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">Sin acta</span>
+                                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">Sin acta</span>
                               )}
                             </div>
                           </div>
@@ -2913,7 +2707,7 @@ const TIDeviceManagementPage = () => {
                                 <button
                                   type="button"
                                   onClick={() => openAssignmentEvidence(a)}
-                                  className="flex items-center gap-1 rounded-lg bg-green-50 px-2 py-1 text-[10px] font-medium text-green-700 hover:bg-green-100 transition-colors"
+                                  className="flex items-center gap-1 rounded-lg bg-green-50 px-2 py-1 text-xs font-medium text-green-700 hover:bg-green-100 transition-colors"
                                 >
                                   <FiCheck size={9} /> Evidencia
                                 </button>
@@ -2921,7 +2715,7 @@ const TIDeviceManagementPage = () => {
                                 <button
                                   type="button"
                                   onClick={() => setEvidenceModal({ assignmentId: a.id, label: `Asignación #${a.id}` })}
-                                  className="flex items-center gap-1 rounded-lg border border-dashed border-amber-300 bg-amber-50 px-2 py-1 text-[10px] font-medium text-amber-700 hover:bg-amber-100 transition-colors"
+                                  className="flex items-center gap-1 rounded-lg border border-dashed border-amber-300 bg-amber-50 px-2 py-1 text-xs font-medium text-amber-700 hover:bg-amber-100 transition-colors"
                                 >
                                   <FiFileText size={9} /> Subir evidencia
                                 </button>
@@ -2939,7 +2733,7 @@ const TIDeviceManagementPage = () => {
               <div className="border-t border-slate-100 pt-5">
                 <SectionTitle icon={FiFileText}>Actas generadas</SectionTitle>
                 {actasLoading ? (
-                  <p className="text-xs text-slate-400 text-center py-3">Cargando actas...</p>
+                  <p className="text-xs text-slate-500 text-center py-3">Cargando actas...</p>
                 ) : actas.length === 0 ? (
                   legacyNoActaAssignment ? (
                     <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-3">
@@ -2947,7 +2741,7 @@ const TIDeviceManagementPage = () => {
                         <FiAlertCircle size={15} className="mt-0.5 shrink-0 text-amber-600" />
                         <div className="min-w-0">
                           <p className="text-xs font-semibold text-amber-800">Acta histórica previa a SPI</p>
-                          <p className="mt-1 text-[11px] leading-relaxed text-amber-700">
+                          <p className="mt-1 text-xs leading-relaxed text-amber-700">
                             Esta entrega fue registrada antes de que el sistema generara actas automáticamente. Finanzas debe cargar aquí el PDF del acta firmada para dejarlo vinculado al equipo.
                           </p>
                           {canUploadLegacyActa && (
@@ -2967,13 +2761,13 @@ const TIDeviceManagementPage = () => {
                       </div>
                     </div>
                   ) : (
-                    <p className="text-xs text-slate-400 text-center py-3">Sin actas generadas para este equipo</p>
+                    <p className="text-xs text-slate-500 text-center py-3">Sin actas generadas para este equipo</p>
                   )
                 ) : (
                   <div className="space-y-2">
                     {legacyNoActaAssignment && (
                       <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5">
-                        <p className="text-[11px] leading-relaxed text-amber-800">Acta histórica previa a SPI. Puedes reemplazar el PDF firmado si es necesario.</p>
+                        <p className="text-xs leading-relaxed text-amber-800">Acta histórica previa a SPI. Puedes reemplazar el PDF firmado si es necesario.</p>
                         <label className="inline-flex shrink-0 cursor-pointer">
                           <span className="flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100 transition-colors">
                             {uploadingActaId === `legacy-${legacyNoActaAssignment.id}`
@@ -2994,26 +2788,26 @@ const TIDeviceManagementPage = () => {
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
                             <div className="flex items-center gap-2 flex-wrap">
-                              <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${acta.tipo === "entrega" ? "bg-blue-50 text-blue-700" : "bg-amber-50 text-amber-700"}`}>
+                              <span className={`rounded-full px-2 py-0.5 text-xs font-semibold uppercase ${acta.tipo === "entrega" ? "bg-blue-50 text-blue-700" : "bg-amber-50 text-amber-700"}`}>
                                 {acta.tipo}
                               </span>
                               <span className="text-xs font-medium text-slate-700">{acta.acta_code || `#${String(acta.id).padStart(6, "0")}`}</span>
                               {isAnnulled ? (
-                                <span className="flex items-center gap-1 rounded-full bg-red-50 px-2 py-0.5 text-[10px] font-semibold text-red-700">
+                                <span className="flex items-center gap-1 rounded-full bg-red-50 px-2 py-0.5 text-xs font-semibold text-red-700">
                                   <FiAlertCircle size={9} /> Anulada
                                 </span>
                               ) : acta.is_complete ? (
-                                <span className="flex items-center gap-1 rounded-full bg-green-50 px-2 py-0.5 text-[10px] font-semibold text-green-700">
+                                <span className="flex items-center gap-1 rounded-full bg-green-50 px-2 py-0.5 text-xs font-semibold text-green-700">
                                   <FiCheck size={9} /> Firmada
                                 </span>
                               ) : (
-                                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
+                                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">
                                   Pendiente firma
                                 </span>
                               )}
                             </div>
                             <p className="text-xs text-slate-500 mt-0.5 truncate">{acta.recipient_nombre || "Sin nombre"} · {acta.recipient_cargo || "-"}</p>
-                            <p className="text-[10px] text-slate-400">{new Date(acta.generated_at).toLocaleString("es-EC", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}</p>
+                            <p className="text-xs text-slate-500">{new Date(acta.generated_at).toLocaleString("es-EC", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}</p>
                           </div>
                           <div className="flex items-center gap-1.5 flex-wrap shrink-0">
                             <button
@@ -3121,7 +2915,7 @@ const TIDeviceManagementPage = () => {
 
           {/* Toggle Con acta / Sin acta */}
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-400 mb-3">Tipo de registro</p>
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-3">Tipo de registro</p>
             <div className="flex gap-2">
               <button
                 type="button"
@@ -3133,7 +2927,7 @@ const TIDeviceManagementPage = () => {
                 }`}
               >
                 Con acta
-                <p className="text-[10px] font-normal mt-0.5 opacity-70">Genera documento firmable</p>
+                <p className="text-xs font-normal mt-0.5 opacity-70">Genera documento firmable</p>
               </button>
               <button
                 type="button"
@@ -3145,11 +2939,11 @@ const TIDeviceManagementPage = () => {
                 }`}
               >
                 Sin acta
-                <p className="text-[10px] font-normal mt-0.5 opacity-70">Solo registra la asignación</p>
+                <p className="text-xs font-normal mt-0.5 opacity-70">Solo registra la asignación</p>
               </button>
             </div>
             {assignSkipActa && (
-              <p className="mt-3 text-[11px] text-amber-700 bg-amber-50 rounded-lg px-3 py-2">
+              <p className="mt-3 text-xs text-amber-700 bg-amber-50 rounded-lg px-3 py-2">
                 La asignación quedará registrada sin acta. Puedes adjuntar la evidencia de entrega desde el historial de asignaciones del equipo.
               </p>
             )}
@@ -3158,25 +2952,25 @@ const TIDeviceManagementPage = () => {
               {/* Datos del colaborador */}
               <div>
                 <div className="flex items-center justify-between mb-3">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Datos del colaborador</p>
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Datos del colaborador</p>
                   {/* Profile source indicator */}
                   {recipientLoading && (
-                    <span className="flex items-center gap-1 text-[10px] text-slate-400">
+                    <span className="flex items-center gap-1 text-xs text-slate-500">
                       <FiRefreshCw size={10} className="animate-spin" /> Cargando perfil...
                     </span>
                   )}
                   {!recipientLoading && recipientSource === "profile" && (
-                    <span className="flex items-center gap-1 rounded-full bg-green-50 px-2 py-0.5 text-[10px] font-medium text-green-700">
+                    <span className="flex items-center gap-1 rounded-full bg-green-50 px-2 py-0.5 text-xs font-medium text-green-700">
                       <FiCheck size={9} /> Datos del perfil — editables
                     </span>
                   )}
                   {!recipientLoading && recipientSource === "partial" && (
-                    <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-700">
+                    <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700">
                       Perfil incompleto — completa cédula y cargo
                     </span>
                   )}
                   {!recipientLoading && recipientSource === "empty" && (
-                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500">
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500">
                       Sin perfil registrado — ingresa los datos manualmente
                     </span>
                   )}
@@ -3201,7 +2995,7 @@ const TIDeviceManagementPage = () => {
                     <input
                       className={`w-full rounded-xl border px-3 py-2 text-sm text-slate-900 focus:outline-none transition-colors ${
                         recipientLoading
-                          ? "border-slate-200 bg-slate-100 text-slate-400"
+                          ? "border-slate-200 bg-slate-100 text-slate-500"
                           : "border-slate-200 bg-white focus:border-blue-400"
                       }`}
                       placeholder="Ej: María Fernanda González Ortega"
@@ -3215,7 +3009,7 @@ const TIDeviceManagementPage = () => {
                     <input
                       className={`w-full rounded-xl border px-3 py-2 text-sm font-mono text-slate-900 focus:outline-none transition-colors ${
                         recipientLoading
-                          ? "border-slate-200 bg-slate-100 text-slate-400"
+                          ? "border-slate-200 bg-slate-100 text-slate-500"
                           : !assignModal.recipient_cedula
                           ? "border-amber-200 bg-amber-50 focus:border-blue-400 focus:bg-white"
                           : "border-slate-200 bg-white focus:border-blue-400"
@@ -3226,7 +3020,7 @@ const TIDeviceManagementPage = () => {
                       onChange={(e) => setAssignModal((p) => ({ ...p, recipient_cedula: e.target.value }))}
                     />
                     {!recipientLoading && !assignModal.recipient_cedula && assignModal.assigned_to_user_id && (
-                      <p className="mt-1 text-[10px] text-amber-600">Cédula no encontrada en el perfil — ingresa manualmente</p>
+                      <p className="mt-1 text-xs text-amber-600">Cédula no encontrada en el perfil — ingresa manualmente</p>
                     )}
                   </div>
                   <div>
@@ -3234,7 +3028,7 @@ const TIDeviceManagementPage = () => {
                     <input
                       className={`w-full rounded-xl border px-3 py-2 text-sm text-slate-900 focus:outline-none transition-colors ${
                         recipientLoading
-                          ? "border-slate-200 bg-slate-100 text-slate-400"
+                          ? "border-slate-200 bg-slate-100 text-slate-500"
                           : !assignModal.recipient_cargo
                           ? "border-amber-200 bg-amber-50 focus:border-blue-400 focus:bg-white"
                           : "border-slate-200 bg-white focus:border-blue-400"
@@ -3245,7 +3039,7 @@ const TIDeviceManagementPage = () => {
                       onChange={(e) => setAssignModal((p) => ({ ...p, recipient_cargo: e.target.value }))}
                     />
                     {!recipientLoading && !assignModal.recipient_cargo && assignModal.assigned_to_user_id && (
-                      <p className="mt-1 text-[10px] text-amber-600">Cargo no encontrado en el perfil — ingresa manualmente</p>
+                      <p className="mt-1 text-xs text-amber-600">Cargo no encontrado en el perfil — ingresa manualmente</p>
                     )}
                   </div>
                   <div className="sm:col-span-2">
@@ -3260,18 +3054,18 @@ const TIDeviceManagementPage = () => {
                 </div>
 
                 {/* Hint about editability */}
-                <p className="mt-2 text-[10px] text-slate-400">
+                <p className="mt-2 text-xs text-slate-500">
                   Los datos se cargan automáticamente del perfil del colaborador registrado en el sistema. Puedes editarlos antes de generar el acta.
                 </p>
               </div>
 
               {/* Tabla de inventario del acta */}
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-400 mb-2">Inventario y estado de activos</p>
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-2">Inventario y estado de activos</p>
                 <div className="overflow-x-auto rounded-xl border border-slate-200">
                   <table className="w-full text-xs">
                     <thead>
-                      <tr className="bg-slate-800 text-white text-[10px] uppercase">
+                      <tr className="bg-slate-800 text-white text-xs uppercase">
                         <th className="px-2 py-2 text-left font-medium w-7">No.</th>
                         <th className="px-2 py-2 text-left font-medium">Equipo/Accesorio</th>
                         <th className="px-2 py-2 text-left font-medium">Marca/Modelo</th>
@@ -3287,12 +3081,12 @@ const TIDeviceManagementPage = () => {
                           <td className="px-2 py-2 text-slate-500 text-center">{idx + 1}</td>
                           <td className="px-2 py-2">
                             <p className="font-medium text-slate-800">{item.name}</p>
-                            <span className={`inline-block rounded-full px-1.5 py-0.5 text-[9px] font-medium ${item.item_type === "equipo" ? "bg-blue-50 text-blue-600" : "bg-slate-100 text-slate-500"}`}>
+                            <span className={`inline-block rounded-full px-1.5 py-0.5 text-xs font-medium ${item.item_type === "equipo" ? "bg-blue-50 text-blue-600" : "bg-slate-100 text-slate-500"}`}>
                               {item.item_type === "equipo" ? "Equipo" : "Accesorio"}
                             </span>
                           </td>
                           <td className="px-2 py-2 text-slate-500">{item.brand_model || "-"}</td>
-                          <td className="px-2 py-2 text-slate-500 font-mono text-[10px]">{item.serial_imei || "-"}</td>
+                          <td className="px-2 py-2 text-slate-500 font-mono text-xs">{item.serial_imei || "-"}</td>
                           <td className="px-2 py-2">
                             <select
                               value={item.is_new ? "1" : "0"}
@@ -3340,7 +3134,7 @@ const TIDeviceManagementPage = () => {
                     </tbody>
                   </table>
                 </div>
-                <p className="mt-2 text-[10px] text-slate-400">Los campos Equipo/Accesorio, Marca/Modelo y Serie/IMEI se generan automáticamente del registro del activo.</p>
+                <p className="mt-2 text-xs text-slate-500">Los campos Equipo/Accesorio, Marca/Modelo y Serie/IMEI se generan automáticamente del registro del activo.</p>
               </div>
         </div>
 
@@ -3365,7 +3159,7 @@ const TIDeviceManagementPage = () => {
 
           {/* Toggle Con acta / Sin acta */}
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-400 mb-3">Tipo de registro</p>
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-3">Tipo de registro</p>
             <div className="flex gap-2">
               <button
                 type="button"
@@ -3377,7 +3171,7 @@ const TIDeviceManagementPage = () => {
                 }`}
               >
                 Con acta
-                <p className="text-[10px] font-normal mt-0.5 opacity-70">Genera documento firmable</p>
+                <p className="text-xs font-normal mt-0.5 opacity-70">Genera documento firmable</p>
               </button>
               <button
                 type="button"
@@ -3389,11 +3183,11 @@ const TIDeviceManagementPage = () => {
                 }`}
               >
                 Sin acta
-                <p className="text-[10px] font-normal mt-0.5 opacity-70">Solo registra la asignación</p>
+                <p className="text-xs font-normal mt-0.5 opacity-70">Solo registra la asignación</p>
               </button>
             </div>
             {batchSkipActa && (
-              <p className="mt-3 text-[11px] text-amber-700 bg-amber-50 rounded-lg px-3 py-2">
+              <p className="mt-3 text-xs text-amber-700 bg-amber-50 rounded-lg px-3 py-2">
                 La asignación quedará registrada sin acta. Puedes adjuntar la evidencia de entrega desde el historial de asignaciones de cada equipo.
               </p>
             )}
@@ -3402,24 +3196,24 @@ const TIDeviceManagementPage = () => {
           {/* Datos del colaborador */}
           <div>
             <div className="flex items-center justify-between mb-3">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Datos del colaborador</p>
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Datos del colaborador</p>
               {batchRecipientLoading && (
-                <span className="flex items-center gap-1 text-[10px] text-slate-400">
+                <span className="flex items-center gap-1 text-xs text-slate-500">
                   <FiRefreshCw size={10} className="animate-spin" /> Cargando perfil...
                 </span>
               )}
               {!batchRecipientLoading && batchRecipientSource === "profile" && (
-                <span className="flex items-center gap-1 rounded-full bg-green-50 px-2 py-0.5 text-[10px] font-medium text-green-700">
+                <span className="flex items-center gap-1 rounded-full bg-green-50 px-2 py-0.5 text-xs font-medium text-green-700">
                   <FiCheck size={9} /> Datos del perfil — editables
                 </span>
               )}
               {!batchRecipientLoading && batchRecipientSource === "partial" && (
-                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-700">
+                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700">
                   Perfil incompleto — completa cédula y cargo
                 </span>
               )}
               {!batchRecipientLoading && batchRecipientSource === "empty" && (
-                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500">
+                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500">
                   Sin perfil registrado — ingresa los datos manualmente
                 </span>
               )}
@@ -3453,7 +3247,7 @@ const TIDeviceManagementPage = () => {
                 <input
                   className={`w-full rounded-xl border px-3 py-2 text-sm text-slate-900 focus:outline-none transition-colors ${
                     batchRecipientLoading
-                      ? "border-slate-200 bg-slate-100 text-slate-400"
+                      ? "border-slate-200 bg-slate-100 text-slate-500"
                       : "border-slate-200 bg-white focus:border-blue-400"
                   }`}
                   placeholder="Ej: María Fernanda González Ortega"
@@ -3467,7 +3261,7 @@ const TIDeviceManagementPage = () => {
                 <input
                   className={`w-full rounded-xl border px-3 py-2 text-sm font-mono text-slate-900 focus:outline-none transition-colors ${
                     batchRecipientLoading
-                      ? "border-slate-200 bg-slate-100 text-slate-400"
+                      ? "border-slate-200 bg-slate-100 text-slate-500"
                       : !batchAssignForm.recipient_cedula
                       ? "border-amber-200 bg-amber-50 focus:border-blue-400 focus:bg-white"
                       : "border-slate-200 bg-white focus:border-blue-400"
@@ -3483,7 +3277,7 @@ const TIDeviceManagementPage = () => {
                 <input
                   className={`w-full rounded-xl border px-3 py-2 text-sm text-slate-900 focus:outline-none transition-colors ${
                     batchRecipientLoading
-                      ? "border-slate-200 bg-slate-100 text-slate-400"
+                      ? "border-slate-200 bg-slate-100 text-slate-500"
                       : !batchAssignForm.recipient_cargo
                       ? "border-amber-200 bg-amber-50 focus:border-blue-400 focus:bg-white"
                       : "border-slate-200 bg-white focus:border-blue-400"
@@ -3505,18 +3299,18 @@ const TIDeviceManagementPage = () => {
               </div>
             </div>
 
-            <p className="mt-2 text-[10px] text-slate-400">
+            <p className="mt-2 text-xs text-slate-500">
               Se generará una acta con todos los {selectedAssets.size} equipo{selectedAssets.size !== 1 ? 's' : ''} seleccionado{selectedAssets.size !== 1 ? 's' : ''} y sus accesorios.
             </p>
           </div>
 
           {/* Inventario de equipos con estado */}
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-400 mb-2">Inventario y estado de activos</p>
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-2">Inventario y estado de activos</p>
             <div className="overflow-x-auto rounded-xl border border-slate-200">
               <table className="w-full text-xs">
                 <thead>
-                  <tr className="bg-slate-800 text-white text-[10px] uppercase">
+                  <tr className="bg-slate-800 text-white text-xs uppercase">
                     <th className="px-2 py-2 text-left font-medium w-7">No.</th>
                     <th className="px-2 py-2 text-left font-medium">Equipo</th>
                     <th className="px-2 py-2 text-left font-medium">Marca/Modelo</th>
@@ -3539,7 +3333,7 @@ const TIDeviceManagementPage = () => {
                         <td className="px-2 py-2 text-slate-500 text-center">{idx + 1}</td>
                         <td className="px-2 py-2">
                           <p className="font-medium text-slate-800">{asset.name}</p>
-                          <span className="inline-block rounded-full px-1.5 py-0.5 text-[9px] font-medium bg-blue-50 text-blue-600">
+                          <span className="inline-block rounded-full px-1.5 py-0.5 text-xs font-medium bg-blue-50 text-blue-600">
                             Equipo
                           </span>
                         </td>
@@ -3595,7 +3389,7 @@ const TIDeviceManagementPage = () => {
                 </tbody>
               </table>
             </div>
-            <p className="mt-2 text-[10px] text-slate-400">Completa el estado de cada equipo. Los datos se incluirán en el acta.</p>
+            <p className="mt-2 text-xs text-slate-500">Completa el estado de cada equipo. Los datos se incluirán en el acta.</p>
           </div>
         </div>
 
@@ -3623,7 +3417,7 @@ const TIDeviceManagementPage = () => {
           </p>
           <div>
             <label className="block text-xs font-medium text-slate-600 mb-1.5">
-              Archivo <span className="text-slate-400">(PDF, imagen)</span>
+              Archivo <span className="text-slate-500">(PDF, imagen)</span>
             </label>
             <input
               type="file"
@@ -3679,7 +3473,7 @@ const TIDeviceManagementPage = () => {
 
           {/* Multi-photo upload */}
           <div>
-            <label className="text-xs font-semibold uppercase tracking-wide text-slate-400 block mb-2">
+            <label className="text-xs font-semibold uppercase tracking-wide text-slate-500 block mb-2">
               Fotografías del equipo{" "}
               <span className={liberateForm.photoFiles.length >= 2 ? "text-green-500" : "text-red-400"}>
                 ({liberateForm.photoFiles.length}/mín. 2)
@@ -3724,11 +3518,11 @@ const TIDeviceManagementPage = () => {
                         photoFiles: p.photoFiles.filter((_, i) => i !== idx),
                         photoPreviews: p.photoPreviews.filter((_, i) => i !== idx),
                       }))}
-                      className="absolute top-1 right-1 bg-red-500 text-white rounded-full w-5 h-5 text-[10px] flex items-center justify-center opacity-0 group-hover:opacity-100 transition"
+                      className="absolute top-1 right-1 bg-red-500 text-white rounded-full w-5 h-5 text-xs flex items-center justify-center opacity-0 group-hover:opacity-100 transition"
                     >
                       —
                     </button>
-                    <p className="text-[9px] text-slate-400 text-center py-0.5">Foto {idx + 1}</p>
+                    <p className="text-xs text-slate-500 text-center py-0.5">Foto {idx + 1}</p>
                   </div>
                 ))}
               </div>
@@ -3737,7 +3531,7 @@ const TIDeviceManagementPage = () => {
 
           {/* Notes */}
           <div>
-            <label className="text-xs font-semibold uppercase tracking-wide text-slate-400 block mb-2">
+            <label className="text-xs font-semibold uppercase tracking-wide text-slate-500 block mb-2">
               Observaciones (opcional)
             </label>
             <textarea
@@ -3752,13 +3546,13 @@ const TIDeviceManagementPage = () => {
           {/* Liberation photos history */}
           {liberationPhotosLoading ? (
             <div className="border-t border-slate-100 pt-4">
-              <p className="text-xs text-slate-400">Cargando evidencias de liberaciones anteriores...</p>
+              <p className="text-xs text-slate-500">Cargando evidencias de liberaciones anteriores...</p>
             </div>
           ) : null}
 
           {liberationPhotos.length > 0 && (
             <div className="border-t border-slate-100 pt-4">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-400 mb-2">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-2">
                 Fotos de liberaciones anteriores ({liberationPhotos.length})
               </p>
               <div className="grid grid-cols-3 gap-2">
@@ -3778,11 +3572,11 @@ const TIDeviceManagementPage = () => {
                         onError={(e) => { e.target.style.display = "none"; }}
                       />
                     ) : (
-                      <div className="w-full h-20 bg-slate-100 flex items-center justify-center text-slate-400 text-xs">
+                      <div className="w-full h-20 bg-slate-100 flex items-center justify-center text-slate-500 text-xs">
                         Sin preview
                       </div>
                     )}
-                    <p className="text-[9px] text-slate-500 px-1.5 py-1 truncate">
+                    <p className="text-xs text-slate-500 px-1.5 py-1 truncate">
                       {new Date(photo.liberated_at).toLocaleDateString("es-EC")}
                     </p>
                   </button>
@@ -3815,26 +3609,26 @@ const TIDeviceManagementPage = () => {
       <>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <p className="text-xs font-semibold uppercase tracking-[0.01em] text-slate-400">Total</p>
+            <p className="text-xs font-semibold uppercase tracking-[0.01em] text-slate-500">Total</p>
             <p className="mt-2 text-2xl font-semibold tracking-tight text-slate-900">{corporateNumbers.length}</p>
             <p className="mt-1 text-xs text-slate-500">Numeros registrados en inventario TI.</p>
           </div>
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <p className="text-xs font-semibold uppercase tracking-[0.01em] text-slate-400">Disponibles</p>
+            <p className="text-xs font-semibold uppercase tracking-[0.01em] text-slate-500">Disponibles</p>
             <p className="mt-2 text-2xl font-semibold tracking-tight text-emerald-700">
               {corporateNumbers.filter((item) => String(item.status || "").toLowerCase() === "available").length}
             </p>
             <p className="mt-1 text-xs text-slate-500">Listos para asignarse a celulares.</p>
           </div>
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <p className="text-xs font-semibold uppercase tracking-[0.01em] text-slate-400">Asignados</p>
+            <p className="text-xs font-semibold uppercase tracking-[0.01em] text-slate-500">Asignados</p>
             <p className="mt-2 text-2xl font-semibold tracking-tight text-blue-700">
               {corporateNumbers.filter((item) => String(item.status || "").toLowerCase() === "assigned").length}
             </p>
             <p className="mt-1 text-xs text-slate-500">Vinculados a equipo y colaborador.</p>
           </div>
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <p className="text-xs font-semibold uppercase tracking-[0.01em] text-slate-400">Inactivos</p>
+            <p className="text-xs font-semibold uppercase tracking-[0.01em] text-slate-500">Inactivos</p>
             <p className="mt-2 text-2xl font-semibold tracking-tight text-amber-700">
               {corporateNumbers.filter((item) => String(item.status || "").toLowerCase() === "inactive").length}
             </p>
@@ -3896,7 +3690,7 @@ const TIDeviceManagementPage = () => {
                     value={corporateForm.number}
                     onChange={(e) => setCorporateForm((prev) => ({ ...prev, number: e.target.value }))}
                     placeholder="Ej: 0999999999"
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-400 focus:bg-white focus:outline-none transition-colors"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:border-slate-400 focus:bg-white focus:outline-none transition-colors"
                   />
                 </div>
                 {editingCorporateId ? (
@@ -3911,7 +3705,7 @@ const TIDeviceManagementPage = () => {
                       <option value="assigned">Asignado</option>
                       <option value="inactive">Inactivo</option>
                     </select>
-                    <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+                    <p className="mt-1 text-xs leading-relaxed text-slate-500">
                       Un numero asignado no puede pasar manualmente a otro estado mientras siga vinculado a un equipo.
                     </p>
                   </div>
@@ -3942,12 +3736,12 @@ const TIDeviceManagementPage = () => {
                 </div>
                 <div className="grid grid-cols-1 gap-2 lg:grid-cols-[minmax(0,1fr)_200px_auto]">
                   <div className="relative">
-                    <FiSearch size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <FiSearch size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
                     <input
                       value={corporateSearch}
                       onChange={(e) => setCorporateSearch(e.target.value)}
                       placeholder="Buscar por numero, equipo o colaborador"
-                      className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-400 focus:bg-white focus:outline-none transition-colors"
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-500 focus:border-slate-400 focus:bg-white focus:outline-none transition-colors"
                     />
                   </div>
                   <select
@@ -3968,14 +3762,14 @@ const TIDeviceManagementPage = () => {
             </div>
 
             {corporateNumbersLoading ? (
-              <div className="flex items-center justify-center py-16">
-                <FiRefreshCw size={20} className="animate-spin text-slate-300" />
+              <div className="space-y-2 p-4" aria-busy="true">
+                {[0, 1, 2, 3].map((i) => <div key={i} className="h-14 animate-pulse rounded-2xl bg-slate-100" />)}
               </div>
             ) : filteredCorporateNumbers.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-16 text-center">
                 <FiShield size={32} className="text-slate-200" />
                 <p className="mt-3 text-sm font-medium text-slate-500">Sin numeros para este filtro</p>
-                <p className="mt-1 text-xs text-slate-400">Ajusta la busqueda o registra una nueva linea corporativa.</p>
+                <p className="mt-1 text-xs text-slate-500">Ajusta la busqueda o registra una nueva linea corporativa.</p>
               </div>
             ) : (
               <>
@@ -3995,23 +3789,23 @@ const TIDeviceManagementPage = () => {
                             <p className="font-mono text-sm font-semibold text-slate-900">{row.number}</p>
                             <p className="mt-1 text-xs text-slate-500">{row.asset_name || "Sin equipo asignado"}</p>
                           </div>
-                          <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-semibold ${statusClass}`}>
+                          <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ${statusClass}`}>
                             {statusValue === "assigned" ? "Asignado" : statusValue === "inactive" ? "Inactivo" : "Disponible"}
                           </span>
                         </div>
                         <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
                           <div>
-                            <p className="text-[11px] font-semibold uppercase tracking-[0.01em] text-slate-400">Equipo</p>
+                            <p className="text-xs font-semibold uppercase tracking-[0.01em] text-slate-500">Equipo</p>
                             <p className="mt-1 text-sm font-medium text-slate-800">{row.asset_name || "Sin asignar"}</p>
                             <p className="text-xs text-slate-500">{row.asset_code || "-"}</p>
                           </div>
                           <div>
-                            <p className="text-[11px] font-semibold uppercase tracking-[0.01em] text-slate-400">Colaborador</p>
+                            <p className="text-xs font-semibold uppercase tracking-[0.01em] text-slate-500">Colaborador</p>
                             <p className="mt-1 text-sm font-medium text-slate-800">{row.assigned_user_name || "Sin colaborador"}</p>
                             <p className="text-xs text-slate-500">{row.assigned_user_cedula || row.assigned_user_department || "-"}</p>
                           </div>
                           <div className="sm:col-span-2">
-                            <p className="text-[11px] font-semibold uppercase tracking-[0.01em] text-slate-400">Actualizado</p>
+                            <p className="text-xs font-semibold uppercase tracking-[0.01em] text-slate-500">Actualizado</p>
                             <p className="mt-1 text-xs text-slate-500">
                               {row.updated_at
                                 ? new Date(row.updated_at).toLocaleString("es-EC", {
@@ -4037,7 +3831,7 @@ const TIDeviceManagementPage = () => {
                               Editar
                             </Button>
                           ) : (
-                            <span className="text-xs text-slate-400">Solo lectura</span>
+                            <span className="text-xs text-slate-500">Solo lectura</span>
                           )}
                         </div>
                       </div>
@@ -4049,7 +3843,7 @@ const TIDeviceManagementPage = () => {
                   <div className="overflow-x-auto">
                     <table className="min-w-[920px] w-full text-sm">
                       <thead>
-                        <tr className="border-b border-slate-100 text-left text-[11px] uppercase tracking-[0.01em] text-slate-400">
+                        <tr className="border-b border-slate-100 text-left text-xs uppercase tracking-[0.01em] text-slate-500">
                           <th className="px-4 py-3 font-medium">Numero</th>
                           <th className="px-4 py-3 font-medium">Estado</th>
                           <th className="px-4 py-3 font-medium">Equipo</th>
@@ -4082,20 +3876,20 @@ const TIDeviceManagementPage = () => {
                                 {row.asset_name ? (
                                   <>
                                     <p className="text-sm font-medium text-slate-800">{row.asset_name}</p>
-                                    <p className="mt-0.5 text-xs text-slate-400">{row.asset_code || "Sin codigo"}</p>
+                                    <p className="mt-0.5 text-xs text-slate-500">{row.asset_code || "Sin codigo"}</p>
                                   </>
                                 ) : (
-                                  <span className="text-xs text-slate-400">Sin asignar</span>
+                                  <span className="text-xs text-slate-500">Sin asignar</span>
                                 )}
                               </td>
                               <td className="px-4 py-3 text-slate-600">
                                 {row.assigned_user_name ? (
                                   <>
                                     <p className="text-sm font-medium text-slate-800">{row.assigned_user_name}</p>
-                                    <p className="mt-0.5 text-xs text-slate-400">{row.assigned_user_cedula || "Sin cedula"}</p>
+                                    <p className="mt-0.5 text-xs text-slate-500">{row.assigned_user_cedula || "Sin cedula"}</p>
                                   </>
                                 ) : (
-                                  <span className="text-xs text-slate-400">Sin colaborador</span>
+                                  <span className="text-xs text-slate-500">Sin colaborador</span>
                                 )}
                               </td>
                               <td className="px-4 py-3 text-xs text-slate-500">{row.assigned_user_department || "-"}</td>
@@ -4122,7 +3916,7 @@ const TIDeviceManagementPage = () => {
                                     Editar
                                   </Button>
                                 ) : (
-                                  <span className="text-xs text-slate-400">Solo lectura</span>
+                                  <span className="text-xs text-slate-500">Solo lectura</span>
                                 )}
                               </td>
                             </tr>
@@ -4146,9 +3940,9 @@ const TIDeviceManagementPage = () => {
           <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-3 p-4 border-b border-slate-100">
               <div className="flex items-center gap-2">
-                <FiCalendar size={15} className="text-slate-400" />
+                <FiCalendar size={15} className="text-slate-500" />
                 <span className="text-sm font-semibold text-slate-800">Cronograma de mantenimiento</span>
-                <span className="text-xs text-slate-400">({filteredMaintenance.length} de {maintenance.length})</span>
+                <span className="text-xs text-slate-500">({filteredMaintenance.length} de {maintenance.length})</span>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <TiFti01Actions year={new Date().getFullYear()} canSign className="flex flex-wrap items-center gap-2" />
@@ -4172,7 +3966,7 @@ const TIDeviceManagementPage = () => {
 
             {/* Filtro por tipo */}
             <div className="flex items-center gap-2 px-4 py-2.5 border-b border-slate-100">
-              <span className="text-xs text-slate-400 shrink-0">Filtrar:</span>
+              <span className="text-xs text-slate-500 shrink-0">Filtrar:</span>
               {[{ key: "all", label: "Todos" }, { key: "computadora", label: "Computadoras" }, { key: "celular", label: "Celulares" }].map((f) => (
                 <button key={f.key} type="button" onClick={() => setDeviceFilter(f.key)}
                   className={`cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-colors ${
@@ -4188,7 +3982,7 @@ const TIDeviceManagementPage = () => {
               {filteredMaintenance.length === 0 ? (
                 <div className="flex flex-col items-center py-10 text-center">
                   <FiCalendar size={28} className="text-slate-200 mb-2" />
-                  <p className="text-sm text-slate-400">
+                  <p className="text-sm text-slate-500">
                     {maintenance.length === 0
                       ? `Sin cronogramas para ${year}. Usa "Generar" para crearlos.`
                       : "Sin resultados para este filtro."}
@@ -4197,7 +3991,7 @@ const TIDeviceManagementPage = () => {
               ) : (
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="text-xs uppercase text-slate-400 border-b border-slate-100">
+                    <tr className="text-xs uppercase text-slate-500 border-b border-slate-100">
                       <th className="px-4 py-3 text-left font-medium">Equipo</th>
                       <th className="px-4 py-3 text-left font-medium">Asignado a</th>
                       <th className="px-4 py-3 text-left font-medium">Tipo</th>
@@ -4215,7 +4009,7 @@ const TIDeviceManagementPage = () => {
                         <tr key={m.id} className="border-b border-slate-50 hover:bg-slate-50 transition-colors">
                           <td className="px-4 py-3">
                             <p className="font-medium text-slate-800 leading-tight">{m.asset_name}</p>
-                            {m.model && <p className="text-xs text-slate-400 mt-0.5">{m.model}</p>}
+                            {m.model && <p className="text-xs text-slate-500 mt-0.5">{m.model}</p>}
                           </td>
                           <td className="px-4 py-3 text-slate-600 text-xs">{m.assigned_to_name || "Sin asignar"}</td>
                           <td className="px-4 py-3">
@@ -4230,7 +4024,7 @@ const TIDeviceManagementPage = () => {
                             <span className="font-mono text-slate-600">
                               {m.max_due_date ? new Date(m.max_due_date).toLocaleDateString("es-EC", { day: "2-digit", month: "short", year: "numeric" }) : "-"}
                             </span>
-                            {coordDate && <p className="text-[11px] text-slate-400 mt-0.5">Retiro: {coordDate}</p>}
+                            {coordDate && <p className="text-xs text-slate-500 mt-0.5">Retiro: {coordDate}</p>}
                           </td>
                           <td className="px-4 py-3">
                             <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${
@@ -4258,7 +4052,7 @@ const TIDeviceManagementPage = () => {
                                 </button>
                               </div>
                             ) : (
-                              <span className="text-xs text-slate-400">Completado</span>
+                              <span className="text-xs text-slate-500">Completado</span>
                             )}
                           </td>
                         </tr>
@@ -4274,15 +4068,15 @@ const TIDeviceManagementPage = () => {
               <button type="button" onClick={() => setShowCalendar((v) => !v)}
                 className="cursor-pointer flex w-full items-center justify-between px-4 py-3 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors">
                 <div className="flex items-center gap-2">
-                  <FiCalendar size={14} className="text-slate-400" />
+                  <FiCalendar size={14} className="text-slate-500" />
                   <span>Calendario mensual</span>
                   {!showCalendar && (
-                    <span className="text-xs text-slate-400 font-normal">
+                    <span className="text-xs text-slate-500 font-normal">
                       - {monthStart.toLocaleDateString("es-EC", { month: "long", year: "numeric" })}
                     </span>
                   )}
                 </div>
-                {showCalendar ? <FiChevronUp size={15} className="text-slate-400" /> : <FiChevronDown size={15} className="text-slate-400" />}
+                {showCalendar ? <FiChevronUp size={15} className="text-slate-500" /> : <FiChevronDown size={15} className="text-slate-500" />}
               </button>
               {showCalendar && (
                 <div className="px-4 pb-4 border-t border-slate-100">
@@ -4311,7 +4105,7 @@ const TIDeviceManagementPage = () => {
                       const inMonth = d.getMonth() === monthStart.getMonth() && d.getFullYear() === monthStart.getFullYear();
                       return (
                         <div key={key} className={`min-h-[80px] rounded-xl border p-1.5 ${inMonth ? "bg-white border-slate-200" : "bg-slate-50 border-slate-100"}`}>
-                          <p className={`text-[11px] mb-1 font-medium ${inMonth ? "text-slate-700" : "text-slate-400"}`}>{d.getDate()}</p>
+                          <p className={`text-xs mb-1 font-medium ${inMonth ? "text-slate-700" : "text-slate-500"}`}>{d.getDate()}</p>
                           <div className="space-y-1">
                             {dayItems.slice(0, 2).map((item) => {
                               const tipoItem = (String(item.notes || "").split("|")[0] || "Preventivo").trim();
@@ -4321,13 +4115,13 @@ const TIDeviceManagementPage = () => {
                                 ? "bg-red-50 border-red-200 text-red-700"
                                 : "bg-blue-50 border-blue-200 text-blue-700";
                               return (
-                                <div key={item.id} className={`rounded border px-1 py-0.5 text-[10px] leading-tight ${cls}`}>
+                                <div key={item.id} className={`rounded border px-1 py-0.5 text-xs leading-tight ${cls}`}>
                                   <p className="font-semibold truncate">{item.asset_name}</p>
                                   <p className="truncate opacity-80">{tipoItem}</p>
                                 </div>
                               );
                             })}
-                            {dayItems.length > 2 && <p className="text-[10px] text-slate-400">+{dayItems.length - 2}</p>}
+                            {dayItems.length > 2 && <p className="text-xs text-slate-500">+{dayItems.length - 2}</p>}
                           </div>
                         </div>
                       );
@@ -4342,9 +4136,9 @@ const TIDeviceManagementPage = () => {
           <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-3 p-4 border-b border-slate-100">
               <div className="flex items-center gap-2">
-                <FiFileText size={15} className="text-slate-400" />
+                <FiFileText size={15} className="text-slate-500" />
                 <span className="text-sm font-semibold text-slate-800">Informes de cronograma</span>
-                <span className="text-xs text-slate-400">({reports.length})</span>
+                <span className="text-xs text-slate-500">({reports.length})</span>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <select value={reportPeriodType} onChange={(e) => setReportPeriodType(e.target.value)}
@@ -4373,17 +4167,17 @@ const TIDeviceManagementPage = () => {
               </div>
             </div>
             {reportsLoading ? (
-              <p className="text-sm text-slate-400 text-center py-8">Cargando informes...</p>
+              <p className="text-sm text-slate-500 text-center py-8">Cargando informes...</p>
             ) : reports.length === 0 ? (
               <div className="flex flex-col items-center py-10 text-center">
                 <FiFileText size={28} className="text-slate-200 mb-2" />
-                <p className="text-sm text-slate-400">No hay informes generados. El sistema los genera automáticamente cada mes.</p>
+                <p className="text-sm text-slate-500">No hay informes generados. El sistema los genera automáticamente cada mes.</p>
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="text-xs uppercase text-slate-400 border-b border-slate-100">
+                    <tr className="text-xs uppercase text-slate-500 border-b border-slate-100">
                       <th className="px-4 py-3 text-left font-medium">Período</th>
                       <th className="px-4 py-3 text-left font-medium">Generado</th>
                       <th className="px-4 py-3 text-left font-medium">Por</th>
@@ -4407,7 +4201,7 @@ const TIDeviceManagementPage = () => {
                         <td className="px-4 py-3 text-xs text-slate-600">{r.generated_by_name || "Sistema"}</td>
                         <td className="px-4 py-3 text-xs text-slate-600">{r.assets_count ?? "-"}</td>
                         <td className="px-4 py-3">
-                          <span className="font-mono text-[10px] text-slate-500 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 cursor-pointer"
+                          <span className="font-mono text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 cursor-pointer"
                             title={r.sha256} onClick={() => navigator.clipboard?.writeText(r.sha256)}>
                             {String(r.sha256 || "").slice(0, 12)}.
                           </span>
@@ -4416,7 +4210,7 @@ const TIDeviceManagementPage = () => {
                           {r.drive_url ? (
                             <a href={r.drive_url} target="_blank" rel="noreferrer" className="text-xs text-blue-600 hover:underline">Ver</a>
                           ) : (
-                            <span className="text-xs text-slate-400">-</span>
+                            <span className="text-xs text-slate-500">-</span>
                           )}
                         </td>
                         <td className="px-4 py-3">
@@ -4467,12 +4261,12 @@ const TIDeviceManagementPage = () => {
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-500">Responsable</label>
                 <input type="text" placeholder="Nombre del responsable" value={manualForm.responsable} onChange={(e) => setManualForm((p) => ({ ...p, responsable: e.target.value }))}
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-400 focus:outline-none transition-colors" />
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:border-blue-400 focus:outline-none transition-colors" />
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-500">Observaciones</label>
                 <input type="text" placeholder="Notas adicionales" value={manualForm.observaciones} onChange={(e) => setManualForm((p) => ({ ...p, observaciones: e.target.value }))}
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-400 focus:outline-none transition-colors" />
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:border-blue-400 focus:outline-none transition-colors" />
               </div>
               <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
                 <button type="button" onClick={() => setShowManualForm(false)} disabled={saving}
@@ -4516,9 +4310,6 @@ const TIDeviceManagementPage = () => {
       )}
 
       {/* Tab: Todas las actas */}
-      {activeTab === 'todas-actas' && (
-        <TIActasView />
-      )}
     </div>
   );
 };

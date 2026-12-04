@@ -279,7 +279,7 @@ export default function PwaAvailabilityBanner() {
  return (
   <>
    {compactInstall ? (
-    <div className="fixed bottom-4 left-1/2 z-[25] flex -translate-x-1/2 max-w-[calc(100vw-2rem)] items-center gap-2 rounded-2xl border border-emerald-200 bg-white py-2 pl-3 pr-2 shadow-lg sm:max-w-sm" role="status">
+    <div className="fixed bottom-4 left-1/2 z-[25] flex -translate-x-1/2 max-w-[calc(100vw-2rem)] sm:left-4 sm:translate-x-0 items-center gap-2 rounded-2xl border border-emerald-200 bg-white py-2 pl-3 pr-2 shadow-lg sm:max-w-sm" role="status">
      <FiSmartphone size={16} className="shrink-0 text-emerald-700" />
      <p className="min-w-0 flex-1 text-xs font-semibold text-slate-800">Instala FamSPI para recibir notificaciones</p>
      {installPromptAvailable ? (

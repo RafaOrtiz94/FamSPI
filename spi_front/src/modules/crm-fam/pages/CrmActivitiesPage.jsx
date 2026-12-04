@@ -42,15 +42,15 @@ function ActivityRow({ a, selected, onOpen }) {
         type="button"
         onClick={onOpen}
         aria-pressed={selected}
-        className={cx("flex w-full items-center gap-3 px-4 py-3 text-left transition-colors duration-100 sm:px-5", selected ? "bg-fam-selected" : "hover:bg-fam-subtle")}
+        className={cx("flex w-full items-center gap-3 px-4 py-3 text-left transition-colors duration-100 sm:px-5", selected ? "bg-sky-50" : "hover:bg-slate-50")}
       >
-        <FiCalendar className="h-4 w-4 shrink-0 text-fam-muted" aria-hidden="true" />
+        <FiCalendar className="h-4 w-4 shrink-0 text-slate-600" aria-hidden="true" />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-medium text-fam-text">{a.subject}</span>
-          <span className="block truncate text-[13px] text-fam-muted">{activityType(a.activity_type)} · {customerOf(a)}{a.owner_name ? ` · ${a.owner_name}` : ""}</span>
+          <span className="block truncate text-sm font-medium text-slate-900">{a.subject}</span>
+          <span className="block truncate text-[13px] text-slate-600">{activityType(a.activity_type)} · {customerOf(a)}{a.owner_name ? ` · ${a.owner_name}` : ""}</span>
         </span>
         {needsClose(a) && <Badge tone="warning">Falta cierre</Badge>}
-        <span className={cx("fam-numeric hidden shrink-0 text-[13px] sm:block", overdue ? "font-medium text-fam-danger" : "text-fam-muted")}>
+        <span className={cx("fam-numeric hidden shrink-0 text-[13px] sm:block", overdue ? "font-medium text-rose-700" : "text-slate-600")}>
           {open && d !== null ? (d === 0 ? (time(a.scheduled_at) || "hoy") : relativeDay(a.scheduled_at)) : date(whenOf(a))}
         </span>
       </button>
@@ -62,11 +62,11 @@ function Group({ title, tone, items, selectedId, onOpen }) {
   if (!items.length) return null;
   return (
     <div>
-      <h3 className="flex items-center gap-2 border-b border-fam-border bg-fam-canvas px-4 py-2 text-[13px] font-semibold text-fam-text sm:px-5">
+      <h3 className="flex items-center gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2 text-[13px] font-semibold text-slate-900 sm:px-5">
         {title}
-        <span className={cx("fam-numeric font-normal", tone === "danger" ? "text-fam-danger" : "text-fam-muted")}>{items.length}</span>
+        <span className={cx("fam-numeric font-normal", tone === "danger" ? "text-rose-700" : "text-slate-600")}>{items.length}</span>
       </h3>
-      <ul className="divide-y divide-fam-border">
+      <ul className="divide-y divide-slate-200">
         {items.map((a) => <ActivityRow key={a.id} a={a} selected={selectedId === a.id} onOpen={() => onOpen(a)} />)}
       </ul>
     </div>
@@ -84,20 +84,20 @@ function ActivityPeek({ a }) {
       </div>
 
       {needsClose(a) && (
-        <p className="rounded-lg bg-fam-warning-bg px-3 py-2 text-[13px] text-fam-warning">
+        <p className="rounded-2xl border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-700">
           La visita ya está registrada. Falta documentar qué se logró, los comentarios y la evidencia si aplica.
         </p>
       )}
       {fromSchedule(a) && a.status === "scheduled" && (
-        <p className="rounded-lg bg-fam-info-bg px-3 py-2 text-[13px] text-fam-info">
+        <p className="rounded-2xl border border-sky-100 bg-sky-50 px-3 py-2 text-[13px] text-sky-700">
           Viene del cronograma: se marca como realizada cuando el asesor registra la visita desde Asistencia.
         </p>
       )}
 
       <DefList
         items={[
-          { label: "Cliente", value: a.account_id ? <Link to={`${BASE}/accounts/${a.account_id}`} className="text-fam-action underline underline-offset-2">{customerOf(a)}</Link> : customerOf(a) },
-          a.opportunity_id && { label: "Oportunidad", value: <Link to={`${BASE}/opportunities/${a.opportunity_id}`} className="text-fam-action underline underline-offset-2">{a.opportunity_name || "Abrir oportunidad"}</Link> },
+          { label: "Cliente", value: a.account_id ? <Link to={`${BASE}/accounts/${a.account_id}`} className="text-blue-600 underline underline-offset-2">{customerOf(a)}</Link> : customerOf(a) },
+          a.opportunity_id && { label: "Oportunidad", value: <Link to={`${BASE}/opportunities/${a.opportunity_id}`} className="text-blue-600 underline underline-offset-2">{a.opportunity_name || "Abrir oportunidad"}</Link> },
           { label: "Fecha", value: whenOf(a) ? `${date(whenOf(a))}${time(whenOf(a)) ? ` · ${time(whenOf(a))}` : ""}` : "Sin fecha" },
           a.duration_minutes && { label: "Duración", value: `${a.duration_minutes} min` },
           { label: "Responsable", value: a.owner_name },
@@ -106,14 +106,14 @@ function ActivityPeek({ a }) {
       />
 
       {a.calendar_event_url && (
-        <a href={a.calendar_event_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-sm text-fam-action underline underline-offset-2">
+        <a href={a.calendar_event_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-sm text-blue-600 underline underline-offset-2">
           <FiExternalLink className="h-3.5 w-3.5" aria-hidden="true" /> Ver en Calendar
         </a>
       )}
 
       {(a.outcome || a.outcome_notes || a.next_step) && (
-        <div className="border-t border-fam-border pt-4">
-          <h3 className="mb-3 text-[13px] font-semibold text-fam-text">Cierre comercial</h3>
+        <div className="border-t border-slate-200 pt-4">
+          <h3 className="mb-3 text-[13px] font-semibold text-slate-900">Cierre comercial</h3>
           <DefList
             items={[
               { label: "Qué se logró", value: a.outcome ? <span className="whitespace-pre-wrap">{a.outcome}</span> : "Pendiente" },
@@ -124,15 +124,15 @@ function ActivityPeek({ a }) {
         </div>
       )}
 
-      <div className="border-t border-fam-border pt-4">
-        <h3 className="mb-2 text-[13px] font-semibold text-fam-text">Documentos <span className="fam-numeric font-normal text-fam-muted">{documents.length}</span></h3>
+      <div className="border-t border-slate-200 pt-4">
+        <h3 className="mb-2 text-[13px] font-semibold text-slate-900">Documentos <span className="fam-numeric font-normal text-slate-600">{documents.length}</span></h3>
         {documents.length === 0 ? (
-          <p className="text-sm text-fam-muted">Sin documentos adjuntos.</p>
+          <p className="text-sm text-slate-600">Sin documentos adjuntos.</p>
         ) : (
           <ul className="space-y-1.5">
             {documents.map((doc) => (
               <li key={doc.id}>
-                <a href={doc.drive_file_url} target="_blank" rel="noopener noreferrer" className="text-sm text-fam-action underline underline-offset-2">{doc.document_name || "Documento"}</a>
+                <a href={doc.drive_file_url} target="_blank" rel="noopener noreferrer" className="text-sm text-blue-600 underline underline-offset-2">{doc.document_name || "Documento"}</a>
               </li>
             ))}
           </ul>
@@ -238,12 +238,12 @@ export default function CrmActivitiesPage() {
                   <Group title="Sin fecha" items={groups.undated} selectedId={url.sel} onOpen={open} />
                 </>
               ) : (
-                <ul className="divide-y divide-fam-border">
+                <ul className="divide-y divide-slate-200">
                   {rows.map((a) => <ActivityRow key={a.id} a={a} selected={url.sel === a.id} onOpen={() => open(a)} />)}
                 </ul>
               )}
               {mayHaveMore && (
-                <div className="border-t border-fam-border px-4 py-3 text-center">
+                <div className="border-t border-slate-200 px-4 py-3 text-center">
                   <Btn onClick={() => setLimit((n) => n + PAGE)} loading={loading}>{loading ? "Cargando…" : "Cargar más"}</Btn>
                 </div>
               )}

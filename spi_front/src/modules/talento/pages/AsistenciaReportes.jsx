@@ -1046,7 +1046,13 @@ const STATUS_MAP = {
   lunch_open: { tone: "amber", label: "Almuerzo abierto" },
 };
 
-const MarksTable = ({ rows = [], onMarkClick = null }) => {
+// Horas extra del dia = suma de sus registros (marcacion + salidas que EMPIEZAN ese dia), regla del informe.
+const overtimeSecondsByDay = (records = []) => records.reduce((map, r) => {
+  map.set(r.key, (map.get(r.key) || 0) + Number(r.extraSeconds || 0));
+  return map;
+}, new Map());
+
+const MarksTable = ({ rows = [], onMarkClick = null, overtimeByDay = null }) => {
   if (!rows.length)
     return <EmptySection icon={FiClock} title="Sin marcaciones en este periodo" description="El colaborador no registra asistencia en el rango filtrado." />;
 
@@ -1110,13 +1116,18 @@ const MarksTable = ({ rows = [], onMarkClick = null }) => {
                 <td className="px-3 py-2 font-mono text-xs text-[#6B7280]">{renderMarkCell(regularizedMarks[1], true)}</td>
                 <td className="px-3 py-2 font-mono text-xs text-[#6B7280]">{renderMarkCell(regularizedMarks[2], true)}</td>
                 <td className="px-3 py-2 font-mono text-xs text-[#1F2937]">{renderMarkCell(regularizedMarks[3], false)}</td>
-                <td className="px-3 py-2 font-mono text-xs text-[#1F2937]">{fmtOvertime(row)}</td>
+                <td className="px-3 py-2 font-mono text-xs text-[#1F2937]">
+                  {overtimeByDay ? fmtDuration({ seconds: overtimeByDay.get(String(row.date || "").slice(0, 10)) || 0 }) : fmtOvertime(row)}
+                </td>
                 <td className="max-w-[150px] px-3 py-2 text-xs text-[#1F2937]">{row.operational_destination_city || "--"}</td>
                 <td className="px-3 py-2 font-mono text-[11px] text-[#6B7280]">{point ? `${point.lat.toFixed(5)}, ${point.lng.toFixed(5)}` : "--"}</td>
                 <td className="px-3 py-2">
                   {row.exception_type ? (
                     <div className="space-y-0.5">
                       <Badge tone="neutral">{String(row.exception_type).replace(/_/g, " ")}</Badge>
+                      {row.operational_start_date && String(row.operational_start_date).slice(0, 10) !== String(row.date || "").slice(0, 10) && (
+                        <p className="text-xs leading-tight text-amber-700">Continúa la salida del {fmtDate(row.operational_start_date)}; sus horas están en ese día.</p>
+                      )}
                       {row.exception_description && (
                         <p className="text-[11px] leading-tight text-[#6B7280]">{row.exception_description}</p>
                       )}
@@ -1279,16 +1290,45 @@ const BreachRow = ({ breach, onSchedule }) => {
 
 // ─── Overtime tab ─────────────────────────────────────────────────────────────
 
-const OvertimeTab = ({ rows, incidents }) => {
-  const unauthorizedDates = useMemo(
-    () => new Set(incidents.filter((i) => Number(i.real_overtime_hours || 0) > 0).map((i) => i.date)),
-    [incidents]
-  );
+const OVERTIME_SECTIONS = [
+  { key: "salida", label: "Salidas operacionales" },
+  { key: "teletrabajo", label: "Teletrabajo" },
+  { key: "marcacion", label: "Marcación (jornada en oficina)" },
+];
+const OVERTIME_TH = "px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-slate-600";
+const OVERTIME_TD = "px-3 py-2 text-xs text-slate-700";
 
-  const authorized = useMemo(
-    () => rows.filter((r) => Number(r.real_overtime_hours || 0) > 0 && !unauthorizedDates.has(r.date)),
-    [rows, unauthorizedDates]
-  );
+// Un registro por salida, teletrabajo o marcación, con la misma regla del informe de horas extras:
+// cada minuto se cuenta una vez y la salida que termina de madrugada aparece solo en su día de inicio, con (+1).
+const OvertimeRecordsTable = ({ records }) => (
+  <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
+    <table className="min-w-[760px] w-full text-sm">
+      <thead className="bg-slate-50">
+        <tr>
+          {["Fecha", "Inicio", "Fin", "Horas extra", "Recargo", "Tipo", "Destino / motivo"].map((h) => (
+            <th key={h} className={OVERTIME_TH}>{h}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {records.map((r, idx) => (
+          <tr key={`${r.key}-${r.entry}-${idx}`} className="border-t border-slate-100 hover:bg-slate-50">
+            <td className={`${OVERTIME_TD} whitespace-nowrap font-mono`}>{fmtDate(r.key)}</td>
+            <td className={`${OVERTIME_TD} font-mono`}>{r.entry}</td>
+            <td className={`${OVERTIME_TD} whitespace-nowrap font-mono`}>{r.exit}</td>
+            <td className={`${OVERTIME_TD} whitespace-nowrap font-mono font-semibold text-emerald-700`}>{r.extra}</td>
+            <td className={`${OVERTIME_TD} whitespace-nowrap`}>{r.rate}</td>
+            <td className={OVERTIME_TD}>{r.section === "marcacion" ? "Marcación" : r.kind}</td>
+            <td className={OVERTIME_TD}>{r.section === "marcacion" ? "--" : r.basis}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+);
+
+const OvertimeTab = ({ records, openExits, incidents }) => {
+  const withHours = useMemo(() => records.filter((r) => Number(r.extraSeconds || 0) > 0), [records]);
 
   const unauthorized = useMemo(
     () => incidents.filter((i) => Number(i.real_overtime_hours || 0) > 0),
@@ -1297,32 +1337,34 @@ const OvertimeTab = ({ rows, incidents }) => {
 
   return (
     <div className="p-4 space-y-0">
-      <SectionDivider label="Con permiso" count={authorized.length} />
-      {authorized.length ? (
-        <div className="overflow-x-auto rounded-[12px] border border-[#F3F4F6]">
-          <table className="min-w-full text-sm">
-            <thead>
-              <tr className="border-b border-[#F3F4F6]">
-                {["Fecha", "Horas extra", "Entrada", "Salida", "Tipo excepcion"].map((h) => (
-                  <th key={h} className="px-3 py-2 text-left text-[10px] font-semibold uppercase tracking-wider text-[#6B7280]">{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#F9FAFB]">
-              {authorized.map((r) => (
-                <tr key={r.date} className="hover:bg-[#F9FAFB]">
-                  <td className="px-3 py-2 font-mono text-xs text-[#1F2937]">{fmtDate(r.date)}</td>
-                  <td className="px-3 py-2 font-mono text-xs font-semibold text-[#16A34A]">{fmtOvertime(r)}</td>
-                  <td className="px-3 py-2 font-mono text-xs text-[#6B7280]">{fmtTime(r.entry_time)}</td>
-                  <td className="px-3 py-2 font-mono text-xs text-[#6B7280]">{fmtTime(r.exit_time)}</td>
-                  <td className="px-3 py-2 text-xs text-[#6B7280]">{r.exception_type ? String(r.exception_type).replace(/_/g, " ") : "--"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : (
-        <EmptySection icon={FiCheck} title="Sin horas extra con permiso" description="No se detectaron horas extra autorizadas en este periodo." />
+      <p className="mb-3 rounded-2xl border border-sky-100 bg-sky-50 px-4 py-3 text-xs text-slate-700">
+        Cada salida, teletrabajo y marcación se muestra por separado, con su hora real de inicio y fin. (+1) indica que terminó al día siguiente; ese tiempo no se repite en el otro día. Si dos registros se cruzan, el tiempo compartido se cuenta una sola vez.
+      </p>
+      {OVERTIME_SECTIONS.map((section) => {
+        const list = withHours.filter((r) => r.section === section.key);
+        return (
+          <div key={section.key}>
+            <SectionDivider label={section.label} count={list.length} />
+            {list.length ? (
+              <OvertimeRecordsTable records={list} />
+            ) : (
+              <EmptySection icon={FiCheck} title={`Sin horas extra en ${section.label.toLowerCase()}`} description="No hay registros con horas extra en este periodo." />
+            )}
+          </div>
+        );
+      })}
+
+      {openExits.length > 0 && (
+        <>
+          <SectionDivider label="Salidas sin regreso registrado a tiempo (no se suman)" count={openExits.length} />
+          <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
+            {openExits.map((o, idx) => (
+              <p key={`${o.key}-${idx}`}>
+                {fmtDate(o.key)} {o.entry} → {o.exit}: {o.kind} ({o.basis}). Declarar las horas reales.
+              </p>
+            ))}
+          </div>
+        </>
       )}
 
       <SectionDivider label="Sin permiso (detectadas por el sistema)" count={unauthorized.length} />
@@ -2226,8 +2268,9 @@ const ExpedientePanel = ({ detail, loading, onScheduleMeeting, onDownloadRh, pLa
     { label: "Marcaciones",     value: summary.attendance_days ?? "--",  tone: "default" },
     { label: "Cerradas",        value: summary.completed_days ?? "--",   tone: "green" },
     { label: "Incumplimientos", value: breachCount,                       tone: breachCount > 0 ? "red" : "green" },
-    { label: "Extra por marcación", value: fmtOvertime(summary), tone: "default" },
-    { label: "Extra por salidas y teletrabajo", value: fmtDuration({ seconds: summary.declared_overtime_seconds }), tone: "default" },
+    { label: "Extra por marcación", value: fmtDuration({ seconds: summary.system_overtime_seconds }), tone: "default" },
+    { label: "Extra en salidas operacionales", value: fmtDuration({ seconds: summary.operational_overtime_seconds }), tone: "default" },
+    { label: "Extra en teletrabajo", value: fmtDuration({ seconds: summary.telework_overtime_seconds }), tone: "default" },
     { label: "Total horas extra", value: fmtDuration({ seconds: summary.report_overtime_seconds }), tone: "default" },
     { label: "Horas oper.",     value: fmtHours(summary.operational_hours),   tone: "default" },
   ];
@@ -2314,7 +2357,11 @@ const ExpedientePanel = ({ detail, loading, onScheduleMeeting, onDownloadRh, pLa
 
         {activeTab === TABS.MARKS && (
           <div className="p-4">
-            <MarksTable rows={rows} onMarkClick={setSelectedMark} />
+            <MarksTable
+              rows={rows}
+              onMarkClick={setSelectedMark}
+              overtimeByDay={Array.isArray(detail.data.overtime_records) ? overtimeSecondsByDay(detail.data.overtime_records) : null}
+            />
           </div>
         )}
 
@@ -2342,7 +2389,13 @@ const ExpedientePanel = ({ detail, loading, onScheduleMeeting, onDownloadRh, pLa
           </div>
         )}
 
-        {activeTab === TABS.OVERTIME && <OvertimeTab rows={rows} incidents={incidents} />}
+        {activeTab === TABS.OVERTIME && (
+          <OvertimeTab
+            records={Array.isArray(detail.data.overtime_records) ? detail.data.overtime_records : []}
+            openExits={Array.isArray(detail.data.overtime_open_exits) ? detail.data.overtime_open_exits : []}
+            incidents={incidents}
+          />
+        )}
 
         {activeTab === TABS.EXITS && <ExitsTab rows={rows} onMarkClick={setSelectedMark} />}
 

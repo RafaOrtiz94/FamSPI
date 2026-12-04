@@ -144,7 +144,7 @@ export function OpportunityFieldsModal({ title, description, initial = {}, accou
   return (
     <Modal open title={title} onClose={onClose} maxWidth="max-w-xl" disableClose={busy}>
       <form onSubmit={submit} noValidate>
-        {description && <p className="mb-4 text-sm text-fam-muted">{description}</p>}
+        {description && <p className="mb-4 text-sm text-slate-600">{description}</p>}
         <ErrorNote message={error} className="mb-4" />
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="sm:col-span-2">
@@ -198,13 +198,13 @@ export function AccountLinkModal({ lead, opportunity, accounts, onClose, onLinke
 
   return (
     <Modal open title="Vincular cuenta" onClose={onClose} maxWidth="max-w-md" disableClose={busy}>
-      {lead && <p className="mb-4 text-sm text-fam-muted">El lead no cambia de etapa: solo queda asociado a la cuenta para sus contactos y seguimiento.</p>}
+      {lead && <p className="mb-4 text-sm text-slate-600">El lead no cambia de etapa: solo queda asociado a la cuenta para sus contactos y seguimiento.</p>}
       <ErrorNote message={error} className="mb-4" />
       <Field label="Cuenta existente">{(p) => <AccountSelect {...p} accounts={accounts} value={selectedId} onChange={(e) => setSelectedId(e.target.value)} />}</Field>
       <div className="mt-3 flex justify-end">
         <Btn variant="primary" onClick={linkExisting} disabled={!selectedId || busy}>Vincular</Btn>
       </div>
-      <form onSubmit={createAndLink} className="mt-5 border-t border-fam-border pt-4">
+      <form onSubmit={createAndLink} className="mt-[1.25rem] border-t border-slate-200 pt-4">
         <Field label="O crea una cuenta nueva">{(p) => <TextInput {...p} value={newName} onChange={(e) => setNewName(e.target.value)} maxLength={255} placeholder="Nombre de la cuenta" />}</Field>
         <div className="mt-3 flex flex-wrap justify-end gap-2">
           <Btn onClick={onClose} disabled={busy}>Cancelar</Btn>
@@ -229,10 +229,10 @@ export function AccountPeekModal({ accountId, onClose }) {
   return (
     <Modal open title="Cuenta" onClose={onClose} maxWidth="max-w-md" closeOnBackdrop>
       {state.loading ? <Skeleton className="h-24 w-full" /> : !a ? (
-        <p className="text-sm text-fam-muted">No se pudo cargar la cuenta.</p>
+        <p className="text-sm text-slate-600">No se pudo cargar la cuenta.</p>
       ) : (
         <>
-          <p className="mb-3 text-base font-semibold text-fam-text">{a.account_name}</p>
+          <p className="mb-3 text-base font-semibold text-slate-900">{a.account_name}</p>
           <DefList
             columns={2}
             items={[
@@ -242,7 +242,7 @@ export function AccountPeekModal({ accountId, onClose }) {
               { label: "Ciudad", value: a.city },
             ]}
           />
-          <div className="mt-5 flex justify-end">
+          <div className="mt-[1.25rem] flex justify-end">
             <Btn variant="primary" to={`/dashboard/crm-fam/accounts/${a.id}`}>Abrir cuenta</Btn>
           </div>
         </>
@@ -253,7 +253,7 @@ export function AccountPeekModal({ accountId, onClose }) {
 
 // ─── Contactos con canales directos (tel:, sms:, mailto: y wa.me los resuelve el dispositivo) ──
 const digits = (phone) => String(phone).replace(/[^\d+]/g, "");
-const CHANNEL = "inline-flex h-9 w-9 items-center justify-center rounded-lg border border-fam-border text-fam-muted transition-colors duration-100 hover:bg-fam-subtle hover:text-fam-text";
+const CHANNEL = "inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors duration-100 hover:bg-slate-50 hover:text-slate-900";
 
 export function ContactChannels({ contact }) {
   const phone = contact.mobile || contact.phone;
@@ -288,14 +288,14 @@ export function ContactsModal({ title, accountId, seed = [], onAddContact, onClo
       {contacts === null ? (
         <div className="space-y-2"><Skeleton className="h-12 w-full" /><Skeleton className="h-12 w-full" /></div>
       ) : contacts.length === 0 ? (
-        <p className="text-sm text-fam-muted">{accountId ? "Esta cuenta aún no tiene contactos." : "Aún no hay contactos registrados."}</p>
+        <p className="text-sm text-slate-600">{accountId ? "Esta cuenta aún no tiene contactos." : "Aún no hay contactos registrados."}</p>
       ) : (
-        <ul className="divide-y divide-fam-border">
+        <ul className="divide-y divide-slate-200">
           {contacts.map((c) => (
             <li key={c.id} className="flex items-center justify-between gap-3 py-2.5 first:pt-0">
               <span className="min-w-0">
-                <span className="block truncate text-sm font-medium text-fam-text">{c.full_name || [c.first_name, c.last_name].filter(Boolean).join(" ") || "Contacto sin nombre"}</span>
-                <span className="block truncate text-[13px] text-fam-muted">{[c.job_title, c.mobile || c.phone, c.email].filter(Boolean).join(" · ") || "Sin datos de contacto"}</span>
+                <span className="block truncate text-sm font-medium text-slate-900">{c.full_name || [c.first_name, c.last_name].filter(Boolean).join(" ") || "Contacto sin nombre"}</span>
+                <span className="block truncate text-[13px] text-slate-600">{[c.job_title, c.mobile || c.phone, c.email].filter(Boolean).join(" · ") || "Sin datos de contacto"}</span>
               </span>
               <ContactChannels contact={c} />
             </li>
@@ -303,7 +303,7 @@ export function ContactsModal({ title, accountId, seed = [], onAddContact, onClo
         </ul>
       )}
       {onAddContact && (
-        <div className="mt-5 flex justify-end">
+        <div className="mt-[1.25rem] flex justify-end">
           <Btn icon={FiPlus} onClick={onAddContact}>Agregar contacto</Btn>
         </div>
       )}
@@ -350,18 +350,18 @@ export function PurchasePickerModal({ opportunity, onClose, onCreated }) {
   if (flow === "private") return <PrivatePurchaseRequestModal isOpen onClose={onClose} onSuccess={(r) => done(r, "private")} />;
   if (flow === "public") return <NewPurchaseRequestModal isOpen onClose={onClose} onSuccess={(r) => done(r, "public")} />;
 
-  const option = "w-full rounded-lg border border-fam-border px-4 py-3 text-left transition-colors duration-100 hover:bg-fam-subtle";
+  const option = "w-full rounded-lg border border-slate-200 px-4 py-3 text-left transition-colors duration-100 hover:bg-slate-50";
   return (
     <Modal open title="Requerimiento de compra" onClose={onClose} maxWidth="max-w-md" closeOnBackdrop>
-      <p className="mb-4 text-sm text-fam-muted">Elige el tipo de proceso para “{opportunity.name}”.</p>
+      <p className="mb-4 text-sm text-slate-600">Elige el tipo de proceso para “{opportunity.name}”.</p>
       <div className="space-y-2">
         <button type="button" onClick={() => setFlow("private")} className={option}>
-          <span className="block text-sm font-medium text-fam-text">Compra privada</span>
-          <span className="block text-[13px] text-fam-muted">Venta, alquiler o comodato a cliente final</span>
+          <span className="block text-sm font-medium text-slate-900">Compra privada</span>
+          <span className="block text-[13px] text-slate-600">Venta, alquiler o comodato a cliente final</span>
         </button>
         <button type="button" onClick={() => setFlow("public")} className={option}>
-          <span className="block text-sm font-medium text-fam-text">Compra pública</span>
-          <span className="block text-[13px] text-fam-muted">Proceso con entidad pública (pasa a ACP)</span>
+          <span className="block text-sm font-medium text-slate-900">Compra pública</span>
+          <span className="block text-[13px] text-slate-600">Proceso con entidad pública (pasa a ACP)</span>
         </button>
       </div>
     </Modal>

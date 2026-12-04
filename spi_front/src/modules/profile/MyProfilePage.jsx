@@ -25,6 +25,12 @@ import {
   MARITAL_STATUS_OPTIONS,
 } from "../talento/components/collaboratorProfileDefinitions";
 
+
+const ROLE_NAMES = { jefe_ti: "Jefe de TI", ti: "TI", comercial: "Asesor comercial", jefe_comercial: "Jefe comercial", acp_comercial: "ACP comercial",
+  backoffice_comercial: "Backoffice comercial", jefe_operaciones: "Jefe de operaciones", jefe_logistica: "Jefe de logística", jefe_calidad: "Jefe de calidad",
+  jefe_financiero: "Jefe financiero", talento_humano: "Talento Humano", jefe_talento_humano: "Jefe de Talento Humano", gerencia_general: "Gerencia General" };
+const roleName = (r) => ROLE_NAMES[String(r || "").toLowerCase()] || String(r || "Sin rol").replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+
 const emptyMetadata = {
   phone: "",
   personal: {
@@ -295,7 +301,7 @@ const SummaryMetric = ({ label, value, tone = "slate" }) => {
 
   return (
     <div className={`rounded-2xl border px-4 py-3 ${toneClass}`}>
-      <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+      <p className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">
         {label}
       </p>
       <p className="mt-2 break-words text-sm font-semibold">{value}</p>
@@ -372,7 +378,7 @@ const MyProfilePage = ({ embedded = false }) => {
   const reviewSummary = useMemo(() => {
     if (!hasCompleteReviewData) {
       return {
-        label: "Revision incompleta",
+        label: "Revisión incompleta",
         tone: "amber",
         nextDue: `${reviewMissingFields.length} campo(s) clave pendiente(s)`,
       };
@@ -390,7 +396,7 @@ const MyProfilePage = ({ embedded = false }) => {
     const lastDate = new Date(last);
     if (Number.isNaN(lastDate.getTime())) {
       return {
-        label: "Revision no valida",
+        label: "Revisión no válida",
         tone: "amber",
         nextDue: "Actualiza tu informacion",
       };
@@ -400,7 +406,7 @@ const MyProfilePage = ({ embedded = false }) => {
     const remaining = Math.max(0, 365 - Math.floor(diffDays));
     if (diffDays >= 365) {
       return {
-        label: "Revision vencida",
+        label: "Revisión vencida",
         tone: "amber",
         nextDue: "Debe actualizarse",
       };
@@ -667,7 +673,7 @@ const MyProfilePage = ({ embedded = false }) => {
   return (
     <>
       <div className={rootClass}>
-        <header className="rounded-2xl border border-slate-200 bg-white p-5 shadow-[0_2px_10px_rgba(0,0,0,0.06)]">
+        <header className="relative overflow-hidden rounded-2xl border border-sky-100 bg-gradient-to-br from-sky-50 via-white to-indigo-50 p-4 sm:rounded-3xl sm:p-6">
           <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
             <div className="flex min-w-0 items-start gap-4">
               <div className="relative shrink-0">
@@ -683,7 +689,7 @@ const MyProfilePage = ({ embedded = false }) => {
                   )}
                 </div>
                 <PunctualityWinnerBadge visible={isPunctualityLeader} size="lg" />
-                <label className="absolute bottom-0 right-0 flex h-10 w-10 cursor-pointer items-center justify-center rounded-full bg-primary text-white shadow-[0_2px_10px_rgba(0,0,0,0.06)] transition hover:bg-primary-dark active:scale-[0.97]">
+                <label className="absolute bottom-0 right-0 flex h-10 w-10 cursor-pointer items-center justify-center rounded-full bg-blue-600 text-white shadow-[0_2px_10px_rgba(0,0,0,0.06)] transition hover:bg-blue-700 active:scale-[0.97]">
                   <FiCamera size={16} />
                   <input
                     type="file"
@@ -695,10 +701,10 @@ const MyProfilePage = ({ embedded = false }) => {
               </div>
 
               <div className="min-w-0">
-                <p className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">
+                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-sky-700">
                   Mi perfil
                 </p>
-                <h1 className="mt-1 text-2xl font-bold text-slate-900">
+                <h1 className="mt-1 text-xl font-semibold text-slate-900 sm:text-2xl">
                   {identity?.fullname || "Nombre no disponible"}
                 </h1>
                 <p className="mt-1 break-all text-sm text-slate-500">
@@ -709,11 +715,11 @@ const MyProfilePage = ({ embedded = false }) => {
                   {" · "}
                   {metadata?.laboral?.telefono_celular_famproject ||
                     metadata?.phone ||
-                    "Sin numero asignado por TI"}
+                    "Sin número asignado por TI"}
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2">
                   <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700">
-                    {identity?.role || "Sin rol"}
+                    {roleName(identity?.role)}
                   </span>
                   <span
                     className={`rounded-full px-3 py-1 text-xs font-semibold ${
@@ -722,7 +728,7 @@ const MyProfilePage = ({ embedded = false }) => {
                         : "bg-emerald-50 text-emerald-700"
                     }`}
                   >
-                    {needsReview ? "Revision pendiente" : "Datos vigentes"}
+                    {needsReview ? "Revisión pendiente" : "Datos vigentes"}
                   </span>
                 </div>
               </div>
@@ -733,7 +739,7 @@ const MyProfilePage = ({ embedded = false }) => {
                 type="button"
                 onClick={handleSave}
                 disabled={saving || !hasPendingChanges || loadFailed}
-                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl bg-primary px-4 py-2 text-sm font-semibold text-white transition hover:bg-primary-dark active:scale-[0.97] disabled:cursor-not-allowed disabled:bg-slate-400"
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-700 active:scale-[0.97] disabled:cursor-not-allowed disabled:bg-slate-400"
               >
                 <FiSave size={16} />
                 {saving ? "Guardando..." : "Guardar cambios"}
@@ -750,14 +756,14 @@ const MyProfilePage = ({ embedded = false }) => {
                 onClick={openReviewModal}
                 className="inline-flex min-h-11 items-center justify-center rounded-2xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 active:scale-[0.97]"
               >
-                Revision anual
+                Revisión anual
               </button>
             </div>
           </div>
 
           <div className="mt-5 grid gap-3 md:grid-cols-3">
             <SummaryMetric
-              label="Revision anual"
+              label="Revisión anual"
               value={reviewSummary.label}
               tone={reviewSummary.tone}
             />
@@ -872,7 +878,7 @@ const MyProfilePage = ({ embedded = false }) => {
               type="button"
               onClick={handleSave}
               disabled={saving || !hasPendingChanges || loadFailed}
-              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl bg-primary px-4 py-2 text-sm font-semibold text-white transition hover:bg-primary-dark active:scale-[0.97] disabled:cursor-not-allowed disabled:bg-slate-400"
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-700 active:scale-[0.97] disabled:cursor-not-allowed disabled:bg-slate-400"
             >
               <FiSave size={16} />
               {saving ? "Guardando..." : "Guardar expediente"}
@@ -999,7 +1005,7 @@ const MyProfilePage = ({ embedded = false }) => {
               type="button"
               onClick={handleSaveAnnualReview}
               disabled={saving}
-              className="min-h-11 rounded-2xl bg-primary px-4 py-2 text-sm font-semibold text-white transition hover:bg-primary-dark active:scale-[0.97] disabled:cursor-not-allowed disabled:bg-slate-400"
+              className="min-h-11 rounded-2xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-700 active:scale-[0.97] disabled:cursor-not-allowed disabled:bg-slate-400"
             >
               {saving ? "Guardando..." : "Guardar actualizacion"}
             </button>

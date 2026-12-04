@@ -35,25 +35,25 @@ const CA0101AuthModal = ({ isOpen, onClose, onAuthenticated, actionLabel }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-sm">
-      <div className="bg-gray-900 border border-red-500/30 rounded-xl p-8 w-[400px] shadow-[0_0_50px_rgba(239,68,68,0.15)] relative">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-50">
+      <div className="bg-white border border-red-200 rounded-xl p-8 w-[400px] shadow-[0_0_50px_rgba(239,68,68,0.15)] relative">
         <button 
            onClick={onClose}
-           className="absolute top-4 right-4 text-gray-500 hover:text-white"
+           className="absolute top-4 right-4 text-slate-600 hover:text-slate-900"
         >
           ✕
         </button>
 
         <div className="mb-6 flex flex-col items-center">
-          <div className="w-16 h-16 bg-red-500/20 rounded-full flex items-center justify-center text-red-500 mb-4 border border-red-500/50">
+          <div className="w-16 h-16 bg-red-50 rounded-full flex items-center justify-center text-red-500 mb-4 border border-red-200">
             <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
             </svg>
           </div>
-          <h3 className="text-xl font-bold text-white tracking-widest uppercase">
+          <h3 className="text-xl font-bold text-slate-900 tracking-widest uppercase">
             Firma GXP Requerida
           </h3>
-          <p className="text-xs text-gray-400 mt-2 text-center uppercase tracking-widest font-semibold">
+          <p className="text-xs text-slate-600 mt-2 text-center uppercase tracking-widest font-semibold">
             {actionLabel || "Autorización de Calidad"}
           </p>
         </div>
@@ -61,19 +61,19 @@ const CA0101AuthModal = ({ isOpen, onClose, onAuthenticated, actionLabel }) => {
         <form onSubmit={handleVerify}>
           <div className="space-y-4">
             {errorDesc && (
-              <div className="bg-red-500/20 border border-red-500/50 text-red-400 text-xs p-3 rounded text-center font-bold">
+              <div className="bg-red-50 border border-red-200 text-red-700 text-xs p-3 rounded text-center font-bold">
                 {errorDesc}
               </div>
             )}
             <div>
-              <label className="block text-xs text-gray-400 uppercase tracking-widest font-bold mb-2">
+              <label className="block text-xs text-slate-600 uppercase tracking-widest font-bold mb-2">
                 Clave de Seguridad o Token 2FA
               </label>
               <input
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="w-full bg-black/50 border border-white/20 rounded px-4 py-3 text-white focus:outline-none focus:border-red-500 focus:ring-1 focus:ring-red-500 transition-all font-mono tracking-widest text-center"
+                className="w-full bg-slate-50 border border-slate-200 rounded px-4 py-3 text-slate-900 focus:outline-none focus:border-red-500 focus:ring-1 focus:ring-red-500 transition-all font-mono tracking-widest text-center"
                 placeholder="••••••••"
                 required
               />
@@ -84,12 +84,11 @@ const CA0101AuthModal = ({ isOpen, onClose, onAuthenticated, actionLabel }) => {
             <button
               type="submit"
               disabled={loading || !password}
-              className={`w-full py-3 rounded text-sm font-bold uppercase transition-all shadow-lg
-                ${loading || !password ? 'bg-gray-700 text-gray-500 cursor-not-allowed' : 'bg-red-600 hover:bg-red-500 text-white shadow-red-500/50'}`}
+              className={`w-full py-3 rounded text-sm font-bold uppercase transition-all shadow-lg ${loading || !password ? 'bg-gray-700 text-slate-600 cursor-not-allowed' : 'bg-red-600 hover:bg-red-500 text-white '}`}
             >
               {loading ? 'Verificando...' : 'Firmar y Aplicar Traspaso'}
             </button>
-            <p className="text-[10px] text-gray-500 mt-4 text-center">
+            <p className="text-xs text-slate-600 mt-4 text-center">
               Al firmar, asume responsabilidad legal sobre el registro maestro según ISO 9001 y políticas organizacionales.
             </p>
           </div>

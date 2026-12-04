@@ -27,6 +27,18 @@ Al aprobar (`requests.service.js#processClientRequest`), lo único que pasa es `
 
 ---
 
+## Solicitudes de cliente nuevo: UN solo lugar (desde 2026-11-30)
+
+Todo el ciclo (pedir, seguir, revisar, aprobar, rechazar y checklist de calidad) vive en la pestaña **Solicitudes** de Gestión de clientes (`Clientes.jsx` → `components/ClientRequestsTab.jsx`, URL `?tab=solicitudes`). La revisión es `backoffice/pages/ClientRequestReview.jsx` embebida (props `requestId` + `onClose`).
+- Roles: revisan (ven todas) `backoffice_comercial` (+extra_roles), `calidad`, `jefe_calidad`; piden y ven las suyas comercial, jefe comercial, ACP. `calidad/jefe_calidad` ven SOLO esta pestaña (roleView `calidad`, sin cartera ni tablero de visitas).
+- Un solo camino para pedir: el modal "Solicitar cliente nuevo" de Clientes (`NewClientRequestForm`). Enlaces antiguos llegan con `/dashboard/comercial/clientes?nuevo=1` y abren el modal.
+- Rutas antiguas que ahora REDIRIGEN: `/dashboard/backoffice/client-requests`, `/dashboard/backoffice/client-request/:id`, `/dashboard/comercial/new-client-request`.
+- Borrados (no los busques): `ClientRequests.jsx`, `NewClientRequest.jsx`, `ClientApprovalsWidget.jsx`, `BackofficeClientRequestsKpiWidget.jsx`, `MyNewClientRequestsCard.jsx`. El menú ya no tiene "Solicitudes Cliente".
+- Pendiente de unificar: la lista "Solicitudes de Clientes" dentro del hub `Solicitudes.jsx` (su botón "Nueva" ya navega a Clientes) y `RequestsPage.jsx` (`/requests`, usa `ClientRequestManagement`).
+- Bug que existió: el botón "Solicitar cliente nuevo" de Clientes llamaba a `useRequestModals().openModal('CLIENT')`, un hook local que nadie dibujaba (no hacía nada).
+
+---
+
 ## La tabla `clients` (migración `007_clients_and_approvals.sql`) es código muerto
 
 Existe una tabla `clients` con campos encriptados (`razon_social`, `ruc`, `ruc_hash`, etc.) y un servicio dedicado `backend/src/services/clients.service.js` (`createClientFromRequest`, con lista de `ENCRYPTED_FIELDS`). **No confundir con** `backend/src/modules/clients/clients.service.js` (el real, en uso). La tabla `clients` legacy:

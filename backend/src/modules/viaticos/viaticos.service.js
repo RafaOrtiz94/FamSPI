@@ -1600,7 +1600,14 @@ async function resolveReferencedVisit(sourceType, sourceId) {
 
 async function getAllowanceById(allowanceId) {
   const { rows } = await db.query(
-    `SELECT ta.*, ae.operational_category AS source_operational_category
+    `SELECT ta.*, ae.operational_category AS source_operational_category,
+            CASE WHEN ta.source_type = 'operational_exit' THEN (
+              SELECT COALESCE(SUM(w.fuel_budget_amount), 0) FROM travel_allowances w
+               WHERE w.requester_user_id = ta.requester_user_id
+                 AND w.visit_date >= date_trunc('week', ta.visit_date)::date
+                 AND w.visit_date < (date_trunc('week', ta.visit_date) + INTERVAL '7 days')::date
+                 AND w.source_type = 'operational_exit' AND COALESCE(w.processing_state, '') <> 'anulado'
+            ) ELSE 0 END AS weekly_fuel_budget
        FROM travel_allowances ta
        LEFT JOIN attendance_exceptions ae
          ON ta.source_type = 'operational_exit' AND ae.id = ta.source_id
@@ -3990,6 +3997,7 @@ async function listAllowanceInvoices({ allowanceId, actorUser }) {
       FROM travel_allowance_invoices i
       LEFT JOIN travel_allowance_documents d ON d.id = i.document_id
       WHERE i.allowance_id = $1
+        AND i.document_type = 'factura_sri'
       ORDER BY i.issue_date ASC, i.id ASC
     `,
     [allowanceId]
@@ -4314,6 +4322,92 @@ async function setKmRate({ ratePerKm, validFrom, actorUser }) {
 }
 
 // Precio del galon por tipo de combustible (lo registra jefe_financiero cada mes; rige desde valid_from).
+const OPERATIONAL_EXIT_TYPES = ["operacion_campo", "operacion_de_campo", "salida_oficina", "viaje", "campo"];
+
+// Combustible de la semana (lunes a domingo, hora de Ecuador) del propio colaborador: lo que FAM reconoce con
+// sus salidas con vehiculo personal ya cerradas, lo que ya cargo en facturas y la salida en curso, que aun no
+// cuenta porque el km final se conoce al cerrarla. Devuelve applies=false si no tiene salidas con vehiculo propio.
+async function getMyWeeklyFuel({ actorUser }) {
+  await ensureSchema();
+  const userId = Number(actorUser?.id);
+  if (!Number.isInteger(userId) || userId <= 0) {
+    const error = new Error("Sesion invalida"); error.status = 401; throw error;
+  }
+  const weekSql = `date_trunc('week', (NOW() AT TIME ZONE 'America/Guayaquil')::date)::date`;
+  const { rows: [week] } = await db.query(`SELECT ${weekSql} AS start, (${weekSql} + 6) AS "end"`);
+  const { rows: exits } = await db.query(
+    `SELECT ta.id, ta.visit_date, ta.city, ta.distance_km, ta.fuel_consumption_l_100km, ta.fuel_type,
+            ta.fuel_gallons, ta.fuel_price_per_gallon, ta.fuel_budget_amount,
+            COALESCE(ta.fuel_consumption_l_100km, ae.fuel_consumption_l_100km) AS consumption
+       FROM travel_allowances ta
+       JOIN attendance_exceptions ae ON ae.id = ta.source_id
+      WHERE ta.requester_user_id = $1 AND ta.source_type = 'operational_exit'
+        AND ta.visit_date >= $2::date AND ta.visit_date <= $3::date
+        AND COALESCE(ta.processing_state, '') <> 'anulado' AND COALESCE(ta.annulled_manually, FALSE) = FALSE
+        AND ae.uses_personal_vehicle = TRUE
+        AND (ta.fuel_budget_amount IS NOT NULL OR COALESCE(ae.fuel_consumption_l_100km, 0) > 0)
+      ORDER BY ta.visit_date, ta.id`,
+    [userId, week.start, week.end]
+  );
+  const { rows: [loaded] } = await db.query(
+    `SELECT COALESCE(SUM(i.total), 0) AS total, COALESCE(SUM(COALESCE(i.reimbursable_amount, i.total)), 0) AS recognized
+       FROM travel_allowance_invoices i
+       JOIN travel_allowances ta ON ta.id = i.allowance_id
+      WHERE ta.requester_user_id = $1 AND ta.source_type = 'operational_exit'
+        AND ta.visit_date >= $2::date AND ta.visit_date <= $3::date
+        AND COALESCE(ta.processing_state, '') <> 'anulado' AND COALESCE(ta.annulled_manually, FALSE) = FALSE
+        AND ta.fuel_budget_amount IS NOT NULL
+        AND i.category = 'combustible' AND COALESCE(i.status, '') <> 'rechazada'
+        AND COALESCE(i.excluded_from_km_settlement, FALSE) = FALSE`,
+    [userId, week.start, week.end]
+  );
+  const { rows: active } = await db.query(
+    `SELECT ae.id, ae.start_time, ae.odometer_start_km,
+            COALESCE(NULLIF(BTRIM(ae.operational_destination_label), ''), NULLIF(BTRIM(ae.operational_destination_city), ''), 'Salida operacional') AS destination
+       FROM attendance_exceptions ae
+      WHERE ae.user_id = $1 AND UPPER(COALESCE(ae.status, '')) = 'ACTIVE' AND ae.uses_personal_vehicle = TRUE
+        AND LOWER(COALESCE(ae.type, '')) = ANY($2::text[])
+        AND LOWER(COALESCE(ae.operational_category, '')) <> 'teletrabajo'
+      ORDER BY ae.start_time DESC LIMIT 1`,
+    [userId, OPERATIONAL_EXIT_TYPES]
+  );
+
+  const num = (v) => (v === null || v === undefined ? null : Number(v));
+  const items = exits.map((r) => ({
+    id: r.id,
+    visit_date: r.visit_date,
+    destination: r.city,
+    km: num(r.distance_km),
+    consumption_l_100km: num(r.consumption),
+    fuel_type: r.fuel_type,
+    fuel_type_label: FUEL_TYPE_LABELS[r.fuel_type] || null,
+    gallons: num(r.fuel_gallons),
+    price_per_gallon: num(r.fuel_price_per_gallon),
+    amount: num(r.fuel_budget_amount),
+    // Con consumo pero sin precio del galon vigente: aun no tiene valor calculado.
+    missing_price: r.fuel_budget_amount === null,
+  }));
+  const counted = items.filter((i) => i.amount !== null);
+  const budget = round2(counted.reduce((s, i) => s + i.amount, 0));
+  const recognized = round2(Number(loaded.recognized || 0));
+  return {
+    applies: items.length > 0 || active.length > 0,
+    week_start: week.start,
+    week_end: week.end,
+    budget,
+    gallons: Number(counted.reduce((s, i) => s + (i.gallons || 0), 0).toFixed(3)),
+    km: round2(counted.reduce((s, i) => s + (i.km || 0), 0)),
+    invoices_total: round2(Number(loaded.total || 0)),
+    recognized,
+    remaining: round2(Math.max(0, budget - recognized)),
+    missing_price: items.filter((i) => i.missing_price).length,
+    exits: items,
+    in_progress: active[0]
+      ? { id: active[0].id, start_time: active[0].start_time, destination: active[0].destination, odometer_start_km: num(active[0].odometer_start_km) }
+      : null,
+  };
+}
+
 async function listFuelPrices({ actorUser }) {
   await ensureSchema();
   assertViaticosAccess(actorUser);
@@ -5899,6 +5993,36 @@ async function listPurchasesNoInvoice({ allowanceId, actorUser }) {
   return rows;
 }
 
+async function updatePurchaseNoInvoice({ purchaseId, description, total, purchaseDate, justification, expenseMode, actorUser, viaWizard }) {
+  assertViaticosAccess(actorUser);
+  const { rows } = await db.query(`SELECT p.*, ta.requester_email FROM travel_allowance_purchases_no_invoice p JOIN travel_allowances ta ON ta.id = p.allowance_id WHERE p.id = $1`, [purchaseId]);
+  const purchase = rows[0];
+  if (!purchase) { const err = new Error("Compra sin factura no encontrada"); err.status = 404; throw err; }
+  const allowance = await getAllowanceById(purchase.allowance_id);
+  assertAllowanceAccess(allowance, actorUser);
+  await assertKmSettlementUnlocked(purchase.allowance_id);
+  assertWizardProcessingFlow({ allowance, actorUser, viaWizard, actionLabel: "editar compras sin factura" });
+  const normalizedExpenseMode = normalizeExpenseMode(expenseMode);
+  if (!normalizedExpenseMode) { const err = new Error("Debes indicar si la compra es con tarjeta o sin tarjeta"); err.status = 400; throw err; }
+  const result = await db.query(`UPDATE travel_allowance_purchases_no_invoice SET description = $1, total = $2, purchase_date = $3, justification = $4, expense_mode = $5, updated_at = NOW() WHERE id = $6 RETURNING *`, [description, total, purchaseDate, justification, normalizedExpenseMode, purchaseId]);
+  await recalculateAllowanceTotals(purchase.allowance_id);
+  return syncAllowanceSegments(purchase.allowance_id, { actorUserId: actorUser.id || null });
+}
+
+async function deletePurchaseNoInvoice({ purchaseId, actorUser, viaWizard }) {
+  assertViaticosAccess(actorUser);
+  const { rows } = await db.query(`SELECT p.*, ta.requester_email FROM travel_allowance_purchases_no_invoice p JOIN travel_allowances ta ON ta.id = p.allowance_id WHERE p.id = $1`, [purchaseId]);
+  const purchase = rows[0];
+  if (!purchase) { const err = new Error("Compra sin factura no encontrada"); err.status = 404; throw err; }
+  const allowance = await getAllowanceById(purchase.allowance_id);
+  assertAllowanceAccess(allowance, actorUser);
+  await assertKmSettlementUnlocked(purchase.allowance_id);
+  assertWizardProcessingFlow({ allowance, actorUser, viaWizard, actionLabel: "eliminar compras sin factura" });
+  await db.query(`DELETE FROM travel_allowance_purchases_no_invoice WHERE id = $1`, [purchaseId]);
+  await recalculateAllowanceTotals(purchase.allowance_id);
+  return { deleted: true, id: purchaseId };
+}
+
 async function approvePurchaseNoInvoice({
   purchaseId,
   status,
@@ -5997,39 +6121,72 @@ async function applyExpenseLimits(allowanceId) {
     [allowanceId]
   );
 
-  // Combustible: hasta el costo calculado de la salida.
+  const fuelSiblings = new Set();
+  // Combustible: fondo acumulado de la semana del colaborador. La factura puede
+  // cargarse en una sola salida (por ejemplo, el viernes) y consumir el
+  // presupuesto calculado de las salidas elegibles de lunes a domingo.
   if (ta.fuel_budget_amount !== null) {
-    const budget = Number(ta.fuel_budget_amount);
+    const { rows: weeklyBudgetRows } = await db.query(
+      `SELECT COALESCE(SUM(fuel_budget_amount), 0) AS budget
+         FROM travel_allowances
+        WHERE requester_user_id = $1
+          AND visit_date >= date_trunc('week', $2::date)::date
+          AND visit_date < (date_trunc('week', $2::date) + INTERVAL '7 days')::date
+          AND source_type = 'operational_exit'
+          AND COALESCE(processing_state, '') <> 'anulado'
+          AND COALESCE(annulled_manually, FALSE) = FALSE
+          AND fuel_budget_amount IS NOT NULL`,
+      [ta.requester_user_id, ta.visit_date]
+    );
+    const budget = Number(weeklyBudgetRows[0]?.budget || 0);
+    // El fondo es UNO por semana: se reparte entre todas las facturas de combustible de las salidas con
+    // combustible calculado de esa semana (antes cada salida reconocia hasta el fondo completo). Lo ya
+    // aprobado o pagado consume primero; el resto en orden de fecha.
     const { rows: fuel } = await db.query(
-      `SELECT id, total FROM travel_allowance_invoices
-        WHERE allowance_id = $1 AND category = 'combustible' AND COALESCE(status, '') <> 'rechazada'
-          AND COALESCE(excluded_from_km_settlement, FALSE) = FALSE
-        ORDER BY issue_date NULLS LAST, id`,
-      [allowanceId]
+      `SELECT i.id, i.allowance_id, i.total, i.reimbursable_amount, ${LOCKED_ALLOWANCE_SQL} AS locked
+         FROM travel_allowance_invoices i
+         JOIN travel_allowances ta ON ta.id = i.allowance_id
+        WHERE ta.requester_user_id = $1
+          AND ta.visit_date >= date_trunc('week', $2::date)::date
+          AND ta.visit_date < (date_trunc('week', $2::date) + INTERVAL '7 days')::date
+          AND ta.source_type = 'operational_exit'
+          AND COALESCE(ta.processing_state, '') <> 'anulado'
+          AND COALESCE(ta.annulled_manually, FALSE) = FALSE
+          AND ta.fuel_budget_amount IS NOT NULL
+          AND i.category = 'combustible' AND COALESCE(i.status, '') <> 'rechazada'
+          AND COALESCE(i.excluded_from_km_settlement, FALSE) = FALSE
+        ORDER BY ${LOCKED_ALLOWANCE_SQL} DESC, i.issue_date NULLS LAST, i.id`,
+      [ta.requester_user_id, ta.visit_date]
     );
     let remaining = budget;
-    const basis = `Combustible calculado: ${Number(ta.fuel_gallons).toFixed(2)} gal ${FUEL_TYPE_LABELS[ta.fuel_type] || ""} x ${buildMoneyValue(ta.fuel_price_per_gallon)} = ${buildMoneyValue(budget)}.`;
+    const basis = `Combustible acumulado semanal: ${buildMoneyValue(budget)} calculado con las salidas operacionales de la semana.`;
     for (const item of fuel) {
       const total = Number(item.total || 0);
+      if (item.locked) {
+        remaining = round2(remaining - Number(item.reimbursable_amount ?? total));
+        continue;
+      }
       const allowed = round2(Math.max(0, Math.min(total, remaining)));
       remaining = round2(remaining - allowed);
+      const prev = item.reimbursable_amount === null ? null : Number(item.reimbursable_amount);
+      const next = allowed < total ? allowed : null;
       await db.query(
         `UPDATE travel_allowance_invoices SET reimbursable_amount = $2, limit_note = $3 WHERE id = $1`,
-        [item.id, allowed < total ? allowed : null,
-          allowed < total ? `${basis} Se reconoce ${buildMoneyValue(allowed)} de ${buildMoneyValue(total)}.` : basis]
+        [item.id, next, next !== null ? `${basis} Se reconoce ${buildMoneyValue(allowed)} de ${buildMoneyValue(total)}.` : basis]
       );
+      if (String(item.allowance_id) !== String(allowanceId) && prev !== next) fuelSiblings.add(Number(item.allowance_id));
     }
   }
 
   // Alimentacion: tope diario por colaborador entre todas sus salidas.
-  if (!ta.requester_user_id || !(FOOD_DAILY_LIMIT > 0)) return [];
+  if (!ta.requester_user_id || !(FOOD_DAILY_LIMIT > 0)) return [...fuelSiblings];
   const { rows: days } = await db.query(
     `SELECT DISTINCT issue_date::date AS day FROM travel_allowance_invoices
       WHERE allowance_id = $1 AND category = 'alimentacion' AND issue_date IS NOT NULL
      UNION SELECT $2::date`,
     [allowanceId, ta.visit_date]
   );
-  const siblings = new Set();
+  const siblings = new Set(fuelSiblings);
   for (const { day } of days) {
     if (!day) continue;
     const { rows: items } = await db.query(
@@ -8300,6 +8457,7 @@ module.exports = {
   listFuelPrices,
   setFuelPrice,
   applyAutomaticKm,
+  getMyWeeklyFuel,
   getOperationalExitsViaticoStatus,
   annulOperationalExit,
   expireOverdueAllowances,
@@ -8324,6 +8482,8 @@ module.exports = {
   deleteManualNote,
   createPurchaseNoInvoice,
   listPurchasesNoInvoice,
+  updatePurchaseNoInvoice,
+  deletePurchaseNoInvoice,
   approvePurchaseNoInvoice,
   recalculateAllowanceTotals,
   submitAllowanceForReview,

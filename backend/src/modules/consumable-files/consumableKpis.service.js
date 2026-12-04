@@ -36,7 +36,6 @@ async function getKpis({ user }) {
          SELECT o.id, COALESCE(o.approved_at, o.submitted_at, o.created_at) AS since
            FROM public.consumable_orders o
           WHERE o.status IN ('approved', 'partially_dispatched')
-            AND NOT EXISTS (SELECT 1 FROM public.consumable_dispatch_shipments sh WHERE sh.consumable_order_id = o.id AND sh.status = 'pending')
        )
        SELECT (SELECT COUNT(*) FROM waiting)::int AS orders_to_egress,
               (SELECT COALESCE(MAX(CURRENT_DATE - since::date), 0) FROM waiting)::int AS oldest_egress_days,

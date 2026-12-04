@@ -19,6 +19,12 @@ Flujo obligatorio:
 
 Diagnosticar → Validar contexto → Seleccionar skill → Planificar → Ejecutar → Verificar → Reportar
 
+Antes de cualquier desarrollo o cambio de comportamiento, usar obligatoriamente:
+
+`.agents/skills/development-delivery-discipline/SKILL.md`
+
+Este skill exige que el trabajo se entregue en rebanadas funcionales pequeñas, con evidencia y validación. No aplica a consultas, diagnóstico o revisiones exclusivamente observacionales.
+
 ---
 
 ## Principio fundamental

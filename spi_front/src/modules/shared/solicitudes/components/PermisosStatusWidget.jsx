@@ -11,6 +11,7 @@ import {
 } from "react-icons/fi";
 import { motion } from "framer-motion";
 import Card from "../../../../core/ui/components/Card";
+import { EmptyIllustrated, SectionCard } from "../../../../core/ui/components/PageKit";
 import Button from "../../../../core/ui/components/Button";
 import { useUI } from "../../../../core/ui/UIContext";
 import { useAuth } from "../../../../core/auth/AuthContext";
@@ -580,10 +581,10 @@ const PermisosStatusWidget = () => {
         key={solicitud.id}
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
-        className="relative rounded-xl border border-gray-200 bg-white p-4 shadow-sm hover:shadow-md transition"
+        className="relative rounded-2xl border border-slate-200 bg-white p-4 transition hover:shadow-md hover:shadow-sky-100"
       >
         <div
-          className={`absolute left-0 top-0 h-full w-1 rounded-l-xl ${
+          className={`absolute left-0 top-0 h-full w-1 rounded-l-2xl ${
             solicitud.provisional_status === "pendiente_regularizacion"
               ? "bg-rose-500"
               : solicitud.provisional_status === "salida_provisional_autorizada"
@@ -609,7 +610,7 @@ const PermisosStatusWidget = () => {
                 const Icon = meta.icon;
                 return (
                   <span
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-semibold rounded-md ${meta.color}`}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-md ${meta.color}`}
                   >
                     <Icon className="w-3 h-3" />
                     {meta.label}
@@ -618,7 +619,7 @@ const PermisosStatusWidget = () => {
               })()}
             </div>
             {solicitud.is_urgent && (
-              <span className="mt-1 inline-flex items-center px-2 py-0.5 text-[10px] font-semibold rounded border bg-red-100 text-red-800 border-red-200">
+              <span className="mt-1 inline-flex items-center px-2 py-0.5 text-xs font-semibold rounded border bg-red-100 text-red-800 border-red-200">
                 URGENTE
               </span>
             )}
@@ -627,7 +628,7 @@ const PermisosStatusWidget = () => {
               const provMeta = PROVISIONAL_STATUS_META[prov];
               if (!provMeta) return null;
               return (
-                <span className={`mt-1 inline-flex items-center px-2 py-0.5 text-[10px] font-semibold rounded border ${provMeta.badge}`}>
+                <span className={`mt-1 inline-flex items-center px-2 py-0.5 text-xs font-semibold rounded border ${provMeta.badge}`}>
                   {provMeta.label}
                 </span>
               );
@@ -637,7 +638,7 @@ const PermisosStatusWidget = () => {
               const escMeta = ESCALATION_STATUS_META[esc];
               if (!escMeta) return null;
               return (
-                <span className={`mt-1 inline-flex items-center px-2 py-0.5 text-[10px] font-semibold rounded border ${escMeta.badge}`}>
+                <span className={`mt-1 inline-flex items-center px-2 py-0.5 text-xs font-semibold rounded border ${escMeta.badge}`}>
                   {escMeta.label}
                 </span>
               );
@@ -654,7 +655,7 @@ const PermisosStatusWidget = () => {
               )}
             </div>
           </div>
-          <div className="text-right text-[10px] text-gray-400 whitespace-nowrap">
+          <div className="text-right text-xs text-slate-500 whitespace-nowrap">
             ID: #{solicitud.requester_sequence || solicitud.id}
           </div>
         </div>
@@ -677,14 +678,14 @@ const PermisosStatusWidget = () => {
                 </Button>
               )}
             </div>
-            <p className="text-[11px] text-emerald-800 mt-1">Estado: {getRecoveryCoordinationLabel(solicitud)}</p>
+            <p className="text-xs text-emerald-800 mt-1">Estado: {getRecoveryCoordinationLabel(solicitud)}</p>
             {recoveryCoordinationDeadline && (
-              <p className="text-[11px] text-emerald-800 mt-1">
+              <p className="text-xs text-emerald-800 mt-1">
                 Coordinar hasta: {formatDateShort(recoveryCoordinationDeadline)}
               </p>
             )}
             {solicitud?.charged_to_vacation && (
-              <p className="text-[11px] text-amber-800 mt-1">
+              <p className="text-xs text-amber-800 mt-1">
                 Registro histórico de descuento: {Number(solicitud?.charged_vacation_hours || 0) || recoveryTotal || 0}h
                 {Number(solicitud?.charged_vacation_days || 0)
                   ? ` (${formatVacationDaysHours(Number(solicitud?.charged_vacation_days || 0)).text})`
@@ -694,20 +695,20 @@ const PermisosStatusWidget = () => {
             {recoveryPlan.length > 0 ? (
               <div className="mt-1 space-y-1">
                 {recoveryPlan.slice(0, 3).map((row, idx) => (
-                  <p key={`${solicitud.id}-recovery-${idx}`} className="text-[11px] text-emerald-800">
+                  <p key={`${solicitud.id}-recovery-${idx}`} className="text-xs text-emerald-800">
                     {row?.date || "N/A"} · {row?.start_time || "--:--"} - {row?.end_time || "--:--"}
                   </p>
                 ))}
                 {recoveryPlan.length > 3 && (
-                  <p className="text-[11px] text-emerald-700">+{recoveryPlan.length - 3} tramo(s) adicionales</p>
+                  <p className="text-xs text-emerald-700">+{recoveryPlan.length - 3} tramo(s) adicionales</p>
                 )}
               </div>
             ) : (
-              <p className="text-[11px] text-emerald-800 mt-1">Sin tramos definidos aún.</p>
+              <p className="text-xs text-emerald-800 mt-1">Sin tramos definidos aún.</p>
             )}
             {canApproveRecoveryProposal && (
               <div className="mt-2">
-                <p className="text-[11px] text-emerald-800 mb-2">
+                <p className="text-xs text-emerald-800 mb-2">
                   Existe una propuesta de coordinación pendiente de tu aceptación.
                 </p>
                 <Button
@@ -724,24 +725,24 @@ const PermisosStatusWidget = () => {
         )}
 
         <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg border border-gray-100 bg-gray-50 p-2.5">
-          <div className="text-[11px]">
+          <div className="text-xs">
             <p className="text-gray-500">Creado</p>
             <p className="font-medium text-gray-800">{formatDateTime(solicitud.created_at)}</p>
           </div>
-          <div className="text-[11px]">
+          <div className="text-xs">
             <p className="text-gray-500">Aprobador</p>
             <p className="font-medium text-gray-800 truncate">
               {solicitud.approver_email || solicitud.approver_role || "No asignado"}
             </p>
           </div>
           {isVacation && solicitud.periodo_vacaciones && (
-            <div className="text-[11px]">
+            <div className="text-xs">
               <p className="text-gray-500">Periodo</p>
               <p className="font-medium text-gray-800">{solicitud.periodo_vacaciones}</p>
             </div>
           )}
           {vacationShift && (
-            <div className="text-[11px]">
+            <div className="text-xs">
               <p className="text-gray-500">Jornada</p>
               <p className="font-medium text-gray-800">{vacationShift}</p>
             </div>
@@ -750,9 +751,9 @@ const PermisosStatusWidget = () => {
 
         {Array.isArray(solicitud.observaciones) && solicitud.observaciones.length > 0 && (
           <div className="mt-2 bg-rose-50 border border-rose-200 rounded-lg p-2">
-            <p className="text-[11px] font-semibold text-rose-900 mb-1">Notas de revisión:</p>
+            <p className="text-xs font-semibold text-rose-900 mb-1">Notas de revisión:</p>
             {solicitud.observaciones.map((obs, idx) => (
-              <p key={`${solicitud.id}-obs-${idx}`} className="text-[11px] text-rose-800 italic">
+              <p key={`${solicitud.id}-obs-${idx}`} className="text-xs text-rose-800 italic">
                 - {obs}
               </p>
             ))}
@@ -761,8 +762,8 @@ const PermisosStatusWidget = () => {
 
         {hasPendingCancellation && (
           <div className="mt-2 bg-amber-50 border border-amber-200 rounded-lg p-2">
-            <p className="text-[11px] font-semibold text-amber-900">Cancelación pendiente de revisión:</p>
-            <p className="text-[11px] text-amber-800 italic">
+            <p className="text-xs font-semibold text-amber-900">Cancelación pendiente de revisión:</p>
+            <p className="text-xs text-amber-800 italic">
               {solicitud.cancellation_request_reason || "Sin motivo registrado"}
             </p>
           </div>
@@ -774,14 +775,14 @@ const PermisosStatusWidget = () => {
           if (!jMeta || jStatus === "aceptado") return null;
           return (
             <div className={`mt-2 rounded-lg border p-2 ${jMeta.bg} ${jMeta.border}`}>
-              <p className={`text-[11px] font-semibold ${jMeta.text}`}>{jMeta.label}</p>
+              <p className={`text-xs font-semibold ${jMeta.text}`}>{jMeta.label}</p>
               {solicitud.justificante_observations && (
-                <p className={`text-[11px] italic mt-1 ${jMeta.text}`}>
+                <p className={`text-xs italic mt-1 ${jMeta.text}`}>
                   {solicitud.justificante_observations}
                 </p>
               )}
               {solicitud.justificante_deadline && (
-                <p className={`text-[11px] mt-1 ${jMeta.text}`}>
+                <p className={`text-xs mt-1 ${jMeta.text}`}>
                   Plazo: {formatDateShort(solicitud.justificante_deadline)}
                 </p>
               )}
@@ -797,7 +798,7 @@ const PermisosStatusWidget = () => {
                 href={url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 px-2 py-1 bg-blue-50 border border-blue-200 rounded text-[10px] font-medium text-blue-700 hover:bg-blue-100 transition-colors"
+                className="inline-flex items-center gap-1 px-2 py-1 bg-blue-50 border border-blue-200 rounded-lg min-h-[36px] text-xs font-medium text-blue-700 hover:bg-blue-100 transition-colors"
               >
                 <FiEye className="w-3 h-3" />
                 Justificante {idx + 1}
@@ -814,7 +815,7 @@ const PermisosStatusWidget = () => {
                 href={url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 px-2 py-1 bg-slate-50 border border-slate-200 rounded text-[10px] font-medium text-slate-700 hover:bg-slate-100 transition-colors"
+                className="inline-flex items-center gap-1 px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg min-h-[36px] text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors"
               >
                 <FiEye className="w-3 h-3" />
                 Coordinación externa {idx + 1}
@@ -829,7 +830,7 @@ const PermisosStatusWidget = () => {
               href={solicitud.pdf_generado_url}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 px-2 py-1 bg-emerald-50 border border-emerald-200 rounded text-[10px] font-medium text-emerald-700 hover:bg-emerald-100 transition-colors"
+              className="inline-flex items-center gap-1 px-2 py-1 bg-emerald-50 border border-emerald-200 rounded-lg min-h-[36px] text-xs font-medium text-emerald-700 hover:bg-emerald-100 transition-colors"
             >
               <FiDownload className="w-3 h-3" />
               {isCancelledStatus ? "Descargar F.RH-10 cancelado" : "Descargar F.RH-10"}
@@ -839,11 +840,11 @@ const PermisosStatusWidget = () => {
 
         {signatureSummary && !isRejectedStatus && (
           <div className={`mt-2 rounded-lg border p-2 ${signatureStatusColor}`}>
-            <p className="text-[10px] font-semibold mb-1 flex items-center gap-1">
+            <p className="text-xs font-semibold mb-1 flex items-center gap-1">
               <FiShield className="w-3 h-3" />
               FamSign workflow ({signatureSummary.estado || "pendiente"})
             </p>
-            <div className="grid grid-cols-2 gap-2 text-[9px]">
+            <div className="grid grid-cols-2 gap-2 text-xs">
               <div>
                 <p className="text-gray-500">Mi firma</p>
                 <p className="font-medium">
@@ -872,14 +873,14 @@ const PermisosStatusWidget = () => {
           const provMeta = PROVISIONAL_STATUS_META.pendiente_regularizacion;
           return (
             <div className={`mt-2 rounded-lg border p-2.5 ${provMeta.bg} ${provMeta.border}`}>
-              <p className={`text-[11px] font-semibold mb-2 ${provMeta.text}`}>
+              <p className={`text-xs font-semibold mb-2 ${provMeta.text}`}>
                 Ausencia urgente no procedente — requiere acción de regularización
               </p>
               <div className="flex flex-wrap gap-2">
                 <Button
                   size="sm"
                   variant="secondary"
-                  className="flex-1 text-[10px] py-1.5 border-rose-300 text-rose-800 hover:bg-rose-100"
+                  className="flex-1 min-h-[40px] text-xs border-rose-300 text-rose-800 hover:bg-rose-100"
                   onClick={() => openRegularizacionModal(solicitud.id, "rechazar_formalmente")}
                   disabled={!!actionLoading}
                 >
@@ -888,7 +889,7 @@ const PermisosStatusWidget = () => {
                 <Button
                   size="sm"
                   variant="secondary"
-                  className="flex-1 text-[10px] py-1.5 border-emerald-300 text-emerald-800 hover:bg-emerald-100"
+                  className="flex-1 min-h-[40px] text-xs border-emerald-300 text-emerald-800 hover:bg-emerald-100"
                   onClick={() => openRegularizacionModal(solicitud.id, "aceptar_excepcion")}
                   disabled={!!actionLoading}
                 >
@@ -921,7 +922,7 @@ const PermisosStatusWidget = () => {
                     setSelectedSolicitud(solicitud);
                     setShowUploadModal(true);
                   }}
-                  className="flex-1 text-[10px] py-1.5 bg-amber-600 hover:bg-amber-700"
+                  className="flex-1 min-h-[40px] text-xs bg-amber-600 hover:bg-amber-700"
                 >
                   Resubmitir justificante
                 </Button>
@@ -930,7 +931,7 @@ const PermisosStatusWidget = () => {
                 <Button
                   variant="secondary"
                   onClick={() => openRecoveryEditor(solicitud, "log_progress")}
-                  className="flex-1 text-[10px] py-1.5"
+                  className="flex-1 min-h-[40px] text-xs"
                 >
                   Registrar progreso
                 </Button>
@@ -940,7 +941,7 @@ const PermisosStatusWidget = () => {
                   variant="primary"
                   onClick={() => handleCloseRecovery(solicitud.id)}
                   disabled={!!actionLoading}
-                  className="flex-1 text-[10px] py-1.5 bg-emerald-600 hover:bg-emerald-700"
+                  className="flex-1 min-h-[40px] text-xs bg-emerald-600 hover:bg-emerald-700"
                 >
                   Confirmar recuperación
                 </Button>
@@ -953,7 +954,7 @@ const PermisosStatusWidget = () => {
                     setCancelReason("");
                     setShowCancelModal(true);
                   }}
-                  className="flex-1 text-[10px] py-1.5 text-rose-600 border-rose-100 hover:bg-rose-50"
+                  className="flex-1 min-h-[40px] text-xs text-rose-600 border-rose-100 hover:bg-rose-50"
                 >
                   {requiresCancellationRequestFlow ? "Solicitar cancelacion" : "Cancelar solicitud"}
                 </Button>
@@ -970,29 +971,29 @@ const PermisosStatusWidget = () => {
     <div className="space-y-4">
       {/* Widget de Carga de Justificantes */}
       {pendientesDeJustificante.length > 0 && (
-        <Card className="p-4 border-blue-100 bg-gradient-to-br from-blue-50/50 to-white">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-sm font-bold text-blue-900 flex items-center gap-2">
-              <FiUpload className="w-4 h-4" />
-              Justificantes pendientes ({pendientesDeJustificante.length})
-            </h3>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <SectionCard
+          index={1}
+          icon={FiUpload}
+          tone="bg-amber-50 text-amber-600"
+          title={`Te toca subir justificantes (${pendientesDeJustificante.length})`}
+          subtitle="Sube el documento de cada permiso para que pueda cerrarse"
+        >
+          <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">
             {pendientesDeJustificante.slice(0, getVisibleCountForSection("upload_docs")).map((sol) => (
-              <div key={`upload-card-${sol.id}`} className="bg-white rounded-lg border border-blue-100 p-3 shadow-sm">
+              <div key={`upload-card-${sol.id}`} className="rounded-2xl border border-slate-200 bg-white p-3">
                 <div className="flex justify-between items-start mb-2">
-                  <span className="text-[10px] font-bold text-gray-500">ID #{sol.requester_sequence || sol.id}</span>
-                  <span className="text-[10px] font-medium text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded">
+                  <span className="text-xs font-bold text-gray-500">ID #{sol.requester_sequence || sol.id}</span>
+                  <span className="text-xs font-medium text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded">
                     {getTipoLabel(sol)}
                   </span>
                 </div>
-                <p className="text-[11px] text-gray-600 mb-2">
+                <p className="text-xs text-gray-600 mb-2">
                   {formatDateShort(sol.fecha_inicio)} - {formatDateShort(sol.fecha_fin)}
                 </p>
                 <Button
                   size="sm"
                   variant="primary"
-                  className="w-full text-xs py-1 bg-blue-600 hover:bg-blue-700"
+                  className="min-h-[40px] w-full text-sm"
                   onClick={() => {
                     setSelectedSolicitud(sol);
                     setShowUploadModal(true);
@@ -1003,42 +1004,43 @@ const PermisosStatusWidget = () => {
               </div>
             ))}
           </div>
-          {renderListControls("upload_docs", pendientesDeJustificante.length)}
-        </Card>
+          <div className="px-4 pb-4">{renderListControls("upload_docs", pendientesDeJustificante.length)}</div>
+        </SectionCard>
       )}
 
       {/* Listado Principal de Mis Solicitudes */}
-      <Card className="overflow-hidden border-gray-200">
-        <div className="border-b border-gray-100 bg-gray-50/50 px-4 py-3 flex items-center justify-between">
-          <h3 className="text-sm font-bold text-gray-900 flex items-center gap-2">
-            <FiFileText className="w-4 h-4 text-gray-400" />
-            Mis solicitudes de permisos y vacaciones
-          </h3>
-          <span className="text-[11px] font-semibold text-gray-500 bg-gray-200/50 px-2 py-0.5 rounded-full">
-            {misSolicitudes.length} total
-          </span>
-        </div>
+      <SectionCard
+        index={2}
+        icon={FiFileText}
+        tone="bg-indigo-50 text-indigo-600"
+        title="Mis permisos y vacaciones"
+        subtitle="El estado de cada solicitud y lo que falta para cerrarla"
+        actions={<span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600">{misSolicitudes.length} en total</span>}
+      >
 
         <div className="p-4">
           {loading ? (
-            <div className="py-12 flex justify-center">
-              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600" />
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true">
+              {[0, 1, 2].map((i) => <div key={i} className="h-40 animate-pulse rounded-2xl bg-slate-100" />)}
             </div>
           ) : misSolicitudes.length === 0 ? (
-            <div className="py-12 text-center bg-gray-50/30 rounded-xl border border-dashed border-gray-100">
-              <FiClock className="w-12 h-12 text-gray-200 mx-auto mb-3" />
-              <p className="text-sm text-gray-400 font-medium">Aún no has registrado ninguna solicitud</p>
-            </div>
+            <EmptyIllustrated
+              icon={FiClock}
+              accents={[FiFileText]}
+              tone="sky"
+              title="Aún no has pedido permisos ni vacaciones"
+              description="Cuando registres una solicitud, aquí verás su estado y lo que falta."
+            />
           ) : (
             <>
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {misSolicitudes.slice(0, getVisibleCountForSection("mine")).map(renderSolicitudCard)}
               </div>
               {renderListControls("mine", misSolicitudes.length)}
             </>
           )}
         </div>
-      </Card>
+      </SectionCard>
 
       {/* Modales */}
       <UploadJustificantesModal
@@ -1122,8 +1124,8 @@ const PermisosStatusWidget = () => {
                 const computedHours = computeRecoveryHours(row.start_time, row.end_time);
                 return (
                   <div key={`rec-row-${idx}`} className="grid grid-cols-12 gap-2 items-end p-3 bg-gray-50 rounded-xl border border-gray-100">
-                    <div className="col-span-4">
-                      <label className="text-[10px] font-bold text-gray-500 uppercase ml-1">Fecha</label>
+                    <div className="col-span-12 sm:col-span-4">
+                      <label className="text-xs font-bold text-gray-500 uppercase ml-1">Fecha</label>
                       <input
                         type="date"
                         value={row.date || ""}
@@ -1131,8 +1133,8 @@ const PermisosStatusWidget = () => {
                         className="w-full border-gray-200 rounded-lg text-sm"
                       />
                     </div>
-                    <div className="col-span-3">
-                      <label className="text-[10px] font-bold text-gray-500 uppercase ml-1">Inicio</label>
+                    <div className="col-span-6 sm:col-span-3">
+                      <label className="text-xs font-bold text-gray-500 uppercase ml-1">Inicio</label>
                       <input
                         type="time"
                         value={row.start_time || ""}
@@ -1140,8 +1142,8 @@ const PermisosStatusWidget = () => {
                         className="w-full border-gray-200 rounded-lg text-sm"
                       />
                     </div>
-                    <div className="col-span-3">
-                      <label className="text-[10px] font-bold text-gray-500 uppercase ml-1">Fin</label>
+                    <div className="col-span-6 sm:col-span-3">
+                      <label className="text-xs font-bold text-gray-500 uppercase ml-1">Fin</label>
                       <input
                         type="time"
                         value={row.end_time || ""}
@@ -1149,8 +1151,8 @@ const PermisosStatusWidget = () => {
                         className="w-full border-gray-200 rounded-lg text-sm"
                       />
                     </div>
-                    <div className="col-span-2 flex flex-col items-center">
-                      <span className="text-[10px] font-bold text-gray-500 uppercase">Horas</span>
+                    <div className="col-span-12 flex items-center justify-between sm:col-span-2 sm:flex-col">
+                      <span className="text-xs font-bold text-gray-500 uppercase">Horas</span>
                       <span className="text-sm font-bold text-emerald-600 py-1.5">{computedHours || "-"}</span>
                     </div>
                     <div className="col-span-12 mt-2">
@@ -1159,13 +1161,13 @@ const PermisosStatusWidget = () => {
                         placeholder="Notas adicionales..."
                         value={row.notes || ""}
                         onChange={(e) => setRecoveryRows(prev => prev.map((it, i) => i === idx ? { ...it, notes: e.target.value } : it))}
-                        className="w-full border-gray-100 rounded-lg text-[11px] bg-white"
+                        className="w-full border-gray-100 rounded-lg text-xs bg-white"
                       />
                     </div>
                     <div className="col-span-12 mt-2 flex justify-end">
                       <button
                         onClick={() => setRecoveryRows(prev => prev.filter((_, i) => i !== idx))}
-                        className="text-[10px] font-bold text-rose-500 hover:text-rose-700 uppercase tracking-wider"
+                        className="text-xs font-bold text-rose-500 hover:text-rose-700 uppercase tracking-wider"
                       >
                         Eliminar tramo
                       </button>

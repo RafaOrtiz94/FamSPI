@@ -4,6 +4,7 @@ import { fetchAccountInstalledBase } from "../../../../core/api/crmFamApi";
 import { OFFER_KINDS, PURCHASE_STATUS } from "../../components/OpportunityDialogs";
 import { Badge, Btn, DataTable, EmptyState, ErrorNote, Panel, SkeletonRows, StatStrip } from "../../ui/kit";
 import { date, number } from "../../ui/format";
+import { FiPackage, FiShoppingBag } from "react-icons/fi";
 import { useLoad } from "../../ui/useLoad";
 
 const humanize = (value) => {
@@ -41,7 +42,7 @@ export default function AccountInstalledBase({ accountId }) {
         ]}
       />
 
-      <Panel title="Equipos y expedientes de compra" flush actions={<Btn size="sm" to="/dashboard/purchases/workspace">Abrir compras</Btn>}>
+      <Panel title="Equipos y expedientes de compra" icon={FiShoppingBag} tone="bg-indigo-50 text-indigo-600" flush actions={<Btn size="sm" to="/dashboard/purchases/workspace">Abrir compras</Btn>}>
         {data.equipment.length === 0 ? (
           <EmptyState title="Sin equipos ni compras registradas" hint={data.client_ids.length ? "Este cliente aún no tiene expedientes de compra." : "No hay un cliente registrado con el RUC de esta cuenta."} />
         ) : (
@@ -51,14 +52,14 @@ export default function AccountInstalledBase({ accountId }) {
               { key: "equipment", header: "Equipo", render: (e) => (
                 <div className="min-w-0">
                   <span className="font-medium">{e.equipment.length ? e.equipment.join(", ") : "Equipo sin detallar"}</span>
-                  <div className="text-xs text-fam-muted">{kindOf(e)}{e.code ? ` · ${e.code}` : ""}</div>
+                  <div className="text-xs text-slate-600">{kindOf(e)}{e.code ? ` · ${e.code}` : ""}</div>
                 </div>
               ) },
               { key: "status", header: "Estado", render: (e) => (e.installed ? <Badge tone="success">Instalado</Badge> : <Badge tone={statusOf(e.status)[1]}>{statusOf(e.status)[0]}</Badge>) },
               { key: "delivered_at", header: "Entrega", hideBelow: "sm", render: (e) => <span className="fam-numeric">{e.delivered_at ? date(e.delivered_at) : "—"}</span> },
               { key: "contract_document_id", header: "Contrato", hideBelow: "md", render: (e) => (e.contract_document_id
-                ? <a href={`https://drive.google.com/file/d/${encodeURIComponent(e.contract_document_id)}/view`} target="_blank" rel="noopener noreferrer" className="text-fam-action underline underline-offset-2">Ver contrato</a>
-                : <span className="text-fam-muted">—</span>) },
+                ? <a href={`https://drive.google.com/file/d/${encodeURIComponent(e.contract_document_id)}/view`} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline underline-offset-2">Ver contrato</a>
+                : <span className="text-slate-600">—</span>) },
               { key: "created_at", header: "Inicio", hideBelow: "lg", render: (e) => <span className="fam-numeric">{date(e.created_at)}</span> },
             ]}
             rows={data.equipment}
@@ -66,14 +67,14 @@ export default function AccountInstalledBase({ accountId }) {
         )}
       </Panel>
 
-      <Panel title="Consumibles" hint="Expedientes de consumibles del cliente y sus pedidos" flush>
+      <Panel title="Consumibles" icon={FiPackage} tone="bg-emerald-50 text-emerald-600" hint="Expedientes de consumibles del cliente y sus pedidos" flush>
         {data.consumables.length === 0 ? (
           <EmptyState title="Sin expedientes de consumibles" hint="Cuando el cliente tenga un expediente de consumibles, aquí verás sus pedidos y la fecha del último." />
         ) : (
           <DataTable
             caption="Expedientes de consumibles"
             columns={[
-              { key: "process_name", header: "Expediente", render: (f) => (<div><span className="font-medium">{f.process_name || "Sin nombre"}</span>{f.process_code && <div className="fam-id text-xs text-fam-muted">{f.process_code}</div>}</div>) },
+              { key: "process_name", header: "Expediente", render: (f) => (<div><span className="font-medium">{f.process_name || "Sin nombre"}</span>{f.process_code && <div className="fam-id text-xs text-slate-600">{f.process_code}</div>}</div>) },
               { key: "status", header: "Estado", render: (f) => { const [label, tone] = FILE_STATUS[f.status] || [humanize(f.status), "neutral"]; return <Badge tone={tone}>{label}</Badge>; } },
               { key: "orders_count", header: "Pedidos", align: "right", render: (f) => number(f.orders_count) },
               { key: "last_order_at", header: "Último pedido", hideBelow: "sm", render: (f) => <span className="fam-numeric">{f.last_order_at ? date(f.last_order_at) : "—"}</span> },

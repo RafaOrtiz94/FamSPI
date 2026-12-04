@@ -82,7 +82,7 @@ const MODALITY_LABELS = {
   comodato: 'Comodato',
 };
 
-const normalizePublicPurchase = (item) => ({
+export const normalizePublicPurchase = (item) => ({
   id: item.id,
   type: 'public',
   title: getPublicClientName(item),
@@ -94,7 +94,7 @@ const normalizePublicPurchase = (item) => ({
   raw: item,
 });
 
-const normalizePrivatePurchase = (item) => ({
+export const normalizePrivatePurchase = (item) => ({
   id: item.id,
   type: 'private',
   title: getPrivateClientName(item),
@@ -107,7 +107,7 @@ const normalizePrivatePurchase = (item) => ({
 });
 
 // Avance del expediente y si le toca al usuario: mismos calculos que usa el expediente abierto.
-const enrichItem = (item, roles) => {
+export const enrichItem = (item, roles) => {
   if (item.preparing) return { ...item, progress: 0, myTurn: null, closed: false, failed: false };
   const stages = (item.type === 'public' ? TABS_PUBLIC : TABS_PRIVATE).filter((tab) => !NON_STAGE_TABS.has(tab.id));
   const closed = CLOSED_STATUSES.has(item.status);

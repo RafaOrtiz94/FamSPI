@@ -1,6 +1,10 @@
 jest.mock("../../../config/db", () => ({ query: jest.fn(), getClient: jest.fn() }));
 jest.mock("../../../config/logger", () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock("uuid", () => ({ v4: () => "00000000-0000-4000-8000-000000000000" }));
+jest.mock("../../../utils/drive", () => ({
+  ensureFolder: jest.fn(async (name) => ({ id: `folder-${name}` })),
+  uploadBase64File: jest.fn(async () => ({ id: "drive-pdf-1", webViewLink: "https://drive.example/egreso.pdf" })),
+}));
 
 const db = require("../../../config/db");
 const { dispatchOrder, shipDispatch, returnDispatch } = require("../consumableFiles.service");
@@ -22,6 +26,7 @@ const buildClient = () => {
       }
       if (text.includes("consumable_dispatch_shipments WHERE consumable_order_id")) return { rows: pendingShipment ? [{ n: 1 }] : [] };
       if (text.includes("FROM public.consumable_orders")) return { rows: [{ id: 5, status: "approved", consumable_file_id: "f1" }] };
+      if (text.includes("FROM public.consumable_files")) return { rows: [{ id: "f1", process_name: "Proceso", metadata: {} }] };
       if (text.includes("FROM public.consumable_order_lines")) {
         return {
           rows: [
@@ -40,7 +45,10 @@ const buildClient = () => {
   return { client, inserts };
 };
 
-const base = { orderId: 5, invoiceDate: "2026-11-05", invoiceNumber: "001-002-45", egresoNumber: "EG-1", user: backoffice };
+const base = {
+  orderId: 5, invoiceDate: "2026-11-05", invoiceNumber: "001-002-45", egresoNumber: "EG-1", user: backoffice,
+  egresoPdfBase64: "JVBERi0xLjQK", egresoPdfName: "egreso.pdf", egresoPdfMimeType: "application/pdf",
+};
 const oneLine = [{ order_line_id: 1, sent_units: 1 }];
 
 describe("consumable-files – dispatchOrder (egreso)", () => {
@@ -53,11 +61,17 @@ describe("consumable-files – dispatchOrder (egreso)", () => {
     await expect(dispatchOrder({ ...base, invoiceNumber: "x", lines: oneLine })).rejects.toMatchObject({ code: "EGRESO_INVOICE_INVALID" });
   });
 
+  test("exige un PDF valido como respaldo del egreso", async () => {
+    buildClient();
+    await expect(dispatchOrder({ ...base, egresoPdfBase64: null, lines: oneLine })).rejects.toMatchObject({ code: "EGRESO_PDF_REQUIRED" });
+    await expect(dispatchOrder({ ...base, egresoPdfName: "egreso.png", egresoPdfMimeType: "image/png", lines: oneLine })).rejects.toMatchObject({ code: "EGRESO_PDF_INVALID" });
+  });
+
   test("sin factura registra el egreso y no crea la factura (queda Por facturar)", async () => {
     const { client, inserts } = buildClient();
     await dispatchOrder({ ...base, invoiceNumber: "", invoiceDate: null, egresoDate: "2026-11-05", lines: oneLine }).catch(() => null);
     expect(inserts.length).toBe(2);
-    expect(client.query.mock.calls.some(([sql]) => String(sql).includes("consumable_dispatch_shipments (dispatch_batch_id"))).toBe(true);
+    expect(client.query.mock.calls.some(([sql]) => String(sql).includes("INSERT INTO public.consumable_dispatch_shipments"))).toBe(true);
     expect(client.query.mock.calls.some(([sql]) => String(sql).includes("INSERT INTO public.consumable_dispatch_invoices"))).toBe(false);
   });
 
@@ -73,10 +87,11 @@ describe("consumable-files – dispatchOrder (egreso)", () => {
     await expect(dispatchOrder({ ...base, lines: oneLine })).rejects.toMatchObject({ code: "EGRESO_INVENTORY_OUTDATED" });
   });
 
-  test("un egreso pendiente de despacho bloquea otro egreso del mismo pedido", async () => {
-    buildClient();
+  test("un egreso pendiente no bloquea otro egreso parcial del mismo pedido", async () => {
+    const { client } = buildClient();
     pendingShipment = true;
-    await expect(dispatchOrder({ ...base, lines: oneLine })).rejects.toMatchObject({ code: "EGRESO_PENDING_SHIPMENT" });
+    await dispatchOrder({ ...base, lines: oneLine }).catch(() => null);
+    expect(client.query.mock.calls.some(([sql]) => String(sql).includes("INSERT INTO public.consumable_dispatch_shipments"))).toBe(true);
   });
 
   test("una linea ausente no sale y se guarda egreso/fecha de factura", async () => {

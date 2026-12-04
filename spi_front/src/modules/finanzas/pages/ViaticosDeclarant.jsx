@@ -1,12 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  FiRefreshCw, FiUpload, FiTrash2, FiCheckCircle, FiXCircle,
-  FiMapPin, FiCalendar, FiFileText,
-  FiAlertTriangle, FiSearch, FiPlay,
-  FiDollarSign, FiDownload, FiThumbsUp, FiThumbsDown,
-  FiArrowRight, FiX, FiClock, FiCheck, FiArrowLeft, FiFolder,
-  FiCornerUpLeft, FiCamera, FiTruck,
-} from "react-icons/fi";
+import { HeroButton, PageHero } from "../../../core/ui/components/PageKit";
+import { FiAlertTriangle, FiArrowLeft, FiArrowRight, FiCalendar, FiCamera, FiCheck, FiCheckCircle, FiClock, FiCornerUpLeft, FiDollarSign, FiDownload, FiFileText, FiFolder, FiMapPin, FiPlay, FiRefreshCw, FiSearch, FiThumbsDown, FiThumbsUp, FiTrash2, FiTruck, FiUpload, FiX, FiXCircle } from "react-icons/fi";
 import {
   listViaticos, listViaticosCandidates, finalizeViaticosMonth, submitViaticoMonth,
   updateViaticoStatus, listViaticoInvoices, listViaticoDocuments, deleteViaticoInvoice,
@@ -17,6 +11,7 @@ import {
   requestViaticoAnticipo, listViaticoAnticipos, updateViaticoAnticipo,
   exportViaticosUserReport,
 } from "../../../core/api/viaticosApi";
+import { useConfirmDialog } from "../../../core/ui/components/ReasonModal";
 import { useUI } from "../../../core/ui/UIContext";
 import { useAuth } from "../../../core/auth/AuthContext";
 import { DATA_UPDATE_SCOPES, useScopedAutoUpdate } from "../../../core/api";
@@ -54,15 +49,15 @@ function StepRail({ currentStep, isObservado }) {
         return (
           <React.Fragment key={label}>
             <div className="flex flex-col items-center gap-1.5 min-w-[60px]">
-              <div className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold transition-colors ${STEP_DOT_CLS[state]}`}>
+              <div className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold transition-colors ${STEP_DOT_CLS[state]}`}>
                 {error ? <FiAlertTriangle size={12} /> : done ? <FiCheck size={12} /> : i + 1}
               </div>
-              <span className={`text-center text-[10px] font-medium leading-tight ${STEP_LABEL_CLS[state]}`}>
+              <span className={`text-center text-xs font-medium leading-tight ${STEP_LABEL_CLS[state]}`}>
                 {label}
               </span>
             </div>
             {i < STEP_DEFS.length - 1 && (
-              <div className={`mt-3.5 h-px flex-1 min-w-[10px] transition-colors ${done ? "bg-fam-success" : "bg-slate-200"}`} />
+              <div className={`mt-3.5 h-px flex-1 min-w-[10px] transition-colors ${done ? "bg-emerald-700" : "bg-slate-200"}`} />
             )}
           </React.Fragment>
         );
@@ -72,9 +67,9 @@ function StepRail({ currentStep, isObservado }) {
 }
 
 const FINAL_BALANCE_META = {
-  por_pagar: "bg-fam-success-bg text-fam-success border-fam-border",
-  en_cero: "bg-fam-subtle text-fam-muted border-fam-border",
-  por_devolver: "bg-fam-warning-bg text-fam-warning border-fam-border",
+  por_pagar: "bg-emerald-50 text-emerald-700 border-slate-200",
+  en_cero: "bg-slate-50 text-slate-600 border-slate-200",
+  por_devolver: "bg-amber-50 text-amber-700 border-slate-200",
 };
 
 const EDITABLE_WORKFLOW_STATUSES = new Set(["", "borrador", "enviado_por_completar", "observado", "pendiente_revision"]);
@@ -94,14 +89,14 @@ const MONTH_STAGE_META = {
     eyebrow: "Paso actual",
     title: "Preparar expediente de viaticos",
     detail: "El sistema calcula el valor por km segun la tarifa vigente. En el wizard organizas las facturas permitidas para cada salida, agregas notas o compras sin factura y envias cada semana antes del domingo 23:59.",
-    badge: "bg-fam-info-bg text-fam-action",
+    badge: "bg-sky-50 text-blue-600",
     pill: "Listo para declarar",
   },
   por_completar: {
     eyebrow: "Paso actual",
     title: "Mes enviado automaticamente",
     detail: "Tus salidas ya van con su valor por km y las facturas que llegaron.",
-    badge: "bg-fam-info-bg text-fam-info",
+    badge: "bg-sky-50 text-sky-700",
     pill: "Enviado - por completar",
   },
   observado: {
@@ -115,35 +110,35 @@ const MONTH_STAGE_META = {
     eyebrow: "Paso actual",
     title: "Expediente enviado",
     detail: "El expediente ya fue enviado. Todavia puedes abrir el wizard para completar o ajustar gastos del mes.",
-    badge: "bg-fam-warning-bg text-fam-warning",
+    badge: "bg-amber-50 text-amber-700",
     pill: "Esperando jefe inmediato",
   },
   en_revision: {
     eyebrow: "Paso actual",
     title: "En revision administrativa",
     detail: "Los subexpedientes estan siendo revisados por talento humano y finanzas segun el tipo de gasto.",
-    badge: "bg-fam-info-bg text-fam-action",
+    badge: "bg-sky-50 text-blue-600",
     pill: "Revision en curso",
   },
   pagado: {
     eyebrow: "Paso actual",
     title: "Liquidacion en curso",
     detail: "Ya existen subexpedientes liquidados o pagos registrados. Revisa el resultado economico y la trazabilidad.",
-    badge: "bg-fam-success-bg text-fam-success",
+    badge: "bg-emerald-50 text-emerald-700",
     pill: "Con movimiento economico",
   },
   cerrado: {
     eyebrow: "Estado final",
     title: "Expediente cerrado",
     detail: "El proceso mensual ya termino. Solo queda disponible la trazabilidad y los documentos generados.",
-    badge: "bg-fam-subtle text-fam-muted",
+    badge: "bg-slate-50 text-slate-600",
     pill: "Cerrado",
   },
   empty: {
     eyebrow: "Sin actividad",
     title: "Mes sin movimientos",
     detail: "No hay salidas operacionales ni expedientes de viaticos para este periodo.",
-    badge: "bg-fam-subtle text-fam-muted",
+    badge: "bg-slate-50 text-slate-600",
     pill: "Sin actividad",
   },
 };
@@ -158,7 +153,7 @@ function BalanceBadge({ result, amount }) {
       ? `Devolver ${toMoney(normalizedAmount)}`
       : "Saldo en cero";
   return (
-    <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${FINAL_BALANCE_META[normalizedResult] || FINAL_BALANCE_META.en_cero}`}>
+    <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${FINAL_BALANCE_META[normalizedResult] || FINAL_BALANCE_META.en_cero}`}>
       {label}
     </span>
   );
@@ -210,10 +205,10 @@ function weekState(allowances, candidates) {
 }
 
 const WEEK_TONE = {
-  success: "bg-fam-success-bg text-fam-success",
-  warn: "bg-fam-warning-bg text-fam-warning",
+  success: "bg-emerald-50 text-emerald-700",
+  warn: "bg-amber-50 text-amber-700",
   danger: "bg-red-50 text-red-700",
-  muted: "bg-fam-subtle text-fam-muted",
+  muted: "bg-slate-50 text-slate-600",
 };
 
 function WeekTabs({ weeks, selected, onSelect }) {
@@ -230,11 +225,11 @@ function WeekTabs({ weeks, selected, onSelect }) {
               role="tab"
               aria-selected={active}
               onClick={() => onSelect(week.key)}
-              className={`flex flex-col items-start gap-1 rounded-lg px-3 py-2 text-left text-xs transition ${active ? "bg-fam-selected text-fam-action" : "text-fam-text hover:bg-fam-subtle"}`}
+              className={`flex flex-col items-start gap-1 rounded-lg px-3 py-2 text-left text-xs transition ${active ? "bg-blue-50 text-blue-600" : "text-slate-900 hover:bg-slate-50"}`}
             >
               <span className="font-semibold">{week.label}</span>
               {week.state && (
-                <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${WEEK_TONE[week.state.tone]}`}>
+                <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${WEEK_TONE[week.state.tone]}`}>
                   {week.state.text}{week.state.pending && week.deadline ? ` · vence ${shortDay(week.deadline)} 23:59` : ""}
                 </span>
               )}
@@ -296,17 +291,17 @@ function getPrimaryPendingCount(stepLabel, metrics) {
 
 function OverviewMetric({ label, value, detail, accent = "neutral" }) {
   const accentClass = {
-    neutral: "text-fam-text",
-    blue: "text-fam-action",
-    amber: "text-fam-warning",
-    green: "text-fam-success",
+    neutral: "text-slate-900",
+    blue: "text-blue-600",
+    amber: "text-amber-700",
+    green: "text-emerald-700",
   };
 
   return (
-    <div className="rounded-2xl border border-fam-border bg-fam-surface px-4 py-3">
-      <p className="text-[11px] uppercase tracking-wider text-fam-muted">{label}</p>
+    <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3">
+      <p className="text-xs uppercase tracking-wider text-slate-600">{label}</p>
       <p className={`mt-1 text-2xl font-bold ${accentClass[accent] || accentClass.neutral}`}>{value}</p>
-      <p className="mt-1 text-[11px] leading-5 text-fam-muted">{detail}</p>
+      <p className="mt-1 text-xs leading-5 text-slate-600">{detail}</p>
     </div>
   );
 }
@@ -366,16 +361,16 @@ function MonthPrimaryActionPanel({ stepLabel, metrics, monthOutsideForWizard, on
       <div className="flex flex-col gap-4 px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-widest text-fam-muted">{meta.eyebrow}</span>
-            <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${meta.badge}`}>{meta.pill}</span>
+            <span className="text-xs font-semibold uppercase tracking-widest text-slate-600">{meta.eyebrow}</span>
+            <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${meta.badge}`}>{meta.pill}</span>
             {pendingCount > 0 && (
-              <span className="rounded-full bg-fam-subtle px-2.5 py-0.5 text-[10px] font-semibold text-fam-muted">
+              <span className="rounded-full bg-slate-50 px-2.5 py-0.5 text-xs font-semibold text-slate-600">
                 {pendingCount} pendiente{pendingCount === 1 ? "" : "s"}
               </span>
             )}
           </div>
-          <h3 className="mt-2 text-lg font-semibold tracking-tight text-fam-text">{meta.title}</h3>
-          <p className="mt-1 max-w-3xl text-sm leading-6 text-fam-muted">{detail}</p>
+          <h3 className="mt-2 text-lg font-semibold tracking-tight text-slate-900">{meta.title}</h3>
+          <p className="mt-1 max-w-3xl text-sm leading-6 text-slate-600">{detail}</p>
         </div>
         <div className="flex shrink-0 flex-wrap gap-2">
           {canOpenWizard && (
@@ -390,18 +385,18 @@ function MonthPrimaryActionPanel({ stepLabel, metrics, monthOutsideForWizard, on
           )}
         </div>
       </div>
-      <div className="grid gap-px border-t border-fam-border bg-fam-subtle sm:grid-cols-3">
-        <div className="bg-fam-surface px-5 py-3">
-          <p className="text-[10px] uppercase tracking-wider text-fam-muted">Con viatico</p>
-          <p className="mt-1 font-mono text-lg font-bold text-fam-text">{metrics.active}</p>
+      <div className="grid gap-px border-t border-slate-200 bg-slate-50 sm:grid-cols-3">
+        <div className="bg-white px-5 py-3">
+          <p className="text-xs uppercase tracking-wider text-slate-600">Con viatico</p>
+          <p className="mt-1 font-mono text-lg font-bold text-slate-900">{metrics.active}</p>
         </div>
-        <div className="bg-fam-surface px-5 py-3">
-          <p className="text-[10px] uppercase tracking-wider text-fam-muted">Sin viatico</p>
-          <p className="mt-1 font-mono text-lg font-bold text-fam-text">{metrics.withoutAllowance}</p>
+        <div className="bg-white px-5 py-3">
+          <p className="text-xs uppercase tracking-wider text-slate-600">Sin viatico</p>
+          <p className="mt-1 font-mono text-lg font-bold text-slate-900">{metrics.withoutAllowance}</p>
         </div>
-        <div className="bg-fam-surface px-5 py-3">
-          <p className="text-[10px] uppercase tracking-wider text-fam-muted">Anulados</p>
-          <p className="mt-1 font-mono text-lg font-bold text-fam-text">{metrics.annulled}</p>
+        <div className="bg-white px-5 py-3">
+          <p className="text-xs uppercase tracking-wider text-slate-600">Anulados</p>
+          <p className="mt-1 font-mono text-lg font-bold text-slate-900">{metrics.annulled}</p>
         </div>
       </div>
     </div>
@@ -413,10 +408,10 @@ function SegmentPill({ item, segmentType, label }) {
   if (!segment) return null;
   const amount = getSegmentAmount(item, segmentType);
   return (
-    <div className="rounded-xl border border-fam-border bg-fam-subtle px-3 py-2">
-      <p className="text-[10px] uppercase tracking-wider text-fam-muted">{label}</p>
+    <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+      <p className="text-xs uppercase tracking-wider text-slate-600">{label}</p>
       <div className="mt-1 flex flex-wrap items-center gap-2">
-        <span className="font-mono text-xs font-bold text-fam-text">{toMoney(amount)}</span>
+        <span className="font-mono text-xs font-bold text-slate-900">{toMoney(amount)}</span>
         <WorkflowBadge status={segment.workflow_status} />
       </div>
     </div>
@@ -432,8 +427,8 @@ function AllowanceFlowRow({ item, onOpenDetail }) {
     <div className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
       <button type="button" onClick={() => onOpenDetail(item)} className="min-w-0 flex-1 text-left">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-mono text-xs text-fam-muted">{fmtDate(item.visit_date)}</span>
-          {item.city && <span className="text-xs font-medium text-fam-text">{item.city}</span>}
+          <span className="font-mono text-xs text-slate-600">{fmtDate(item.visit_date)}</span>
+          {item.city && <span className="text-xs font-medium text-slate-900">{item.city}</span>}
           <StatusBadge status={item.status} />
           <WorkflowBadge status={item.workflow_status} />
           <ProcessingBadge status={item.processing_state} />
@@ -441,29 +436,29 @@ function AllowanceFlowRow({ item, onOpenDetail }) {
         <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
           <SegmentPill item={item} segmentType="with_card" label="Hijo con tarjeta" />
           <SegmentPill item={item} segmentType="without_card" label="Hijo sin tarjeta" />
-          <div className="rounded-xl border border-fam-border bg-fam-surface px-3 py-2">
-            <p className="text-[10px] uppercase tracking-wider text-fam-muted">Resultado global</p>
+          <div className="rounded-xl border border-slate-200 bg-white px-3 py-2">
+            <p className="text-xs uppercase tracking-wider text-slate-600">Resultado global</p>
             <div className="mt-1 flex flex-wrap items-center gap-2">
               <BalanceBadge result={item.final_balance_result} amount={item.final_balance_amount} />
-              <span className="font-mono text-[11px] text-fam-muted">
+              <span className="font-mono text-xs text-slate-600">
                 {segmentCount} hijo{segmentCount === 1 ? "" : "s"}
               </span>
             </div>
           </div>
         </div>
         {item.annulled_reason && (
-          <p className="mt-2 text-[11px] text-fam-danger">
+          <p className="mt-2 text-xs text-rose-700">
             Motivo de anulacion: {item.annulled_reason}
           </p>
         )}
       </button>
       <div className="flex shrink-0 items-center gap-2">
-        <span className="font-mono text-sm font-bold text-fam-text">{toMoney(item.amount || 0)}</span>
+        <span className="font-mono text-sm font-bold text-slate-900">{toMoney(item.amount || 0)}</span>
         <button onClick={() => onOpenDetail(item)} className={BTN_GHOST}>Ver</button>
       </div>
       {isAnnulled && (
         <div className="sm:hidden">
-          <p className="text-[11px] text-fam-danger">Expediente visible solo para trazabilidad.</p>
+          <p className="text-xs text-rose-700">Expediente visible solo para trazabilidad.</p>
         </div>
       )}
     </div>
@@ -481,11 +476,11 @@ function MonthProcessingOverview({ monthAllowances, onOpenDetail }) {
     <div className="space-y-4">
       {withoutAllowance.length > 0 && (
         <div className={`${SURFACE} overflow-hidden`}>
-          <div className="border-b border-fam-border px-5 py-3">
-            <p className="text-xs font-semibold uppercase tracking-wider text-fam-muted">Salidas sin viatico</p>
-            <p className="mt-1 text-[11px] text-fam-muted">Registradas antes de que toda salida generara viatico: quedan solo para trazabilidad.</p>
+          <div className="border-b border-slate-200 px-5 py-3">
+            <p className="text-xs font-semibold uppercase tracking-wider text-slate-600">Salidas sin viatico</p>
+            <p className="mt-1 text-xs text-slate-600">Registradas antes de que toda salida generara viatico: quedan solo para trazabilidad.</p>
           </div>
-          <div className="divide-y divide-fam-border">
+          <div className="divide-y divide-slate-200">
             {withoutAllowance.map((item) => <AllowanceFlowRow key={item.id} item={item} onOpenDetail={onOpenDetail} />)}
           </div>
         </div>
@@ -493,21 +488,21 @@ function MonthProcessingOverview({ monthAllowances, onOpenDetail }) {
 
       {active.length > 0 && (
         <div className={`${SURFACE} overflow-hidden`}>
-          <div className="border-b border-fam-border px-5 py-3">
-            <p className="text-xs font-semibold uppercase tracking-wider text-fam-muted">Viaticos del mes</p>
-            <p className="mt-1 text-[11px] text-fam-muted">Cada salida suma el valor por km vigente y las facturas permitidas segun su tarifa, ademas de notas y compras sin factura.</p>
+          <div className="border-b border-slate-200 px-5 py-3">
+            <p className="text-xs font-semibold uppercase tracking-wider text-slate-600">Viaticos del mes</p>
+            <p className="mt-1 text-xs text-slate-600">Cada salida suma el valor por km vigente y las facturas permitidas segun su tarifa, ademas de notas y compras sin factura.</p>
           </div>
-          <div className="divide-y divide-fam-border">
+          <div className="divide-y divide-slate-200">
             {active.map((item) => <AllowanceFlowRow key={item.id} item={item} onOpenDetail={onOpenDetail} />)}
           </div>
         </div>
       )}
 
       {annulled.length > 0 && (
-        <div className="overflow-hidden rounded-xl border border-fam-border bg-fam-danger-bg shadow-[0_2px_10px_rgba(0,0,0,0.04)]">
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-rose-50 shadow-[0_2px_10px_rgba(0,0,0,0.04)]">
           <div className="border-b border-red-100 px-5 py-3">
-            <p className="text-xs font-semibold uppercase tracking-wider text-fam-danger">Anulados para viaticos</p>
-            <p className="mt-1 text-[11px] text-fam-danger">No proceden a devolucion de gastos, pero permanecen visibles para el colaborador y trazabilidad.</p>
+            <p className="text-xs font-semibold uppercase tracking-wider text-rose-700">Anulados para viaticos</p>
+            <p className="mt-1 text-xs text-rose-700">No proceden a devolucion de gastos, pero permanecen visibles para el colaborador y trazabilidad.</p>
           </div>
           <div className="divide-y divide-red-100">
             {annulled.map((item) => <AllowanceFlowRow key={item.id} item={item} onOpenDetail={onOpenDetail} />)}
@@ -611,17 +606,17 @@ function AnticipoPanelInner({ allowanceId, isFinance, isSupervisor, isOwner, sho
         loading={Boolean(actionModal?.anticipoId && patching[actionModal.anticipoId])}
       />
       {isOwner && !activeAnticipo && (
-        <form onSubmit={handleRequest} className="rounded-xl border border-fam-border bg-fam-subtle p-4 space-y-3">
-          <p className="text-xs font-semibold uppercase tracking-wider text-fam-muted">Solicitar anticipo</p>
+        <form onSubmit={handleRequest} className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+          <p className="text-xs font-semibold uppercase tracking-wider text-slate-600">Solicitar anticipo</p>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block">
-              <span className="mb-1 block text-xs font-medium text-fam-muted">Monto (USD)</span>
+              <span className="mb-1 block text-xs font-medium text-slate-600">Monto (USD)</span>
               <input type="number" min="0" step="0.01" required value={form.amount}
                 onChange={(e) => setForm((p) => ({ ...p, amount: e.target.value }))}
                 className={`${CONTROL} w-full font-mono`} placeholder="0.00" />
             </label>
             <label className="block">
-              <span className="mb-1 block text-xs font-medium text-fam-muted">Proposito</span>
+              <span className="mb-1 block text-xs font-medium text-slate-600">Proposito</span>
               <input type="text" value={form.purpose}
                 onChange={(e) => setForm((p) => ({ ...p, purpose: e.target.value }))}
                 className={`${CONTROL} w-full`} placeholder="Ej. transporte y alimentacion" />
@@ -634,31 +629,31 @@ function AnticipoPanelInner({ allowanceId, isFinance, isSupervisor, isOwner, sho
       )}
 
       {loading ? (
-        <div className="flex items-center gap-2 py-3 text-xs text-fam-muted"><Spinner size={13} /> Cargando anticipos...</div>
+        <div className="flex items-center gap-2 py-3 text-xs text-slate-600"><Spinner size={13} /> Cargando anticipos...</div>
       ) : anticipos.length === 0 ? (
-        <p className="py-3 text-xs text-fam-muted">No hay anticipos registrados.</p>
+        <p className="py-3 text-xs text-slate-600">No hay anticipos registrados.</p>
       ) : anticipos.map((a) => (
-        <div key={a.id} className="rounded-xl border border-fam-border bg-fam-surface p-4 space-y-2.5">
+        <div key={a.id} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2">
-              <span className="font-mono text-base font-bold text-fam-text">{toMoney(a.amount)}</span>
+              <span className="font-mono text-base font-bold text-slate-900">{toMoney(a.amount)}</span>
               <AnticipoBadge status={a.status} />
             </div>
-            <span className="font-mono text-[11px] text-fam-muted">{fmtDate(a.created_at)}</span>
+            <span className="font-mono text-xs text-slate-600">{fmtDate(a.created_at)}</span>
           </div>
-          {a.purpose && <p className="text-xs text-fam-muted">{a.purpose}</p>}
+          {a.purpose && <p className="text-xs text-slate-600">{a.purpose}</p>}
           {a.status === "applied" && a.applied_amount != null && (
-            <div className="rounded-lg bg-fam-subtle p-2.5 text-xs space-y-1 border border-fam-border">
-              <div className="flex justify-between"><span className="text-fam-muted">Anticipo:</span><span className="font-mono">{toMoney(a.amount)}</span></div>
-              <div className="flex justify-between"><span className="text-fam-muted">Gasto real:</span><span className="font-mono">{toMoney(a.applied_amount)}</span></div>
-              <div className={`flex justify-between font-semibold ${Number(a.difference_amount || 0) >= 0 ? "text-fam-success" : "text-fam-danger"}`}>
+            <div className="rounded-lg bg-slate-50 p-2.5 text-xs space-y-1 border border-slate-200">
+              <div className="flex justify-between"><span className="text-slate-600">Anticipo:</span><span className="font-mono">{toMoney(a.amount)}</span></div>
+              <div className="flex justify-between"><span className="text-slate-600">Gasto real:</span><span className="font-mono">{toMoney(a.applied_amount)}</span></div>
+              <div className={`flex justify-between font-semibold ${Number(a.difference_amount || 0) >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
                 <span>{Number(a.difference_amount || 0) >= 0 ? "Devolucion:" : "Diferencia a pagar:"}</span>
                 <span className="font-mono">{toMoney(Math.abs(Number(a.difference_amount || 0)))}</span>
               </div>
             </div>
           )}
           {a.rejected_reason && (
-            <p className="rounded-lg border border-red-100 bg-fam-danger-bg px-3 py-2 text-xs text-fam-danger">Motivo: {a.rejected_reason}</p>
+            <p className="rounded-lg border border-red-100 bg-rose-50 px-3 py-2 text-xs text-rose-700">Motivo: {a.rejected_reason}</p>
           )}
           <div className="flex flex-wrap gap-2 pt-0.5">
             {a.status === "pending_approval" && (isFinance || isSupervisor) && (
@@ -745,18 +740,18 @@ function OperationalVehicleEvidence({ item, compact = false }) {
     : Number(trackedDistance);
   if (!usesPersonalVehicle) {
     return (
-      <div className="inline-flex items-center gap-1.5 rounded-full bg-fam-subtle px-2.5 py-1 text-[11px] font-medium text-fam-muted">
+      <div className="inline-flex items-center gap-1.5 rounded-full bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-600">
         <FiTruck size={11} /> Sin vehiculo personal
       </div>
     );
   }
 
   return (
-    <div className={`rounded-xl border border-sky-100 bg-fam-info-bg ${compact ? "px-3 py-2.5" : "px-4 py-3"}`}>
+    <div className={`rounded-xl border border-sky-100 bg-sky-50 ${compact ? "px-3 py-2.5" : "px-4 py-3"}`}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs">
         <span className="inline-flex items-center gap-1.5 font-semibold text-sky-900"><FiTruck size={12} /> Vehiculo personal</span>
-        {startKm !== null && Number.isFinite(startKm) && <span className="font-mono text-fam-info">Inicio: {startKm.toFixed(1)} km</span>}
-        {endKm !== null && Number.isFinite(endKm) && <span className="font-mono text-fam-info">Fin: {endKm.toFixed(1)} km</span>}
+        {startKm !== null && Number.isFinite(startKm) && <span className="font-mono text-sky-700">Inicio: {startKm.toFixed(1)} km</span>}
+        {endKm !== null && Number.isFinite(endKm) && <span className="font-mono text-sky-700">Fin: {endKm.toFixed(1)} km</span>}
         {distanceKm !== null && Number.isFinite(distanceKm) && (
           <span className="font-mono font-semibold text-sky-900">
             Recorrido: {distanceKm.toFixed(1)} km
@@ -766,13 +761,13 @@ function OperationalVehicleEvidence({ item, compact = false }) {
       <div className="mt-2 flex flex-wrap gap-2">
         {item.odometer_start_photo_drive_url && (
           <a href={item.odometer_start_photo_drive_url} target="_blank" rel="noopener noreferrer"
-            className={`inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-fam-border bg-fam-surface px-3 text-[11px] font-semibold text-fam-info transition hover:border-fam-border hover:bg-fam-info-bg active:scale-[0.97] ${FOCUS}`}>
+            className={`inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-sky-700 transition hover:border-slate-200 hover:bg-sky-50 active:scale-[0.97] ${FOCUS}`}>
             <FiCamera size={12} /> Ver foto inicial
           </a>
         )}
         {item.odometer_end_photo_drive_url && (
           <a href={item.odometer_end_photo_drive_url} target="_blank" rel="noopener noreferrer"
-            className={`inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-fam-border bg-fam-surface px-3 text-[11px] font-semibold text-fam-info transition hover:border-fam-border hover:bg-fam-info-bg active:scale-[0.97] ${FOCUS}`}>
+            className={`inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-sky-700 transition hover:border-slate-200 hover:bg-sky-50 active:scale-[0.97] ${FOCUS}`}>
             <FiCamera size={12} /> Ver foto final
           </a>
         )}
@@ -822,64 +817,64 @@ function ViaticosDetailModal({
 
   return (
     <Modal open onClose={onClose} maxWidth="max-w-3xl" hideHeader>
-      <div className="border-b border-fam-border bg-fam-surface px-5 py-4 shrink-0">
+      <div className="border-b border-slate-200 bg-white px-5 py-4 shrink-0">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             {(isFinance || isSupervisor) && item.requester_name && (
-              <p className="text-xs font-semibold text-fam-muted mb-0.5">{item.requester_name}</p>
+              <p className="text-xs font-semibold text-slate-600 mb-0.5">{item.requester_name}</p>
             )}
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono text-xs text-fam-muted">#{item.id}</span>
+              <span className="font-mono text-xs text-slate-600">#{item.id}</span>
               <StatusBadge status={item.status} />
               <WorkflowBadge status={item.workflow_status} />
               <ProcessingBadge status={item.processing_state} />
             </div>
-            <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-fam-muted">
+            <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
               <span className="font-mono"><FiCalendar size={10} className="inline mr-1" />{fmtDate(item.visit_date)}</span>
               {item.city && <span><FiMapPin size={10} className="inline mr-1" />{item.city}</span>}
-              <span className="font-mono font-semibold text-fam-text">{toMoney(item.amount || 0)}</span>
+              <span className="font-mono font-semibold text-slate-900">{toMoney(item.amount || 0)}</span>
             </div>
           </div>
-          <button onClick={onClose} className={`shrink-0 rounded-lg p-1.5 text-fam-muted transition hover:bg-fam-subtle hover:text-fam-text ${FOCUS}`} aria-label="Cerrar">
+          <button onClick={onClose} className={`shrink-0 rounded-lg p-1.5 text-slate-600 transition hover:bg-slate-50 hover:text-slate-900 ${FOCUS}`} aria-label="Cerrar">
             <FiX size={16} />
           </button>
         </div>
       </div>
 
       <div className="flex-1 overflow-y-auto">
-        <div className="border-b border-fam-border px-5 py-4">
+        <div className="border-b border-slate-200 px-5 py-4">
           {(withCardTotal > 0 || withoutCardTotal > 0) && (
             <div className="mb-3 grid grid-cols-2 gap-3">
-              <div className="rounded-xl border border-fam-border bg-fam-surface px-3 py-2.5">
-                <p className="text-[10px] text-fam-muted uppercase tracking-wider">Con tarjeta</p>
-                <p className="mt-0.5 font-mono text-sm font-bold text-fam-text">{toMoney(withCardTotal)}</p>
+              <div className="rounded-xl border border-slate-200 bg-white px-3 py-2.5">
+                <p className="text-xs text-slate-600 uppercase tracking-wider">Con tarjeta</p>
+                <p className="mt-0.5 font-mono text-sm font-bold text-slate-900">{toMoney(withCardTotal)}</p>
                 <div className="mt-1 flex flex-wrap items-center gap-2">
-                  {requiresFinanceApproval && <span className="text-[10px] text-fam-info">Aprueba finanzas</span>}
+                  {requiresFinanceApproval && <span className="text-xs text-sky-700">Aprueba finanzas</span>}
                   {withCardSegment && <WorkflowBadge status={withCardSegment.workflow_status} />}
                 </div>
               </div>
-              <div className="rounded-xl border border-fam-border bg-fam-surface px-3 py-2.5">
-                <p className="text-[10px] text-fam-muted uppercase tracking-wider">Sin tarjeta</p>
-                <p className="mt-0.5 font-mono text-sm font-bold text-fam-text">{toMoney(withoutCardTotal)}</p>
+              <div className="rounded-xl border border-slate-200 bg-white px-3 py-2.5">
+                <p className="text-xs text-slate-600 uppercase tracking-wider">Sin tarjeta</p>
+                <p className="mt-0.5 font-mono text-sm font-bold text-slate-900">{toMoney(withoutCardTotal)}</p>
                 <div className="mt-1 flex flex-wrap items-center gap-2">
-                  {requiresTalentoApproval && <span className="text-[10px] text-fam-warning">Aprueba talento</span>}
+                  {requiresTalentoApproval && <span className="text-xs text-amber-700">Aprueba talento</span>}
                   {withoutCardSegment && <WorkflowBadge status={withoutCardSegment.workflow_status} />}
                 </div>
               </div>
             </div>
           )}
           {(item.final_balance_amount != null || item.final_balance_result) && (
-            <div className="mb-3 rounded-xl border border-fam-border bg-fam-subtle px-3 py-2.5">
-              <p className="text-[10px] uppercase tracking-wider text-fam-muted">Saldo global del expediente</p>
+            <div className="mb-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5">
+              <p className="text-xs uppercase tracking-wider text-slate-600">Saldo global del expediente</p>
               <div className="mt-1 flex flex-wrap items-center gap-2">
                 <BalanceBadge result={item.final_balance_result} amount={item.final_balance_amount} />
                 {item.processing_deadline_at && (
-                  <span className="text-[11px] text-fam-muted">
+                  <span className="text-xs text-slate-600">
                     Limite: {fmtDate(item.processing_deadline_at)}
                   </span>
                 )}
                 {item.grace_deadline_at && (
-                  <span className="text-[11px] text-fam-muted">
+                  <span className="text-xs text-slate-600">
                     Gracia: {fmtDate(item.grace_deadline_at)}
                   </span>
                 )}
@@ -892,7 +887,7 @@ function ViaticosDetailModal({
             </InlineObservationBox>
           )}
           {!requiresExpenseFlow && (
-            <div className="mt-3 rounded-xl border border-fam-border bg-fam-subtle px-3 py-2.5 text-xs text-fam-muted">
+            <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-600">
               Esta salida se registro antes de que toda salida generara viatico. Se conserva solo para trazabilidad, sin flujo de pago ni carga de gastos.
             </div>
           )}
@@ -902,41 +897,41 @@ function ViaticosDetailModal({
           {isFinance && (
             <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
               <div>
-                <p className="text-[11px] text-fam-muted uppercase tracking-wider mb-0.5">Destino</p>
+                <p className="text-xs text-slate-600 uppercase tracking-wider mb-0.5">Destino</p>
                 <input type="text" value={destinationDraft}
                   onChange={(e) => setDestinationDraft(e.target.value)}
-                  className="h-8 w-full rounded-lg border border-fam-control bg-fam-surface px-2 text-sm focus:border-fam-action focus:outline-none"
+                  className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2 text-sm focus:border-blue-600 focus:outline-none"
                   placeholder="Ciudad de destino"
                 />
               </div>
               <div>
-                <p className="text-[11px] text-fam-muted uppercase tracking-wider mb-0.5">Total facturas</p>
-                <p className="font-mono font-semibold text-fam-text mt-1.5">{toMoney(invoiceTotal)}</p>
+                <p className="text-xs text-slate-600 uppercase tracking-wider mb-0.5">Total facturas</p>
+                <p className="font-mono font-semibold text-slate-900 mt-1.5">{toMoney(invoiceTotal)}</p>
               </div>
             </div>
           )}
         </div>
 
-        {isFinance && <div className="border-b border-fam-border px-5 py-4"><ConsolidatedSummary allowance={item} /></div>}
+        {isFinance && <div className="border-b border-slate-200 px-5 py-4"><ConsolidatedSummary allowance={item} /></div>}
 
         {isFinance && report && (
-          <div className="border-b border-fam-border px-5 py-3">
-            <div className="rounded-xl border border-fam-border bg-fam-success-bg p-3">
-              <p className="mb-2 text-xs font-semibold text-fam-success">Cotejo de asistencia</p>
+          <div className="border-b border-slate-200 px-5 py-3">
+            <div className="rounded-xl border border-slate-200 bg-emerald-50 p-3">
+              <p className="mb-2 text-xs font-semibold text-emerald-700">Cotejo de asistencia</p>
               <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
-                <div><p className="text-fam-success">Estado</p><p className="capitalize font-semibold">{report.attendance?.status}</p></div>
-                <div><p className="text-fam-success">Distancia</p><p className="font-mono font-semibold">{report.attendance?.min_distance_km != null ? `${Number(report.attendance.min_distance_km).toFixed(1)} km` : "—"}</p></div>
-                <div><p className="text-fam-success">Genera viatico</p><p className="font-semibold">{generatesAllowance(item) ? "Si" : "No"}</p></div>
-                <div><p className="text-fam-success">Monto sugerido</p><p className="font-mono font-semibold">{toMoney(report.recommendation?.suggested_amount || 0)}</p></div>
+                <div><p className="text-emerald-700">Estado</p><p className="capitalize font-semibold">{report.attendance?.status}</p></div>
+                <div><p className="text-emerald-700">Distancia</p><p className="font-mono font-semibold">{report.attendance?.min_distance_km != null ? `${Number(report.attendance.min_distance_km).toFixed(1)} km` : "—"}</p></div>
+                <div><p className="text-emerald-700">Genera viatico</p><p className="font-semibold">{generatesAllowance(item) ? "Si" : "No"}</p></div>
+                <div><p className="text-emerald-700">Monto sugerido</p><p className="font-mono font-semibold">{toMoney(report.recommendation?.suggested_amount || 0)}</p></div>
               </div>
             </div>
           </div>
         )}
 
-        <div className="flex gap-0.5 border-b border-fam-border px-4 pt-2 overflow-x-auto">
+        <div className="flex gap-0.5 border-b border-slate-200 px-4 pt-2 overflow-x-auto">
           {sections.map((s) => (
             <button key={s.id} onClick={() => setActiveSection(s.id)}
-              className={`shrink-0 rounded-t-lg px-3 py-2 text-xs font-semibold transition ${FOCUS} ${activeSection === s.id ? "border-b-2 border-fam-action text-fam-action" : "text-fam-muted hover:text-fam-text"}`}>
+              className={`shrink-0 rounded-t-lg px-3 py-2 text-xs font-semibold transition ${FOCUS} ${activeSection === s.id ? "border-b-2 border-blue-600 text-blue-600" : "text-slate-600 hover:text-slate-900"}`}>
               {s.label}
             </button>
           ))}
@@ -951,12 +946,12 @@ function ViaticosDetailModal({
         {activeSection === "facturas" && (
           <div className="px-5 py-4">
             {invoicesLoading ? (
-              <div className="flex items-center gap-2 py-6 text-xs text-fam-muted"><Spinner size={13} /> Cargando...</div>
+              <div className="flex items-center gap-2 py-6 text-xs text-slate-600"><Spinner size={13} /> Cargando...</div>
             ) : invoices.length === 0 ? (
               (requiresExpenseFlow && !isFinance && isOwn && (wf === "borrador" || wf === "" || wf === "observado" || wf === "pendiente_revision")) ? (
-                <div className="rounded-xl border border-fam-border bg-fam-info-bg p-4">
-                  <p className="text-sm font-semibold text-fam-action">Sin facturas cargadas</p>
-                  <p className="mt-0.5 text-[11px] text-fam-info">Las facturas se organizan solas; si falta alguna, carga el TXT mensual desde el wizard.</p>
+                <div className="rounded-xl border border-slate-200 bg-sky-50 p-4">
+                  <p className="text-sm font-semibold text-blue-600">Sin facturas cargadas</p>
+                  <p className="mt-0.5 text-xs text-sky-700">Las facturas se organizan solas; si falta alguna, carga el TXT mensual desde el wizard.</p>
                   <button onClick={() => { onClose(); onWizard([item]); }} className={`${BTN_PRIMARY} mt-3 text-xs min-h-9 px-3`}>
                     <FiPlay size={12} /> Abrir wizard
                   </button>
@@ -968,12 +963,12 @@ function ViaticosDetailModal({
               )
             ) : (
               <>
-                <p className="mb-2 text-xs text-fam-muted">
+                <p className="mb-2 text-xs text-slate-600">
                   {inRangeCount} en rango · {invoices.length - inRangeCount} fuera · total: {toMoney(invoiceTotal)}
                 </p>
-                <div className="overflow-x-auto rounded-xl border border-fam-border">
+                <div className="overflow-x-auto rounded-xl border border-slate-200">
                   <table className="w-full text-xs">
-                    <thead className="bg-fam-subtle text-[11px] uppercase tracking-wider text-fam-muted">
+                    <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-600">
                       <tr>
                         <th className="px-3 py-2.5 text-left">Emisor</th>
                         <th className="px-3 py-2.5 text-left">Fecha</th>
@@ -984,53 +979,53 @@ function ViaticosDetailModal({
                         {isFinance && <th className="px-3 py-2.5 text-center">Acc.</th>}
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-fam-border">
+                    <tbody className="divide-y divide-slate-200">
                       {invoices.map((inv) => (
-                        <tr key={inv.id} className={`hover:bg-fam-subtle ${!inv.in_trip_date_range ? "opacity-60" : ""}`}>
+                        <tr key={inv.id} className={`hover:bg-slate-50 ${!inv.in_trip_date_range ? "opacity-60" : ""}`}>
                           <td className="px-3 py-2">
-                            <p className="font-medium text-fam-text truncate max-w-[140px]">{inv.supplier_name || "—"}</p>
-                            <p className="font-mono text-[10px] text-fam-muted">{inv.supplier_ruc}</p>
+                            <p className="font-medium text-slate-900 truncate max-w-[140px]">{inv.supplier_name || "—"}</p>
+                            <p className="font-mono text-xs text-slate-600">{inv.supplier_ruc}</p>
                           </td>
-                          <td className="px-3 py-2 font-mono text-fam-muted">{fmtDate(inv.issue_date)}</td>
+                          <td className="px-3 py-2 font-mono text-slate-600">{fmtDate(inv.issue_date)}</td>
                           <td className="px-3 py-2">
                             {isFinance ? (
                               <select value={inv.category || ""} disabled={saving[`patch-inv-${inv.id}`]}
                                 onChange={(e) => onPatchInvoice(item.id, inv.id, { category: e.target.value || null })}
-                                className="min-h-8 w-full rounded-lg border border-fam-border bg-fam-surface px-2 py-1 text-[11px]">
+                                className="min-h-8 w-full rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs">
                                 <option value="">Sin clasificar</option>
                                 {categoryOptionsFor(EXPENSE_CATEGORIES, inv.category).map((o) => <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>)}
                               </select>
                             ) : (
                               inv.category
-                                ? <span className="rounded-full bg-fam-info-bg px-2 py-0.5 text-[10px] font-semibold text-fam-info uppercase">{inv.category}</span>
+                                ? <span className="rounded-full bg-sky-50 px-2 py-0.5 text-xs font-semibold text-sky-700 uppercase">{inv.category}</span>
                                 : <span className="text-slate-300">Sin categoria</span>
                             )}
                           </td>
                           <td className="px-3 py-2">
-                            <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${inv.expense_mode === "with_card" ? "bg-fam-info-bg text-fam-info" : "bg-fam-warning-bg text-fam-warning"}`}>
+                            <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${inv.expense_mode === "with_card" ? "bg-sky-50 text-sky-700" : "bg-amber-50 text-amber-700"}`}>
                               {inv.expense_mode === "with_card" ? "Tarjeta" : "Sin tarjeta"}
                             </span>
                             {inv.expense_mode_source === "auto_supuesto" && (
-                              <p className="mt-1 text-[10px] font-semibold text-fam-warning">Confirma el medio de pago</p>
+                              <p className="mt-1 text-xs font-semibold text-amber-700">Confirma el medio de pago</p>
                             )}
                             {String(inv.category_source || "") === "auto_cierre" && (
-                              <p className="mt-1 text-[10px] text-fam-muted">Categoria asignada al cierre</p>
+                              <p className="mt-1 text-xs text-slate-600">Categoria asignada al cierre</p>
                             )}
                           </td>
-                          <td className="px-3 py-2 text-right font-mono font-semibold text-fam-text">{toMoney(inv.total)}</td>
+                          <td className="px-3 py-2 text-right font-mono font-semibold text-slate-900">{toMoney(inv.total)}</td>
                           <td className="px-3 py-2 text-center">
-                            {inv.in_trip_date_range ? <FiCheckCircle size={13} className="mx-auto text-fam-success" /> : <FiAlertTriangle size={13} className="mx-auto text-fam-warning" />}
+                            {inv.in_trip_date_range ? <FiCheckCircle size={13} className="mx-auto text-emerald-700" /> : <FiAlertTriangle size={13} className="mx-auto text-amber-700" />}
                           </td>
                           {isFinance && (
                             <td className="px-3 py-2">
                               <div className="flex items-center justify-center gap-1">
                                 {inv.status !== "aprobada" && (
-                                  <button disabled={saving[`patch-inv-${inv.id}`]} onClick={() => onPatchInvoice(item.id, inv.id, { status: "aprobada" })} className={`${BTN_GHOST} text-fam-success hover:bg-fam-success-bg`}><FiCheck size={12} /></button>
+                                  <button disabled={saving[`patch-inv-${inv.id}`]} onClick={() => onPatchInvoice(item.id, inv.id, { status: "aprobada" })} className={`${BTN_GHOST} text-emerald-700 hover:bg-emerald-50`}><FiCheck size={12} /></button>
                                 )}
                                 {inv.status !== "rechazada" && (
-                                  <button disabled={saving[`patch-inv-${inv.id}`]} onClick={() => onPatchInvoice(item.id, inv.id, { status: "rechazada" })} className={`${BTN_GHOST} text-fam-danger hover:bg-fam-danger-bg`}><FiXCircle size={12} /></button>
+                                  <button disabled={saving[`patch-inv-${inv.id}`]} onClick={() => onPatchInvoice(item.id, inv.id, { status: "rechazada" })} className={`${BTN_GHOST} text-rose-700 hover:bg-rose-50`}><FiXCircle size={12} /></button>
                                 )}
-                                <button disabled={saving[`del-inv-${inv.id}`]} onClick={() => onDeleteInvoice(item.id, inv.id)} className={`${BTN_GHOST} hover:bg-fam-danger-bg hover:text-fam-danger`}><FiTrash2 size={12} /></button>
+                                <button disabled={saving[`del-inv-${inv.id}`]} onClick={() => onDeleteInvoice(item.id, inv.id)} className={`${BTN_GHOST} hover:bg-rose-50 hover:text-rose-700`}><FiTrash2 size={12} /></button>
                               </div>
                             </td>
                           )}
@@ -1038,9 +1033,9 @@ function ViaticosDetailModal({
                       ))}
                     </tbody>
                     <tfoot>
-                      <tr className="bg-fam-subtle">
-                        <td colSpan={4} className="px-3 py-2 text-right text-[11px] font-semibold text-fam-muted">Total</td>
-                        <td className="px-3 py-2 text-right font-mono text-xs font-bold text-fam-text">{toMoney(invoiceTotal)}</td>
+                      <tr className="bg-slate-50">
+                        <td colSpan={4} className="px-3 py-2 text-right text-xs font-semibold text-slate-600">Total</td>
+                        <td className="px-3 py-2 text-right font-mono text-xs font-bold text-slate-900">{toMoney(invoiceTotal)}</td>
                         <td colSpan={isFinance ? 2 : 1} />
                       </tr>
                     </tfoot>
@@ -1057,13 +1052,13 @@ function ViaticosDetailModal({
         {activeSection === "notas" && (
           <div className="px-5 py-4">
             {requiresExpenseFlow && isOwn && (wf === "borrador" || wf === "observado" || wf === "pendiente_revision") && (
-              <div className="mb-4 rounded-xl border border-fam-border bg-fam-subtle px-3 py-2.5 text-xs text-fam-muted">
+              <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-600">
                 Registra notas de venta manual desde el wizard.
-                <button onClick={() => onWizard([item])} className="ml-2 text-fam-action font-semibold hover:underline">Abrir wizard</button>
+                <button onClick={() => onWizard([item])} className="ml-2 text-blue-600 font-semibold hover:underline">Abrir wizard</button>
               </div>
             )}
             {!requiresExpenseFlow && manualNotes.length === 0 && (
-              <div className="mb-4 rounded-xl border border-fam-border bg-fam-subtle px-3 py-2.5 text-xs text-fam-muted">
+              <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-600">
                 Esta salida no genero viatico: no admite notas manuales.
               </div>
             )}
@@ -1079,13 +1074,13 @@ function ViaticosDetailModal({
         {activeSection === "compras" && (
           <div className="px-5 py-4">
             {requiresExpenseFlow && isOwn && (wf === "borrador" || wf === "observado" || wf === "pendiente_revision") && (
-              <div className="mb-4 rounded-xl border border-fam-border bg-fam-subtle px-3 py-2.5 text-xs text-fam-muted">
+              <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-600">
                 Registra compras sin factura desde el wizard.
-                <button onClick={() => onWizard([item])} className="ml-2 text-fam-action font-semibold hover:underline">Abrir wizard</button>
+                <button onClick={() => onWizard([item])} className="ml-2 text-blue-600 font-semibold hover:underline">Abrir wizard</button>
               </div>
             )}
             {!requiresExpenseFlow && purchases.length === 0 && (
-              <div className="mb-4 rounded-xl border border-fam-border bg-fam-subtle px-3 py-2.5 text-xs text-fam-muted">
+              <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-600">
                 Esta salida no genero viatico: no admite compras sin factura.
               </div>
             )}
@@ -1106,15 +1101,15 @@ function ViaticosDetailModal({
                       ? "Hijo sin tarjeta"
                       : null;
                   return (
-                    <div key={doc.id} className="rounded-xl border border-fam-border bg-fam-surface p-4">
+                    <div key={doc.id} className="rounded-xl border border-slate-200 bg-white p-4">
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="rounded-full bg-fam-subtle px-2 py-0.5 text-[10px] font-semibold uppercase text-fam-muted">{doc.doc_type}</span>
-                            {segmentLabel && <span className="rounded-full bg-fam-info-bg px-2 py-0.5 text-[10px] font-semibold text-fam-action">{segmentLabel}</span>}
+                            <span className="rounded-full bg-slate-50 px-2 py-0.5 text-xs font-semibold uppercase text-slate-600">{doc.doc_type}</span>
+                            {segmentLabel && <span className="rounded-full bg-sky-50 px-2 py-0.5 text-xs font-semibold text-blue-600">{segmentLabel}</span>}
                           </div>
-                          <p className="mt-2 text-sm font-semibold text-fam-text break-all">{doc.file_name || "Documento"}</p>
-                          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-fam-muted">
+                          <p className="mt-2 text-sm font-semibold text-slate-900 break-all">{doc.file_name || "Documento"}</p>
+                          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-600">
                             <span>{fmtDateTime(doc.uploaded_at)}</span>
                             {doc.uploaded_by_name && <span>{doc.uploaded_by_name}</span>}
                             {doc.amount != null && <span className="font-mono">{toMoney(doc.amount)}</span>}
@@ -1142,7 +1137,7 @@ function ViaticosDetailModal({
         )}
       </div>
 
-      <div className="border-t border-fam-border bg-fam-surface px-5 py-3.5 shrink-0">
+      <div className="border-t border-slate-200 bg-white px-5 py-3.5 shrink-0">
         <div className="flex flex-wrap items-center gap-2">
           {requiresExpenseFlow && isOwn && !isFinance && !isSupervisor && (wf === "borrador" || wf === "" || wf === "observado" || wf === "pendiente_revision") && (
             <button onClick={() => { onClose(); onWizard([item]); }} className={BTN_PRIMARY}>
@@ -1191,7 +1186,7 @@ function ViaticosDetailModal({
             </>
           )}
           {!canApproveFinance && isFinance && st === "pending" && requiresFinanceApproval && hasInvoices && (
-            <p className="w-full text-[11px] text-fam-warning">Para aprobar: registra destino y clasifica todas las facturas.</p>
+            <p className="w-full text-xs text-amber-700">Para aprobar: registra destino y clasifica todas las facturas.</p>
           )}
           <button onClick={onClose} className={`${BTN_GHOST} ml-auto`}>Cerrar</button>
         </div>
@@ -1234,7 +1229,7 @@ function ReportesModal({ filters, showToast, onClose }) {
     <Modal open onClose={onClose} title="Reporte del periodo" maxWidth="max-w-4xl">
       <div className="flex flex-col gap-4 px-5 pb-6 pt-4">
         <div className="flex items-center justify-between gap-3 flex-wrap">
-          <p className="text-xs text-fam-muted font-mono">{filters.start} — {filters.end}</p>
+          <p className="text-xs text-slate-600 font-mono">{filters.start} — {filters.end}</p>
           <div className="flex gap-2 flex-wrap">
             <button onClick={load} disabled={loading} className={BTN_SECONDARY}>
               {loading ? <Spinner size={13} /> : <FiRefreshCw size={13} />} Actualizar
@@ -1249,31 +1244,31 @@ function ReportesModal({ filters, showToast, onClose }) {
         </div>
         {rows.length > 0 && (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-            <div className="rounded-xl border border-fam-border bg-fam-surface px-4 py-3">
-              <p className="text-[11px] text-fam-muted uppercase tracking-wider">Colaboradores</p>
-              <p className="mt-0.5 text-2xl font-bold text-fam-text">{rows.length}</p>
+            <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+              <p className="text-xs text-slate-600 uppercase tracking-wider">Colaboradores</p>
+              <p className="mt-0.5 text-2xl font-bold text-slate-900">{rows.length}</p>
             </div>
-            <div className="rounded-xl border border-fam-border bg-fam-surface px-4 py-3">
-              <p className="text-[11px] text-fam-muted uppercase tracking-wider">Total periodo</p>
-              <p className="mt-0.5 font-mono text-xl font-bold text-fam-text">{toMoney(totalAmount)}</p>
+            <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+              <p className="text-xs text-slate-600 uppercase tracking-wider">Total periodo</p>
+              <p className="mt-0.5 font-mono text-xl font-bold text-slate-900">{toMoney(totalAmount)}</p>
             </div>
           </div>
         )}
         {loading ? (
-          <div className="flex items-center gap-2 py-8 text-sm text-fam-muted"><Spinner /> Generando reporte...</div>
+          <div className="flex items-center gap-2 py-8 text-sm text-slate-600"><Spinner /> Generando reporte...</div>
         ) : rows.length === 0 ? (
           <EmptyState title="Sin datos en el periodo" detail="No hay viaticos aprobados en el rango seleccionado." />
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-fam-border">
+          <div className="overflow-x-auto rounded-xl border border-slate-200">
             <table className="w-full text-xs">
-              <thead className="bg-fam-subtle text-[11px] uppercase tracking-wider text-fam-muted">
+              <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-600">
                 <tr>{Object.keys(rows[0]).map((h) => <th key={h} className="px-3 py-2.5 text-left whitespace-nowrap">{h.replace(/_/g, " ")}</th>)}</tr>
               </thead>
-              <tbody className="divide-y divide-fam-border">
+              <tbody className="divide-y divide-slate-200">
                 {rows.map((row, i) => (
-                  <tr key={i} className="hover:bg-fam-subtle">
+                  <tr key={i} className="hover:bg-slate-50">
                     {Object.values(row).map((v, j) => (
-                      <td key={j} className="px-3 py-2 text-fam-text whitespace-nowrap">
+                      <td key={j} className="px-3 py-2 text-slate-900 whitespace-nowrap">
                         {typeof v === "number"
                           ? <span className="font-mono">{v.toLocaleString("es-EC", { minimumFractionDigits: v % 1 !== 0 ? 2 : 0 })}</span>
                           : String(v ?? "—")}
@@ -1299,26 +1294,26 @@ function StepContentDeclarar({ monthAllowances }) {
       {monthAllowances.length > 0 && (
         // Plegado por defecto: el detalle por salida ya se trabaja en el wizard; aqui solo el resumen.
         <details className={`${SURFACE} group overflow-hidden`}>
-          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-3 text-xs text-fam-muted">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-3 text-xs text-slate-600">
             <span>
               <span className="font-semibold uppercase tracking-wider">Salidas del mes</span>
               {" · "}{monthAllowances.length} salida{monthAllowances.length !== 1 ? "s" : ""}
-              {" · "}<span className="font-mono font-semibold text-fam-text">
+              {" · "}<span className="font-mono font-semibold text-slate-900">
                 {toMoney(monthAllowances.reduce((sum, a) => sum + Number(a.km_reimbursement_amount || 0), 0))}
               </span> por km
             </span>
-            <span className="text-fam-action group-open:hidden">Ver detalle</span>
-            <span className="hidden text-fam-action group-open:inline">Ocultar</span>
+            <span className="text-blue-600 group-open:hidden">Ver detalle</span>
+            <span className="hidden text-blue-600 group-open:inline">Ocultar</span>
           </summary>
-          <div className="divide-y divide-fam-border border-t border-fam-border">
+          <div className="divide-y divide-slate-200 border-t border-slate-200">
             {monthAllowances.map((item) => (
               <div key={item.id} className="flex items-center gap-3 px-5 py-3">
-                <div className={`h-2 w-2 shrink-0 rounded-full ${generatesAllowance(item) ? "bg-fam-action" : "bg-slate-300"}`} />
+                <div className={`h-2 w-2 shrink-0 rounded-full ${generatesAllowance(item) ? "bg-blue-600" : "bg-slate-300"}`} />
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-mono text-xs text-fam-muted">{fmtDate(item.visit_date)}</span>
-                    {item.city && <span className="text-xs text-fam-text">{item.city}</span>}
-                    <span className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${Number(item.km_reimbursement_amount || 0) > 0 ? "bg-fam-success-bg text-fam-success" : "bg-fam-subtle text-fam-muted"}`}>
+                    <span className="font-mono text-xs text-slate-600">{fmtDate(item.visit_date)}</span>
+                    {item.city && <span className="text-xs text-slate-900">{item.city}</span>}
+                    <span className={`rounded-full px-2 py-0.5 font-mono text-xs font-semibold ${Number(item.km_reimbursement_amount || 0) > 0 ? "bg-emerald-50 text-emerald-700" : "bg-slate-50 text-slate-600"}`}>
                       {Number(item.km_reimbursement_amount || 0) > 0
                         ? `${Number(item.distance_km || 0).toFixed(1)} km x ${toMoney(item.km_rate_applied)} = ${toMoney(item.km_reimbursement_amount)}`
                         : !generatesAllowance(item) ? "Sin viatico" : item.uses_personal_vehicle === false ? "Sin vehiculo personal" : "Valor por km por definir"}
@@ -1360,9 +1355,9 @@ function StepContentObservado({ monthObservado, monthOutsideForWizard, monthAllo
             {monthObservado.map((item) => item.reviewer_observation && (
               <div key={item.id} className="px-5 py-3">
                 <div className="flex gap-2 items-start">
-                  <span className="font-mono text-[11px] text-orange-500 shrink-0 mt-0.5">{fmtDate(item.visit_date)}</span>
-                  {item.city && <span className="text-[11px] text-orange-700 shrink-0">{item.city}:</span>}
-                  <p className="text-[11px] text-orange-800 italic">{item.reviewer_observation}</p>
+                  <span className="font-mono text-xs text-orange-500 shrink-0 mt-0.5">{fmtDate(item.visit_date)}</span>
+                  {item.city && <span className="text-xs text-orange-700 shrink-0">{item.city}:</span>}
+                  <p className="text-xs text-orange-800 italic">{item.reviewer_observation}</p>
                 </div>
               </div>
             ))}
@@ -1378,32 +1373,32 @@ function StepContentEnviado({ monthAllowances, monthOutsideForWizard, onOpenWiza
     <div className="space-y-4">
       <div className={`${SURFACE} overflow-hidden`}>
         <div className="flex items-start gap-3 px-5 py-4">
-          <FiClock size={16} className="mt-0.5 shrink-0 text-fam-warning" />
+          <FiClock size={16} className="mt-0.5 shrink-0 text-amber-700" />
           <div className="flex-1">
-            <p className="text-sm font-semibold text-fam-text">Expediente enviado a revision</p>
-            <p className="text-xs text-fam-muted mt-0.5">Esperando aprobacion del supervisor. Puedes seguir cargando o actualizando facturas.</p>
+            <p className="text-sm font-semibold text-slate-900">Expediente enviado a revision</p>
+            <p className="text-xs text-slate-600 mt-0.5">Esperando aprobacion del supervisor. Puedes seguir cargando o actualizando facturas.</p>
           </div>
           {monthOutsideForWizard.length > 0 && (
             <button onClick={onOpenWizard}
-              className="shrink-0 inline-flex items-center gap-1.5 rounded-xl border border-fam-border bg-fam-surface px-3.5 py-2 text-xs font-semibold text-fam-text transition hover:bg-fam-subtle hover:text-fam-action hover:border-[#2563EB]/30 active:scale-[0.97]">
+              className="shrink-0 inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-900 transition hover:bg-slate-50 hover:text-blue-600 hover:border-[#2563EB]/30 active:scale-[0.97]">
               <FiUpload size={12} /> Actualizar facturas
             </button>
           )}
         </div>
       </div>
       <details className={`${SURFACE} group overflow-hidden`}>
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-3 text-xs text-fam-muted">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-3 text-xs text-slate-600">
           <span className="font-semibold uppercase tracking-wider">{monthAllowances.length} salidas enviadas</span>
-          <span className="text-fam-action group-open:hidden">Ver detalle</span>
-          <span className="hidden text-fam-action group-open:inline">Ocultar</span>
+          <span className="text-blue-600 group-open:hidden">Ver detalle</span>
+          <span className="hidden text-blue-600 group-open:inline">Ocultar</span>
         </summary>
-        <div className="divide-y divide-fam-border border-t border-fam-border">
+        <div className="divide-y divide-slate-200 border-t border-slate-200">
           {monthAllowances.map((item) => (
             <div key={item.id} className="flex items-center gap-3 px-5 py-3">
-              <div className="h-2 w-2 shrink-0 rounded-full bg-fam-warning" />
-              <span className="font-mono text-xs text-fam-muted">{fmtDate(item.visit_date)}</span>
-              {item.city && <span className="text-xs text-fam-text">{item.city}</span>}
-              <span className="ml-auto font-mono text-xs text-fam-muted">{toMoney(item.amount)}</span>
+              <div className="h-2 w-2 shrink-0 rounded-full bg-amber-700" />
+              <span className="font-mono text-xs text-slate-600">{fmtDate(item.visit_date)}</span>
+              {item.city && <span className="text-xs text-slate-900">{item.city}</span>}
+              <span className="ml-auto font-mono text-xs text-slate-600">{toMoney(item.amount)}</span>
             </div>
           ))}
         </div>
@@ -1416,26 +1411,26 @@ function StepContentRevision({ monthAllowances }) {
   return (
     <div className="space-y-4">
       <div className={`${SURFACE} flex items-start gap-3 px-5 py-4`}>
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-fam-info-bg">
-          <FiSearch size={16} className="text-fam-action" />
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-50">
+          <FiSearch size={16} className="text-blue-600" />
         </div>
         <div>
-          <p className="text-sm font-semibold text-fam-text">En proceso de aprobacion</p>
-          <p className="text-xs text-fam-muted mt-0.5">Tu expediente esta siendo revisado por el equipo de aprobacion. Te notificaremos cuando este listo.</p>
+          <p className="text-sm font-semibold text-slate-900">En proceso de aprobacion</p>
+          <p className="text-xs text-slate-600 mt-0.5">Tu expediente esta siendo revisado por el equipo de aprobacion. Te notificaremos cuando este listo.</p>
         </div>
       </div>
       <details className={`${SURFACE} group overflow-hidden`}>
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-3 text-xs text-fam-muted">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-3 text-xs text-slate-600">
           <span className="font-semibold uppercase tracking-wider">Estado por salida ({monthAllowances.length})</span>
-          <span className="text-fam-action group-open:hidden">Ver detalle</span>
-          <span className="hidden text-fam-action group-open:inline">Ocultar</span>
+          <span className="text-blue-600 group-open:hidden">Ver detalle</span>
+          <span className="hidden text-blue-600 group-open:inline">Ocultar</span>
         </summary>
-        <div className="divide-y divide-fam-border border-t border-fam-border">
+        <div className="divide-y divide-slate-200 border-t border-slate-200">
           {monthAllowances.map((item) => (
             <div key={item.id} className="flex items-center gap-3 px-5 py-3">
-              <div className={`h-2 w-2 shrink-0 rounded-full ${item.status === "approved" ? "bg-fam-success" : "bg-fam-action"}`} />
-              <span className="font-mono text-xs text-fam-muted">{fmtDate(item.visit_date)}</span>
-              {item.city && <span className="text-xs text-fam-text">{item.city}</span>}
+              <div className={`h-2 w-2 shrink-0 rounded-full ${item.status === "approved" ? "bg-emerald-700" : "bg-blue-600"}`} />
+              <span className="font-mono text-xs text-slate-600">{fmtDate(item.visit_date)}</span>
+              {item.city && <span className="text-xs text-slate-900">{item.city}</span>}
               <div className="ml-auto flex items-center gap-2">
                 <WorkflowBadge status={item.workflow_status} />
               </div>
@@ -1452,13 +1447,13 @@ function StepContentPagado({ monthAllowances }) {
   return (
     <div className="space-y-4">
       <div className={`${SURFACE} flex items-start gap-3 px-5 py-4`}>
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-fam-success-bg">
-          <FiCheckCircle size={16} className="text-fam-success" />
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50">
+          <FiCheckCircle size={16} className="text-emerald-700" />
         </div>
         <div className="flex-1">
-          <p className="text-sm font-semibold text-fam-text">Pago registrado</p>
-          <p className="text-xs text-fam-muted mt-0.5">El pago del mes fue procesado por finanzas.</p>
-          <p className="font-mono font-bold text-fam-text mt-2">{toMoney(total)}</p>
+          <p className="text-sm font-semibold text-slate-900">Pago registrado</p>
+          <p className="text-xs text-slate-600 mt-0.5">El pago del mes fue procesado por finanzas.</p>
+          <p className="font-mono font-bold text-slate-900 mt-2">{toMoney(total)}</p>
         </div>
       </div>
     </div>
@@ -1471,15 +1466,15 @@ function StepContentCerrado({ monthAllowances }) {
     <div className="space-y-4">
       <div className={`${SURFACE} overflow-hidden`}>
         <div className="flex items-start gap-3 px-5 py-5">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-fam-success-bg">
-            <FiCheckCircle size={20} className="text-fam-success" />
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50">
+            <FiCheckCircle size={20} className="text-emerald-700" />
           </div>
           <div className="flex-1">
-            <p className="text-base font-bold text-fam-text">Expediente cerrado</p>
-            <p className="text-xs text-fam-muted mt-0.5">El comprobante de pago fue subido por talento humano.</p>
+            <p className="text-base font-bold text-slate-900">Expediente cerrado</p>
+            <p className="text-xs text-slate-600 mt-0.5">El comprobante de pago fue subido por talento humano.</p>
             {receiptUrl && (
               <a href={receiptUrl} target="_blank" rel="noopener noreferrer"
-                className="mt-3 inline-flex items-center gap-2 rounded-xl bg-fam-action px-4 py-2 text-sm font-semibold text-white hover:bg-fam-action-hover transition">
+                className="mt-3 inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 transition">
                 <FiDownload size={13} /> Ver comprobante de pago
               </a>
             )}
@@ -1494,8 +1489,8 @@ function StepContentEmpty() {
   return (
     <div className="flex min-h-[200px] flex-col items-center justify-center gap-3 text-center px-6 py-10">
       <FiFolder size={28} className="text-slate-200" />
-      <p className="text-sm font-semibold text-fam-muted">Sin actividad en este mes</p>
-      <p className="text-xs text-fam-muted max-w-xs">Este mes no tiene salidas operacionales ni solicitudes de viatico registradas.</p>
+      <p className="text-sm font-semibold text-slate-600">Sin actividad en este mes</p>
+      <p className="text-xs text-slate-600 max-w-xs">Este mes no tiene salidas operacionales ni solicitudes de viatico registradas.</p>
     </div>
   );
 }
@@ -1503,6 +1498,7 @@ function StepContentEmpty() {
 // ── Main: ViaticosDeclarant ────────────────────────────────────────────────────
 
 const ViaticosDeclarant = ({ isSupervisor }) => {
+  const [confirm, confirmDialog] = useConfirmDialog();
   const { showToast, showLoader, hideLoader } = useUI();
   const { user } = useAuth();
 
@@ -1839,7 +1835,7 @@ const ViaticosDeclarant = ({ isSupervisor }) => {
   const [finalizing, setFinalizing] = useState(false);
   const handleFinalizeMonth = async () => {
     const scopeName = activeWeek ? `la semana ${activeWeek.label}` : "el mes";
-    if (!window.confirm(`Enviar ahora ${scopeName} a revision? Despues ya no podras agregar facturas.`)) return;
+    if (!(await confirm({ title: "Enviar a revisión", description: `Vas a enviar ${scopeName} a revisión. Después ya no podrás agregar facturas.`, confirmLabel: "Enviar a revisión" }))) return;
     setFinalizing(true); showLoader(`Enviando ${scopeName} a revision...`);
     try {
       const result = activeWeek
@@ -1854,6 +1850,8 @@ const ViaticosDeclarant = ({ isSupervisor }) => {
   // ── Render ────────────────────────────────────────────────────────────────────
 
   return (
+    <>
+      {confirmDialog}
     <div className={`${WORKSPACE_PAGE_CLASS} gap-4`}>
       <ViaticosActionModal
         open={Boolean(supervisorRejectTarget)}
@@ -1916,38 +1914,31 @@ const ViaticosDeclarant = ({ isSupervisor }) => {
 
       {showReportes && <ReportesModal filters={filters} showToast={showToast} onClose={() => setShowReportes(false)} />}
 
-      {/* Page header */}
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-widest text-fam-muted">Viaticos</p>
-          <h1 className="mt-0.5 text-xl font-bold tracking-tight text-fam-text">
-            {isSupervisor ? "Mis viaticos y aprobaciones" : "Mis viaticos"}
-          </h1>
-          <p className="mt-0.5 text-xs text-fam-muted">
-            {isSupervisor ? "Tus salidas operacionales y la cola de aprobacion de tu equipo." : "Tus salidas operacionales y expedientes de viatico."}
-          </p>
-        </div>
-        <div className="flex items-center gap-2 flex-wrap">
-          <button onClick={() => setShowReportes(true)} className={BTN_SECONDARY}>
-            <FiDownload size={13} /> Reportes
-          </button>
-          <button onClick={() => loadData()} disabled={loading} className={BTN_SECONDARY}>
-            {loading ? <Spinner size={13} /> : <FiRefreshCw size={13} />} Recargar
-          </button>
-        </div>
-      </div>
+      <PageHero
+        eyebrow="Viáticos"
+        title={isSupervisor ? "Mis viáticos y aprobaciones" : "Mis viáticos"}
+        subtitle={isSupervisor ? "Tus salidas operacionales y lo que tu equipo envía para aprobar." : "Tus salidas operacionales, sus gastos y facturas."}
+        icon={FiDollarSign}
+        accents={[FiMapPin, FiFileText, FiCheckCircle]}
+        actions={
+          <>
+            <HeroButton icon={FiDownload} onClick={() => setShowReportes(true)}>Reportes</HeroButton>
+            <HeroButton icon={FiRefreshCw} onClick={() => loadData()} disabled={loading}>{loading ? "Actualizando…" : "Actualizar"}</HeroButton>
+          </>
+        }
+      />
 
       {/* Period filter */}
       <div className={`${SURFACE} px-4 py-3`}>
         <div className="flex flex-wrap items-end gap-3">
           <label className="block">
-            <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-fam-muted">Desde</span>
+            <span className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-600">Desde</span>
             <input type="date" value={filters.start}
               onChange={(e) => setFilters((p) => ({ ...p, start: e.target.value }))}
               className={`${CONTROL} font-mono`} />
           </label>
           <label className="block">
-            <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-fam-muted">Hasta</span>
+            <span className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-600">Hasta</span>
             <input type="date" value={filters.end}
               onChange={(e) => setFilters((p) => ({ ...p, end: e.target.value }))}
               className={`${CONTROL} font-mono`} />
@@ -1955,7 +1946,7 @@ const ViaticosDeclarant = ({ isSupervisor }) => {
           <button onClick={() => loadData()} disabled={loading} className={BTN_PRIMARY}>
             {loading ? <Spinner size={13} /> : <FiRefreshCw size={13} />} Cargar
           </button>
-          {loadError && <p className="text-xs text-fam-danger flex items-center gap-1.5"><FiAlertTriangle size={12} /> {loadError}</p>}
+          {loadError && <p className="text-xs text-rose-700 flex items-center gap-1.5"><FiAlertTriangle size={12} /> {loadError}</p>}
         </div>
       </div>
 
@@ -1964,19 +1955,19 @@ const ViaticosDeclarant = ({ isSupervisor }) => {
       {/* Supervisor approval queue */}
       {isSupervisor && supervisorQueue.length > 0 && (
         <div className={`${SURFACE} overflow-hidden`}>
-          <div className="flex items-center gap-2.5 border-b border-amber-100 bg-fam-warning-bg px-5 py-3">
-            <FiClock size={14} className="text-fam-warning" />
+          <div className="flex items-center gap-2.5 border-b border-amber-100 bg-amber-50 px-5 py-3">
+            <FiClock size={14} className="text-amber-700" />
             <span className="text-sm font-semibold text-amber-900">Pendiente tu aprobacion</span>
-            <span className="rounded-full bg-amber-200 px-2 py-0.5 text-[10px] font-bold text-fam-warning">{supervisorQueue.length}</span>
+            <span className="rounded-full bg-amber-200 px-2 py-0.5 text-xs font-bold text-amber-700">{supervisorQueue.length}</span>
           </div>
-          <div className="divide-y divide-fam-border">
+          <div className="divide-y divide-slate-200">
             {supervisorQueue.map((item) => (
               <div key={item.id} className="flex items-center justify-between gap-3 px-5 py-3.5">
                 <button onClick={() => openDetail(item)} className="flex-1 min-w-0 text-left group">
-                  <p className="text-sm font-semibold text-fam-text group-hover:text-fam-action transition-colors truncate">
+                  <p className="text-sm font-semibold text-slate-900 group-hover:text-blue-600 transition-colors truncate">
                     {item.requester_name || item.requester_email}
                   </p>
-                  <div className="mt-0.5 flex gap-3 text-[11px] text-fam-muted">
+                  <div className="mt-0.5 flex gap-3 text-xs text-slate-600">
                     <span className="font-mono">{fmtDate(item.visit_date)}</span>
                     {item.city && <span>{item.city}</span>}
                     <span className="font-mono">{toMoney(item.amount)}</span>
@@ -2006,13 +1997,13 @@ const ViaticosDeclarant = ({ isSupervisor }) => {
 
         {/* LEFT: Month list */}
         <div className={`${SURFACE} flex flex-col overflow-hidden ${showDetailPanel ? "hidden lg:flex" : "flex"}`}>
-          <div className="flex items-center justify-between border-b border-fam-border px-4 py-3">
+          <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
             <div className="flex items-center gap-2">
-              <FiFolder size={14} className="text-fam-muted" />
-              <span className="text-sm font-semibold text-fam-text">Expedientes</span>
+              <FiFolder size={14} className="text-slate-600" />
+              <span className="text-sm font-semibold text-slate-900">Expedientes</span>
             </div>
             {loading ? <Spinner size={12} /> : (
-              <span className="rounded-full bg-fam-subtle px-2.5 py-0.5 text-xs font-semibold text-fam-muted">
+              <span className="rounded-full bg-slate-50 px-2.5 py-0.5 text-xs font-semibold text-slate-600">
                 {months.length} {months.length === 1 ? "mes" : "meses"}
               </span>
             )}
@@ -2020,12 +2011,12 @@ const ViaticosDeclarant = ({ isSupervisor }) => {
 
           <div className="flex-1 overflow-y-auto divide-y divide-slate-50">
             {loading && months.length === 0 ? (
-              <div className="flex h-40 items-center justify-center gap-2 text-sm text-fam-muted"><Spinner /> Cargando...</div>
+              <div className="flex h-40 items-center justify-center gap-2 text-sm text-slate-600"><Spinner /> Cargando...</div>
             ) : months.length === 0 ? (
               <div className="flex h-40 flex-col items-center justify-center gap-2 px-5 text-center">
                 <FiFolder size={22} className="text-slate-200" />
-                <p className="text-xs font-medium text-fam-muted">Sin expedientes en el rango</p>
-                <p className="text-[11px] text-fam-muted">Ajusta las fechas y presiona Cargar.</p>
+                <p className="text-xs font-medium text-slate-600">Sin expedientes en el rango</p>
+                <p className="text-xs text-slate-600">Ajusta las fechas y presiona Cargar.</p>
               </div>
             ) : months.map((m) => {
               const isActive  = selectedMonth === m.key;
@@ -2042,48 +2033,48 @@ const ViaticosDeclarant = ({ isSupervisor }) => {
 
               const stepDotCls = {
                 empty: "bg-slate-200",
-                declarar: "bg-fam-action",
+                declarar: "bg-blue-600",
                 observado: "bg-orange-500",
-                enviado: "bg-fam-warning",
+                enviado: "bg-amber-700",
                 por_completar: "bg-sky-500",
-                en_revision: "bg-fam-action",
-                pagado: "bg-fam-success",
+                en_revision: "bg-blue-600",
+                pagado: "bg-emerald-700",
                 cerrado: "bg-slate-300",
               };
 
               return (
                 <button key={m.key} type="button"
                   onClick={() => { setSelectedMonth(m.key); setShowDetailPanel(true); }}
-                  className={`group w-full cursor-pointer px-4 py-3.5 text-left transition active:scale-[0.99] ${FOCUS} ${isActive ? "bg-fam-selected" : "hover:bg-fam-subtle"}`}>
+                  className={`group w-full cursor-pointer px-4 py-3.5 text-left transition active:scale-[0.99] ${FOCUS} ${isActive ? "bg-blue-50" : "hover:bg-slate-50"}`}>
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <p className={`text-sm font-semibold text-fam-text`}>{m.label}</p>
-                        {isCurrent && <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide "bg-fam-info-bg text-fam-action"`}>Este mes</span>}
-                        {allClosed && <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide ${"bg-fam-success-bg text-fam-success"}`}>Cerrado</span>}
+                        <p className={`text-sm font-semibold text-slate-900`}>{m.label}</p>
+                        {isCurrent && <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-xs font-bold uppercase tracking-wide "bg-sky-50 text-blue-600"`}>Este mes</span>}
+                        {allClosed && <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-xs font-bold uppercase tracking-wide ${"bg-emerald-50 text-emerald-700"}`}>Cerrado</span>}
                       </div>
                       <div className="mt-1 flex items-center gap-1.5">
                         <div className={`h-1.5 w-1.5 shrink-0 rounded-full ${stepDotCls[mStepLabel] || "bg-slate-300"}`} />
-                        <span className={`text-[10px] font-medium text-fam-muted`}>
+                        <span className={`text-xs font-medium text-slate-600`}>
                           {stageMeta.pill}
                         </span>
                       </div>
                       <div className="mt-2 flex flex-wrap items-center gap-2">
                         {pendingCount > 0 && (
-                          <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold bg-fam-subtle text-fam-muted`}>
+                          <span className={`rounded-full px-2 py-0.5 text-xs font-semibold bg-slate-50 text-slate-600`}>
                             {pendingCount} pendiente{pendingCount === 1 ? "" : "s"}
                           </span>
                         )}
                         {monthMetrics.active > 0 && (
-                          <span className={`text-[10px] font-medium text-fam-muted`}>
+                          <span className={`text-xs font-medium text-slate-600`}>
                             {monthMetrics.active} con viatico
                           </span>
                         )}
                       </div>
                     </div>
                     <div className="shrink-0 text-right">
-                      <p className={`font-mono text-xs font-semibold text-fam-muted`}>{toMoney(m.total)}</p>
-                      <p className={`text-[10px] text-fam-muted`}>{m.items.length} salidas</p>
+                      <p className={`font-mono text-xs font-semibold text-slate-600`}>{toMoney(m.total)}</p>
+                      <p className={`text-xs text-slate-600`}>{m.items.length} salidas</p>
                     </div>
                   </div>
                   <MiniProgressBar paid={m.paid} approved={m.approved} pending={m.pending} total={m.items.length} active={isActive} />
@@ -2099,7 +2090,7 @@ const ViaticosDeclarant = ({ isSupervisor }) => {
           {showDetailPanel && (
             <div className="flex items-center lg:hidden">
               <button type="button" onClick={() => setShowDetailPanel(false)}
-                className={`inline-flex items-center gap-1.5 text-xs font-semibold text-fam-action ${FOCUS} rounded-lg px-1 py-1`}>
+                className={`inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 ${FOCUS} rounded-lg px-1 py-1`}>
                 <FiArrowLeft size={13} /> Volver a expedientes
               </button>
             </div>
@@ -2108,38 +2099,38 @@ const ViaticosDeclarant = ({ isSupervisor }) => {
           {!selectedMonthMeta ? (
             <div className={`${SURFACE} flex min-h-[220px] flex-col items-center justify-center gap-2 px-6 py-10 text-center`}>
               <FiFolder size={26} className="text-slate-200" />
-              <p className="text-sm font-semibold text-fam-text">Selecciona un expediente</p>
-              <p className="text-xs text-fam-muted">Elige un mes del panel izquierdo para ver el detalle.</p>
+              <p className="text-sm font-semibold text-slate-900">Selecciona un expediente</p>
+              <p className="text-xs text-slate-600">Elige un mes del panel izquierdo para ver el detalle.</p>
             </div>
           ) : (
             <>
               {/* Month header + step rail */}
               <div className={`${SURFACE} overflow-hidden`}>
-                <div className="border-b border-fam-border bg-fam-surface px-5 py-4">
+                <div className="border-b border-slate-200 bg-white px-5 py-4">
                   <div className="flex items-center justify-between gap-3">
                     <div>
-                      <p className="text-[11px] font-semibold uppercase tracking-widest text-fam-muted">Expediente</p>
-                      <h2 className="mt-0.5 text-lg font-bold text-fam-text">{selectedMonthMeta.label}</h2>
-                      <p className="mt-1 text-xs text-fam-muted">Cada salida suma su valor por km; declaras tus gastos, se revisa, se paga y se cierra.</p>
+                      <p className="text-xs font-semibold uppercase tracking-widest text-slate-600">Expediente</p>
+                      <h2 className="mt-0.5 text-lg font-bold text-slate-900">{selectedMonthMeta.label}</h2>
+                      <p className="mt-1 text-xs text-slate-600">Cada salida suma su valor por km; declaras tus gastos, se revisa, se paga y se cierra.</p>
                     </div>
                     <div className="flex flex-wrap gap-3 text-right">
                       <div>
-                        <p className="text-[10px] text-fam-muted uppercase tracking-wider">Salidas</p>
-                        <p className="font-mono text-xl font-bold text-fam-text">{selectedMonthMeta.items.length}</p>
+                        <p className="text-xs text-slate-600 uppercase tracking-wider">Salidas</p>
+                        <p className="font-mono text-xl font-bold text-slate-900">{selectedMonthMeta.items.length}</p>
                       </div>
                       <div>
-                        <p className="text-[10px] text-fam-muted uppercase tracking-wider">Total</p>
-                        <p className="font-mono text-xl font-bold text-fam-text">{toMoney(selectedMonthMeta.total)}</p>
+                        <p className="text-xs text-slate-600 uppercase tracking-wider">Total</p>
+                        <p className="font-mono text-xl font-bold text-slate-900">{toMoney(selectedMonthMeta.total)}</p>
                       </div>
                     </div>
                   </div>
                 </div>
                 {/* Step rail */}
-                <div className="border-b border-fam-border px-5 py-4">
+                <div className="border-b border-slate-200 px-5 py-4">
                   {monthStep >= 0 ? (
                     <StepRail currentStep={monthStep} isObservado={stepLabel === "observado"} />
                   ) : (
-                    <p className="text-xs text-fam-muted text-center">Sin actividad en este mes.</p>
+                    <p className="text-xs text-slate-600 text-center">Sin actividad en este mes.</p>
                   )}
                 </div>
                 {/* Cerrado state — receipt link */}
@@ -2220,10 +2211,10 @@ const ViaticosDeclarant = ({ isSupervisor }) => {
               {/* Supervisor inline items list (for non-declarant months) */}
               {isSupervisor && monthAllowances.length > 0 && (
                 <div className={`${SURFACE} overflow-hidden`}>
-                  <div className="border-b border-fam-border px-5 py-3">
-                    <p className="text-xs font-semibold text-fam-muted uppercase tracking-wider">Todos los registros del mes</p>
+                  <div className="border-b border-slate-200 px-5 py-3">
+                    <p className="text-xs font-semibold text-slate-600 uppercase tracking-wider">Todos los registros del mes</p>
                   </div>
-                  <div className="divide-y divide-fam-border">
+                  <div className="divide-y divide-slate-200">
                     {myAllowances
                       .filter((a) => String(a.visit_date || "").slice(0, 7) === selectedMonth)
                       .sort((a, b) => String(b.visit_date).localeCompare(String(a.visit_date)))
@@ -2231,14 +2222,14 @@ const ViaticosDeclarant = ({ isSupervisor }) => {
                         const needsSuper = item.workflow_status === "pendiente_revision";
                         return (
                           <div key={item.id} className="flex items-center gap-3 px-5 py-3.5">
-                            <div className={`h-2 w-2 shrink-0 rounded-full ${item.status === "approved" ? "bg-fam-success" : item.status === "paid" ? "bg-fam-action" : "bg-fam-warning"}`} />
+                            <div className={`h-2 w-2 shrink-0 rounded-full ${item.status === "approved" ? "bg-emerald-700" : item.status === "paid" ? "bg-blue-600" : "bg-amber-700"}`} />
                             <div className="flex-1 min-w-0">
                               <div className="flex flex-wrap gap-2 items-center">
-                                {item.requester_name && <span className="text-xs font-semibold text-fam-text">{item.requester_name}</span>}
+                                {item.requester_name && <span className="text-xs font-semibold text-slate-900">{item.requester_name}</span>}
                                 <StatusBadge status={item.status} />
                                 <WorkflowBadge status={item.workflow_status} />
                               </div>
-                              <div className="flex gap-3 text-[11px] text-fam-muted mt-0.5">
+                              <div className="flex gap-3 text-xs text-slate-600 mt-0.5">
                                 <span className="font-mono">{fmtDate(item.visit_date)}</span>
                                 {item.city && <span>{item.city}</span>}
                                 <span className="font-mono">{toMoney(item.amount)}</span>
@@ -2272,6 +2263,7 @@ const ViaticosDeclarant = ({ isSupervisor }) => {
         </div>
       </div>
     </div>
+    </>
   );
 };
 

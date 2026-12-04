@@ -4,6 +4,7 @@ import QRCode from "qrcode";
 import {
   ensureConsumableDispatchReceipt, invoiceConsumableDispatch, resolveConsumableReceipt, returnConsumableDispatch, shipConsumableDispatch,
 } from "../../../../../core/api/consumableFilesApi";
+import ReasonModal from "../../../../../core/ui/components/ReasonModal";
 
 const fmt = (value) => Number(value || 0).toLocaleString("es-EC", { maximumFractionDigits: 3 });
 const money = (value) => Number(value || 0).toLocaleString("es-EC", { style: "currency", currency: "USD" });
@@ -12,6 +13,13 @@ const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/
 const receiptUrl = (token) => `${window.location.origin}/recepcion-consumibles/${token}`;
 const INPUT = "min-h-9 rounded-lg border border-fog bg-white px-2 text-xs text-ink-slate focus:border-action-blue focus:outline-none";
 
+// Cantidad en la presentacion del codigo ERP que salio (kit o unidad suelta); si no esta revisado, en cajas del expediente.
+const qtyLabel = (item) => {
+  if (item.erpFactor > 0 && item.erpKind === "unit") return `${fmt(item.units / item.erpFactor)} unidad(es)`;
+  if (item.erpFactor > 0 && item.erpKind === "kit") return `${fmt(item.units / item.erpFactor)} kit(s)`;
+  return item.perBox > 1 ? `${fmt(item.units / item.perBox)} caja(s)` : `${fmt(item.units)} u`;
+};
+const baseLabel = (item) => (item.erpKind === "unit" && item.erpFactor === 1 ? null : `${fmt(item.units)} ${item.baseUnit || "det"}`);
 const esc = (value) => String(value ?? "").replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
 
 // Acta de entrega imprimible (el navegador la guarda como PDF). Sin precios: va al cliente.
@@ -31,7 +39,7 @@ async function printDeliveryAct({ batch, file, order }) {
     }
   }
   const client = file?.metadata?.standalone?.client_name || file?.metadata?.standalone?.contracting_entity || "";
-  const rows = batch.items.map((item, index) => `<tr><td>${index + 1}</td><td>${esc(item.name)}</td><td>${esc(item.lot || "-")}</td><td>${esc(fmtDate(item.expires))}</td><td class="n">${esc(fmt(item.units))}</td></tr>`).join("");
+  const rows = batch.items.map((item, index) => `<tr><td>${index + 1}</td><td>${esc(item.name)}</td><td>${esc(item.lot || "-")}</td><td>${esc(fmtDate(item.expires))}</td><td class="n">${esc(qtyLabel(item))}</td></tr>`).join("");
   win.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Acta de entrega ${esc(batch.egreso || "")}</title>
 <style>body{font-family:Arial,sans-serif;font-size:12px;margin:32px;color:#111}h1{font-size:18px;margin:0 0 4px}table{width:100%;border-collapse:collapse;margin-top:16px}
 th,td{border:1px solid #999;padding:6px;text-align:left}th{background:#eee}.n{text-align:right}.meta td{border:none;padding:2px 8px 2px 0}.sign{display:flex;gap:48px;margin-top:72px}
@@ -106,6 +114,7 @@ const ShipForm = ({ batch, onDone, onError }) => {
   const [date, setDate] = useState(today());
   const [notes, setNotes] = useState("");
   const [returning, setReturning] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
   const run = async (action, fallback) => {
@@ -145,7 +154,7 @@ const ShipForm = ({ batch, onDone, onError }) => {
         <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Ej. sale con transporte propio, guia 4581" className={`${INPUT} mt-1 block w-full`} />
       </label>
       <button type="button" disabled={saving || !date}
-        onClick={() => run(() => shipConsumableDispatch(batch.batchId, { shipDate: date, notes: notes.trim() }), "No se pudo confirmar el despacho")}
+        onClick={() => setConfirming(true)}
         className="inline-flex min-h-9 items-center gap-1 rounded-lg bg-action-blue px-3 text-xs font-semibold text-white transition hover:bg-blue-700 active:scale-[0.97] disabled:opacity-50">
         {saving ? <FiLoader className="animate-spin" size={12} /> : <FiTruck size={12} />} Confirmar despacho
       </button>
@@ -153,6 +162,10 @@ const ShipForm = ({ batch, onDone, onError }) => {
         className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-red-200 bg-white px-3 text-xs font-semibold text-red-700 transition hover:bg-red-50">
         <FiCornerUpLeft size={12} /> Devolver
       </button>
+      <ReasonModal open={confirming} busy={saving} title="Confirmar despacho" confirmLabel="Confirmar despacho"
+        description={`Se registra la salida de ${batch.items.length} item(s) con fecha ${date} y se genera el enlace de recepcion para el cliente. No se puede deshacer.`}
+        onCancel={() => setConfirming(false)}
+        onConfirm={() => { setConfirming(false); run(() => shipConsumableDispatch(batch.batchId, { shipDate: date, notes: notes.trim() }), "No se pudo confirmar el despacho"); }} />
     </div>
   );
 };
@@ -255,6 +268,12 @@ const ConsumableDispatchHistory = ({
           order: position.get(row.consumable_order_line_id) ?? 0,
           name: source?.item_name || `Linea ${row.consumable_order_line_id}`,
           units: row.sent_units,
+          perBox: Number(source?.units_per_box) > 1 ? Number(source.units_per_box) : 1,
+          baseUnit: source?.base_unit_label || "det",
+          erpCode: row.erp_product_code || null,
+          erpKind: row.erp_kind || null,
+          erpFactor: Number(row.erp_factor) || 0,
+          conversion: row.conversion || null,
           lot: row.lot,
           expires: row.lot_expires_at,
         });
@@ -290,6 +309,11 @@ const ConsumableDispatchHistory = ({
               {batch.by && <span>Egreso por: {batch.by}</span>}
               {showMoney && batch.value > 0 && <span>Valor: <strong className="font-mono">{money(batch.value)}</strong></span>}
               {batch.notes && <span className="italic">“{batch.notes}”</span>}
+              {batch.shipment.egreso_pdf?.url && (
+                <a href={batch.shipment.egreso_pdf.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-semibold text-action-blue hover:underline">
+                  <FiFileText size={11} aria-hidden="true" /> PDF egreso
+                </a>
+              )}
               {batch.batchId && <InvoiceChip invoice={batch.invoice} />}
               {batch.shipment.status !== "pending" && <ReceiptChip receipt={batch.receipt} />}
               {batch.shipment.notes && <span className="italic">Envio: “{batch.shipment.notes}”</span>}
@@ -304,9 +328,22 @@ const ConsumableDispatchHistory = ({
                 </button>
               </span>
             </div>
-            <p className="mt-1 text-ink-slate">
-              {batch.items.map((item) => `${item.name}: ${fmt(item.units)}${item.lot ? ` (lote ${item.lot})` : ""}`).join(" · ")}
-            </p>
+            <ul className="mt-2 divide-y divide-slate-100 rounded-lg border border-slate-100 bg-white">
+              {batch.items.map((item, i) => (
+                <li key={item.dispatchLineId || i} className="flex flex-wrap items-baseline gap-x-3 px-3 py-1.5 text-ink-slate">
+                  <span className="min-w-0 flex-1 font-medium">{item.name}</span>
+                  {item.lot && <span className="text-warm-ash">Lote {item.lot}</span>}
+                  {item.erpCode && <span className="font-mono text-xs text-warm-ash">{item.erpCode}</span>}
+                  <span className="whitespace-nowrap font-semibold">{qtyLabel(item)}</span>
+                  {baseLabel(item) && (item.erpKind || item.perBox > 1) && <span className="whitespace-nowrap text-warm-ash">{baseLabel(item)}</span>}
+                  {item.conversion && (
+                    <span className="w-full rounded-md bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-800">
+                      {item.conversion.loose_before > 0 ? `Usa primero las ${fmt(item.conversion.loose_before)} unidad(es) sueltas que ya hay; ` : ""}abre {item.conversion.kits} kit(s) de {item.conversion.kit_code} (ya convertidos en el ERP), envia {qtyLabel(item)} en total y guarda {fmt(item.conversion.units_left)} unidad(es) sueltas en bodega como {item.erpCode}.
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
             {canShip && batch.batchId && batch.shipment.status === "pending" && <ShipForm batch={batch} onDone={(detail) => detail && onDetail?.(detail)} onError={onError} />}
             {canInvoice && batch.batchId && !batch.invoice && <InvoiceForm batch={batch} onDone={(detail) => detail && onDetail?.(detail)} onError={onError} />}
             {canResolve && batch.receipt?.status === "discrepancy" && !batch.receipt.resolution && (

@@ -33,6 +33,7 @@ const preflowService = require("./businessCasePreflow.service");
 const workflowSlaService = require("./businessCaseWorkflowSla.service");
 const { ensureFolder, uploadBase64File } = require("../../utils/drive");
 const determinationsGateService = require("./businessCaseDeterminationsGate.service");
+const { OWN_BC_ROLES, actingUser: resolveBcActingUser } = require("./backofficeActingRole");
 const { ensureBusinessCaseDriveFolder, ensureBusinessCaseDriveFolderById } = require("./businessCaseDriveFolder.service");
 const sheetGenerationService = require("./businessCaseSheetGeneration.service");
 const businessCaseOfferService = require("./businessCaseOffer.service");
@@ -199,7 +200,6 @@ const SECTION_ALIASES = {
   offer_workspace: "offer_workspace",
 };
 
-const REVIEW_ROLES = ["acp_comercial", "backoffice_comercial"];
 // BUG-03: backoffice incluido — pero la validación de tipo de compra se hace en lockSection/unlockSection
 // En BC público: solo acp_comercial / jefe_comercial pueden bloquear/desbloquear
 // En BC privado: también backoffice / backoffice_comercial pueden bloquear/desbloquear
@@ -574,6 +574,11 @@ function isPublicBusinessCase(value = "") {
   return normalizePurchaseTypeForGate(value) === "public";
 }
 
+// Quien llena reactivos y recibe sus avisos: ACP en compra publica, Backoffice comercial en privada.
+function resolveReactivosOwnerRole(bcPurchaseType) {
+  return isPublicBusinessCase(bcPurchaseType) ? "acp_comercial" : "backoffice_comercial";
+}
+
 // En BC publico, acp_comercial ejerce las funciones de jefe_comercial (no hay
 // jefe_comercial dedicado a compras publicas). Se usa donde jefe_comercial
 // tiene autoridad exclusiva (decidir desbloqueos, reabrir fase comercial,
@@ -772,11 +777,16 @@ function normalizeSectionList(sections = []) {
   )];
 }
 
+// Tambien por rol adicional (extra_roles, ej. backoffice_comercial de lorena/karen), salvo quien ya
+// tiene un rol principal propio del BC (jefe_ti incluido), ver backofficeActingRole.js.
 async function getUsersByRoles(roles = []) {
   if (!roles.length) return [];
   const { rows } = await db.query(
-    `SELECT id, email, fullname, role FROM users WHERE role = ANY($1) AND active = true`,
-    [roles]
+    `SELECT id, email, fullname, role FROM users
+      WHERE active = true
+        AND (role = ANY($1)
+          OR (COALESCE(extra_roles, '{}'::text[]) && $1::text[] AND NOT lower(role) = ANY($2::text[])))`,
+    [roles, OWN_BC_ROLES]
   );
   return rows;
 }
@@ -1246,8 +1256,8 @@ async function resolveBusinessCaseMailingList({ businessCase, roles = BUSINESS_C
 }
 
 async function notifySectionReview({ businessCaseId, section, actor }) {
-  const recipients = await getUsersByRoles(REVIEW_ROLES);
   const bc = await businessCaseService.getBusinessCaseById(businessCaseId).catch(() => null);
+  const recipients = await getUsersByRoles([resolveReactivosOwnerRole(bc?.bc_purchase_type)]);
   const clientName = bc?.client_name || "Cliente pendiente";
   await Promise.all(
     recipients.map((user) =>
@@ -1469,6 +1479,20 @@ function buildDeterminationsCompletionProfile({ role = "", bcPurchaseType = "" }
   if (reactivoRoles.has(normalizedRole)) return { phase: "commercial_input", actor: "commercial" };
   if (DETERMINATIONS_TECH_EDIT_ROLES.has(normalizedRole)) return { phase: "technical_review", actor: "technical" };
   return { phase: "unknown", actor: "unknown" };
+}
+
+// Con las 4 subsecciones bloqueadas, cierra Determinaciones (fase locked +
+// lock de seccion + aviso) via la rama tecnica de la transicion.
+async function closeTechnicalDeterminationsIfAllLocked({ businessCaseId, locks, role, user }) {
+  const allLocked = ["reactivos", "controles", "calibradores", "materiales"].every((key) => locks?.[key] === true);
+  if (!allLocked) return;
+  const normalizedRole = String(role || "").trim().toLowerCase();
+  const businessCase = await businessCaseService.getBusinessCaseById(businessCaseId);
+  await applyDeterminationsCompletionTransition({
+    businessCase,
+    role: DETERMINATIONS_TECH_EDIT_ROLES.has(normalizedRole) ? normalizedRole : "jefe_servicio",
+    user,
+  });
 }
 
 async function applyDeterminationsCompletionTransition({ businessCase, role, user }) {
@@ -1697,6 +1721,9 @@ async function notifyInvestmentQuotationRequested({ businessCaseId, actor, selec
       type: "alert",
       priority: 2,
       email: true,
+      // El BC se llena en 48 h: el correo sale aunque se asigne fuera de 08:00-19:00 (si no, no se genera).
+      ignoreEmailSchedule: true,
+      push: true,
       chat: false,
       source: "business_case.investment_quotation_requested",
       meta: {
@@ -1780,6 +1807,11 @@ async function notifyInvestmentSelectionChanges({ businessCaseId, businessCase, 
   const detailRows = changes.map((change) => ({
     label: resolveInvestmentQuotationItemName(catalogById.get(String(change.catalog_id)) || {}),
     value: investmentsService.describeInvestmentSelectionChange(change),
+  }));
+  // Obligatorias (ej. Tinta con Impresora) sin cantidad: van en el mismo aviso como pendientes.
+  resolveRequiredInvestmentItems({ catalog }).pending.forEach((item) => detailRows.push({
+    label: resolveInvestmentQuotationItemName(catalogById.get(String(item.catalog_id)) || {}),
+    value: `Obligatoria con ${item.trigger} - pendiente de cantidad`,
   }));
   const detail = detailRows.map((row) => `${row.label} (${row.value})`).join("; ");
   const clientName = businessCase?.client_name || "cliente sin nombre";
@@ -1876,8 +1908,8 @@ async function startDeterminationsTechWindowIfNeeded({ businessCase, role, actor
 }
 
 async function notifySectionLocked({ businessCaseId, section, actor }) {
-  const recipients = await getUsersByRoles(["acp_comercial", "backoffice_comercial", "jefe_comercial"]);
   const bc = await businessCaseService.getBusinessCaseById(businessCaseId).catch(() => null);
+  const recipients = await getUsersByRoles([resolveReactivosOwnerRole(bc?.bc_purchase_type), "jefe_comercial"]);
   const clientName = bc?.client_name || "Cliente pendiente";
   await Promise.all(
     recipients.map((user) =>
@@ -1900,8 +1932,8 @@ async function notifySectionLocked({ businessCaseId, section, actor }) {
 }
 
 async function notifyPhase1Completed({ businessCaseId, actor }) {
-  const recipients = await getUsersByRoles(["acp_comercial", "backoffice_comercial", "jefe_comercial"]);
   const bc = await businessCaseService.getBusinessCaseById(businessCaseId).catch(() => null);
+  const recipients = await getUsersByRoles([resolveReactivosOwnerRole(bc?.bc_purchase_type), "jefe_comercial"]);
   const clientName = bc?.client_name || "Cliente pendiente";
   await Promise.all(
     recipients.map((user) =>
@@ -2216,14 +2248,25 @@ async function assertSectionEditable(businessCaseId, section, user) {
 async function getQualitySummaryList(req, res) {
   try {
     const result = await businessCaseService.listBusinessCases({ pageSize: 500 });
+    const ids = (result.items || []).map((bc) => bc.id);
+    const { rows: sheetRows } = await db.query(
+      `SELECT id, modern_bc_metadata->'bc_sheet_generation'->'last'->>'sheet_id' AS sheet_id
+         FROM equipment_purchase_requests WHERE id = ANY($1::uuid[])`,
+      [ids],
+    );
+    const sheetIdByBc = new Map(sheetRows.map((row) => [String(row.id), row.sheet_id]));
     res.json({
       ok: true,
-      items: (result.items || []).map((bc) => ({
-        id: bc.id,
-        client_name: bc.client_name,
-        bc_stage: bc.bc_stage,
-        status: bc.status,
-      })),
+      items: (result.items || []).map((bc) => {
+        const sheetId = sheetIdByBc.get(String(bc.id));
+        return {
+          id: bc.id,
+          client_name: bc.client_name,
+          bc_stage: bc.bc_stage,
+          status: bc.status,
+          sheet_url: sheetId ? `https://docs.google.com/spreadsheets/d/${sheetId}/edit` : null,
+        };
+      }),
     });
   } catch (error) {
     logger.error(error);
@@ -2233,16 +2276,33 @@ async function getQualitySummaryList(req, res) {
 
 async function getQualitySummaryItems(req, res) {
   try {
-    const data = await businessCaseService.getConsumptionItems(req.params.id);
-    const items = (data?.items || []).map((item) => ({
+    // Mismo filtro/orden que el Excel: solo con cantidad, por equipo, orden del Sheets.
+    const { getQualitySummaryGroups, qtyOf } = require("./qualitySummaryExport.service");
+    const { groups } = await getQualitySummaryGroups(req.params.id);
+    const items = groups.flatMap((group) => group.items.map((item) => ({
       item_id: item.itemId,
       name: item.name,
       type: item.type,
-    }));
+      equipment_name: group.equipmentName,
+      quantity: qtyOf(item),
+    })));
     res.json({ ok: true, items });
   } catch (error) {
     logger.error(error);
     res.status(error.status || 500).json({ ok: false, message: error.message || "Error obteniendo resumen" });
+  }
+}
+
+async function exportQualitySummary(req, res) {
+  try {
+    const { buildQualitySummaryWorkbook } = require("./qualitySummaryExport.service");
+    const { buffer, filename } = await buildQualitySummaryWorkbook(req.params.id);
+    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    res.send(buffer);
+  } catch (error) {
+    logger.error(error);
+    res.status(error.status || 500).json({ ok: false, message: error.message || "Error exportando resumen" });
   }
 }
 
@@ -2551,15 +2611,13 @@ async function exportExcel(req, res) {
   }
 }
 
-// No factible: solo avisa a jefe_comercial/acp_comercial y a quien creo el
+// No factible: solo avisa a jefe_comercial, al dueno de reactivos (ACP en
+// publica, Backoffice comercial en privada) y a quien creo el
 // BC -- a nadie mas del resto de PARTICIPANT_ROLES (jefe_servicio,
 // jefe_operaciones, jefe_financiero, jefe_ti, contador quedan fuera).
 async function notifyNonFeasibleDecision({ businessCaseId, bc, reason, actorEmail }) {
   try {
-    const { rows } = await db.query(
-      `SELECT id, email FROM users WHERE active = true AND lower(role) = ANY($1::text[])`,
-      [["jefe_comercial", "acp_comercial"]],
-    );
+    const rows = await getUsersByRoles(["jefe_comercial", resolveReactivosOwnerRole(bc?.bc_purchase_type)]);
     const normalizedActor = String(actorEmail || "").trim().toLowerCase();
     const recipientIds = new Set(
       rows
@@ -2891,8 +2949,9 @@ async function saveInvestmentSelection(req, res) {
     await investmentsService.assertCatalogItemsBelongToBusinessCase(id, selections.map((item) => item?.catalog_id));
 
     // Accesorios obligatorios (impresora -> tinta + papel, Zebra -> etiquetas):
-    // los que faltan se agregan con cantidad 1; quitarlos con el disparador
-    // en la lista se rechaza. Se valida antes de crear filas de "Otros".
+    // los que no tienen cantidad quedan "pendientes de cantidad" (no se inventa
+    // un 1); quitar una cantidad ya puesta con el disparador en la lista se
+    // rechaza. Se valida antes de crear filas de "Otros".
     const catalogBefore = await investmentsService.getCatalogWithSelections(id);
     const required = resolveRequiredInvestmentItems({ catalog: catalogBefore, incoming: selections });
     if (required.violations.length) {
@@ -2902,19 +2961,6 @@ async function saveInvestmentSelection(req, res) {
       error.code = "INVESTMENT_REQUIRED_ITEM";
       throw error;
     }
-    required.additions.forEach((addition) => {
-      const index = selections.findIndex((item) => String(item?.catalog_id) === String(addition.catalog_id));
-      if (index >= 0) {
-        selections[index] = {
-          ...selections[index],
-          quantity: addition.quantity,
-          characteristics: selections[index].characteristics || addition.characteristics,
-        };
-      } else {
-        selections.push(addition);
-      }
-    });
-
     const createdOtherItems = await investmentsService.createOtrosCatalogItems(id, otherItems, req.user);
     createdOtherItems.forEach((row) => {
       selections.push({
@@ -2956,7 +3002,6 @@ async function saveInvestmentSelection(req, res) {
           data: {
             items: saved,
             saved_count: saved.length,
-            required_additions: required.additions.map((item) => item.catalog_id),
             created_other_items: createdOtherItems.map((row) => ({ id: row.id, name: row.name })),
             notification,
           },
@@ -4504,9 +4549,11 @@ async function getUIGuidance(req, res) {
     const hasFeasibilityDecision = Boolean(feasibilityDecision?.decided_at);
     const workspaceClosedByFeasibility = isWorkspaceClosedByFeasibility(bc);
     const isFeasibleDecision = Boolean(feasibilityDecision?.is_feasible);
+    // Reactivos y oferta: backoffice comercial por rol adicional actua como tal en BC privados.
+    const bcActingUser = resolveBcActingUser(req.user, bc?.bc_purchase_type);
     let offerWorkspace = null;
     try {
-      offerWorkspace = await businessCaseOfferService.getOfferWorkspace(id, req.user);
+      offerWorkspace = await businessCaseOfferService.getOfferWorkspace(id, bcActingUser);
     } catch (offerError) {
       if (offerError?.status !== 403) {
         logger.warn(
@@ -4526,7 +4573,7 @@ async function getUIGuidance(req, res) {
     const currentStatDocument = await determinationsGateService.getCurrentDocument(id);
     const determinationsGate = determinationsGateService.buildGateInfo({
       businessCase: bc,
-      role: userRole,
+      role: resolveRequestRole({ user: bcActingUser }) || userRole,
       currentDocument: currentStatDocument,
     });
     const canEditInvestments = Boolean(
@@ -4604,7 +4651,9 @@ async function getUIGuidance(req, res) {
 
     ownershipRules.determinations.canUserEdit = canEditDeterminations;
     const determinationsOwnershipCompleted = Boolean(getOwnershipEntry("determinations")?.completedAt);
-    const determinationsCompleted = determinationsGate?.phase === "locked" || determinationsOwnershipCompleted;
+    const determinationsCompleted = determinationsGate?.phase === "locked"
+      || determinationsGate?.quantitiesLocked === true
+      || determinationsOwnershipCompleted;
     const determinationsInProgress = Boolean(
       hasDeterminationsData || hasPositiveDeterminations || determinationsGate?.phase === "technical_review" || determinationsGate?.phase === "commercial_input",
     );
@@ -4669,7 +4718,9 @@ async function getUIGuidance(req, res) {
     ownershipRules.offer_workspace.currentOwner = hasSentOfferPendingDecision
       ? (offerWorkspace?.created_by_email || "comercial")
       : offerWorkspace?.permissions?.canManage
-        ? "acp_comercial / jefe_comercial"
+        ? (isPublicBusinessCase(bc?.bc_purchase_type)
+          ? "acp_comercial / jefe_comercial"
+          : "backoffice_comercial / jefe_comercial")
         : null;
     ownershipRules.offer_workspace.metadata = {
       ...(ownershipRules.offer_workspace.metadata || {}),
@@ -4777,6 +4828,10 @@ async function getUIGuidance(req, res) {
     );
     const permissions = {
       userRole: userRole,
+      // Rol con el que actua en reactivos/oferta (backoffice_comercial por rol adicional en BC privado).
+      actingRole: bcActingUser?.role && String(bcActingUser.role).toLowerCase() !== userRole
+        ? String(bcActingUser.role).toLowerCase()
+        : null,
       canEdit: !workspaceClosedByFeasibility,
       canEditGeneral: !workspaceClosedByFeasibility || canEditClosedGeneral,
       canCompleteSections: !workspaceClosedByFeasibility,
@@ -5683,19 +5738,7 @@ async function lockDeterminationsSubsection(req, res) {
     await businessCaseService.updateBusinessCase(id, {
       modern_bc_metadata: { determinations_gate: metadata.determinations_gate },
     });
-    const allTechnicalSubsectionsLocked = ["reactivos", "controles", "calibradores", "materiales"]
-      .every((key) => locks[key] === true);
-    if (allTechnicalSubsectionsLocked) {
-      await workflowSlaService.notifyParticipants({
-        businessCaseId: id,
-        eventKey: "technical_determinations_completed",
-        title: "Determinaciones tecnicas completadas",
-        message:
-          "Controles, calibradores y materiales fueron completados y validados. El siguiente paso es revisar los carritos de inversiones y registrar sus valores.",
-        actorEmail: req.user?.email || null,
-        excludeActor: true,
-      });
-    }
+    await closeTechnicalDeterminationsIfAllLocked({ businessCaseId: id, locks, role, user: req.user });
     const refreshed = await businessCaseService.getBusinessCaseById(id);
     const updatedGate = determinationsGateService.buildGateInfo({
       businessCase: refreshed,
@@ -5786,26 +5829,10 @@ async function lockAllDeterminationsTechnicalSubsections(req, res) {
       modern_bc_metadata: { determinations_gate: metadata.determinations_gate },
     });
 
-    // NOTA: este endpoint solo bloquea controles + calibradores + materiales.
-    // El cierre real de la seccion "determinations" (que habilita avanzar a
-    // Inversiones) es una accion EXPLICITA y separada -- ver
-    // completeAllTechnicalDeterminations / boton "Cerrar Determinaciones" en
-    // el frontend -- nunca ocurre automaticamente como efecto secundario de
-    // bloquear la ultima subseccion, para que el cierre sea una decision
-    // deliberada del usuario, no un side-effect silencioso.
-    const allTechnicalSubsectionsLocked = ["reactivos", ...DETERMINATIONS_TECHNICAL_SUBSECTIONS]
-      .every((key) => locks[key] === true);
-    if (allTechnicalSubsectionsLocked) {
-      await workflowSlaService.notifyParticipants({
-        businessCaseId: id,
-        eventKey: "technical_determinations_completed",
-        title: "Determinaciones tecnicas completadas",
-        message:
-          "Controles, calibradores y materiales fueron completados y validados. El siguiente paso es cerrar la seccion de Determinaciones para continuar con Inversiones.",
-        actorEmail: req.user?.email || null,
-        excludeActor: true,
-      });
-    }
+    // El boton explicito "Cerrar Determinaciones" ya no existe en el frontend:
+    // sin este cierre la fase quedaba en technical_review y jefe_servicio
+    // seguia con "Te toca" sin ninguna accion disponible.
+    await closeTechnicalDeterminationsIfAllLocked({ businessCaseId: id, locks, role, user: req.user });
 
     const refreshed = await businessCaseService.getBusinessCaseById(id);
     const updatedGate = determinationsGateService.buildGateInfo({
@@ -7490,7 +7517,16 @@ async function assignInvestmentQuotation(req, res) {
       req.body?.assignee_id,
       req.user,
     );
-    res.json({ ok: true, data: result });
+    // Asignar a alguien nuevo le solicita la cotizacion: se le avisa por push y correo en ese momento.
+    const notification = result.assigneeChanged
+      ? await notifyInvestmentQuotationRequested({
+        businessCaseId: id,
+        actor: req.user?.email || "system",
+        selection: result.selection,
+        assignee: result.assignee,
+      })
+      : { sent: false, reason: result.assignee ? "same_assignee" : "assignee_removed" };
+    res.json({ ok: true, data: { ...result, notification } });
   } catch (error) {
     logger.error({ error: error.message }, "Error assigning investment quotation");
     res.status(error.status || 500).json({ ok: false, message: error.message, code: error.code });
@@ -7507,7 +7543,9 @@ async function requestInvestmentQuotation(req, res) {
     await businessCaseService.assertModernBusinessCase(id);
     await assertInvestmentValuesEditorRole(investmentClass, resolveRequestRole(req));
     const result = await investmentsService.requestInvestmentQuotation(id, req.body?.catalog_id, req.user);
-    const notification = result.alreadyRequested
+    // resend=true: recordatorio al responsable mientras la cotizacion siga pendiente (no si ya la subio).
+    const resend = req.body?.resend === true && result.selection?.quotation_status === "requested";
+    const notification = result.alreadyRequested && !resend
       ? { sent: false, reason: "already_requested" }
       : await notifyInvestmentQuotationRequested({
         businessCaseId: id,
@@ -7837,6 +7875,7 @@ async function saveInvestmentValues(req, res) {
 module.exports = {
   getQualitySummaryList,
   getQualitySummaryItems,
+  exportQualitySummary,
   list,
   create,
   getById,

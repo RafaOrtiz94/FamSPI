@@ -104,8 +104,10 @@ function isOperational(row) {
   );
 }
 
+// Teletrabajo no es salida operacional. Los registros antiguos solo lo indican en el destino o la descripcion.
 function isTelework(row) {
-  return String(row.operational_category || "").trim().toLowerCase() === "teletrabajo";
+  if (String(row.operational_category || "").trim().toLowerCase() === "teletrabajo") return true;
+  return /teletrabajo/i.test(`${row.operational_destination_label || ""} ${row.description || ""}`);
 }
 
 // "Doble marcacion": el acta F.RH siempre registra horarios fijos
@@ -142,12 +144,17 @@ function buildDayRecord(d) {
     ? Math.max(0, Math.round(Number(d.real_overtime_seconds || 0)))
     : toSecondsFromHours(d.real_overtime_hours);
   const totalWorkedSeconds = calculateWorkedSecondsFromRealMarks(d);
+  // La fila diaria trae la salida que empezo antes y sigue abierta ese dia: es la misma salida, no otra.
+  const startKey = normalizeDateKey(d.operational_start_date);
+  const continuation = Boolean(startKey && startKey !== d.date);
+  const own = (value) => (continuation ? "-" : value);
   return {
+    fechaKey: d.date,
     fecha: fmtDate(d.date),
     entradaReal: fmtTime(d.entry_time),
     entradaRegularizada: fmtTime(d.acta_entry_time),
-    inicioOperativo: fmtTime(d.start_time),
-    inicioTeletrabajo: telework ? fmtTime(d.start_time) : "-",
+    inicioOperativo: own(fmtTime(d.start_time)),
+    inicioTeletrabajo: own(telework ? fmtTime(d.start_time) : "-"),
     almuerzoRealEntrada: fmtTime(d.lunch_start_time),
     almuerzoRealSalida: fmtTime(d.lunch_end_time),
     almuerzoOperativoEntrada: fmtTime(d.op_lunch_start_time),
@@ -156,14 +163,17 @@ function buildDayRecord(d) {
     almuerzoTeletrabajoRegreso: telework ? fmtTime(d.lunch_end_time) : "-",
     almuerzoRegularizadoEntrada: fmtTime(d.acta_lunch_start_time),
     almuerzoRegularizadoSalida: fmtTime(d.acta_lunch_end_time),
-    regresoOperativo: fmtTime(d.return_time),
-    cierreTeletrabajo: telework ? fmtTime(d.return_time || d.exit_time) : "-",
+    regresoOperativo: own(fmtTime(d.return_time)),
+    cierreTeletrabajo: own(telework ? fmtTime(d.return_time || d.exit_time) : "-"),
     ciudadTeletrabajo: telework ? (d.operational_destination_city || "-") : "-",
     salidaReal: fmtTime(d.exit_time),
     salidaRegularizada: fmtTime(d.acta_exit_time),
     totalTrabajadoSegundos: totalWorkedSeconds,
     totalTrabajado: toDurationLabel(totalWorkedSeconds),
-    tipo: telework ? "Teletrabajo" : isOperational(d) ? "Operativa" : "Normal",
+    tipo: continuation
+      ? `Continua ${telework ? "teletrabajo" : "salida"} del ${fmtDate(startKey)}`
+      : telework ? "Teletrabajo" : isOperational(d) ? "Operativa" : "Normal",
+    registrosExtra: "",
     dobleMarcacion: double,
     extraSegundos: realOvertimeSeconds,
     extraDuracion: toDurationLabel(realOvertimeSeconds),
@@ -216,7 +226,66 @@ async function fetchMonthlyReportData({ start, end, userIds, requesterId }) {
     c.timeOffDays = c.days.filter((d) => d.permiso).length;
   });
 
+  await applyOvertimeRule({ collaborators, start, end });
   return { collaborators };
+}
+
+const SECTION_LABELS = { marcacion: "Marcacion", salida: "Salida operacional", teletrabajo: "Teletrabajo" };
+
+// Horas extras con la regla unica del informe de horas extras (un registro por salida, cada minuto una vez,
+// madrugada en el dia en que cae). Reemplaza el "trabajado - 8 h" de la fila diaria, que veia una sola salida.
+async function applyOvertimeRule({ collaborators, start, end }) {
+  if (!collaborators.length) return;
+  // Carga diferida: attendanceOvertimeJustification.service requiere este modulo.
+  const { computeOvertimeTotalsByUser } = require("./attendanceOvertimeJustification.service");
+  const to = new Date(Date.parse(`${normalizeDateKey(end)}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
+  const byUser = await computeOvertimeTotalsByUser({ userIds: collaborators.map((c) => c.user_id), from: normalizeDateKey(start), to });
+  collaborators.forEach((c) => {
+    const ot = byUser.get(Number(c.user_id)) || { rows: [], openExits: [], systemSeconds: 0, operationalSeconds: 0, teleworkSeconds: 0, kpiOnlySeconds: 0, payableSeconds: 0, lateSeconds: 0, netSeconds: 0 };
+    c.overtime = ot;
+    c.days.forEach((d) => {
+      const dayRows = ot.rows.filter((r) => r.key === d.fechaKey && r.extraSeconds > 0);
+      d.extraSegundos = dayRows.reduce((sum, r) => sum + r.extraSeconds, 0);
+      d.extraDuracion = toDurationLabel(d.extraSegundos);
+      d.registrosExtra = dayRows.map((r) => `${SECTION_LABELS[r.section]} ${r.entry}-${r.exit}${r.city ? ` ${r.city}` : ""}: ${r.extra}`).join("; ");
+    });
+    c.totalExtraSegundos = ot.netSeconds;
+  });
+}
+
+function overtimeRecordRows(collaborators) {
+  const rows = [];
+  collaborators.forEach((c) => {
+    (c.overtime?.rows || []).filter((r) => r.extraSeconds > 0).forEach((r) => rows.push({
+      Colaborador: c.fullname,
+      Fecha: fmtDate(r.key),
+      Registro: SECTION_LABELS[r.section],
+      Inicio: r.entry,
+      Fin: r.exit,
+      "Tipo de salida": r.section === "marcacion" ? "" : r.kind,
+      "Destino / motivo": r.section === "marcacion" ? "" : r.basis,
+      Ciudad: r.city || "",
+      "Horas extra": toDurationLabel(r.extraSeconds),
+      "Horas extra (segundos)": r.extraSeconds,
+      Recargo: r.rate,
+      "Se paga": r.kpiOnlySeconds ? "No (otra ciudad, solo KPI)" : "Si",
+    }));
+    (c.overtime?.openExits || []).forEach((o) => rows.push({
+      Colaborador: c.fullname,
+      Fecha: fmtDate(o.key),
+      Registro: "Salida sin regreso registrado a tiempo",
+      Inicio: o.entry,
+      Fin: o.exit,
+      "Tipo de salida": o.kind,
+      "Destino / motivo": o.basis,
+      Ciudad: "",
+      "Horas extra": "No se suma: declarar",
+      "Horas extra (segundos)": 0,
+      Recargo: "-",
+      "Se paga": "-",
+    }));
+  });
+  return rows;
 }
 
 // ── PDF ──────────────────────────────────────────────────────────────────
@@ -440,8 +509,14 @@ function buildExcelBuffer({ collaborators, periodLabel }) {
       "Dias con registro": collaborators.reduce((sum, c) => sum + c.days.length, 0),
       "Total horas": "",
       "Total horas (segundos)": "",
+      "Extra marcacion": toDurationLabel(collaborators.reduce((sum, c) => sum + Number(c.overtime?.systemSeconds || 0), 0)),
+      "Extra salidas operacionales": toDurationLabel(collaborators.reduce((sum, c) => sum + Number(c.overtime?.operationalSeconds || 0), 0)),
+      "Extra teletrabajo": toDurationLabel(collaborators.reduce((sum, c) => sum + Number(c.overtime?.teleworkSeconds || 0), 0)),
+      "Atrasos no justificados": toDurationLabel(collaborators.reduce((sum, c) => sum + Number(c.overtime?.lateSeconds || 0), 0)),
       "Extra real": toDurationLabel(monthlyExtraSeconds),
       "Extra real (segundos)": monthlyExtraSeconds,
+      "Solo KPI (otras ciudades)": toDurationLabel(collaborators.reduce((sum, c) => sum + Number(c.overtime?.kpiOnlySeconds || 0), 0)),
+      "Extra a pagar": toDurationLabel(collaborators.reduce((sum, c) => sum + Number(c.overtime?.payableSeconds || 0), 0)),
       "Dias con doble marcacion": collaborators.reduce((sum, c) => sum + Number(c.doubleMarkDays || 0), 0),
       "Permisos/Vacaciones": collaborators.reduce((sum, c) => sum + Number(c.timeOffDays || 0), 0),
     },
@@ -451,8 +526,14 @@ function buildExcelBuffer({ collaborators, periodLabel }) {
       "Dias con registro": c.days.length,
       "Total horas": toDurationLabel(c.totalTrabajadoSegundos),
       "Total horas (segundos)": c.totalTrabajadoSegundos,
+      "Extra marcacion": toDurationLabel(c.overtime?.systemSeconds || 0),
+      "Extra salidas operacionales": toDurationLabel(c.overtime?.operationalSeconds || 0),
+      "Extra teletrabajo": toDurationLabel(c.overtime?.teleworkSeconds || 0),
+      "Atrasos no justificados": toDurationLabel(c.overtime?.lateSeconds || 0),
       "Extra real": toDurationLabel(c.totalExtraSegundos),
       "Extra real (segundos)": c.totalExtraSegundos,
+      "Solo KPI (otras ciudades)": toDurationLabel(c.overtime?.kpiOnlySeconds || 0),
+      "Extra a pagar": toDurationLabel(c.overtime?.payableSeconds || 0),
       "Dias con doble marcacion": c.doubleMarkDays,
       "Permisos/Vacaciones": c.timeOffDays,
     })),
@@ -462,7 +543,14 @@ function buildExcelBuffer({ collaborators, periodLabel }) {
   );
   XLSX.utils.book_append_sheet(workbook, summarySheet, "Resumen");
 
-  const usedNames = new Set(["Resumen"]);
+  const records = overtimeRecordRows(collaborators);
+  XLSX.utils.book_append_sheet(
+    workbook,
+    XLSX.utils.json_to_sheet(records.length ? records : [{ Nota: "Sin horas extras en el periodo" }]),
+    "Horas extra por registro"
+  );
+
+  const usedNames = new Set(["Resumen", "Horas extra por registro"]);
   collaborators.forEach((c) => {
     const excelRows = c.days.map((d) => ({
       Fecha: d.fecha,
@@ -489,6 +577,7 @@ function buildExcelBuffer({ collaborators, periodLabel }) {
       "Doble Marcacion": d.dobleMarcacion ? "Si" : "No",
       "Extra real": d.extraDuracion,
       "Extra real (segundos)": d.extraSegundos,
+      "Registros de horas extra": d.registrosExtra,
       "Permiso/Vacacion": d.permiso || "",
     }));
     const sheet = XLSX.utils.json_to_sheet(
@@ -527,6 +616,7 @@ module.exports = {
   generateMonthlyAttendanceReportBuffer,
   // Reutilizados por attendanceOvertimeJustification.service.js
   pdfHelpers: { drawBrandHeader, pdfEnsureSpace, pdfResetX, pdfTable, streamPdfToBuffer, toDurationLabel },
+  isTelework,
   __private: {
     buildDayRecord,
     buildExcelBuffer,

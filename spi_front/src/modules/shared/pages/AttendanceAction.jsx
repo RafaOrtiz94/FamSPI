@@ -32,6 +32,7 @@ import {
 import { getLocationForAction, readCachedLocation, startLocationPrewarm, stopLocationPrewarm } from "../../../shared/utils/attendanceLocationCache";
 import { fetchClients } from "../../../core/api/clientsApi";
 import ECUADOR_LOCATIONS from "../../../data/ecuadorGeography";
+import IconIllustration from "../../../core/ui/components/IconIllustration";
 import Card from "../../../core/ui/components/Card";
 import Button from "../../../core/ui/components/Button";
 import CameraCaptureField from "../../../core/ui/components/CameraCaptureField";
@@ -79,7 +80,7 @@ const describeGpsSignal = (accuracy) => {
   if (!Number.isFinite(parsed) || parsed < 0) {
     return {
       label: "Buscando senal",
-      toneClass: "bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300",
+      toneClass: "bg-slate-200 text-slate-600",
       helper: "Esperando la primera lectura GPS del dispositivo.",
     };
   }
@@ -87,7 +88,7 @@ const describeGpsSignal = (accuracy) => {
   if (parsed <= GPS_ACCURACY_GOOD_METERS) {
     return {
       label: "Senal alta",
-      toneClass: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300",
+      toneClass: "bg-emerald-100 text-emerald-700",
       helper: "La precision es solida para completar la marcacion.",
     };
   }
@@ -95,7 +96,7 @@ const describeGpsSignal = (accuracy) => {
   if (parsed <= GPS_ACCURACY_STABLE_METERS) {
     return {
       label: "Senal estable",
-      toneClass: "bg-sky-100 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300",
+      toneClass: "bg-sky-100 text-sky-700",
       helper: "La lectura va mejorando y suele resolver la marcacion.",
     };
   }
@@ -103,14 +104,14 @@ const describeGpsSignal = (accuracy) => {
   if (parsed <= GPS_ACCURACY_LIMIT_METERS) {
     return {
       label: "Senal limitada",
-      toneClass: "bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300",
+      toneClass: "bg-amber-100 text-amber-700",
       helper: "Todavia esta cerca del limite. Espera unos segundos mas.",
     };
   }
 
   return {
     label: "Senal debil",
-    toneClass: "bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300",
+    toneClass: "bg-rose-100 text-rose-700",
     helper: "Muevete a una zona abierta o cerca de una ventana antes de reintentar.",
   };
 };
@@ -789,7 +790,7 @@ const AttendanceAction = () => {
           <option value="">Selecciona una ciudad</option>
           {operationalCityOptions.map((city) => <option key={city} value={city}>{city}</option>)}
         </select>
-        <span className="text-[11px] text-slate-500">Selecciona una ciudad estandarizada del listado.</span>
+        <span className="text-xs text-slate-500">Selecciona una ciudad estandarizada del listado.</span>
       </label>
     );
   };
@@ -1591,11 +1592,11 @@ const AttendanceAction = () => {
 
   if (shortcutIntentKey && !effectiveActionKey && status !== "error") {
     return (
-      <div className="flex items-center justify-center min-h-screen p-4 bg-gray-50 dark:bg-gray-900">
+      <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-sky-50 to-white p-4">
         <Card className="max-w-md w-full text-center py-10">
           <FiLoader className="mx-auto text-sky-500 text-5xl mb-4 animate-spin" />
-          <h2 className="text-xl font-bold text-gray-800 dark:text-white mb-2">Preparando atajo</h2>
-          <p className="text-gray-600 dark:text-gray-400">
+          <h2 className="text-xl font-bold text-gray-800 mb-2">Preparando atajo</h2>
+          <p className="text-gray-600">
             Validando el siguiente paso correcto de tu asistencia.
           </p>
         </Card>
@@ -1605,10 +1606,10 @@ const AttendanceAction = () => {
 
   if (compatibilityPrompt && config) {
     return (
-      <div className="flex items-center justify-center min-h-screen p-4 bg-gray-50 dark:bg-gray-900">
+      <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-sky-50 to-white p-4">
         <Card className="max-w-xl w-full py-8 px-6">
-          <h2 className="text-xl font-bold text-gray-800 dark:text-white mb-2">Atajo actualizado</h2>
-          <p className="text-sm text-gray-600 dark:text-gray-300 mb-3">{compatibilityPrompt.message}</p>
+          <h2 className="text-xl font-bold text-gray-800 mb-2">Atajo actualizado</h2>
+          <p className="text-sm text-gray-600 mb-3">{compatibilityPrompt.message}</p>
           <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 mb-6">
             Atajo solicitado: <strong>{compatibilityPrompt.originalAction}</strong><br />
             Paso correcto de hoy: <strong>{compatibilityPrompt.remappedAction}</strong>
@@ -1631,10 +1632,10 @@ const AttendanceAction = () => {
 
   if (shouldPromptExitConfirmation) {
     return (
-      <div className="flex items-center justify-center min-h-screen p-4 bg-gray-50 dark:bg-gray-900">
+      <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-sky-50 to-white p-4">
         <Card className="max-w-md w-full py-8 px-6">
-          <h2 className="text-xl font-bold text-gray-800 dark:text-white mb-2">Confirmar salida</h2>
-          <p className="text-sm text-gray-600 dark:text-gray-300 mb-6">
+          <h2 className="text-xl font-bold text-gray-800 mb-2">Confirmar salida</h2>
+          <p className="text-sm text-gray-600 mb-6">
             ¿Confirmas que deseas registrar tu <strong>salida final</strong> de hoy? Esta acción cerrará tu jornada.
           </p>
           <div className="flex gap-3">
@@ -1652,10 +1653,10 @@ const AttendanceAction = () => {
 
   if (shouldShowPendingEntryRegularization) {
     return (
-      <div className="flex items-center justify-center min-h-screen p-4 bg-gray-50 dark:bg-gray-900">
+      <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-sky-50 to-white p-4">
         <Card className="max-w-lg w-full py-8 px-6">
-          <h2 className="text-xl font-bold text-gray-800 dark:text-white mb-2">Entrada pendiente de regularización</h2>
-          <p className="text-sm text-gray-600 dark:text-gray-300 mb-6">
+          <h2 className="text-xl font-bold text-gray-800 mb-2">Entrada pendiente de regularización</h2>
+          <p className="text-sm text-gray-600 mb-6">
             Tu entrada de hoy ya fue enviada a Talento Humano para revisión. No necesitas registrar otra acción desde este atajo.
           </p>
           <Button onClick={() => navigate("/dashboard")} variant="primary">
@@ -1668,20 +1669,20 @@ const AttendanceAction = () => {
 
   if (shouldOfferEntryRegularization) {
     return (
-      <div className="flex items-center justify-center min-h-screen p-4 bg-gray-50 dark:bg-gray-900">
+      <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-sky-50 to-white p-4">
         <Card className="max-w-lg w-full py-8 px-6">
-          <h2 className="text-xl font-bold text-gray-800 dark:text-white mb-2">Solicitar regularización de entrada</h2>
-          <p className="text-sm text-gray-600 dark:text-gray-300 mb-4">
+          <h2 className="text-xl font-bold text-gray-800 mb-2">Solicitar regularización de entrada</h2>
+          <p className="text-sm text-gray-600 mb-4">
             La hora límite para marcar entrada hoy ya pasó. Desde aquí puedes enviar la solicitud formal a Talento Humano.
           </p>
           <textarea
             value={entryRegularizationReason}
             onChange={(e) => setEntryRegularizationReason(e.target.value)}
             placeholder="Describe el motivo con al menos 8 caracteres"
-            className="w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 mb-4 min-h-[110px]"
+            className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 mb-4 min-h-[110px]"
           />
           {manualStepError ? (
-            <p className="text-sm text-red-600 dark:text-red-400 mb-4">{manualStepError}</p>
+            <p className="text-sm text-red-600 mb-4">{manualStepError}</p>
           ) : null}
           <div className="flex gap-3">
             <Button onClick={handleEntryRegularizationSubmit} variant="primary" disabled={entryRegularizationLoading}>
@@ -1698,20 +1699,20 @@ const AttendanceAction = () => {
 
   if (shouldOfferLateJustification) {
     return (
-      <div className="flex items-center justify-center min-h-screen p-4 bg-gray-50 dark:bg-gray-900">
+      <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-sky-50 to-white p-4">
         <Card className="max-w-lg w-full py-8 px-6">
-          <h2 className="text-xl font-bold text-gray-800 dark:text-white mb-2">Justificar atraso</h2>
-          <p className="text-sm text-gray-600 dark:text-gray-300 mb-4">
+          <h2 className="text-xl font-bold text-gray-800 mb-2">Justificar atraso</h2>
+          <p className="text-sm text-gray-600 mb-4">
             Tu entrada ya fue registrada con atraso. Desde este atajo puedes enviar la justificación formal de hoy.
           </p>
           <textarea
             value={lateJustificationReason}
             onChange={(e) => setLateJustificationReason(e.target.value)}
             placeholder="Describe la justificación con al menos 8 caracteres"
-            className="w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 mb-4 min-h-[110px]"
+            className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 mb-4 min-h-[110px]"
           />
           {manualStepError ? (
-            <p className="text-sm text-red-600 dark:text-red-400 mb-4">{manualStepError}</p>
+            <p className="text-sm text-red-600 mb-4">{manualStepError}</p>
           ) : null}
           <div className="flex gap-3">
             <Button onClick={handleLateJustificationSubmit} variant="primary" disabled={lateJustificationLoading}>
@@ -1728,11 +1729,11 @@ const AttendanceAction = () => {
 
   if (!config && status !== "error") {
     return (
-      <div className="flex items-center justify-center min-h-screen p-4 bg-gray-50 dark:bg-gray-900">
+      <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-sky-50 to-white p-4">
         <Card className="max-w-md w-full text-center py-10">
           <FiAlertCircle className="mx-auto text-red-500 text-5xl mb-4" />
-          <h2 className="text-xl font-bold text-gray-800 dark:text-white mb-2">Acción no válida</h2>
-          <p className="text-gray-600 dark:text-gray-400 mb-6">La ruta de asistencia solicitada no existe.</p>
+          <h2 className="text-xl font-bold text-gray-800 mb-2">Acción no válida</h2>
+          <p className="text-gray-600 mb-6">La ruta de asistencia solicitada no existe.</p>
           <Button onClick={() => navigate("/dashboard")} variant="primary">Volver al Dashboard</Button>
         </Card>
       </div>
@@ -1741,12 +1742,12 @@ const AttendanceAction = () => {
 
   if (needsPostVisitDecisionStep) {
     return (
-      <div className="flex items-center justify-center min-h-screen p-4 bg-gray-50 dark:bg-gray-900">
+      <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-sky-50 to-white p-4">
         <Card className="max-w-xl w-full py-8 px-6">
-          <h2 className="text-xl font-bold text-gray-800 dark:text-white mb-2">
+          <h2 className="text-xl font-bold text-gray-800 mb-2">
             Salida cliente: siguiente paso
           </h2>
-          <p className="text-sm text-gray-500 dark:text-gray-400 mb-6">
+          <p className="text-sm text-gray-500 mb-6">
             Selecciona que ocurrira despues de cerrar la visita.
           </p>
 
@@ -1768,7 +1769,7 @@ const AttendanceAction = () => {
               <span className="text-xs opacity-90">Cambia el viaje a estado de regreso.</span>
             </Button>
           </div>
-          <p className="mt-3 text-xs text-gray-400 dark:text-gray-500">
+          <p className="mt-3 text-xs text-slate-500">
             ¿Ya terminaste la jornada aqui? Usa el atajo "Cierre viaje" por separado cuando estes listo para cerrar.
           </p>
 
@@ -1782,18 +1783,18 @@ const AttendanceAction = () => {
 
   if (needsManualClientStep && manualSubmitNonce === 0) {
     return (
-      <div className="flex items-center justify-center min-h-screen p-4 bg-gray-50 dark:bg-gray-900">
+      <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-sky-50 to-white p-4">
         <Card className="max-w-xl w-full py-8 px-6">
-          <h2 className="text-xl font-bold text-gray-800 dark:text-white mb-2">
+          <h2 className="text-xl font-bold text-gray-800 mb-2">
             {config?.label}: selecciona cliente y motivo
           </h2>
-          <p className="text-sm text-gray-500 dark:text-gray-400 mb-6">
+          <p className="text-sm text-gray-500 mb-6">
             Este atajo requiere identificar el cliente para completar la marcacion.
           </p>
 
           {!loadingClients && scheduledClientsToday.length > 0 ? (
             <>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+              <label className="block text-sm font-medium text-gray-700 mb-2">
                 Cliente de tu cronograma
               </label>
               {/* Tarjetas tocables en vez de un <select> nativo -- mas visual
@@ -1818,23 +1819,23 @@ const AttendanceAction = () => {
                       aria-pressed={active}
                       className={`rounded-md border px-3 py-2.5 text-left transition ${
                         active
-                          ? "border-primary bg-primary/10 dark:border-primary dark:bg-primary/20"
+                          ? "border-primary bg-primary/10"
                           : isVisitedToday
-                            ? "border-gray-200 bg-gray-50 opacity-70 hover:opacity-100 dark:border-gray-700 dark:bg-gray-800/40"
-                            : "border-gray-300 bg-white hover:border-primary/60 dark:border-gray-700 dark:bg-gray-800"
+                            ? "border-gray-200 bg-gray-50 opacity-70 hover:opacity-100"
+                            : "border-gray-300 bg-white hover:border-primary/60"
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <p className="truncate text-sm font-semibold text-gray-800 dark:text-gray-100">{name}</p>
+                        <p className="truncate text-sm font-semibold text-gray-800">{name}</p>
                         {isVisitedToday ? (
-                          <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">
+                          <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-700">
                             Visitado
                           </span>
                         ) : null}
                       </div>
-                      {city ? <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">{city}</p> : null}
+                      {city ? <p className="mt-0.5 text-xs text-gray-500">{city}</p> : null}
                       {isVisitedToday ? (
-                        <p className="mt-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                        <p className="mt-1.5 text-xs font-medium text-emerald-600">
                           Ya visitado hoy. Selecciona si necesitas una re-visita.
                         </p>
                       ) : null}
@@ -1845,7 +1846,7 @@ const AttendanceAction = () => {
             </>
           ) : (
             <>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+              <label className="block text-sm font-medium text-gray-700 mb-2">
                 Buscar cliente por coincidencia
               </label>
               <input
@@ -1866,7 +1867,7 @@ const AttendanceAction = () => {
                   }
                 }}
                 placeholder={loadingClients ? "Cargando clientes..." : "Escribe nombre, ciudad o ID del cliente"}
-                className="w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 mb-2"
+                className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 mb-2"
                 disabled={loadingClients}
               />
               <datalist id="attendance-shortcut-clients-list">
@@ -1875,18 +1876,18 @@ const AttendanceAction = () => {
                 ))}
               </datalist>
               {manualClientId ? (
-                <p className="mb-4 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                <p className="mb-4 text-xs font-medium text-emerald-700">
                   Cliente seleccionado: #{manualClientId}
                 </p>
               ) : (
-                <p className="mb-4 text-xs text-gray-500 dark:text-gray-400">
+                <p className="mb-4 text-xs text-gray-500">
                   {loadingClients ? "Cargando clientes..." : "Selecciona una coincidencia de la lista sugerida."}
                 </p>
               )}
             </>
           )}
 
-          <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+          <label className="block text-sm font-medium text-gray-700 mb-2">
             O prospecto manual (si no existe en la lista)
           </label>
           <input
@@ -1900,19 +1901,19 @@ const AttendanceAction = () => {
               }
             }}
             placeholder="Nombre de prospecto"
-            className="w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 mb-4"
+            className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 mb-4"
           />
 
           <div className="mb-4">
             {renderOperationalCityField({ value: operationalDestinationCity, onChange: setOperationalDestinationCity })}
             {manualClientId ? (
-              <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              <p className="mt-1 text-xs text-gray-500">
                 Puedes mantener la ciudad del cliente o cambiarla si la visita continua en otra ciudad.
               </p>
             ) : null}
           </div>
 
-          <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+          <label className="block text-sm font-medium text-gray-700 mb-2">
             Motivo (obligatorio)
           </label>
           <input
@@ -1920,11 +1921,11 @@ const AttendanceAction = () => {
             value={manualReason}
             onChange={(e) => setManualReason(e.target.value)}
             placeholder="Ejemplo: visita por emergencia"
-            className="w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 mb-4"
+            className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 mb-4"
           />
 
           {manualStepError ? (
-            <p className="text-sm text-red-600 dark:text-red-400 mb-4">{manualStepError}</p>
+            <p className="text-sm text-red-600 mb-4">{manualStepError}</p>
           ) : null}
 
           <div className="flex gap-3">
@@ -1949,14 +1950,14 @@ const AttendanceAction = () => {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#F9FAFB] p-4">
         <Card className="w-full max-w-2xl overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white p-0 shadow-[0_15px_35px_rgba(15,23,42,0.08)]">
-          <div className="border-b border-slate-100 bg-[#1E293B] px-6 py-5 text-white">
-            <p className="text-xs font-semibold uppercase tracking-[0.12em] text-sky-200">Asistencia</p>
-            <h2 className="mt-1 text-2xl font-bold">
+          <div className="border-b border-sky-100 bg-gradient-to-br from-sky-50 via-white to-indigo-50 px-4 py-5 sm:px-6">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-sky-700">Asistencia</p>
+            <h2 className="mt-1 text-xl font-semibold text-slate-900 sm:text-2xl">
               {operationalPhase === "start"
                 ? (isTeleworkCategory(operationalCategory) ? "Registrar teletrabajo" : "Registrar salida o visita")
                 : (activeOperationalIsTelework ? "Finalizar teletrabajo" : "Cerrar salida o visita")}
             </h2>
-            <p className="mt-2 text-sm leading-6 text-slate-200">
+            <p className="mt-2 text-sm leading-6 text-slate-600">
               {operationalPhase === "start"
                 ? (isTeleworkCategory(operationalCategory)
                   ? "Registra una jornada remota con la ciudad desde la que trabajaras."
@@ -1967,7 +1968,7 @@ const AttendanceAction = () => {
             </p>
           </div>
 
-          <div className="space-y-5 px-6 py-6">
+          <div className="space-y-5 px-4 py-5 sm:px-6 sm:py-6">
             {operationalPhase === "start" ? (
               <>
                 <div className="flex flex-col gap-2">
@@ -1990,7 +1991,7 @@ const AttendanceAction = () => {
                         className={`min-h-[64px] rounded-2xl border px-3 py-2.5 text-left transition active:scale-[0.97] ${operationalCategory === option.value ? "border-[#2563EB] bg-[#DBEAFE] text-[#1D4ED8]" : "border-slate-200 bg-white text-slate-700 hover:border-slate-300"}`}
                       >
                         <span className="block text-sm font-semibold">{option.label}</span>
-                        <span className="mt-0.5 block text-[11px] font-normal opacity-75">{option.helper}</span>
+                        <span className="mt-0.5 block text-xs font-normal opacity-75">{option.helper}</span>
                       </button>
                     ))}
                   </div>
@@ -2010,7 +2011,7 @@ const AttendanceAction = () => {
                             className={`rounded-xl border px-3 py-2 text-left transition ${operationalVisitType === option.value ? "border-sky-500 bg-sky-50 text-sky-900" : "border-slate-200 bg-white text-slate-700 hover:border-sky-300"}`}
                           >
                             <p className="text-xs font-semibold">{option.label}</p>
-                            <p className="text-[10px] text-slate-500">{option.helper}</p>
+                            <p className="text-xs text-slate-500">{option.helper}</p>
                           </button>
                         ))}
                       </div>
@@ -2314,13 +2315,13 @@ const AttendanceAction = () => {
   }
 
   return (
-    <div className="flex items-center justify-center min-h-screen p-4 bg-gray-50 dark:bg-gray-900">
+    <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-sky-50 to-white p-4">
       <motion.div
         initial={{ opacity: 0, scale: 0.9 }}
         animate={{ opacity: 1, scale: 1 }}
         className="max-w-md w-full"
       >
-        <Card className="text-center py-12 px-8 overflow-hidden relative">
+        <Card className="relative overflow-hidden rounded-3xl px-5 py-10 text-center sm:px-8">
           <AnimatePresence mode="wait">
             {(status === "initializing") && (
               <motion.div
@@ -2330,9 +2331,9 @@ const AttendanceAction = () => {
                 exit={{ opacity: 0, y: -20 }}
                 className="flex flex-col items-center"
               >
-                <FiLoader className="text-5xl text-gray-400 animate-spin mb-6" />
-                <h2 className="text-2xl font-bold text-gray-800 dark:text-white mb-2">Verificando sesión</h2>
-                <p className="text-gray-500 dark:text-gray-400 italic">Un momento...</p>
+                <div className="mb-5"><IconIllustration icon={FiLoader} tone="slate" size="md" /></div>
+                <h2 className="text-2xl font-bold text-gray-800 mb-2">Verificando sesión</h2>
+                <p className="text-gray-500">Un momento...</p>
               </motion.div>
             )}
 
@@ -2344,40 +2345,37 @@ const AttendanceAction = () => {
                 exit={{ opacity: 0, y: -20 }}
                 className="flex flex-col items-center"
               >
-                <div className="relative mb-6">
-                  <FiMapPin className="text-5xl text-blue-500 animate-bounce" />
-                  <div className="absolute inset-0 bg-blue-500/20 rounded-full animate-ping scale-150" />
-                </div>
-                <h2 className="text-2xl font-bold text-gray-800 dark:text-white mb-2">Obteniendo ubicación</h2>
-                <p className="text-gray-500 dark:text-gray-400 italic">Un momento, por favor...</p>
-                <div className="mt-5 w-full max-w-sm rounded-2xl border border-slate-200 bg-slate-50 p-4 text-left shadow-sm dark:border-slate-700 dark:bg-slate-800/70">
+                <div className="mb-5"><IconIllustration icon={FiMapPin} tone="sky" size="md" /></div>
+                <h2 className="text-2xl font-bold text-gray-800 mb-2">Obteniendo ubicación</h2>
+                <p className="text-gray-500">Un momento, por favor...</p>
+                <div className="mt-5 w-full max-w-sm rounded-2xl border border-slate-200 bg-slate-50 p-4 text-left shadow-sm">
                   <div className="flex items-center justify-between gap-3">
-                    <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500 dark:text-slate-300">
-                      Senal GPS
+                    <span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">
+                      Señal GPS
                     </span>
-                    <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${gpsSignal.toneClass}`}>
+                    <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${gpsSignal.toneClass}`}>
                       {gpsSignal.label}
                     </span>
                   </div>
                   <div className="mt-3 flex items-end justify-between gap-4">
                     <div>
-                      <p className="text-2xl font-semibold text-slate-900 dark:text-slate-50">
+                      <p className="text-2xl font-semibold text-slate-900">
                         {formatGpsAccuracy(liveGpsReading?.accuracy)}
                       </p>
-                      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                      <p className="mt-1 text-xs text-slate-500">
                         {gpsSourceLabel}
                       </p>
                     </div>
-                    <p className="max-w-[11rem] text-right text-xs leading-5 text-slate-500 dark:text-slate-300">
+                    <p className="max-w-[11rem] text-right text-xs leading-5 text-slate-500">
                       {gpsSignal.helper}
                     </p>
                   </div>
-                  <div className="mt-3 border-t border-slate-200 pt-3 text-[11px] text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                  <div className="mt-3 border-t border-slate-200 pt-3 text-xs text-slate-500">
                     Limite actual de marcacion: hasta {GPS_ACCURACY_LIMIT_METERS} m de precision.
                   </div>
                 </div>
                 {helpHint && (
-                  <p className="mt-4 max-w-xs text-xs text-gray-400 dark:text-gray-500">{helpHint}</p>
+                  <p className="mt-4 max-w-xs text-xs text-slate-500">{helpHint}</p>
                 )}
               </motion.div>
             )}
@@ -2390,9 +2388,9 @@ const AttendanceAction = () => {
                 exit={{ opacity: 0, y: -20 }}
                 className="flex flex-col items-center"
               >
-                <FiLoader className="text-5xl text-primary animate-spin mb-6" />
-                <h2 className="text-2xl font-bold text-gray-800 dark:text-white mb-2">Registrando {config.label}</h2>
-                <p className="text-gray-500 dark:text-gray-400 italic">Comunicando con el servidor...</p>
+                <div className="mb-5"><IconIllustration icon={FiLoader} tone="sky" size="md" /></div>
+                <h2 className="text-2xl font-bold text-gray-800 mb-2">Registrando {config.label}</h2>
+                <p className="text-gray-500">Comunicando con el servidor...</p>
               </motion.div>
             )}
 
@@ -2403,12 +2401,10 @@ const AttendanceAction = () => {
                 animate={{ opacity: 1, scale: 1 }}
                 className="flex flex-col items-center"
               >
-                <div className="bg-green-100 dark:bg-green-900/30 p-4 rounded-full mb-6">
-                  <FiCheckCircle className="text-6xl text-green-500" />
-                </div>
-                <h2 className="text-2xl font-bold text-gray-800 dark:text-white mb-2">¡Listo!</h2>
-                <p className="text-green-600 dark:text-green-400 font-medium mb-8">{message}</p>
-                <p className="text-sm text-gray-400 mb-6 italic">Redirigiendo al portal...</p>
+                <div className="mb-5"><IconIllustration icon={FiCheckCircle} tone="emerald" size="md" /></div>
+                <h2 className="text-2xl font-bold text-gray-800 mb-2">¡Listo!</h2>
+                <p className="text-green-600 font-medium mb-8">{message}</p>
+                <p className="text-sm text-slate-500 mb-6">Redirigiendo al portal...</p>
                 <Button onClick={() => navigate("/dashboard")} variant="secondary" size="sm">Ir ahora</Button>
               </motion.div>
             )}
@@ -2420,17 +2416,15 @@ const AttendanceAction = () => {
                 animate={{ opacity: 1, scale: 1 }}
                 className="flex flex-col items-center"
               >
-                <div className="bg-red-100 dark:bg-red-900/30 p-4 rounded-full mb-6">
-                  <FiAlertCircle className="text-6xl text-red-500" />
-                </div>
-                <h2 className="text-2xl font-bold text-gray-800 dark:text-white mb-2">Ups, algo salio mal</h2>
-                <p className="text-red-600 dark:text-red-400 font-medium mb-4">{message}</p>
-                <div className="bg-gray-100 dark:bg-gray-700/50 p-3 rounded-lg text-xs text-gray-500 dark:text-gray-400 mb-8 w-full">
+                <div className="mb-5"><IconIllustration icon={FiAlertCircle} tone="rose" size="md" /></div>
+                <h2 className="text-2xl font-bold text-gray-800 mb-2">No se pudo registrar</h2>
+                <p className="text-red-600 font-medium mb-4">{message}</p>
+                <div className="bg-gray-100 p-3 rounded-lg text-xs text-gray-500 mb-8 w-full">
                   {errorDetails}
                 </div>
-                <div className="flex gap-3">
-                  <Button onClick={handleRetry} variant="primary">Reintentar</Button>
-                  <Button onClick={() => navigate("/dashboard")} variant="ghost">Ir al Dashboard</Button>
+                <div className="grid w-full grid-cols-2 gap-3">
+                  <Button onClick={handleRetry} variant="primary" className="min-h-[44px]">Reintentar</Button>
+                  <Button onClick={() => navigate("/dashboard")} variant="secondary" className="min-h-[44px]">Ir al inicio</Button>
                 </div>
               </motion.div>
             )}

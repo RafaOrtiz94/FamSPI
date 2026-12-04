@@ -191,6 +191,15 @@ export const revisarJustificante = async (id, decision, observations = null) => 
   return response.data;
 };
 
+// ── Feriados trabajados / días compensatorios ──
+export const getMisCompensatorios = async () => (await api.get("/permisos/compensatorios/mios")).data;
+export const registrarCompensatorio = async (data) => (await api.post("/permisos/compensatorios", data)).data;
+export const getCompensatoriosPendientes = async () => (await api.get("/permisos/compensatorios/pendientes")).data;
+export const getCompensatoriosHistorial = async (params = {}) =>
+  (await api.get("/permisos/compensatorios/historial", { params })).data;
+export const verificarCompensatorio = async (id, aprobar, motivo) =>
+  (await api.post(`/permisos/compensatorios/${id}/verificar`, { aprobar, motivo })).data;
+
 // Aliases para compatibilidad con código existente
 export const listarMisPermisos = getMisSolicitudes;
 export const listarPendientes = getPendientes;

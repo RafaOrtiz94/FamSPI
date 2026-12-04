@@ -3,6 +3,8 @@ const router = express.Router();
 const { rateLimit, ipKeyGenerator } = require("express-rate-limit");
 const controller = require("./permisos.controller");
 const { verifyToken } = require("../../middlewares/auth");
+const { requireRole } = require("../../middlewares/roles");
+const comp = require("./diasCompensatorios.service");
 
 const rateLimitUserOrIpKey = (req) => (req.user?.id ? `uid:${req.user.id}` : ipKeyGenerator(req));
 
@@ -37,6 +39,23 @@ const uploadLimiter = rateLimit({
 router.get("/legal-verification/:token", controller.verifyLegalToken);
 
 router.use(verifyToken);
+
+// Feriados trabajados / días compensatorios (antes de rutas /:id)
+const wrap = (fn) => async (req, res) => {
+  try {
+    res.json({ ok: true, ...(await fn(req)) });
+  } catch (e) {
+    res.status(e.status || 500).json({ ok: false, message: e.message });
+  }
+};
+const TH = requireRole(["talento_humano", "gerencia"]);
+router.get("/compensatorios/mios", wrap((req) => comp.listarMios({ user: req.user })));
+router.post("/compensatorios", createLimiter, wrap(async (req) => ({ data: await comp.registrar({ user: req.user, ...req.body }) })));
+router.get("/compensatorios/pendientes", TH, wrap(async () => ({ data: await comp.listarPendientes() })));
+router.get("/compensatorios/historial", TH, wrap(async (req) => ({ data: await comp.historial(req.query) })));
+router.post("/compensatorios/:id/verificar", TH, wrap(async (req) => ({
+  data: await comp.verificar({ id: Number(req.params.id), user: req.user, aprobar: req.body.aprobar !== false, motivo: req.body.motivo }),
+})));
 
 // Crear solicitud (permiso o vacación)
 router.post("/", createLimiter, (req, res, next) => {

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import toast from "react-hot-toast";
 import { FiInfo, FiShield, FiTrash2 } from "react-icons/fi";
 import RbacRoleBuilder from "./RbacRoleBuilder";
+import ReasonModal from "../../../core/ui/components/ReasonModal";
 import {
   assignRbacRole,
   getRbacPermissions,
@@ -25,11 +26,11 @@ const SOURCE_LABEL = {
 };
 
 const fieldClass =
-  "h-10 w-full rounded-lg border border-[var(--border-control)] bg-[var(--surface)] px-3 text-sm text-[var(--text)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)]";
+  "h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400";
 const primaryButton =
-  "h-10 rounded-lg bg-[var(--action)] px-4 text-sm font-medium text-[var(--on-action)] hover:bg-[var(--action-hover)] disabled:cursor-not-allowed disabled:opacity-60";
+  "h-10 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60";
 const ghostButton =
-  "inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-sm text-[var(--danger-text)] hover:bg-[var(--danger-bg)] disabled:opacity-60";
+  "inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-sm text-rose-700 hover:bg-rose-50 disabled:opacity-60";
 
 const ACTION_LABEL = {
   asignar_rol: "Rol asignado",
@@ -48,9 +49,9 @@ const formatDate = (value) => (value ? new Date(value).toLocaleDateString("es-EC
 
 function Stat({ label, value }) {
   return (
-    <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
-      <p className="text-xs text-[var(--text-secondary)]">{label}</p>
-      <p className="mt-1 text-2xl font-semibold text-[var(--text)]">{value ?? "–"}</p>
+    <div className="rounded-xl border border-slate-200 bg-white p-4">
+      <p className="text-xs text-slate-600">{label}</p>
+      <p className="mt-1 text-2xl font-semibold text-slate-900">{value ?? "–"}</p>
     </div>
   );
 }
@@ -66,6 +67,7 @@ export default function RbacCentralPanel() {
   const [loadError, setLoadError] = useState(null); // null | "restricted" | "failed"
   const [reloadKey, setReloadKey] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [dialog, setDialog] = useState(null); // { kind: "sync" } | { kind: "revokeRole", assignment }
   const [permissionQuery, setPermissionQuery] = useState("");
   const [view, setView] = useState("users");
   const [matrix, setMatrix] = useState(null);
@@ -113,7 +115,6 @@ export default function RbacCentralPanel() {
 
   const syncInherited = async () => {
     if (busy) return;
-    if (!window.confirm("Esto compara los roles de todos los usuarios con el catálogo central y corrige las diferencias heredadas. No toca asignaciones manuales ni cambia el acceso real. ¿Continuar?")) return;
     setBusy(true);
     try {
       const result = await syncRbacInherited();
@@ -123,6 +124,7 @@ export default function RbacCentralPanel() {
       toast.error(error?.response?.data?.message || "No se pudo sincronizar.");
     } finally {
       setBusy(false);
+      setDialog(null);
     }
   };
 
@@ -161,10 +163,11 @@ export default function RbacCentralPanel() {
     if (done) setGrantForm({ permission: "", reason: "", expiresAt: "" });
   };
 
-  const revokeRole = (assignment) => {
-    const reason = window.prompt(`Motivo para revocar el rol «${assignment.role}»:`);
-    if (reason && reason.trim().length >= 5) run(() => revokeRbacRole(userId, assignment.id, reason.trim()), "Rol revocado.");
-    else if (reason !== null) toast.error("Indica un motivo de al menos 5 caracteres.");
+  const confirmRevokeRole = async (reason) => {
+    const assignment = dialog?.assignment;
+    if (!assignment) return;
+    await run(() => revokeRbacRole(userId, assignment.id, reason), "Rol revocado.");
+    setDialog(null);
   };
 
   const sortedUsers = useMemo(
@@ -172,23 +175,23 @@ export default function RbacCentralPanel() {
     [users],
   );
 
-  if (loading) return <p className="py-8 text-sm text-[var(--text-secondary)]" role="status">Cargando catálogo…</p>;
+  if (loading) return <p className="py-8 text-sm text-slate-600" role="status">Cargando catálogo…</p>;
 
   if (loadError === "restricted") {
-    return <p role="alert" className="rounded-xl border border-[var(--border)] bg-[var(--warning-bg)] p-4 text-sm text-[var(--warning-text)]">No tienes permiso para ver los roles y permisos. Pide acceso a TI.</p>;
+    return <p role="alert" className="rounded-xl border border-slate-200 bg-amber-50 p-4 text-sm text-amber-800">No tienes permiso para ver los roles y permisos. Pide acceso a TI.</p>;
   }
   if (loadError === "failed") {
     return (
-      <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--danger-bg)] p-4 text-sm text-[var(--danger-text)]">
+      <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-rose-50 p-4 text-sm text-rose-700">
         <span>No se pudo cargar el catálogo.</span>
-        <button type="button" className="h-9 rounded-lg border border-[var(--danger-text)] px-3" onClick={() => setReloadKey((key) => key + 1)}>Reintentar</button>
+        <button type="button" className="h-9 rounded-lg border border-rose-300 px-3" onClick={() => setReloadKey((key) => key + 1)}>Reintentar</button>
       </div>
     );
   }
 
   return (
     <div className="space-y-6">
-      <div className="flex items-start gap-3 rounded-xl border border-[var(--border)] bg-[var(--info-bg)] p-4 text-sm text-[var(--info-text)]" role="note">
+      <div className="flex items-start gap-3 rounded-xl border border-slate-200 bg-sky-50 p-4 text-sm text-sky-800" role="note">
         <FiInfo className="mt-0.5 shrink-0" aria-hidden="true" />
         <p>
           {summary?.enforcement?.note ||
@@ -205,7 +208,7 @@ export default function RbacCentralPanel() {
         <Stat label="Asignaciones manuales" value={summary?.manual_assignments} />
       </div>
 
-      <div className="flex flex-wrap items-center gap-1 border-b border-[var(--border)]">
+      <div className="flex flex-wrap items-center gap-1 border-b border-slate-200">
         <div role="tablist" aria-label="Vistas del catálogo" className="flex flex-wrap gap-1">
         {VIEWS.map(([key, label]) => (
           <button
@@ -214,45 +217,45 @@ export default function RbacCentralPanel() {
             role="tab"
             aria-selected={view === key}
             onClick={() => setView(key)}
-            className={`-mb-px min-h-[44px] border-b-2 px-4 text-sm font-medium ${view === key ? "border-[var(--action)] text-[var(--action)]" : "border-transparent text-[var(--text-secondary)] hover:text-[var(--text)]"}`}
+            className={`-mb-px min-h-[44px] border-b-2 px-4 text-sm font-medium ${view === key ? "border-blue-400 text-blue-700" : "border-transparent text-slate-600 hover:text-slate-900"}`}
           >
             {label}
           </button>
         ))}
         </div>
-        <button type="button" onClick={syncInherited} disabled={busy} className="ml-auto h-9 rounded-lg border border-[var(--border-control)] px-3 text-sm text-[var(--text)] hover:bg-[var(--surface-subtle)] disabled:opacity-60">
+        <button type="button" onClick={() => setDialog({ kind: "sync" })} disabled={busy} className="ml-auto h-9 rounded-lg border border-slate-300 px-3 text-sm text-slate-900 hover:bg-slate-50 disabled:opacity-60">
           Sincronizar roles heredados
         </button>
       </div>
 
-      {viewError && <p role="alert" className="rounded-lg bg-[var(--danger-bg)] p-3 text-sm text-[var(--danger-text)]">{viewError}</p>}
+      {viewError && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{viewError}</p>}
 
       {view === "roles" && <RbacRoleBuilder onChanged={() => getRbacSummary().then(setSummary).catch(() => {})} />}
 
       {view === "matrix" && (
-        <section aria-labelledby="rbac-matrix" className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 md:p-5">
-          <h2 id="rbac-matrix" className="text-base font-semibold text-[var(--text)]">Matriz de permisos por rol y área</h2>
-          <p className="mt-1 text-sm text-[var(--text-secondary)]">Cada celda es la cantidad de permisos que el rol tiene en esa área. Una celda vacía significa ninguno.</p>
-          {!matrix && !viewError && <p className="py-6 text-sm text-[var(--text-secondary)]" role="status">Cargando matriz…</p>}
+        <section aria-labelledby="rbac-matrix" className="rounded-xl border border-slate-200 bg-white p-4 md:p-5">
+          <h2 id="rbac-matrix" className="text-base font-semibold text-slate-900">Matriz de permisos por rol y área</h2>
+          <p className="mt-1 text-sm text-slate-600">Cada celda es la cantidad de permisos que el rol tiene en esa área. Una celda vacía significa ninguno.</p>
+          {!matrix && !viewError && <p className="py-6 text-sm text-slate-600" role="status">Cargando matriz…</p>}
           {matrix && (
-            <div className="relative mt-4 max-h-[32rem] overflow-auto rounded-lg border border-[var(--border)]" role="region" aria-label="Matriz de permisos, desplazable" tabIndex={0}>
+            <div className="relative mt-4 max-h-[32rem] overflow-auto rounded-lg border border-slate-200" role="region" aria-label="Matriz de permisos, desplazable" tabIndex={0}>
               <table className="min-w-full border-collapse text-left text-sm">
                 <caption className="sr-only">Permisos por rol y área</caption>
                 <thead>
                   <tr>
-                    <th scope="col" className="sticky left-0 top-0 z-20 bg-[var(--surface-subtle)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)]">Rol</th>
+                    <th scope="col" className="sticky left-0 top-0 z-20 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-600">Rol</th>
                     {matrix.areas.map((area) => (
-                      <th key={area} scope="col" className="sticky top-0 z-10 whitespace-nowrap bg-[var(--surface-subtle)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)]">{area}</th>
+                      <th key={area} scope="col" className="sticky top-0 z-10 whitespace-nowrap bg-slate-50 px-3 py-2 text-xs font-medium text-slate-600">{area}</th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
                   {matrix.roles.map((role) => (
-                    <tr key={role} className="h-10 border-t border-[var(--border)] hover:bg-[var(--surface-subtle)]">
-                      <th scope="row" className="sticky left-0 whitespace-nowrap bg-[var(--surface)] px-3 text-left font-medium text-[var(--text)]">{role}</th>
+                    <tr key={role} className="h-10 border-t border-slate-200 hover:bg-slate-50">
+                      <th scope="row" className="sticky left-0 whitespace-nowrap bg-white px-3 text-left font-medium text-slate-900">{role}</th>
                       {matrix.areas.map((area) => {
                         const value = matrix.cells[`${role}|${area}`];
-                        return <td key={area} className="px-3 text-right tabular-nums text-[var(--text)]">{value || ""}</td>;
+                        return <td key={area} className="px-3 text-right tabular-nums text-slate-900">{value || ""}</td>;
                       })}
                     </tr>
                   ))}
@@ -264,22 +267,22 @@ export default function RbacCentralPanel() {
       )}
 
       {view === "audit" && (
-        <section aria-labelledby="rbac-audit" className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 md:p-5">
-          <h2 id="rbac-audit" className="text-base font-semibold text-[var(--text)]">Cambios de roles y permisos</h2>
-          <p className="mt-1 text-sm text-[var(--text-secondary)]">Quién cambió qué, con el valor anterior y el nuevo. Los más recientes primero.</p>
-          {!audit && !viewError && <p className="py-6 text-sm text-[var(--text-secondary)]" role="status">Cargando cambios…</p>}
-          {audit && audit.length === 0 && <p className="py-6 text-sm text-[var(--text-secondary)]">Todavía no hay cambios registrados.</p>}
+        <section aria-labelledby="rbac-audit" className="rounded-xl border border-slate-200 bg-white p-4 md:p-5">
+          <h2 id="rbac-audit" className="text-base font-semibold text-slate-900">Cambios de roles y permisos</h2>
+          <p className="mt-1 text-sm text-slate-600">Quién cambió qué, con el valor anterior y el nuevo. Los más recientes primero.</p>
+          {!audit && !viewError && <p className="py-6 text-sm text-slate-600" role="status">Cargando cambios…</p>}
+          {audit && audit.length === 0 && <p className="py-6 text-sm text-slate-600">Todavía no hay cambios registrados.</p>}
           {audit && audit.length > 0 && (
-            <ul className="mt-4 divide-y divide-[var(--border)] rounded-lg border border-[var(--border)]">
+            <ul className="mt-4 divide-y divide-slate-200 rounded-lg border border-slate-200">
               {audit.map((entry) => (
                 <li key={entry.id} className="space-y-1 px-3 py-3 text-sm">
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <span className="font-medium text-[var(--text)]">{ACTION_LABEL[entry.action] || entry.action}</span>
-                    <time className="text-xs text-[var(--text-secondary)]" dateTime={entry.at}>{formatDateTime(entry.at)}</time>
+                    <span className="font-medium text-slate-900">{ACTION_LABEL[entry.action] || entry.action}</span>
+                    <time className="text-xs text-slate-600" dateTime={entry.at}>{formatDateTime(entry.at)}</time>
                   </div>
-                  <p className="text-[var(--text-secondary)]">{entry.description} · por {entry.actor}</p>
-                  {entry.before && <p className="break-words text-xs text-[var(--text-secondary)]">Antes: {JSON.stringify(entry.before)}</p>}
-                  {entry.after && <p className="break-words text-xs text-[var(--text-secondary)]">Después: {JSON.stringify(entry.after)}</p>}
+                  <p className="text-slate-600">{entry.description} · por {entry.actor}</p>
+                  {entry.before && <p className="break-words text-xs text-slate-600">Antes: {JSON.stringify(entry.before)}</p>}
+                  {entry.after && <p className="break-words text-xs text-slate-600">Después: {JSON.stringify(entry.after)}</p>}
                 </li>
               ))}
             </ul>
@@ -288,9 +291,9 @@ export default function RbacCentralPanel() {
       )}
 
       {view === "users" && (
-      <section aria-labelledby="rbac-user" className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 md:p-5">
-        <h2 id="rbac-user" className="text-base font-semibold text-[var(--text)]">Acceso por usuario</h2>
-        <label className="mt-3 block text-[13px] text-[var(--text-secondary)]" htmlFor="rbac-user-select">Usuario</label>
+      <section aria-labelledby="rbac-user" className="rounded-xl border border-slate-200 bg-white p-4 md:p-5">
+        <h2 id="rbac-user" className="text-base font-semibold text-slate-900">Acceso por usuario</h2>
+        <label className="mt-3 block text-[13px] text-slate-600" htmlFor="rbac-user-select">Usuario</label>
         <select id="rbac-user-select" className={`${fieldClass} md:max-w-md`} value={userId} onChange={(event) => setUserId(event.target.value)}>
           <option value="">Selecciona un usuario</option>
           {sortedUsers.map((user) => (
@@ -301,20 +304,20 @@ export default function RbacCentralPanel() {
         {access && (
           <div className="mt-5 space-y-6">
             <div>
-              <h3 className="text-sm font-semibold text-[var(--text)]">Roles centrales</h3>
-              <ul className="mt-2 divide-y divide-[var(--border)] rounded-lg border border-[var(--border)]">
+              <h3 className="text-sm font-semibold text-slate-900">Roles centrales</h3>
+              <ul className="mt-2 divide-y divide-slate-200 rounded-lg border border-slate-200">
                 {access.assignments.length === 0 && (
-                  <li className="p-3 text-sm text-[var(--text-secondary)]">Sin roles en el catálogo central (rol actual: {access.user.role || "sin rol"}).</li>
+                  <li className="p-3 text-sm text-slate-600">Sin roles en el catálogo central (rol actual: {access.user.role || "sin rol"}).</li>
                 )}
                 {access.assignments.map((assignment) => (
                   <li key={assignment.id} className="flex min-h-[48px] flex-wrap items-center justify-between gap-2 px-3 py-2">
                     <div>
-                      <span className="text-sm font-medium text-[var(--text)]">{assignment.role}</span>
-                      <span className="ml-2 rounded-md bg-[var(--surface-subtle)] px-2 py-0.5 text-xs text-[var(--text-secondary)]">{SOURCE_LABEL[assignment.source] || assignment.source}</span>
-                      <p className="text-xs text-[var(--text-secondary)]">{formatDate(assignment.expires_at)}{assignment.reason ? ` · ${assignment.reason}` : ""}</p>
+                      <span className="text-sm font-medium text-slate-900">{assignment.role}</span>
+                      <span className="ml-2 rounded-md bg-slate-50 px-2 py-0.5 text-xs text-slate-600">{SOURCE_LABEL[assignment.source] || assignment.source}</span>
+                      <p className="text-xs text-slate-600">{formatDate(assignment.expires_at)}{assignment.reason ? ` · ${assignment.reason}` : ""}</p>
                     </div>
                     {assignment.source === "manual" && (
-                      <button type="button" className={ghostButton} disabled={busy} onClick={() => revokeRole(assignment)}>
+                      <button type="button" className={ghostButton} disabled={busy} onClick={() => setDialog({ kind: "revokeRole", assignment })}>
                         <FiTrash2 aria-hidden="true" /> Revocar
                       </button>
                     )}
@@ -324,18 +327,18 @@ export default function RbacCentralPanel() {
 
               <form onSubmit={submitRole} className="mt-3 grid gap-3 md:grid-cols-[1fr_1.5fr_10rem_auto] md:items-end">
                 <div>
-                  <label className="block text-[13px] text-[var(--text-secondary)]" htmlFor="rbac-role">Rol</label>
+                  <label className="block text-[13px] text-slate-600" htmlFor="rbac-role">Rol</label>
                   <select id="rbac-role" required className={fieldClass} value={roleForm.role} onChange={(event) => setRoleForm({ ...roleForm, role: event.target.value })}>
                     <option value="">Selecciona</option>
                     {roles.map((role) => <option key={role.id} value={role.key}>{role.key}</option>)}
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[13px] text-[var(--text-secondary)]" htmlFor="rbac-role-reason">Motivo (obligatorio)</label>
+                  <label className="block text-[13px] text-slate-600" htmlFor="rbac-role-reason">Motivo (obligatorio)</label>
                   <input id="rbac-role-reason" required minLength={5} className={fieldClass} value={roleForm.reason} onChange={(event) => setRoleForm({ ...roleForm, reason: event.target.value })} />
                 </div>
                 <div>
-                  <label className="block text-[13px] text-[var(--text-secondary)]" htmlFor="rbac-role-expiry">Vence (opcional)</label>
+                  <label className="block text-[13px] text-slate-600" htmlFor="rbac-role-expiry">Vence (opcional)</label>
                   <input id="rbac-role-expiry" type="date" className={fieldClass} value={roleForm.expiresAt} onChange={(event) => setRoleForm({ ...roleForm, expiresAt: event.target.value })} />
                 </div>
                 <button type="submit" className={primaryButton} disabled={busy}>Asignar rol</button>
@@ -343,14 +346,14 @@ export default function RbacCentralPanel() {
             </div>
 
             <div>
-              <h3 className="text-sm font-semibold text-[var(--text)]">Permisos individuales</h3>
-              <ul className="mt-2 divide-y divide-[var(--border)] rounded-lg border border-[var(--border)]">
-                {access.grants.length === 0 && <li className="p-3 text-sm text-[var(--text-secondary)]">Sin permisos individuales.</li>}
+              <h3 className="text-sm font-semibold text-slate-900">Permisos individuales</h3>
+              <ul className="mt-2 divide-y divide-slate-200 rounded-lg border border-slate-200">
+                {access.grants.length === 0 && <li className="p-3 text-sm text-slate-600">Sin permisos individuales.</li>}
                 {access.grants.map((grant) => (
                   <li key={grant.id} className="flex min-h-[48px] flex-wrap items-center justify-between gap-2 px-3 py-2">
                     <div>
-                      <span className="text-sm font-medium text-[var(--text)]">{grant.permission_key}</span>
-                      <p className="text-xs text-[var(--text-secondary)]">{formatDate(grant.expires_at)} · {grant.reason}</p>
+                      <span className="text-sm font-medium text-slate-900">{grant.permission_key}</span>
+                      <p className="text-xs text-slate-600">{formatDate(grant.expires_at)} · {grant.reason}</p>
                     </div>
                     <button type="button" className={ghostButton} disabled={busy} onClick={() => run(() => revokeRbacGrant(userId, grant.id), "Permiso revocado.")}>
                       <FiTrash2 aria-hidden="true" /> Revocar
@@ -361,18 +364,18 @@ export default function RbacCentralPanel() {
 
               <form onSubmit={submitGrant} className="mt-3 grid gap-3 md:grid-cols-[1.5fr_1.5fr_10rem_auto] md:items-end">
                 <div>
-                  <label className="block text-[13px] text-[var(--text-secondary)]" htmlFor="rbac-grant">Permiso</label>
+                  <label className="block text-[13px] text-slate-600" htmlFor="rbac-grant">Permiso</label>
                   <select id="rbac-grant" required className={fieldClass} value={grantForm.permission} onChange={(event) => setGrantForm({ ...grantForm, permission: event.target.value })}>
                     <option value="">Selecciona (busca abajo para acotar)</option>
                     {permissions.map((permission) => <option key={permission.key} value={permission.key}>{permission.key}</option>)}
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[13px] text-[var(--text-secondary)]" htmlFor="rbac-grant-reason">Motivo (obligatorio)</label>
+                  <label className="block text-[13px] text-slate-600" htmlFor="rbac-grant-reason">Motivo (obligatorio)</label>
                   <input id="rbac-grant-reason" required minLength={5} className={fieldClass} value={grantForm.reason} onChange={(event) => setGrantForm({ ...grantForm, reason: event.target.value })} />
                 </div>
                 <div>
-                  <label className="block text-[13px] text-[var(--text-secondary)]" htmlFor="rbac-grant-expiry">Vence (opcional)</label>
+                  <label className="block text-[13px] text-slate-600" htmlFor="rbac-grant-expiry">Vence (opcional)</label>
                   <input id="rbac-grant-expiry" type="date" className={fieldClass} value={grantForm.expiresAt} onChange={(event) => setGrantForm({ ...grantForm, expiresAt: event.target.value })} />
                 </div>
                 <button type="submit" className={primaryButton} disabled={busy}>Otorgar permiso</button>
@@ -385,15 +388,15 @@ export default function RbacCentralPanel() {
       )}
 
       {view === "users" && (
-      <section aria-labelledby="rbac-catalog" className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 md:p-5">
-        <h2 id="rbac-catalog" className="flex items-center gap-2 text-base font-semibold text-[var(--text)]"><FiShield aria-hidden="true" /> Catálogo</h2>
-        <p className="mt-1 text-sm text-[var(--text-secondary)]">Los nombres de permiso son provisionales y se generan desde las reglas actuales hasta que cada responsable de área los apruebe.</p>
+      <section aria-labelledby="rbac-catalog" className="rounded-xl border border-slate-200 bg-white p-4 md:p-5">
+        <h2 id="rbac-catalog" className="flex items-center gap-2 text-base font-semibold text-slate-900"><FiShield aria-hidden="true" /> Catálogo</h2>
+        <p className="mt-1 text-sm text-slate-600">Los nombres de permiso son provisionales y se generan desde las reglas actuales hasta que cada responsable de área los apruebe.</p>
 
         <div className="relative mt-4 overflow-x-auto" role="region" aria-label="Roles del catálogo, desplazable" tabIndex={0}>
           <table className="w-full min-w-[32rem] text-left text-sm">
             <caption className="sr-only">Roles del catálogo central</caption>
             <thead>
-              <tr className="border-b border-[var(--border)] text-xs text-[var(--text-secondary)]">
+              <tr className="border-b border-slate-200 text-xs text-slate-600">
                 <th scope="col" className="px-3 py-2 font-medium">Rol</th>
                 <th scope="col" className="px-3 py-2 text-right font-medium">Permisos</th>
                 <th scope="col" className="px-3 py-2 text-right font-medium">Usuarios</th>
@@ -401,29 +404,52 @@ export default function RbacCentralPanel() {
             </thead>
             <tbody>
               {roles.map((role) => (
-                <tr key={role.id} className="h-10 border-b border-[var(--border)] last:border-0 hover:bg-[var(--surface-subtle)]">
-                  <td className="px-3 text-[var(--text)]">{role.key}</td>
-                  <td className="px-3 text-right tabular-nums text-[var(--text)]">{role.permissions}</td>
-                  <td className="px-3 text-right tabular-nums text-[var(--text)]">{role.users}</td>
+                <tr key={role.id} className="h-10 border-b border-slate-200 last:border-0 hover:bg-slate-50">
+                  <td className="px-3 text-slate-900">{role.key}</td>
+                  <td className="px-3 text-right tabular-nums text-slate-900">{role.permissions}</td>
+                  <td className="px-3 text-right tabular-nums text-slate-900">{role.users}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
 
-        <label className="mt-5 block text-[13px] text-[var(--text-secondary)]" htmlFor="rbac-permission-search">Buscar permiso</label>
+        <label className="mt-5 block text-[13px] text-slate-600" htmlFor="rbac-permission-search">Buscar permiso</label>
         <input id="rbac-permission-search" className={`${fieldClass} md:max-w-md`} value={permissionQuery} onChange={(event) => setPermissionQuery(event.target.value)} placeholder="Ej. viaticos, business-case" />
-        <ul className="mt-2 max-h-72 divide-y divide-[var(--border)] overflow-y-auto rounded-lg border border-[var(--border)]" aria-label="Resultados de permisos, desplazable" tabIndex={0}>
-          {permissions.length === 0 && <li className="p-3 text-sm text-[var(--text-secondary)]">Sin resultados.</li>}
+        <ul className="mt-2 max-h-72 divide-y divide-slate-200 overflow-y-auto rounded-lg border border-slate-200" aria-label="Resultados de permisos, desplazable" tabIndex={0}>
+          {permissions.length === 0 && <li className="p-3 text-sm text-slate-600">Sin resultados.</li>}
           {permissions.map((permission) => (
             <li key={permission.key} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
-              <span className="break-all text-[var(--text)]">{permission.key}</span>
-              <span className="shrink-0 text-xs text-[var(--text-secondary)]">{permission.roles} rol(es)</span>
+              <span className="break-all text-slate-900">{permission.key}</span>
+              <span className="shrink-0 text-xs text-slate-600">{permission.roles} rol(es)</span>
             </li>
           ))}
         </ul>
       </section>
       )}
+      <ReasonModal
+        open={dialog?.kind === "sync"}
+        title="Sincronizar roles heredados"
+        description="Esto compara los roles de todos los usuarios con el catálogo central y corrige las diferencias heredadas. No toca asignaciones manuales ni cambia el acceso real."
+        confirmLabel="Sincronizar"
+        busyLabel="Sincronizando…"
+        busy={busy}
+        onCancel={() => setDialog(null)}
+        onConfirm={syncInherited}
+      />
+      <ReasonModal
+        open={dialog?.kind === "revokeRole"}
+        title="Revocar rol"
+        description={`Vas a revocar el rol «${dialog?.assignment?.role || ""}» de esta persona. Quedará registrado en la auditoría.`}
+        placeholder="Ej. Terminó el reemplazo por vacaciones"
+        minLength={5}
+        confirmLabel="Revocar rol"
+        busyLabel="Revocando…"
+        destructive
+        busy={busy}
+        onCancel={() => setDialog(null)}
+        onConfirm={confirmRevokeRole}
+      />
     </div>
   );
 }

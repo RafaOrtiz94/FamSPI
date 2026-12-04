@@ -149,6 +149,13 @@ router.put(
   requireRole(["jefe_servicio"]),
   controller.updateActividadTecnica
 );
+router.patch(
+  "/actividades/:id/resultado",
+  verifyToken,
+  requireRole(serviceTechnicalCoreRoles),
+  controller.registrarResultadoActividadTecnica
+);
+router.patch("/actividades/:id/reprogramacion", verifyToken, requireRole(["jefe_servicio", "jefe_servicio_tecnico", "admin", "administrador"]), controller.revisarReprogramacionActividad);
 router.get(
   "/cronograma/feed",
   verifyToken,

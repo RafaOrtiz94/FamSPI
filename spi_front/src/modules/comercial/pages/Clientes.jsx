@@ -16,10 +16,10 @@ import {
  FiInbox,
  FiUserPlus,
 } from "react-icons/fi";
-import { useNavigate } from "react-router-dom";
-import { HeroButton, PageHero } from "../../../core/ui/components/PageKit";
-import { useRequestModals } from "../../../core/hooks/useRequestModals";
-import MyNewClientRequestsCard from "../components/MyNewClientRequestsCard";
+import { useSearchParams } from "react-router-dom";
+import { AnimatedTabs, HeroButton, PageHero } from "../../../core/ui/components/PageKit";
+import ClientRequestsTab from "../components/ClientRequestsTab";
+import NewClientRequestForm from "../components/NewClientRequestForm";
 import ClientAssignmentModal, { AssignedAdvisors, advisorStatus } from "../components/ClientAssignmentModal";
 
 import Card from "../../../core/ui/components/Card";
@@ -37,8 +37,6 @@ import {
  updateClient
 } from "../../../core/api/clientsApi";
 import { getUsers } from "../../../core/api/usersApi";
-import ClientApprovalsWidget from "../../backoffice/components/ClientApprovalsWidget";
-import BackofficeClientRequestsKpiWidget from "../components/BackofficeClientRequestsKpiWidget";
 import MyClientRequestsWidget from "../components/MyClientRequestsWidget";
 import LocationManager from "../components/LocationManager";
 import { formatDateSafe } from "../../../shared/utils/dateUtils";
@@ -83,6 +81,7 @@ const ADVISOR_ROLES = new Set([
 ]);
 const VISIT_ALLOWED_ROLES = new Set([...FULL_ACCESS_ROLES, ...ADVISOR_ROLES]);
 const ACP_COMMERCIAL_ROLES = new Set(["acp_comercial"]);
+const QUALITY_ROLES = new Set(["calidad", "jefe_calidad"]);
 const CHECKIN_CARDS_HIDDEN_ROLES = new Set([
  "acp_comercial",
  "backoffice_comercial",
@@ -115,6 +114,10 @@ const HERO_COPY = {
   acp: {
     eyebrow: "ACP comercial",
     subtitle: "Consulta los clientes aprobados y a quién están asignados. Si falta un cliente, solicítalo y sigue su estado aquí.",
+  },
+  calidad: {
+    eyebrow: "Calidad",
+    subtitle: "Revisa el checklist de calidad de los clientes nuevos (sub-distribuidores). Backoffice comercial los aprueba o rechaza cuando tu revisión está completa.",
   },
   lectura: {
     eyebrow: "Clientes",
@@ -205,12 +208,18 @@ const ClientesPage = () => {
  const isCommercialOnly = roleTokens.includes("comercial") && !canManageAllClients;
  const shouldStartWithScheduleFilter = !(isAcpCommercial || canManageAllClients);
  const currentEmail = user?.email?.toLowerCase?.() || "";
- const navigate = useNavigate();
- const { openModal: openRequestModal } = useRequestModals();
+ // El modal de "Solicitar cliente nuevo" vive aqui: antes el boton llamaba a un hook que nunca dibujaba nada.
+ const [newClientOpen, setNewClientOpen] = useState(false);
+ const [requestsRefresh, setRequestsRefresh] = useState(0);
+ const [searchParams, setSearchParams] = useSearchParams();
+ const openRequestModal = useCallback(() => setNewClientOpen(true), []);
+ const isQualityReviewer = hasAnyRole(QUALITY_ROLES);
  // Vista por rol (lista explícita, alineada con los permisos del backend).
  const roleView = canApproveRequests
    ? "backoffice"
-   : hasAnyRole(OPERATIONS_ROLES)
+   : isQualityReviewer && !hasAnyRole(OPERATIONS_ROLES) && !canManageAllClients
+     ? "calidad"
+     : hasAnyRole(OPERATIONS_ROLES)
      ? "operaciones"
      : isJefeComercial
        ? "jefe"
@@ -219,6 +228,38 @@ const ClientesPage = () => {
          : canManageAllClients
            ? "lectura"
            : "asesor";
+
+ // Pestaña "Solicitudes": unica entrada para pedir, seguir, revisar y aprobar clientes nuevos.
+ const showRequestsTab = canApproveRequests || canRequestClient || isQualityReviewer;
+ const reviewerView = canApproveRequests || isQualityReviewer;
+ const canOpenRequestDetail =
+   canApproveRequests || isQualityReviewer || roleTokens.includes("comercial") || roleTokens.includes("jefe_comercial") || roleTokens.includes("gerencia");
+ const section = showRequestsTab && (roleView === "calidad" || searchParams.get("tab") === "solicitudes") ? "solicitudes" : "cartera";
+ const setSection = useCallback(
+   (key) => {
+     setSearchParams((prev) => {
+       const next = new URLSearchParams(prev);
+       if (key === "solicitudes") next.set("tab", "solicitudes");
+       else next.delete("tab");
+       next.delete("nuevo");
+       return next;
+     }, { replace: true });
+   },
+   [setSearchParams],
+ );
+
+ // Enlaces antiguos (CRM, Links de interes, Contrato...) llegan con ?nuevo=1: se abre el formulario aqui.
+ useEffect(() => {
+   if (searchParams.get("nuevo") === "1" && canRequestClient) {
+     setNewClientOpen(true);
+     setSearchParams((prev) => {
+       const next = new URLSearchParams(prev);
+       next.delete("nuevo");
+       next.set("tab", "solicitudes");
+       return next;
+     }, { replace: true });
+   }
+ }, [searchParams, canRequestClient, setSearchParams]);
 
  const [clientes, setClientes] = useState([]);
  const [registeredClients, setRegisteredClients] = useState([]);
@@ -1215,13 +1256,13 @@ const isPlanned = isCommercialPlanned || isTechnicalPlanned;
       {isPlanned && (
         <div className="absolute top-3 left-3 flex flex-wrap items-center gap-1">
           {isCommercialPlanned && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-[#DCFCE7] px-2 py-[2px] text-[10px] font-semibold text-[#16A34A]">
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#DCFCE7] px-2 py-[2px] text-xs font-semibold text-[#16A34A]">
               <FiCalendar size={10} />
               Comercial
             </span>
           )}
           {isTechnicalPlanned && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-[#DBEAFE] px-2 py-[2px] text-[10px] font-semibold text-[#1D4ED8]">
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#DBEAFE] px-2 py-[2px] text-xs font-semibold text-[#1D4ED8]">
               <FiCalendar size={10} />
               Técnico
             </span>
@@ -1229,7 +1270,7 @@ const isPlanned = isCommercialPlanned || isTechnicalPlanned;
         </div>
       )}
       {temporaryInfo && (
-        <span className="absolute top-3 left-24 inline-flex rounded-full bg-[#FEF3C7] px-2 py-[2px] text-[10px] font-semibold text-[#D97706]">
+        <span className="absolute top-3 left-24 inline-flex rounded-full bg-[#FEF3C7] px-2 py-[2px] text-xs font-semibold text-[#D97706]">
           {temporaryInfo.daysRemaining <= 0
             ? "Temporal vencida"
             : `Temporal vence en ${temporaryInfo.daysRemaining}d`}
@@ -1240,15 +1281,15 @@ const isPlanned = isCommercialPlanned || isTechnicalPlanned;
       <div className="flex items-start justify-between gap-3">
         <div className="space-y-1">
           <p className="text-sm font-semibold text-[#1F2937]">{cliente.nombre}</p>
-          <span className={`inline-flex items-center rounded-full border px-2 py-[1px] text-[10px] font-medium ${sourceMeta.className}`}>
+          <span className={`inline-flex items-center rounded-full border px-2 py-[1px] text-xs font-medium ${sourceMeta.className}`}>
             {sourceMeta.label}
           </span>
           <p className="flex items-center gap-1 text-xs text-[#6B7280]">
             <FiMapPin className="text-[#D1D5DB]" size={12} /> {cliente.shipping_address || "Sin dirección"}
           </p>
-          <p className="font-mono text-[11px] text-[#6B7280]">#{cliente.id}</p>
+          <p className="font-mono text-xs text-[#6B7280]">#{cliente.id}</p>
         </div>
-        <span className={`shrink-0 rounded-full px-2 py-[2px] text-[10px] font-semibold ${meta.chip}`}>
+        <span className={`shrink-0 rounded-full px-2 py-[2px] text-xs font-semibold ${meta.chip}`}>
           {meta.label}
         </span>
       </div>
@@ -1275,7 +1316,7 @@ const isPlanned = isCommercialPlanned || isTechnicalPlanned;
             {assignmentAlerts.map((alert) => (
               <p
                 key={alert.email}
-                className={`flex items-center gap-1 text-[11px] font-semibold ${
+                className={`flex items-center gap-1 text-xs font-semibold ${
                   alert.isPassive ? "text-[#DC2626]" : "text-[#D97706]"
                 }`}
               >
@@ -1289,7 +1330,7 @@ const isPlanned = isCommercialPlanned || isTechnicalPlanned;
                 </span>
               </p>
             ))}
-            <p className="ml-4 text-[10px] font-medium text-[#DC2626]/70">
+            <p className="ml-4 text-xs font-medium text-[#DC2626]/70">
               Acción requerida: Reasignar para asegurar continuidad.
             </p>
           </div>
@@ -1445,12 +1486,12 @@ const renderAlbumCard = (cliente) => {
         <div className="flex items-start justify-between gap-3">
           <div className="space-y-1">
             <p className="text-sm font-semibold text-[#1F2937]">{clientName}</p>
-            <span className={`inline-flex items-center rounded-full border px-2 py-[1px] text-[10px] font-medium ${sourceMeta.className}`}>
+            <span className={`inline-flex items-center rounded-full border px-2 py-[1px] text-xs font-medium ${sourceMeta.className}`}>
               {sourceMeta.label}
             </span>
             <p className="font-mono text-xs text-[#6B7280]">{identifier}</p>
           </div>
-          <span className="shrink-0 rounded-full bg-[#DCFCE7] px-2 py-[2px] text-[10px] font-semibold text-[#16A34A]">
+          <span className="shrink-0 rounded-full bg-[#DCFCE7] px-2 py-[2px] text-xs font-semibold text-[#16A34A]">
             Aprobado
           </span>
         </div>
@@ -1472,12 +1513,12 @@ const renderAlbumCard = (cliente) => {
           {isPlanned && (
             <div className="flex flex-wrap gap-1 pt-0.5">
               {isCommercialPlanned && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#DCFCE7] px-2 py-[2px] text-[10px] font-semibold text-[#16A34A]">
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#DCFCE7] px-2 py-[2px] text-xs font-semibold text-[#16A34A]">
                   <FiCalendar size={9} /> Comercial
                 </span>
               )}
               {isTechnicalPlanned && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#DBEAFE] px-2 py-[2px] text-[10px] font-semibold text-[#1D4ED8]">
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#DBEAFE] px-2 py-[2px] text-xs font-semibold text-[#1D4ED8]">
                   <FiCalendar size={9} /> Técnico
                 </span>
               )}
@@ -1488,7 +1529,7 @@ const renderAlbumCard = (cliente) => {
               {assignmentAlerts.map((alert) => (
                 <p
                   key={alert.email}
-                  className={`flex items-center gap-1 text-[10px] font-semibold ${
+                  className={`flex items-center gap-1 text-xs font-semibold ${
                     alert.isPassive ? "text-[#DC2626]" : "text-[#D97706]"
                   }`}
                 >
@@ -1520,7 +1561,7 @@ const renderAlbumCard = (cliente) => {
             </button>
           )}
           {canManageAllClients && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-[#DBEAFE] px-2 py-1 text-[10px] font-semibold text-[#1D4ED8]">
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#DBEAFE] px-2 py-1 text-xs font-semibold text-[#1D4ED8]">
               <FiFileText size={10} /> Documentos
             </span>
           )}
@@ -1543,6 +1584,53 @@ const renderAlbumCard = (cliente) => {
  [activeClient],
  );
 
+ const newClientModal = (
+   <Modal open={newClientOpen} title="Solicitar cliente nuevo" onClose={() => setNewClientOpen(false)} maxWidth="max-w-3xl">
+     <NewClientRequestForm
+       showIntro={false}
+       onCancel={() => setNewClientOpen(false)}
+       onSuccess={() => {
+         setNewClientOpen(false);
+         setRequestsRefresh((n) => n + 1);
+         setSection("solicitudes");
+       }}
+       successMessage="Solicitud registrada. El consentimiento quedó auditado o se envió al cliente automáticamente."
+     />
+   </Modal>
+ );
+
+ if (section === "solicitudes") {
+   return (
+     <div className="space-y-4 sm:space-y-6 pb-6 px-3 sm:px-0">
+       <PageHero
+         eyebrow={HERO_COPY[roleView].eyebrow}
+         title="Gestión de clientes"
+         subtitle={HERO_COPY[roleView].subtitle}
+         icon={FiUsers}
+         accents={[FiInbox, FiCheckCircle, FiUserPlus]}
+       />
+       {roleView !== "calidad" && (
+         <AnimatedTabs
+           layoutId="clientes-sections"
+           active={section}
+           onChange={setSection}
+           tabs={[
+             { key: "cartera", label: "Cartera", icon: FiUsers },
+             { key: "solicitudes", label: reviewerView ? "Solicitudes por revisar" : "Mis solicitudes", icon: FiInbox },
+           ]}
+         />
+       )}
+       <ClientRequestsTab
+         reviewer={reviewerView}
+         canOpenDetail={canOpenRequestDetail}
+         onNew={canRequestClient ? openRequestModal : null}
+         refreshKey={requestsRefresh}
+       />
+       {newClientModal}
+     </div>
+   );
+ }
+
  return (
  <div className="space-y-4 sm:space-y-6 pb-6 px-3 sm:px-0">
  <header className="space-y-4">
@@ -1559,22 +1647,32 @@ const renderAlbumCard = (cliente) => {
    actions={(
      <>
        {roleView === "backoffice" && (
-         <HeroButton icon={FiInbox} onClick={() => navigate("/dashboard/backoffice/client-requests")}>Todas las solicitudes</HeroButton>
+         <HeroButton icon={FiInbox} onClick={() => setSection("solicitudes")}>Ver solicitudes</HeroButton>
        )}
        {roleView === "asesor" && canVisitClients && (
          <HeroButton icon={FiNavigation} onClick={() => setModalType("prospect")}>Visita a prospecto</HeroButton>
        )}
        {canRequestClient && (
-         <HeroButton primary icon={FiUserPlus} onClick={() => openRequestModal("CLIENT")}>Solicitar cliente nuevo</HeroButton>
+         <HeroButton primary icon={FiUserPlus} onClick={() => openRequestModal()}>Solicitar cliente nuevo</HeroButton>
        )}
      </>
    )}
  />
 
+ {showRequestsTab && roleView !== "calidad" && (
+   <AnimatedTabs
+     layoutId="clientes-sections"
+     active={section}
+     onChange={setSection}
+     tabs={[
+       { key: "cartera", label: "Cartera", icon: FiUsers },
+       { key: "solicitudes", label: reviewerView ? "Solicitudes por revisar" : "Mis solicitudes", icon: FiInbox },
+     ]}
+   />
+ )}
+
  {roleView === "backoffice" ? (
  <>
- <BackofficeClientRequestsKpiWidget />
- <ClientApprovalsWidget />
  </>
  ) : roleView === "jefe" ? (
  <div className="space-y-3">
@@ -1585,7 +1683,7 @@ const renderAlbumCard = (cliente) => {
                   Cuántos clientes tiene cada asesor y si alguno está de permiso, de vacaciones o desvinculado. Para reasignar un cliente, pídelo a Backoffice comercial.
                 </p>
                 </div>
-                <div className="rounded-full bg-[#DBEAFE] px-3 py-1 text-[11px] font-semibold text-[#1D4ED8]">
+                <div className="rounded-full bg-[#DBEAFE] px-3 py-1 text-xs font-semibold text-[#1D4ED8]">
                   {advisorAssignmentBoard.length} asesores con clientes asignados
                 </div>
                 </div>
@@ -1601,19 +1699,19 @@ const renderAlbumCard = (cliente) => {
                       </div>
                       <div className="flex shrink-0 flex-col items-end gap-1">
                         <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
                             row.passive ? "bg-[#FEE2E2] text-[#DC2626]" : "bg-[#DCFCE7] text-[#16A34A]"
                           }`}
                         >
                           {row.passive ? "Inactivo / Desvinculado" : "Laboralmente Activo"}
                         </span>
                         {row.hasPermiso && (
-                          <span className="rounded-full bg-[#FEF3C7] px-2 py-0.5 text-[10px] font-semibold text-[#D97706]">
+                          <span className="rounded-full bg-[#FEF3C7] px-2 py-0.5 text-xs font-semibold text-[#D97706]">
                             En Permiso
                           </span>
                         )}
                         {row.hasVacaciones && (
-                          <span className="rounded-full bg-[#FEF3C7] px-2 py-0.5 text-[10px] font-semibold text-[#D97706]">
+                          <span className="rounded-full bg-[#FEF3C7] px-2 py-0.5 text-xs font-semibold text-[#D97706]">
                             En Vacaciones
                           </span>
                         )}
@@ -1622,7 +1720,7 @@ const renderAlbumCard = (cliente) => {
                     <p className="mt-2 text-xs text-[#6B7280]">
                       <span className="font-mono font-semibold text-[#2563EB]">{row.clients.length}</span> clientes asignados
                     </p>
-                    <p className="mt-1 line-clamp-2 text-[11px] text-[#6B7280]">
+                    <p className="mt-1 line-clamp-2 text-xs text-[#6B7280]">
                       {row.clients.map((client) => client.name).join(", ")}
                     </p>
                   </div>
@@ -1634,7 +1732,6 @@ const renderAlbumCard = (cliente) => {
                   No hay asignaciones activas para asesores comerciales.
                 </div>
                 )}
- <MyNewClientRequestsCard onNew={() => openRequestModal("CLIENT")} />
  </div>
  ) : roleView === "acp" ? (
  <div className="space-y-3">
@@ -1646,7 +1743,7 @@ const renderAlbumCard = (cliente) => {
                 </p>
                 </div>
                 <div className="flex items-center gap-3">
-                <div className="rounded-full bg-[#DCFCE7] px-3 py-1 text-[11px] font-semibold text-[#16A34A]">
+                <div className="rounded-full bg-[#DCFCE7] px-3 py-1 text-xs font-semibold text-[#16A34A]">
                   <span className="font-mono">{allAlbumClients.length}</span> clientes
                 </div>
                 <div className="relative">
@@ -1661,7 +1758,6 @@ const renderAlbumCard = (cliente) => {
                 </div>
                 </div>
                 </div>
- <MyNewClientRequestsCard onNew={() => openRequestModal("CLIENT")} />
  </div>
  ) : roleView === "asesor" ? (
  <>
@@ -1762,7 +1858,6 @@ const renderAlbumCard = (cliente) => {
                   </div>
                 </Card>
  )}
- {canRequestClient && <MyNewClientRequestsCard onNew={() => openRequestModal("CLIENT")} />}
  </>
  ) : null}
  </header>
@@ -1847,7 +1942,7 @@ const renderAlbumCard = (cliente) => {
                           Clientes asignados, registrados por ti o el conjunto completo.
                         </p>
                       </div>
-                      <div className="inline-flex rounded-full bg-[#DBEAFE] px-3 py-1 text-[11px] font-semibold text-[#1D4ED8]">
+                      <div className="inline-flex rounded-full bg-[#DBEAFE] px-3 py-1 text-xs font-semibold text-[#1D4ED8]">
                         Solo tu usuario
                       </div>
                     </div>
@@ -1920,15 +2015,15 @@ const renderAlbumCard = (cliente) => {
                               <div className="flex items-start justify-between gap-2">
                                 <div className="min-w-0 space-y-0.5">
                                   <p className="line-clamp-1 text-sm font-semibold text-[#1F2937]">{cliente.nombre}</p>
-                                  <span className={`inline-flex items-center rounded-full border px-2 py-[1px] text-[10px] font-medium ${sourceMeta.className}`}>
+                                  <span className={`inline-flex items-center rounded-full border px-2 py-[1px] text-xs font-medium ${sourceMeta.className}`}>
                                     {sourceMeta.label}
                                   </span>
                                 </div>
-                                <span className={`shrink-0 rounded-full px-2 py-[1px] text-[10px] font-semibold ${meta.chip}`}>
+                                <span className={`shrink-0 rounded-full px-2 py-[1px] text-xs font-semibold ${meta.chip}`}>
                                   {meta.label}
                                 </span>
                               </div>
-                              <div className="mt-2 space-y-1 text-[11px] text-[#6B7280]">
+                              <div className="mt-2 space-y-1 text-xs text-[#6B7280]">
                                 <p className="flex items-center gap-1.5">
                                   <FiMail className="h-3 w-3 shrink-0 text-[#D1D5DB]" />
                                   <span className="truncate">{clienteEmail}</span>
@@ -2032,7 +2127,7 @@ const renderAlbumCard = (cliente) => {
                   {(canAssignClients || isJefeComercial || canManageAllClients) && (
                     <div className="flex flex-col gap-2 rounded-2xl border border-slate-200 bg-slate-50/60 p-3 sm:flex-row sm:items-center sm:justify-between">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-sky-700">Asignación</span>
+                        <span className="text-xs font-semibold uppercase tracking-[0.18em] text-sky-700">Asignación</span>
                         {[
                           { key: "all", label: "Todos" },
                           { key: "unassigned", label: `Sin asesor (${assignmentTotals.unassigned})`, warn: assignmentTotals.unassigned > 0 },
@@ -2698,7 +2793,7 @@ const renderAlbumCard = (cliente) => {
                           </div>
                           <p className="mt-1 text-xs text-[#6B7280]">
                             {visit?.advisor_role || "N/A"} ·{" "}
-                            <span className={`inline-flex rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${getStatusMeta(visit?.status).chip}`}>
+                            <span className={`inline-flex rounded-full px-1.5 py-0.5 text-xs font-semibold ${getStatusMeta(visit?.status).chip}`}>
                               {getStatusMeta(visit?.status).label}
                             </span>
                           </p>
@@ -2728,6 +2823,7 @@ const renderAlbumCard = (cliente) => {
  </div>
  </div>
  </Modal>
+ {newClientModal}
  </div >
  );
 };

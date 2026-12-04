@@ -82,7 +82,7 @@ function AudiencePicker({ taken, room, onAdd }) {
   const fresh = (state.rows || []).filter((r) => !taken.has(String(r.recipient_email).toLowerCase()));
 
   return (
-    <div className="rounded-xl border border-fam-border bg-fam-subtle p-4">
+    <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
       {/* No es <form>: va dentro del formulario del editor y los formularios no se pueden anidar. */}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" onKeyDown={(e) => { if (e.key === "Enter" && e.target.tagName === "INPUT") search(e); }}>
         <Field label="Buscar">{(p) => <TextInput {...p} value={filters.q} onChange={set("q")} placeholder="Cliente, contacto o correo" />}</Field>
@@ -102,9 +102,9 @@ function AudiencePicker({ taken, room, onAdd }) {
       {state.rows && (
         <div className="mt-4">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm text-fam-text">
+            <p className="text-sm text-slate-900">
               {fresh.length ? `${fresh.length} con correo, sin baja y aún no agregados` : "No hay coincidencias nuevas."}
-              {state.rows.length >= 500 && <span className="text-fam-muted"> · se muestran los primeros 500, afina los filtros</span>}
+              {state.rows.length >= 500 && <span className="text-slate-600"> · se muestran los primeros 500, afina los filtros</span>}
             </p>
             <div className="flex gap-2">
               {fresh.length > 0 && <Btn size="sm" variant="primary" icon={FiPlus} disabled={room <= 0} onClick={() => { onAdd(fresh.slice(0, room)); setState((s) => ({ ...s, rows: null })); }}>Agregar {Math.min(fresh.length, room)}</Btn>}
@@ -112,12 +112,12 @@ function AudiencePicker({ taken, room, onAdd }) {
             </div>
           </div>
           {fresh.length > 0 && (
-            <ul className="max-h-56 divide-y divide-fam-border overflow-auto rounded-lg border border-fam-border bg-fam-surface">
+            <ul className="max-h-56 divide-y divide-slate-200 overflow-auto rounded-lg border border-slate-200 bg-white">
               {fresh.map((r) => (
                 <li key={keyOf(r)} className="flex items-center justify-between gap-3 px-3 py-2">
                   <span className="min-w-0 text-sm">
-                    <span className="block truncate font-medium text-fam-text">{r.recipient_name}</span>
-                    <span className="block truncate text-xs text-fam-muted">{r.recipient_email} · {r.laboratory_name}{r.city ? ` · ${r.city}` : ""}</span>
+                    <span className="block truncate font-medium text-slate-900">{r.recipient_name}</span>
+                    <span className="block truncate text-xs text-slate-600">{r.recipient_email} · {r.laboratory_name}{r.city ? ` · ${r.city}` : ""}</span>
                   </span>
                   <Btn size="sm" disabled={room <= 0} onClick={() => onAdd([r])}>Agregar</Btn>
                 </li>
@@ -126,7 +126,7 @@ function AudiencePicker({ taken, room, onAdd }) {
           )}
         </div>
       )}
-      {room <= 0 && <p className="mt-3 text-xs text-fam-warning">Llegaste al máximo de {MAX_RECIPIENTS} destinatarios por campaña.</p>}
+      {room <= 0 && <p className="mt-3 text-xs text-amber-700">Llegaste al máximo de {MAX_RECIPIENTS} destinatarios por campaña.</p>}
     </div>
   );
 }
@@ -192,7 +192,7 @@ function Editor({ campaign, templates, onClose, onSaved, onRetry }) {
     <Modal open title={!campaign?.id ? "Nueva campaña" : readOnly ? campaign.campaign_name : "Editar borrador"} onClose={close} maxWidth="max-w-6xl" disableClose={saving}>
       <form onSubmit={save} noValidate>
         {campaign?.id && (
-          <div className="mb-4 flex flex-wrap items-center gap-2 text-[13px] text-fam-muted">
+          <div className="mb-4 flex flex-wrap items-center gap-2 text-[13px] text-slate-600">
             <Badge tone={(STATUS[campaign.status] || STATUS.draft).tone}>{(STATUS[campaign.status] || STATUS.draft).label}</Badge>
             {campaign.is_template && <Badge tone="info">Plantilla</Badge>}
             {campaign.sent_at && <span>Enviada el {date(campaign.sent_at)}</span>}
@@ -227,28 +227,28 @@ function Editor({ campaign, templates, onClose, onSaved, onRetry }) {
               <Field label="Preencabezado" optional hint={readOnly ? undefined : "Texto corto que el correo muestra junto al asunto."}>{(p) => <TextInput {...p} disabled={readOnly} value={form.preheader} onChange={set("preheader")} maxLength={240} />}</Field>
               <div>
                 <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[13px] font-medium text-fam-text">Contenido</span>
+                  <span className="text-[13px] font-medium text-slate-900">Contenido</span>
                   {!readOnly && (
-                    <span className="flex flex-wrap items-center gap-1.5 text-xs text-fam-muted">
+                    <span className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
                       Insertar:
                       {VARIABLES.map((v) => <Btn key={v.token} size="sm" variant="ghost" onClick={() => insertVariable(v.token)}>{v.label}</Btn>)}
                     </span>
                   )}
                 </div>
                 <TextArea id="campaign-body" aria-label="Contenido" disabled={readOnly} value={form.body_content} onChange={set("body_content")} maxLength={20000} rows={10} placeholder="Hola {{nombre_cliente}}, tenemos novedades para {{laboratorio}}." />
-                {!readOnly && <p className="mt-1 text-xs text-fam-muted">Los enlaces (https://…) se convierten en enlaces medidos. Cada correo lleva su enlace de baja.</p>}
+                {!readOnly && <p className="mt-1 text-xs text-slate-600">Los enlaces (https://…) se convierten en enlaces medidos. Cada correo lleva su enlace de baja.</p>}
               </div>
               {!readOnly && (
-                <label className="flex items-center gap-2 text-sm text-fam-text">
+                <label className="flex items-center gap-2 text-sm text-slate-900">
                   <input type="checkbox" checked={form.is_template} onChange={(e) => setForm((f) => ({ ...f, is_template: e.target.checked }))} />
                   Guardar también como plantilla reutilizable
                 </label>
               )}
             </section>
 
-            <section className="border-t border-fam-border pt-5">
+            <section className="border-t border-slate-200 pt-[1.25rem]">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-base font-semibold text-fam-text">Audiencia <span className="fam-numeric font-normal text-fam-muted">{form.recipients.length}</span></h3>
+                <h3 className="text-base font-semibold text-slate-900">Audiencia <span className="fam-numeric font-normal text-slate-600">{form.recipients.length}</span></h3>
                 {!readOnly && form.recipients.length > 0 && <Btn size="sm" variant="ghost" onClick={() => setForm((f) => ({ ...f, recipients: [] }))}>Quitar todos</Btn>}
               </div>
 
@@ -273,18 +273,18 @@ function Editor({ campaign, templates, onClose, onSaved, onRetry }) {
                 </div>
               )}
 
-              <ul className="mt-3 max-h-72 divide-y divide-fam-border overflow-auto rounded-lg border border-fam-border">
+              <ul className="mt-3 max-h-72 divide-y divide-slate-200 overflow-auto rounded-lg border border-slate-200">
                 {shown.length ? shown.map((r) => (
                   <li key={keyOf(r)} className="flex flex-wrap items-center gap-3 px-3 py-2">
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium text-fam-text">{r.recipient_name} <span className="font-normal text-fam-muted">· {r.recipient_email}</span></p>
+                      <p className="truncate text-sm font-medium text-slate-900">{r.recipient_name} <span className="font-normal text-slate-600">· {r.recipient_email}</span></p>
                       {readOnly ? (
-                        <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-fam-muted">
+                        <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
                           {r.laboratory_name}
                           {r.delivery_status && <Badge tone={(DELIVERY[r.delivery_status] || {}).tone}>{(DELIVERY[r.delivery_status] || {}).label || r.delivery_status}</Badge>}
                           {r.open_count > 0 && <span>abrió {r.open_count}×</span>}
                           {r.click_count > 0 && <span>· {r.click_count} clic(s)</span>}
-                          {r.error_message && <span className="text-fam-danger">· {r.error_message}</span>}
+                          {r.error_message && <span className="text-rose-700">· {r.error_message}</span>}
                         </p>
                       ) : (
                         <TextInput
@@ -298,9 +298,9 @@ function Editor({ campaign, templates, onClose, onSaved, onRetry }) {
                       )}
                     </div>
                     <Btn size="sm" variant="ghost" onClick={() => setPreviewKey(keyOf(r))} aria-label={`Vista previa para ${r.recipient_name}`}>Ver</Btn>
-                    {!readOnly && <Btn size="sm" variant="ghost" className="text-fam-danger" onClick={() => setForm((f) => ({ ...f, recipients: f.recipients.filter((x) => keyOf(x) !== keyOf(r)) }))}>Quitar</Btn>}
+                    {!readOnly && <Btn size="sm" variant="ghost" className="text-rose-700" onClick={() => setForm((f) => ({ ...f, recipients: f.recipients.filter((x) => keyOf(x) !== keyOf(r)) }))}>Quitar</Btn>}
                   </li>
-                )) : <li className="p-5 text-center text-sm text-fam-muted">{form.recipients.length ? "Ningún destinatario coincide con el filtro." : "Aún no hay destinatarios. Búscalos arriba."}</li>}
+                )) : <li className="p-[1.25rem] text-center text-sm text-slate-600">{form.recipients.length ? "Ningún destinatario coincide con el filtro." : "Aún no hay destinatarios. Búscalos arriba."}</li>}
               </ul>
 
               {readOnly && campaign.failed_count > 0 && (
@@ -309,24 +309,24 @@ function Editor({ campaign, templates, onClose, onSaved, onRetry }) {
             </section>
           </div>
 
-          <aside className="h-fit rounded-xl border border-fam-border bg-fam-subtle p-4 lg:sticky lg:top-0">
-            <p className="text-[13px] font-semibold text-fam-text">Vista previa</p>
-            <p className="mt-0.5 truncate text-xs text-fam-muted">{previewRecipient ? `Como la verá ${previewRecipient.recipient_name}` : "Con datos de ejemplo"}</p>
-            <div className="mt-3 rounded-lg border border-fam-border bg-fam-surface p-4">
-              <p className="text-xs text-fam-muted">Asunto</p>
-              <p className="mt-1 break-words font-semibold text-fam-text">{fill(form.subject, previewRecipient) || "Asunto de la campaña"}</p>
-              {form.preheader && <p className="mt-2 text-sm text-fam-muted">{fill(form.preheader, previewRecipient)}</p>}
-              <div className="my-4 border-t border-fam-border" />
-              <p className="whitespace-pre-wrap break-words text-sm leading-6 text-fam-text">{fill(form.body_content, previewRecipient) || "El contenido personalizado aparecerá aquí."}</p>
-              <div className="mt-4 border-t border-fam-border pt-3 text-xs text-fam-muted">Famproject Cia. Ltda. · Darme de baja</div>
+          <aside className="h-fit rounded-xl border border-slate-200 bg-slate-50 p-4 lg:sticky lg:top-0">
+            <p className="text-[13px] font-semibold text-slate-900">Vista previa</p>
+            <p className="mt-0.5 truncate text-xs text-slate-600">{previewRecipient ? `Como la verá ${previewRecipient.recipient_name}` : "Con datos de ejemplo"}</p>
+            <div className="mt-3 rounded-lg border border-slate-200 bg-white p-4">
+              <p className="text-xs text-slate-600">Asunto</p>
+              <p className="mt-1 break-words font-semibold text-slate-900">{fill(form.subject, previewRecipient) || "Asunto de la campaña"}</p>
+              {form.preheader && <p className="mt-2 text-sm text-slate-600">{fill(form.preheader, previewRecipient)}</p>}
+              <div className="my-4 border-t border-slate-200" />
+              <p className="whitespace-pre-wrap break-words text-sm leading-6 text-slate-900">{fill(form.body_content, previewRecipient) || "El contenido personalizado aparecerá aquí."}</p>
+              <div className="mt-4 border-t border-slate-200 pt-3 text-xs text-slate-600">Famproject Cia. Ltda. · Darme de baja</div>
             </div>
-            <p className="mt-3 text-xs leading-5 text-fam-muted">Antes del envío real se exige una prueba a tu correo.</p>
+            <p className="mt-3 text-xs leading-5 text-slate-600">Antes del envío real se exige una prueba a tu correo.</p>
           </aside>
         </div>
 
         {!readOnly && (
-          <footer className="sticky -bottom-5 z-10 -mx-4 mt-6 sm:-mx-6 flex flex-wrap items-center justify-end gap-2 border-t border-fam-border bg-fam-surface px-6 py-4">
-            {dirty && <span className="mr-auto text-xs text-fam-muted">Cambios sin guardar</span>}
+          <footer className="sticky -bottom-5 z-10 -mx-4 mt-6 sm:-mx-6 flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 bg-white px-6 py-4">
+            {dirty && <span className="mr-auto text-xs text-slate-600">Cambios sin guardar</span>}
             <Btn onClick={close} disabled={saving}>Cancelar</Btn>
             <Btn type="submit" variant="primary" loading={saving}>{saving ? "Guardando…" : "Guardar borrador"}</Btn>
           </footer>
@@ -387,20 +387,20 @@ function SendModal({ campaign, onClose, onDone }) {
 
   return (
     <Modal open title={resuming ? "Continuar envío" : "Enviar campaña"} onClose={finished ? onDone : onClose} maxWidth="max-w-lg" disableClose={Boolean(busy)}>
-      <p className="text-sm text-fam-muted">{campaign.campaign_name} · <span className="fam-numeric">{total}</span> destinatario(s)</p>
+      <p className="text-sm text-slate-600">{campaign.campaign_name} · <span className="fam-numeric">{total}</span> destinatario(s)</p>
       <ErrorNote message={error} className="mt-4" />
 
       {!resuming && !finished && (
-        <ol className="mt-5 space-y-4 text-sm text-fam-text">
+        <ol className="mt-[1.25rem] space-y-4 text-sm text-slate-900">
           <li>
             <p className="font-medium">1. Envíate una prueba</p>
             <Btn size="sm" className="mt-2" loading={busy === "test"} disabled={Boolean(busy)} onClick={sendTest}>{tested ? "Enviar otra prueba" : "Enviar prueba"}</Btn>
-            {testMsg && <p className="mt-2 text-xs text-fam-success">{testMsg}</p>}
-            {!testMsg && tested && <p className="mt-2 text-xs text-fam-success">Ya se envió una prueba de esta versión.</p>}
+            {testMsg && <p className="mt-2 text-xs text-emerald-700">{testMsg}</p>}
+            {!testMsg && tested && <p className="mt-2 text-xs text-emerald-700">Ya se envió una prueba de esta versión.</p>}
           </li>
           <li className={tested ? "" : "opacity-50"}>
             <p className="font-medium">2. Confirma el envío real</p>
-            <label className="mt-2 flex items-start gap-2 text-xs text-fam-muted">
+            <label className="mt-2 flex items-start gap-2 text-xs text-slate-600">
               <input type="checkbox" disabled={!tested || Boolean(busy)} checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} className="mt-0.5" />
               Confirmo el envío a {total} destinatario(s), clientes con relación comercial con Famproject. No se puede deshacer.
             </label>
@@ -409,11 +409,11 @@ function SendModal({ campaign, onClose, onDone }) {
       )}
 
       {progress && (
-        <div className="mt-5">
-          <div className="h-2 overflow-hidden rounded-full bg-fam-subtle" role="progressbar" aria-valuenow={done} aria-valuemin={0} aria-valuemax={total} aria-label="Progreso del envío">
-            <div className="h-full bg-fam-action transition-[width] duration-200" style={{ width: `${total ? (done / total) * 100 : 0}%` }} />
+        <div className="mt-[1.25rem]">
+          <div className="h-2 overflow-hidden rounded-full bg-slate-50" role="progressbar" aria-valuenow={done} aria-valuemin={0} aria-valuemax={total} aria-label="Progreso del envío">
+            <div className="h-full bg-blue-600 transition-[width] duration-200" style={{ width: `${total ? (done / total) * 100 : 0}%` }} />
           </div>
-          <p className="fam-numeric mt-2 text-sm text-fam-text">
+          <p className="fam-numeric mt-2 text-sm text-slate-900">
             {finished ? "Envío terminado. " : "Enviando… "}Enviados {progress.sent} · fallidos {progress.failed} · omitidos {progress.skipped} · pendientes {progress.pending}
           </p>
         </div>
@@ -438,7 +438,7 @@ function SuppressionsModal({ onClose }) {
   const rows = listOf(data).filter((r) => !q || r.email_lower.includes(q.toLowerCase()));
   return (
     <Modal open title="Bajas de campañas" onClose={onClose} maxWidth="max-w-2xl">
-      <p className="mb-4 text-sm text-fam-muted">Estos correos pidieron no recibir más campañas. Se excluyen solos de la audiencia y del envío.</p>
+      <p className="mb-4 text-sm text-slate-600">Estos correos pidieron no recibir más campañas. Se excluyen solos de la audiencia y del envío.</p>
       <SearchInput value={q} onChange={setQ} placeholder="Buscar correo" label="Buscar correo" className="mb-3" />
       <ErrorNote message={error} onRetry={reload} className="mb-3" />
       {loading && !data ? <SkeletonRows rows={4} /> : rows.length === 0 ? (
@@ -518,9 +518,9 @@ export default function CrmCampaignsPage() {
       header: "Campaña",
       render: (c) => (
         <div className="min-w-0 py-1">
-          <button type="button" onClick={() => open(c)} className="text-left font-medium text-fam-action underline-offset-2 hover:underline">{c.campaign_name}</button>
+          <button type="button" onClick={() => open(c)} className="text-left font-medium text-blue-600 underline-offset-2 hover:underline">{c.campaign_name}</button>
           {c.is_template && <Badge tone="info" className="ml-2">Plantilla</Badge>}
-          <p className="mt-0.5 max-w-md truncate text-xs text-fam-muted">{c.subject}</p>
+          <p className="mt-0.5 max-w-md truncate text-xs text-slate-600">{c.subject}</p>
         </div>
       ),
     },
@@ -530,15 +530,15 @@ export default function CrmCampaignsPage() {
       key: "results",
       header: "Resultados",
       hideBelow: "md",
-      render: (c) => (c.status === "draft" ? <span className="text-fam-muted">—</span> : (
+      render: (c) => (c.status === "draft" ? <span className="text-slate-600">—</span> : (
         <span className="text-xs">
-          <span className="text-fam-success">{c.sent_count} enviados</span>
-          {c.failed_count > 0 && <span className="text-fam-danger"> · {c.failed_count} fallidos</span>}
-          <span className="block text-fam-muted">Aperturas {pct(c.opened_count, c.sent_count)} · clics {pct(c.clicked_count, c.sent_count)}</span>
+          <span className="text-emerald-700">{c.sent_count} enviados</span>
+          {c.failed_count > 0 && <span className="text-rose-700"> · {c.failed_count} fallidos</span>}
+          <span className="block text-slate-600">Aperturas {pct(c.opened_count, c.sent_count)} · clics {pct(c.clicked_count, c.sent_count)}</span>
         </span>
       )),
     },
-    { key: "updated_at", header: "Actualizada", hideBelow: "lg", render: (c) => <span className="text-xs text-fam-muted">{date(c.sent_at || c.updated_at)}{c.created_by_name ? ` · ${c.created_by_name}` : ""}</span> },
+    { key: "updated_at", header: "Actualizada", hideBelow: "lg", render: (c) => <span className="text-xs text-slate-600">{date(c.sent_at || c.updated_at)}{c.created_by_name ? ` · ${c.created_by_name}` : ""}</span> },
     {
       key: "actions",
       header: <span className="sr-only">Acciones</span>,
@@ -585,7 +585,7 @@ export default function CrmCampaignsPage() {
 
       <ErrorNote message={list.error} onRetry={list.reload} className="mb-4" />
 
-      <section className="min-w-0 max-w-full overflow-hidden rounded-xl border border-fam-border bg-fam-surface">
+      <section className="min-w-0 max-w-full overflow-hidden rounded-xl border border-slate-200 bg-white">
         {list.loading && !list.data ? <SkeletonRows rows={4} /> : campaigns.length === 0 ? (
           url.q || url.vista ? (
             <EmptyState title="Ninguna campaña coincide" hint="Prueba con otra vista o búsqueda." action={<Btn onClick={() => setUrl({ q: "", vista: "" })}>Ver todas</Btn>} />

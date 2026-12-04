@@ -51,12 +51,29 @@ exports.setProductSettings = handle(async (req, res) => {
   });
 });
 
+exports.pairUnitCode = handle(async (req, res) => {
+  res.json({ ok: true, data: await service.pairUnitCode({ code: req.params.code, kitCode: req.body?.kit_code, unitsPerKit: req.body?.units_per_kit, user: req.user }) });
+});
+
+exports.listKitOpenings = handle(async (req, res) => {
+  res.json({ ok: true, data: await service.listKitOpenings() });
+});
+
 exports.getStockByCatalog = handle(async (req, res) => {
   res.json({ ok: true, data: await service.getStockByCatalog(req.query?.ids) });
 });
 
 exports.setCatalogLink = handle(async (req, res) => {
   res.json({ ok: true, data: await service.setCatalogLink({ code: req.params.code, catalogId: req.body?.catalog_consumable_id, user: req.user }) });
+});
+
+exports.setPresentationEquivalence = handle(async (req, res) => {
+  const body = req.body || {};
+  res.json({ ok: true, data: await service.setPresentationEquivalence({
+    code: req.params.code, catalogId: body.catalog_consumable_id,
+    baseUnitsPerErpUnit: body.base_units_per_erp_unit, presentationKind: body.presentation_kind,
+    notes: body.notes, user: req.user,
+  }) });
 });
 
 exports.listGroups = handle(async (req, res) => {

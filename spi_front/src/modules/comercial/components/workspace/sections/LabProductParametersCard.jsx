@@ -90,7 +90,7 @@ function ParamCell({ editing, value, manufacturerValue, format, unit, onChange }
         {shown !== null && shown !== undefined ? format(shown) : "—"}
       </span>
       {adjusted && (
-        <div className="text-[11px] text-gray-400">
+        <div className="text-xs text-gray-400">
           Fabricante: {manufacturerValue !== null && manufacturerValue !== undefined ? format(manufacturerValue) : "—"}
         </div>
       )}
@@ -102,7 +102,7 @@ function SourceCell({ item }) {
   const status = STATUS[item.spec?.status] || STATUS.pending;
   return (
     <div className="space-y-1">
-      <span className={`inline-block rounded-full border px-2 py-0.5 text-[11px] font-semibold ${status.className}`}>
+      <span className={`inline-block rounded-full border px-2 py-0.5 text-xs font-semibold ${status.className}`}>
         {status.label}
       </span>
       {item.spec?.sourceUrl && (
@@ -110,7 +110,7 @@ function SourceCell({ item }) {
           href={item.spec.sourceUrl}
           target="_blank"
           rel="noreferrer"
-          className="flex items-center gap-1 text-[11px] text-blue-600 hover:underline"
+          className="flex items-center gap-1 text-xs text-blue-600 hover:underline"
           title={item.spec.notes || undefined}
         >
           {item.spec.sourceTitle} v{item.spec.documentVersion}
@@ -128,7 +128,7 @@ function LinkedList({ list }) {
       {list.map((l) => (
         <li key={l.code} className={l.inBusinessCase ? "text-gray-800" : "text-gray-400"}>
           {l.name || l.code}
-          {!l.inBusinessCase && <span className="ml-1 text-[11px]">(no está en el BC)</span>}
+          {!l.inBusinessCase && <span className="ml-1 text-xs">(no está en el BC)</span>}
         </li>
       ))}
     </ul>
@@ -294,13 +294,13 @@ const LabProductParametersCard = ({ bcId, canEdit }) => {
                     <tr key={`${item.code}-${item.equipmentName}`} className="border-b border-gray-50 align-top">
                       <td className="py-2 px-3">
                         <div className="font-medium text-gray-900">{item.name}</div>
-                        <div className="text-[11px] text-gray-400">{item.code} · {item.equipmentName}</div>
+                        <div className="text-xs text-gray-400">{item.code} · {item.equipmentName}</div>
                       </td>
                       {tab === "reactivo" ? (
                         <>
                           <td className="py-2 px-3 text-gray-700">
                             {calibrationSummary(m) || <span className="text-gray-400">Sin dato</span>}
-                            {m?.calibration?.replicate && <div className="text-[11px] text-gray-400">Réplica: {m.calibration.replicate}</div>}
+                            {m?.calibration?.replicate && <div className="text-xs text-gray-400">Réplica: {m.calibration.replicate}</div>}
                           </td>
                           <td className="py-2 px-3">
                             <ParamCell editing={editing} value={d.calibration_interval_days} manufacturerValue={m?.calibrationIntervalDays} format={formatDays} unit="días"
@@ -309,7 +309,7 @@ const LabProductParametersCard = ({ bcId, canEdit }) => {
                           <td className="py-2 px-3">
                             <ParamCell editing={editing} value={d.qc_interval_hours} manufacturerValue={m?.qcIntervalHours} format={formatHours} unit="horas"
                               onChange={(v) => setField(item, "qc_interval_hours", v)} />
-                            {m?.qcPerKit && <div className="text-[11px] text-gray-400">y por kit</div>}
+                            {m?.qcPerKit && <div className="text-xs text-gray-400">y por kit</div>}
                           </td>
                           <td className="py-2 px-3">
                             <ParamCell editing={editing} value={d.onboard_days} manufacturerValue={m?.onboardDays} format={formatDays} unit="días"
@@ -322,8 +322,8 @@ const LabProductParametersCard = ({ bcId, canEdit }) => {
                         <>
                           <td className="py-2 px-3 text-gray-700">
                             {formatPresentation(item.spec?.presentation)}
-                            {m?.singleUse && <div className="text-[11px] text-gray-400">Envase de un solo uso</div>}
-                            {m?.onboardAliquotSingleUse && <div className="text-[11px] text-gray-400">Alícuota en analizador: un solo uso</div>}
+                            {m?.singleUse && <div className="text-xs text-gray-400">Envase de un solo uso</div>}
+                            {m?.onboardAliquotSingleUse && <div className="text-xs text-gray-400">Alícuota en analizador: un solo uso</div>}
                           </td>
                           <td className="py-2 px-3">
                             <ParamCell editing={editing} value={d.open_days} manufacturerValue={m?.openDays} format={formatDays} unit="días"

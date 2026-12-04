@@ -11,7 +11,7 @@
  *
  * Uso (con DB_HOST/DB_PORT/DB_USER/DB_PASSWORD/DB_NAME/DB_SSL en el entorno, ver production-neon-query-skill):
  *   node scripts/overtime_report_local.js --email rafael.ortiz@fam-project.com --year 2026 --month 10 \
- *        [--manual justificaciones.json] [--author RafaOrtiz94] [--transcripts carpeta] [--loc-per-hour N (opcional: agrega una estimacion por volumen)] [--out carpeta]
+ *        [--salary 1200 (sueldo bruto mensual: valoriza las horas)] [--manual justificaciones.json] [--author RafaOrtiz94] [--transcripts carpeta] [--loc-per-hour N (opcional: agrega una estimacion por volumen)] [--out carpeta]
  * justificaciones.json: { "YYYY-MM-DD": "texto declarado por el colaborador" }
  */
 const fs = require("fs");
@@ -218,17 +218,19 @@ function distributeCommits(commits, editIndex) {
 
   const devTime = loadDevelopmentTime(transcripts, Date.parse(monthStart), Date.parse(monthEnd));
   const development = { ...devTime, locPerHour: args["loc-per-hour"] ? Number(args["loc-per-hour"]) : undefined };
-  const report = await generateOvertimeJustificationReport({ email: args.email, year, month, manualJustifications, commits, development });
+  const monthlySalary = Number(args.salary || process.env.OVERTIME_REPORT_MONTHLY_SALARY) || null;
+  const report = await generateOvertimeJustificationReport({ email: args.email, year, month, manualJustifications, commits, development, monthlySalary });
   const file = path.join(args.out || process.cwd(), report.fileName);
   fs.writeFileSync(file, report.buffer);
   if (args.print === "true") report.rows.forEach((r) => console.log(`
-${r.date} | ${r.kind} | ${r.extra}
+${r.date} | ${r.rate} | ${r.telework ? "Teletrabajo" : r.kind} | ${r.extra}
   ${r.technical}`));
   const pieces = Object.values(commits).flat();
   console.log(
     `Desarrollo medido: ${(devTime.recordedSeconds / 3600).toFixed(1)} h en ${devTime.sessionCount} bloques de sesion
 ` +
-    `PDF: ${file}\nNeto: ${(report.totals.netSeconds / 3600).toFixed(2)} h | autor ${author}: ${allCommits.length} commits (incl. mes anterior), ` +
+    `PDF: ${file}\nNeto: ${(report.totals.netSeconds / 3600).toFixed(2)} h` +
+    `${report.valuation ? ` = USD ${report.valuation.total.toFixed(2)}` : " (sin --salary: sin valor USD)"} | autor ${author}: ${allCommits.length} commits (incl. mes anterior), ` +
     `${pieces.length} registros de trabajo en ${Object.keys(commits).length} dias | ediciones indexadas: ${editIndex.size} archivos`
   );
   Object.keys(commits).sort().forEach((day) => {

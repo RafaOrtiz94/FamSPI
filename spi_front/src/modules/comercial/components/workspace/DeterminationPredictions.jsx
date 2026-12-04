@@ -97,7 +97,7 @@ export function useDeterminationPredictions(businessCaseId) {
 export function PredictionCell({ prediction, canValidate, onValidate, onChange, onJustify, busy }) {
  if (!prediction) {
   return (
-   <span className="text-xs text-gray-400" title="Ningún reactivo con DET/AÑO en el Sheet lo usa, su ficha del fabricante no tiene los datos para calcularlo, o falta una estadística del laboratorio.">
+   <span className="text-xs text-slate-600" title="Ningún reactivo con DET/AÑO en el Sheet lo usa, su ficha del fabricante no tiene los datos para calcularlo, o falta una estadística del laboratorio.">
     Sin predicción
    </span>
   );
@@ -105,39 +105,39 @@ export function PredictionCell({ prediction, canValidate, onValidate, onChange, 
  const validation = prediction.validation;
  return (
   <div className="min-w-[170px] space-y-1">
-   <div className="font-semibold text-gray-900">
-    {formatQuantity(prediction.predicted)} <span className="text-xs font-normal text-gray-500">{prediction.unit}</span>
+   <div className="font-semibold text-slate-900">
+    {formatQuantity(prediction.predicted)} <span className="text-xs font-normal text-slate-600">{prediction.unit}</span>
    </div>
    {Number.isFinite(Number(prediction.expectedConsumption)) && Number(prediction.expectedConsumption) !== Number(prediction.predicted) && (
-    <div className="text-[11px] text-gray-600">
+    <div className="text-xs text-slate-600">
      Consumo esperado {formatQuantity(prediction.expectedConsumption)} · {prediction.partialDeliveries} entregas en presentaciones completas
     </div>
    )}
-   <div className="text-[11px] text-gray-500" title={prediction.basisDetail || undefined}>{BASIS_LABELS[prediction.basis] || "Motor"}</div>
-   {prediction.knowledgeApplied && <div className="text-[11px] text-sky-800">Aprendido de jefe_servicio: {prediction.knowledgeApplied}</div>}
+   <div className="text-xs text-slate-600" title={prediction.basisDetail || undefined}>{BASIS_LABELS[prediction.basis] || "Motor"}</div>
+   {prediction.knowledgeApplied && <div className="text-xs text-sky-800">Aprendido de jefe_servicio: {prediction.knowledgeApplied}</div>}
    {validation && (
-    <div className={`w-fit rounded-full px-2 py-0.5 text-[11px] font-semibold ${validation.changed ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-700"}`}>
+    <div className={`w-fit rounded-full px-2 py-0.5 text-xs font-semibold ${validation.changed ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-700"}`}>
      {validation.changed ? `Cambiado a ${formatQuantity(validation.quantity)}` : "Validado"}
     </div>
    )}
    {validation?.changed && validation.reason && (
-    <div className="max-w-[260px] text-[11px] text-gray-600" title={validation.reason}>Motivo: {validation.reason}</div>
+    <div className="max-w-[260px] text-xs text-slate-600" title={validation.reason}>Motivo: {validation.reason}</div>
    )}
    {prediction.confidence?.level === "review" && Number(prediction.predicted) > 0 && (
-    <div className="w-fit rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900" title={prediction.confidence.reason || undefined}>
+    <div className="w-fit rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900" title={prediction.confidence.reason || undefined}>
      Revisar{prediction.confidence.reason ? `: ${prediction.confidence.reason}` : ""}
     </div>
    )}
    {prediction.confidence?.level === "high" && (
-    <div className="w-fit rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">Confiable</div>
+    <div className="w-fit rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">Confiable</div>
    )}
    {prediction.sheetDeviation === "within_tolerance" && (
-    <div className="w-fit text-[11px] text-gray-500">
+    <div className="w-fit text-xs text-slate-600">
      Coincide con el Sheet ({formatQuantity(prediction.sheetPlanned)})
     </div>
    )}
    {prediction.sheetDeviation === "out_of_tolerance" && (
-    <div className="w-fit rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-semibold text-gray-700" title="Diferencia mayor a ±10 % (o ±1). Es informativa: no bloquea el cierre.">
+    <div className="w-fit rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700" title="Diferencia mayor a ±10 % (o ±1). Es informativa: no bloquea el cierre.">
      Sheet {formatQuantity(prediction.sheetPlanned)} ({prediction.sheetDifference > 0 ? "+" : ""}{formatQuantity(prediction.sheetDifference)})
     </div>
    )}
@@ -146,7 +146,7 @@ export function PredictionCell({ prediction, canValidate, onValidate, onChange, 
      type="button"
      disabled={busy}
      onClick={() => onJustify(prediction)}
-     className="inline-flex items-center gap-1 text-[11px] font-medium text-gray-500 underline-offset-2 hover:text-gray-800 hover:underline disabled:opacity-60"
+     className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 underline-offset-2 hover:text-slate-800 hover:underline disabled:opacity-60"
      title="Opcional: enseña al motor por qué el Sheet difiere"
     >
      <FiEdit2 className="h-3 w-3" /> Explicar diferencia (opcional)
@@ -159,7 +159,7 @@ export function PredictionCell({ prediction, canValidate, onValidate, onChange, 
        type="button"
        disabled={busy}
        onClick={() => onValidate(prediction)}
-       className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-60"
+       className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-60"
       >
        <FiCheck className="h-3 w-3" /> Validar
       </button>
@@ -168,7 +168,7 @@ export function PredictionCell({ prediction, canValidate, onValidate, onChange, 
       type="button"
       disabled={busy}
       onClick={() => onChange(prediction)}
-      className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2 py-1 text-[11px] font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-60"
+      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
      >
       <FiEdit2 className="h-3 w-3" /> Cambiar
      </button>
@@ -221,13 +221,13 @@ export function PredictionChangeModal({ prediction, onClose, onSave }) {
   <Modal open title="Cambiar la predicción del motor" onClose={saving ? undefined : onClose} disableClose={saving}>
    <div className="space-y-4 px-4 py-4 text-sm sm:px-6">
     <div>
-     <p className="font-semibold text-gray-900">{prediction.name}</p>
-     <p className="text-xs text-gray-500">
+     <p className="font-semibold text-slate-900">{prediction.name}</p>
+     <p className="text-xs text-slate-600">
       ID {prediction.supplierCode} · predicción {formatQuantity(prediction.predicted)} {prediction.unit}
       {prediction.p50 !== undefined ? ` · escenarios P50 ${formatQuantity(prediction.p50)}, P90 ${formatQuantity(prediction.p90)}` : ""}
      </p>
     </div>
-    <label className="block font-medium text-gray-800">
+    <label className="block font-medium text-slate-800">
      Cantidad correcta ({prediction.unit})
      <input
       type="number"
@@ -235,25 +235,25 @@ export function PredictionChangeModal({ prediction, onClose, onSave }) {
       step="1"
       value={quantity}
       onChange={(event) => setQuantity(event.target.value)}
-      className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 outline-none focus:ring-2 focus:ring-blue-500"
+      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900 outline-none focus:ring-2 focus:ring-blue-500"
      />
     </label>
-    <label className="block font-medium text-gray-800">
+    <label className="block font-medium text-slate-800">
      ¿Por qué cambia?
      <textarea
       rows={3}
       value={reason}
       onChange={(event) => setReason(event.target.value)}
       placeholder="Ej.: el laboratorio corre 3 niveles de control por turno; se calibra cada semana por política interna."
-      className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 outline-none focus:ring-2 focus:ring-blue-500"
+      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900 outline-none focus:ring-2 focus:ring-blue-500"
      />
-     <span className="mt-1 block text-xs text-gray-500">
+     <span className="mt-1 block text-xs text-slate-600">
       {changed ? "Obligatorio: el motivo enseña al motor para las próximas predicciones." : "Si la cantidad no cambia, se registra como validada."}
      </span>
     </label>
     {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-800">{error}</p>}
     <div className="flex justify-end gap-2">
-     <button type="button" onClick={onClose} disabled={saving} className="rounded-lg border border-gray-300 px-4 py-2 font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-60">
+     <button type="button" onClick={onClose} disabled={saving} className="rounded-lg border border-slate-300 px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60">
       Cancelar
      </button>
      <button
@@ -358,22 +358,22 @@ export function SheetDifferenceModal({ prediction, reasons = DEFAULT_REASONS, pr
   <Modal open title="Justificar la diferencia con el motor" onClose={saving ? undefined : onClose} disableClose={saving}>
    <div className="space-y-4 px-4 py-4 text-sm sm:px-6">
     <div>
-     <p className="font-semibold text-gray-900">{prediction.name}</p>
-     <p className="text-xs text-gray-500">
+     <p className="font-semibold text-slate-900">{prediction.name}</p>
+     <p className="text-xs text-slate-600">
       Motor {formatQuantity(prediction.predicted)} (consumo esperado {formatQuantity(expected)}{deliveries > 1 ? `, ${deliveries} entregas` : ""}) · PRODUCTO A ENTREGAR (Sheet) {formatQuantity(sheet)} {prediction.unit}
      </p>
     </div>
     <fieldset className="space-y-2">
-     <legend className="font-medium text-gray-800">¿Por qué {formatQuantity(sheet)}?</legend>
+     <legend className="font-medium text-slate-800">¿Por qué {formatQuantity(sheet)}?</legend>
      {reasons.map((entry) => (
-      <label key={entry.key} className="flex items-start gap-2 text-gray-800">
+      <label key={entry.key} className="flex items-start gap-2 text-slate-800">
        <input type="radio" name="justification-reason" value={entry.key} checked={reason === entry.key} onChange={() => choose(entry.key)} className="mt-1" />
        <span>{entry.label}</span>
       </label>
      ))}
     </fieldset>
     {selected?.field && (
-     <label className="block font-medium text-gray-800">
+     <label className="block font-medium text-slate-800">
       {selected.field}
       <input
        type="number"
@@ -382,7 +382,7 @@ export function SheetDifferenceModal({ prediction, reasons = DEFAULT_REASONS, pr
        value={value}
        onChange={(event) => setValue(event.target.value)}
        aria-label={selected.field}
-       className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 outline-none focus:ring-2 focus:ring-blue-500"
+       className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900 outline-none focus:ring-2 focus:ring-blue-500"
       />
       <span className={`mt-1 block text-xs ${fits ? "text-emerald-700" : "text-rose-700"}`}>
        {computed === null ? "Escriba el dato." : `Con este dato la cantidad da ${formatQuantity(computed)}; el Sheet dice ${formatQuantity(sheet)}.${fits ? "" : " Ajuste el dato para que cuadre."}`}
@@ -390,26 +390,26 @@ export function SheetDifferenceModal({ prediction, reasons = DEFAULT_REASONS, pr
      </label>
     )}
     {selected && (
-     <label className="block font-medium text-gray-800">
+     <label className="block font-medium text-slate-800">
       {selected.field ? "Nota (opcional)" : "Describa la decisión"}
       <input
        type="text"
        value={note}
        onChange={(event) => setNote(event.target.value)}
        aria-label={selected.field ? "Nota" : "Describa la decisión"}
-       className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 outline-none focus:ring-2 focus:ring-blue-500"
+       className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900 outline-none focus:ring-2 focus:ring-blue-500"
       />
-      {!selected.field && <span className="mt-1 block text-xs text-gray-500">Mínimo 10 caracteres. No se usa para predecir.</span>}
+      {!selected.field && <span className="mt-1 block text-xs text-slate-600">Mínimo 10 caracteres. No se usa para predecir.</span>}
      </label>
     )}
     {selected && (
-     <p className="text-xs text-gray-500">
+     <p className="text-xs text-slate-600">
       {selected.transferable ? "Este dato se guarda en la matriz de conocimiento y se usa para predecir procesos nuevos." : "Este dato es propio de este cliente: no se usa en otros procesos."}
      </p>
     )}
     {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-800">{error}</p>}
     <div className="flex justify-end gap-2">
-     <button type="button" onClick={onClose} disabled={saving} className="rounded-lg border border-gray-300 px-4 py-2 font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-60">
+     <button type="button" onClick={onClose} disabled={saving} className="rounded-lg border border-slate-300 px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60">
       Cancelar
      </button>
      <button type="button" onClick={save} disabled={saving || !ready} className="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700 disabled:opacity-60">

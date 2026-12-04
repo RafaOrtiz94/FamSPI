@@ -15,25 +15,25 @@ import { useUI } from "../../../core/ui/UIContext";
 import { ConfirmDialog, ReasonDialog } from "../ui/dialogs";
 
 const QUADRANTS = [
-  { key: "strength", label: "Fortalezas", hint: "Lo que juega a favor en la cuenta", tone: "border-fam-success bg-fam-success-bg", text: "text-fam-success" },
-  { key: "opportunity", label: "Oportunidades", hint: "Espacio para crecer", tone: "border-fam-action bg-fam-selected", text: "text-fam-action" },
-  { key: "weakness", label: "Debilidades", hint: "Lo que hay que corregir", tone: "border-fam-warning bg-fam-warning-bg", text: "text-fam-warning" },
-  { key: "threat", label: "Amenazas", hint: "Riesgos externos o de cierre", tone: "border-fam-danger-solid bg-fam-danger-bg", text: "text-fam-danger" },
+  { key: "strength", label: "Fortalezas", hint: "Lo que juega a favor en la cuenta", tone: "border-emerald-700 bg-emerald-50", text: "text-emerald-700" },
+  { key: "opportunity", label: "Oportunidades", hint: "Espacio para crecer", tone: "border-blue-600 bg-sky-50", text: "text-blue-600" },
+  { key: "weakness", label: "Debilidades", hint: "Lo que hay que corregir", tone: "border-amber-700 bg-amber-50", text: "text-amber-700" },
+  { key: "threat", label: "Amenazas", hint: "Riesgos externos o de cierre", tone: "border-rose-600 bg-rose-50", text: "text-rose-700" },
 ];
 const QUADRANT_BY_KEY = Object.fromEntries(QUADRANTS.map((q) => [q.key, q]));
 const IMPACT_LABEL = { high: "Impacto alto", medium: "Impacto medio", low: "Impacto bajo" };
 const IMPACT_CLS = {
-  high: "bg-fam-danger-bg text-fam-danger",
-  medium: "bg-fam-warning-bg text-fam-warning",
-  low: "bg-fam-subtle text-fam-muted",
+  high: "bg-rose-50 text-rose-700",
+  medium: "bg-amber-50 text-amber-700",
+  low: "bg-slate-50 text-slate-600",
 };
 
 const errMsg = (err, fallback) => err?.response?.data?.message || err?.message || fallback;
-const inputCls = "w-full rounded-md border border-fam-border px-3 py-1.5 text-sm text-fam-text focus:outline-none focus:ring-2 focus:ring-[var(--focus)]";
-const btnGhost = "rounded-md border border-fam-border px-2.5 py-1 text-xs font-medium text-fam-text hover:bg-fam-subtle disabled:opacity-60";
+const inputCls = "w-full rounded-md border border-slate-200 px-3 py-1.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[var(--focus)]";
+const btnGhost = "rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-900 hover:bg-slate-50 disabled:opacity-60";
 
 function ImpactChip({ impact }) {
-  return <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${IMPACT_CLS[impact] || IMPACT_CLS.medium}`}>{IMPACT_LABEL[impact] || impact}</span>;
+  return <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${IMPACT_CLS[impact] || IMPACT_CLS.medium}`}>{IMPACT_LABEL[impact] || impact}</span>;
 }
 
 // ─── Una tarjeta de cuadrante con alta manual y edición en línea ─────────────
@@ -59,17 +59,17 @@ function Quadrant({ q, items, busy, planId, planName, onCreate, onUpdate, onDele
   };
 
   return (
-    <section className={`rounded-xl border-l-4 border border-fam-border bg-fam-surface p-4 ${q.tone.split(" ")[0]}`}>
+    <section className={`rounded-xl border-l-4 border border-slate-200 bg-white p-4 ${q.tone.split(" ")[0]}`}>
       <div className="mb-3 flex items-start justify-between gap-2">
         <div>
-          <h3 className={`text-sm font-semibold ${q.text}`}>{q.label} <span className="font-normal text-fam-muted">({items.length})</span></h3>
-          <p className="text-xs text-fam-muted">{q.hint}</p>
+          <h3 className={`text-sm font-semibold ${q.text}`}>{q.label} <span className="font-normal text-slate-600">({items.length})</span></h3>
+          <p className="text-xs text-slate-600">{q.hint}</p>
         </div>
         {!adding && <button type="button" onClick={() => setAdding(true)} className={btnGhost}>+ Agregar</button>}
       </div>
 
       {adding && (
-        <form onSubmit={submit} className="mb-3 space-y-2 rounded-lg bg-fam-subtle p-3">
+        <form onSubmit={submit} className="mb-3 space-y-2 rounded-lg bg-slate-50 p-3">
           <input autoFocus value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} maxLength={200} className={inputCls} placeholder={`Nueva ${q.label.toLowerCase().slice(0, -1)}…`} />
           <div className="flex flex-wrap gap-2">
             <select value={draft.impact} onChange={(e) => setDraft({ ...draft, impact: e.target.value })} className={`${inputCls} w-auto`}>
@@ -84,17 +84,17 @@ function Quadrant({ q, items, busy, planId, planName, onCreate, onUpdate, onDele
           </div>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setAdding(false)} className={btnGhost}>Cancelar</button>
-            <button type="submit" disabled={busy} className="rounded-md bg-fam-action px-3 py-1 text-xs font-medium text-fam-on-action hover:bg-fam-action-hover disabled:opacity-60">Guardar</button>
+            <button type="submit" disabled={busy} className="rounded-md bg-blue-600 px-3 py-1 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-60">Guardar</button>
           </div>
         </form>
       )}
 
       {items.length === 0 && !adding ? (
-        <p className="text-xs text-fam-muted">Sin elementos todavía.</p>
+        <p className="text-xs text-slate-600">Sin elementos todavía.</p>
       ) : (
         <ul className="space-y-2">
           {items.map((item) => (
-            <li key={item.id} className="rounded-lg border border-fam-border px-3 py-2">
+            <li key={item.id} className="rounded-lg border border-slate-200 px-3 py-2">
               {editingId === item.id ? (
                 <div className="space-y-2">
                   <input value={edit.title} onChange={(e) => setEdit({ ...edit, title: e.target.value })} maxLength={200} className={inputCls} />
@@ -104,21 +104,21 @@ function Quadrant({ q, items, busy, planId, planName, onCreate, onUpdate, onDele
                     </select>
                     <span className="flex gap-2">
                       <button type="button" onClick={() => setEditingId(null)} className={btnGhost}>Cancelar</button>
-                      <button type="button" onClick={() => saveEdit(item)} disabled={busy} className="rounded-md bg-fam-action px-3 py-1 text-xs font-medium text-fam-on-action disabled:opacity-60">Guardar</button>
+                      <button type="button" onClick={() => saveEdit(item)} disabled={busy} className="rounded-md bg-blue-600 px-3 py-1 text-xs font-medium text-white disabled:opacity-60">Guardar</button>
                     </span>
                   </div>
                 </div>
               ) : (
                 <>
-                  <p className="text-sm font-medium text-fam-text">{item.title}</p>
-                  {item.description && <p className="mt-0.5 text-xs text-fam-muted">{item.description}</p>}
+                  <p className="text-sm font-medium text-slate-900">{item.title}</p>
+                  {item.description && <p className="mt-0.5 text-xs text-slate-600">{item.description}</p>}
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     <ImpactChip impact={item.impact} />
-                    <span className="rounded-full bg-fam-subtle px-2 py-0.5 text-[10px] font-semibold text-fam-muted">{item.source === "auto" ? "Sugerido" : "Manual"}</span>
-                    {item.plan_name && <span className="rounded-full bg-fam-selected px-2 py-0.5 text-[10px] font-semibold text-fam-action">Plan: {item.plan_name}</span>}
+                    <span className="rounded-full bg-slate-50 px-2 py-0.5 text-xs font-semibold text-slate-600">{item.source === "auto" ? "Sugerido" : "Manual"}</span>
+                    {item.plan_name && <span className="rounded-full bg-sky-50 px-2 py-0.5 text-xs font-semibold text-blue-600">Plan: {item.plan_name}</span>}
                     <span className="ml-auto flex gap-3 text-xs">
-                      <button type="button" onClick={() => { setEditingId(item.id); setEdit({ title: item.title, impact: item.impact }); }} className="text-fam-action hover:underline">Editar</button>
-                      <button type="button" onClick={() => onDelete(item)} className="text-fam-danger hover:underline">Quitar</button>
+                      <button type="button" onClick={() => { setEditingId(item.id); setEdit({ title: item.title, impact: item.impact }); }} className="text-blue-600 hover:underline">Editar</button>
+                      <button type="button" onClick={() => onDelete(item)} className="text-rose-700 hover:underline">Quitar</button>
                     </span>
                   </div>
                 </>
@@ -146,9 +146,9 @@ function VersionsModal({ accountId, versions, onClose }) {
 
   return (
     <Modal open title="Historial del FODA" onClose={onClose} maxWidth="max-w-3xl" closeOnBackdrop>
-        {error && <p className="mb-3 text-sm text-fam-danger">{error}</p>}
+        {error && <p className="mb-3 text-sm text-rose-700">{error}</p>}
         {versions.length === 0 ? (
-          <p className="text-sm text-fam-muted">Aún no hay versiones guardadas.</p>
+          <p className="text-sm text-slate-600">Aún no hay versiones guardadas.</p>
         ) : (
           <div className="grid gap-4 md:grid-cols-[220px_1fr]">
             <ul className="space-y-2">
@@ -157,34 +157,34 @@ function VersionsModal({ accountId, versions, onClose }) {
                   <button
                     type="button"
                     onClick={() => open(v)}
-                    className={`w-full rounded-lg border px-3 py-2 text-left text-sm ${detail?.id === v.id ? "border-fam-action bg-fam-selected" : "border-fam-border hover:bg-fam-subtle"}`}
+                    className={`w-full rounded-lg border px-3 py-2 text-left text-sm ${detail?.id === v.id ? "border-blue-600 bg-sky-50" : "border-slate-200 hover:bg-slate-50"}`}
                   >
-                    <span className="font-semibold text-fam-text">Versión {v.version_number}</span>
-                    <span className="block text-xs text-fam-muted">
+                    <span className="font-semibold text-slate-900">Versión {v.version_number}</span>
+                    <span className="block text-xs text-slate-600">
                       {new Date(v.created_at).toLocaleDateString("es-EC", { year: "numeric", month: "short", day: "numeric" })} · {v.item_count} elem.
                     </span>
-                    {v.note && <span className="block text-xs text-fam-muted">{v.note}</span>}
+                    {v.note && <span className="block text-xs text-slate-600">{v.note}</span>}
                   </button>
                 </li>
               ))}
             </ul>
             <div>
               {!detail ? (
-                <p className="text-sm text-fam-muted">Selecciona una versión para ver su contenido y qué cambió desde entonces.</p>
+                <p className="text-sm text-slate-600">Selecciona una versión para ver su contenido y qué cambió desde entonces.</p>
               ) : (
                 <>
-                  <p className="mb-3 text-xs text-fam-muted">Guardada por {detail.created_by_name || "—"}.</p>
+                  <p className="mb-3 text-xs text-slate-600">Guardada por {detail.created_by_name || "—"}.</p>
                   {group(detail.snapshot).map(({ q, rows }) => rows.length > 0 && (
                     <div key={q.key} className="mb-3">
                       <p className={`text-xs font-semibold uppercase tracking-wide ${q.text}`}>{q.label}</p>
-                      <ul className="mt-1 list-disc pl-5 text-sm text-fam-text">{rows.map((r, i) => <li key={i}>{r.title}</li>)}</ul>
+                      <ul className="mt-1 list-disc pl-[1.25rem] text-sm text-slate-900">{rows.map((r, i) => <li key={i}>{r.title}</li>)}</ul>
                     </div>
                   ))}
-                  <div className="mt-4 rounded-lg bg-fam-subtle p-3 text-sm">
-                    <p className="font-semibold text-fam-text">Cambios desde esta versión</p>
-                    {detail.changes_since.added.length === 0 && detail.changes_since.removed.length === 0 && <p className="mt-1 text-xs text-fam-muted">Sin cambios.</p>}
-                    {detail.changes_since.added.map((i, k) => <p key={`a${k}`} className="mt-1 text-xs text-fam-success">+ {QUADRANT_BY_KEY[i.quadrant]?.label}: {i.title}</p>)}
-                    {detail.changes_since.removed.map((i, k) => <p key={`r${k}`} className="mt-1 text-xs text-fam-danger">− {QUADRANT_BY_KEY[i.quadrant]?.label}: {i.title}</p>)}
+                  <div className="mt-4 rounded-lg bg-slate-50 p-3 text-sm">
+                    <p className="font-semibold text-slate-900">Cambios desde esta versión</p>
+                    {detail.changes_since.added.length === 0 && detail.changes_since.removed.length === 0 && <p className="mt-1 text-xs text-slate-600">Sin cambios.</p>}
+                    {detail.changes_since.added.map((i, k) => <p key={`a${k}`} className="mt-1 text-xs text-emerald-700">+ {QUADRANT_BY_KEY[i.quadrant]?.label}: {i.title}</p>)}
+                    {detail.changes_since.removed.map((i, k) => <p key={`r${k}`} className="mt-1 text-xs text-rose-700">− {QUADRANT_BY_KEY[i.quadrant]?.label}: {i.title}</p>)}
                   </div>
                 </>
               )}
@@ -250,11 +250,11 @@ export default function AccountSwotCard({ accountId, planId }) {
   const byQuadrant = (key) => data.items.filter((i) => i.quadrant === key);
 
   return (
-    <div className="mb-6 rounded-xl border border-fam-border bg-fam-surface p-6">
+    <div className="mb-6 rounded-xl border border-slate-200 bg-white p-6">
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-fam-text">Análisis FODA de la cuenta</h2>
-          <p className="text-xs text-fam-muted">El CRM sugiere elementos a partir del historial, el Blue Sheet y las actividades; tú decides cuáles aplican.</p>
+          <h2 className="text-base font-semibold text-slate-900">Análisis FODA de la cuenta</h2>
+          <p className="text-xs text-slate-600">El CRM sugiere elementos a partir del historial, el Blue Sheet y las actividades; tú decides cuáles aplican.</p>
         </div>
         <div className="flex gap-2">
           <button type="button" onClick={saveVersion} disabled={busy || data.items.length === 0} className={btnGhost}>Guardar versión</button>
@@ -262,36 +262,36 @@ export default function AccountSwotCard({ accountId, planId }) {
         </div>
       </div>
 
-      {error && <p className="mb-3 text-sm text-fam-danger">{error}</p>}
+      {error && <p className="mb-3 text-sm text-rose-700">{error}</p>}
 
       {loading ? (
         <div className="flex h-32 items-center justify-center">
-          <div className="h-7 w-7 animate-spin rounded-full border-4 border-fam-action border-t-transparent" />
+          <div className="h-7 w-7 animate-spin rounded-full border-4 border-blue-600 border-t-transparent" />
         </div>
       ) : (
         <>
           {data.suggestions.length > 0 && (
-            <div className="mb-5 rounded-xl border border-fam-border bg-fam-canvas p-4">
+            <div className="mb-[1.25rem] rounded-xl border border-slate-200 bg-slate-50 p-4">
               <button type="button" onClick={() => setShowSuggestions((v) => !v)} className="flex w-full items-center justify-between text-left">
-                <span className="text-sm font-semibold text-fam-text">Sugerencias del CRM ({data.suggestions.length})</span>
-                <span className="text-xs text-fam-muted">{showSuggestions ? "Ocultar" : "Mostrar"}</span>
+                <span className="text-sm font-semibold text-slate-900">Sugerencias del CRM ({data.suggestions.length})</span>
+                <span className="text-xs text-slate-600">{showSuggestions ? "Ocultar" : "Mostrar"}</span>
               </button>
               {showSuggestions && (
                 <ul className="mt-3 space-y-2">
                   {data.suggestions.map((s) => {
                     const q = QUADRANT_BY_KEY[s.quadrant];
                     return (
-                      <li key={s.source_key} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-fam-border bg-fam-surface px-3 py-2">
+                      <li key={s.source_key} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2">
                         <div className="min-w-0">
-                          <p className="text-sm font-medium text-fam-text">
-                            <span className={`mr-2 text-[10px] font-semibold uppercase tracking-wide ${q.text}`}>{q.label.slice(0, -1)}</span>
+                          <p className="text-sm font-medium text-slate-900">
+                            <span className={`mr-2 text-xs font-semibold uppercase tracking-wide ${q.text}`}>{q.label.slice(0, -1)}</span>
                             {s.title}
                           </p>
-                          {s.description && <p className="text-xs text-fam-muted">{s.description}</p>}
+                          {s.description && <p className="text-xs text-slate-600">{s.description}</p>}
                           <div className="mt-1"><ImpactChip impact={s.impact} /></div>
                         </div>
                         <div className="flex shrink-0 gap-2">
-                          <button type="button" onClick={() => accept(s)} disabled={busy} className="rounded-md bg-fam-action px-3 py-1 text-xs font-medium text-fam-on-action hover:bg-fam-action-hover disabled:opacity-60">Aceptar</button>
+                          <button type="button" onClick={() => accept(s)} disabled={busy} className="rounded-md bg-blue-600 px-3 py-1 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-60">Aceptar</button>
                           <button type="button" onClick={() => dismiss(s)} disabled={busy} className={btnGhost}>Descartar</button>
                         </div>
                       </li>

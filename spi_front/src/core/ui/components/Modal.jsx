@@ -37,7 +37,7 @@ const Modal = ({
 
   return (
     <div
-      className="fixed inset-0 z-[30] flex items-end justify-center bg-[#0F172A]/60 sm:items-center sm:p-4"
+      className="fixed inset-0 z-[1100] flex items-end justify-center bg-[#0F172A]/60 sm:items-center sm:p-4"
       role="presentation"
       onClick={handleBackdropClick}
     >

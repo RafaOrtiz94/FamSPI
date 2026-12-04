@@ -51,7 +51,7 @@ const UI = {
  subtitle: "text-sm text-slate-600",
  actionPrimary: "inline-flex items-center justify-center bg-blue-600 text-white px-4 py-2.5 rounded-xl text-sm font-semibold hover:bg-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 disabled:opacity-50 disabled:cursor-not-allowed",
  actionSecondary: "inline-flex items-center justify-center px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-700 text-sm font-semibold hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-300 disabled:opacity-50 disabled:cursor-not-allowed",
- chip: "inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold",
+ chip: "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold",
 };
 const INPUT_CLASS = UI.input;
 const SAVE_BUTTON_CLASS = UI.actionPrimary;
@@ -183,13 +183,13 @@ const EquipmentCard = ({ item, selected, disabled, onSelect, actionLabel }) => {
  <p className="text-sm font-semibold text-gray-900">{item.name}</p>
  <p className="text-xs text-slate-600">{item.code || "Sin codigo"}</p>
  {(item.manufacturer || item.model) && (
- <p className="text-[11px] text-slate-600">
+ <p className="text-xs text-slate-600">
  {[item.manufacturer, item.model].filter(Boolean).join(" - ")}
  </p>
  )}
  </div>
  </div>
- <div className="text-right text-[11px] text-slate-600">
+ <div className="text-right text-xs text-slate-600">
  {hasCapacity ? <p>Cap: {item.capacity}</p> : null}
  {hasPrice ? <p>${item.price}</p> : null}
  </div>
@@ -882,7 +882,7 @@ const EquipmentSection = ({
  <div className="flex items-center gap-2 flex-wrap justify-end">
  {canEdit && pair.primary?.id && (
  <label
- className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer"
+ className="inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer"
  onClick={(event) => event.stopPropagation()}
  title="Marcar para consultar disponibilidad"
  >
@@ -916,7 +916,7 @@ const EquipmentSection = ({
  <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3 sm:p-4">
  <div className="flex items-center justify-between gap-2">
  <h4 className="text-sm font-semibold text-slate-800">Equipo principal</h4>
- <span className="text-[11px] px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-600">Obligatorio</span>
+ <span className="text-xs px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-600">Obligatorio</span>
  </div>
 
  <div className="relative">
@@ -1044,7 +1044,7 @@ const EquipmentSection = ({
  <div className="flex justify-between items-center">
  <div>
  <h4 className="text-sm font-semibold text-slate-800">Equipo de respaldo (backup)</h4>
- <p className="text-[11px] text-slate-500">Se habilita solo cuando el cliente lo requiere.</p>
+ <p className="text-xs text-slate-500">Se habilita solo cuando el cliente lo requiere.</p>
  </div>
  {pair.backup && pair.requiresBackup && (
  <button
@@ -1258,7 +1258,7 @@ const EquipmentSection = ({
  </div>
 
  {selectedPairIds.size > 0 && (
- <div className="fixed bottom-24 right-4 z-30 flex items-center gap-2 rounded-full bg-slate-900 text-white pl-4 pr-2 py-2 shadow-lg">
+ <div className="fixed bottom-24 right-4 z-30 flex items-center gap-2 rounded-full border border-slate-200 bg-white text-slate-800 pl-4 pr-2 py-2 shadow-lg shadow-sky-100">
  <span className="text-xs font-medium">
  {selectedPairIds.size} equipo{selectedPairIds.size === 1 ? "" : "s"} seleccionado{selectedPairIds.size === 1 ? "" : "s"}
  </span>
@@ -1266,15 +1266,15 @@ const EquipmentSection = ({
  type="button"
  onClick={handleCheckAvailability}
  disabled={checkingAvailability}
- className="rounded-full bg-white text-slate-900 text-xs font-semibold px-3 py-1.5 hover:bg-slate-100 disabled:opacity-60"
+ className="min-h-[40px] rounded-full bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 active:scale-[0.97] disabled:opacity-60"
  >
  {checkingAvailability ? "Consultando..." : "Ver disponibilidad"}
  </button>
  <button
  type="button"
  onClick={() => setSelectedPairIds(new Set())}
- className="rounded-full p-1.5 hover:bg-white/10"
- aria-label="Limpiar seleccion"
+ className="flex h-10 w-10 items-center justify-center rounded-full text-slate-600 hover:bg-slate-100"
+ aria-label="Quitar selección"
  >
  <FiX size={14} />
  </button>

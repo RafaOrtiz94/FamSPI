@@ -1,6 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { DndContext, PointerSensor, TouchSensor, useSensor, useSensors } from "@dnd-kit/core";
-import { FiBarChart2, FiRefreshCw, FiSearch, FiX } from "react-icons/fi";
+import {
+  FiAlertTriangle,
+  FiBarChart2,
+  FiCheckCircle,
+  FiClock,
+  FiInbox,
+  FiLayers,
+  FiLifeBuoy,
+  FiLink,
+  FiMessageSquare,
+  FiRefreshCw,
+  FiSearch,
+  FiX,
+  FiZap,
+} from "react-icons/fi";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   addSupportTicketComment,
@@ -17,8 +31,7 @@ import { useAuth } from "../../../core/auth/AuthContext";
 import { useUI } from "../../../core/ui/UIContext";
 import { WORKSPACE_PAGE_CLASS } from "../../../core/ui/workspaceLayout";
 import { formatDurationMinutes } from "../../../core/utils/workflowUi";
-import Button from "../../../core/ui/components/Button";
-import "../design/tokens.css";
+import { EmptyIllustrated, HeroButton, KpiTile, PageHero, SectionCard } from "../../../core/ui/components/PageKit";
 import { TicketInspector, TicketKanbanBoard, TicketMetric, TicketStatusChangeModal } from "../design";
 
 const STATUS_OPTIONS = [
@@ -83,14 +96,9 @@ function ChipSelect({ value, onChange, options, "aria-label": ariaLabel }) {
       value={value}
       onChange={(event) => onChange(event.target.value)}
       aria-label={ariaLabel}
-      className="px-3 py-1.5 text-xs font-semibold outline-none transition"
-      style={{
-        minHeight: "36px",
-        borderRadius: "9999px",
-        border: `1px solid ${isActive ? "var(--ti-accent)" : "var(--ti-border-control)"}`,
-        background: isActive ? "var(--ti-selected)" : "var(--ti-surface)",
-        color: isActive ? "var(--ti-accent)" : "var(--ti-text-muted)",
-      }}
+      className={`min-h-[40px] rounded-full border px-3 py-1.5 text-xs font-semibold sm:min-h-[36px] outline-none transition focus:ring-2 focus:ring-blue-100 ${
+        isActive ? "border-blue-300 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+      }`}
     >
       {options.map((option) => (
         <option key={option.value || "all"} value={option.value}>{option.label}</option>
@@ -112,6 +120,7 @@ const TicketsWorkspace = () => {
   const [commentsByTicket, setCommentsByTicket] = useState({});
   const [commentDrafts, setCommentDrafts] = useState({});
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [busyId, setBusyId] = useState(null);
   const [inspectorTab, setInspectorTab] = useState("detalle");
   const [evidencePreviewUrls, setEvidencePreviewUrls] = useState({});
@@ -150,6 +159,7 @@ const TicketsWorkspace = () => {
 
   const loadTickets = useCallback(async () => {
     setLoading(true);
+    setLoadError(false);
     try {
       const [data, kpiData] = await Promise.all([
         listSupportTicketsWorkspace(remoteFilters),
@@ -158,6 +168,7 @@ const TicketsWorkspace = () => {
       setTickets(Array.isArray(data) ? data : []);
       setKpi(kpiData || EMPTY_KPI);
     } catch (error) {
+      setLoadError(true);
       showToast(error?.response?.data?.message || "No se pudieron cargar tickets", "error");
     } finally {
       setLoading(false);
@@ -395,109 +406,156 @@ const TicketsWorkspace = () => {
 
   const combinedOpen = (kpi.abiertos || 0) + (kpi.triage || 0);
   const combinedSlaOverdue = (kpi.response_overdue || 0) + (kpi.resolution_overdue || 0);
+  const myId = String(user?.id ?? "");
+  const mineActive = Boolean(myId) && filters.assigned_ti_user_id === myId;
+  const mineCount = tickets.filter(
+    (t) => myId && String(t.assigned_ti_user_id ?? "") === myId && !["resuelto", "cerrado"].includes(String(t.status || "").toLowerCase())
+  ).length;
+  const showEmpty = !loading && !loadError && tickets.length === 0;
+  const clearFilters = () => updateSearchParams({ ticket_type: null, priority: null, assigned_ti_user_id: null, q: null });
 
   return (
-    <div className={`${WORKSPACE_PAGE_CLASS} ti-scope gap-5`}>
-      <header className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
-        <div className="max-w-3xl">
-          <p className="text-xs font-semibold uppercase tracking-[0.12em]" style={{ color: "var(--ti-text-muted)" }}>Workspace TI</p>
-          <h1 className="mt-1 text-[clamp(1.5rem,3vw,2rem)] font-bold leading-tight tracking-[-0.02em]" style={{ color: "var(--ti-text)" }}>
-            Tickets de soporte interno
-          </h1>
-          <p className="mt-1 text-sm leading-relaxed" style={{ color: "var(--ti-text-muted)" }}>
-            Prioriza incidencias, revisa evidencia fotografica y conserva el hilo operativo entre solicitante y TI.
-          </p>
-        </div>
+    <div className={`${WORKSPACE_PAGE_CLASS} mx-auto w-full max-w-[1600px] gap-5`}>
+      <PageHero
+        eyebrow="Workspace TI"
+        title="Tickets de soporte interno"
+        subtitle="Prioriza incidencias, revisa la evidencia fotográfica y conserva el hilo entre quien pide y TI. Arrastra una tarjeta para cambiar su estado."
+        icon={FiLifeBuoy}
+        accents={[FiCheckCircle, FiMessageSquare, FiClock]}
+        chips={[
+          !loading && combinedOpen > 0 ? { icon: FiInbox, label: `${combinedOpen} sin atender` } : null,
+          !loading && combinedSlaOverdue > 0 ? { icon: FiAlertTriangle, label: `${combinedSlaOverdue} fuera de plazo` } : null,
+        ]}
+        actions={
+          <>
+            {isJefeTi(user) ? (
+              <HeroButton icon={FiBarChart2} onClick={() => navigate("/dashboard/ti/workspace/reportes")}>Reportes y KPIs</HeroButton>
+            ) : null}
+            <HeroButton icon={FiLink} onClick={() => navigate("/dashboard/ti/casos-externos")}>Casos externos</HeroButton>
+            <HeroButton icon={FiRefreshCw} primary onClick={loadTickets} disabled={loading}>
+              {loading ? "Actualizando…" : "Actualizar"}
+            </HeroButton>
+          </>
+        }
+      />
 
-        <div className="flex flex-wrap gap-3">
-          {isJefeTi(user) ? (
-            <Button type="button" size="sm" variant="secondary" icon={FiBarChart2} onClick={() => navigate("/dashboard/ti/workspace/reportes")}>
-              Reportes y KPIs
-            </Button>
-          ) : null}
-          <Button type="button" size="sm" variant="secondary" onClick={() => navigate("/dashboard/ti/casos-externos")}>
-            Casos externos ST-01-04
-          </Button>
-          <Button type="button" size="sm" variant="primary" icon={FiRefreshCw} onClick={loadTickets}>
-            Recargar
-          </Button>
+      {loadError ? (
+        <div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          No se pudieron cargar los tickets. Intenta con Actualizar.
         </div>
-      </header>
+      ) : null}
 
-      <section className="flex flex-wrap gap-3">
-        <TicketMetric label="Abiertos + triage" value={combinedOpen} />
-        <TicketMetric label="SLA vencido" value={combinedSlaOverdue} tone={combinedSlaOverdue > 0 ? "danger" : "neutral"} />
-        <TicketMetric label="Ciclo promedio" value={formatDurationMinutes(kpi.avg_cycle_minutes)} helper="Creacion a cierre tecnico" />
-      </section>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <KpiTile
+          index={0}
+          icon={FiZap}
+          tone="bg-blue-50 text-blue-600"
+          label="Te toca"
+          value={mineCount}
+          hint={mineActive ? "Mostrando solo los tuyos" : "Asignados a ti, sin cerrar"}
+          active={mineActive}
+          onClick={() => myId && updateSearchParams({ assigned_ti_user_id: mineActive ? null : myId })}
+        />
+        <KpiTile index={1} icon={FiInbox} tone="bg-amber-50 text-amber-600" label="Sin atender" value={combinedOpen} hint="Nuevos y en revisión" />
+        <KpiTile
+          index={2}
+          icon={FiAlertTriangle}
+          tone={combinedSlaOverdue > 0 ? "bg-rose-50 text-rose-600" : "bg-emerald-50 text-emerald-600"}
+          label="Fuera de plazo"
+          value={combinedSlaOverdue}
+          hint="Respuesta o resolución vencida"
+        />
+        <KpiTile index={3} icon={FiClock} tone="bg-sky-50 text-sky-600" label="Ciclo promedio" value={formatDurationMinutes(kpi.avg_cycle_minutes)} hint="De la creación al cierre técnico" />
+      </div>
 
       {kpiDefinitions.length > 0 ? (
-        <section className="flex flex-wrap gap-3">
-          {kpiDefinitions.map((def) => (
-            <TicketMetric
-              key={def.id}
-              label={def.name}
-              value={def.value === null || def.value === undefined ? "-" : def.value}
-              unit={def.unit}
-              tone={def.meets_goal === false ? "warning" : def.meets_goal === true ? "success" : "neutral"}
-              helper={def.goal_value !== null && def.goal_value !== undefined ? `Meta: ${def.goal_value} ${def.unit || ""}` : undefined}
-            />
-          ))}
-        </section>
+        <SectionCard index={2} icon={FiBarChart2} tone="bg-indigo-50 text-indigo-600" title="Metas del servicio" subtitle="Indicadores propios configurados por la jefatura de TI">
+          <div className="flex flex-wrap gap-3 p-4">
+            {kpiDefinitions.map((def) => (
+              <TicketMetric
+                key={def.id}
+                label={def.name}
+                value={def.value === null || def.value === undefined ? "-" : def.value}
+                unit={def.unit}
+                tone={def.meets_goal === false ? "warning" : def.meets_goal === true ? "success" : "neutral"}
+                helper={def.goal_value !== null && def.goal_value !== undefined ? `Meta: ${def.goal_value} ${def.unit || ""}` : undefined}
+              />
+            ))}
+          </div>
+        </SectionCard>
       ) : isJefeTi(user) ? (
-        <p className="text-xs" style={{ color: "var(--ti-text-muted)" }}>
-          Aun no configuras KPIs propios.{" "}
-          <button type="button" className="font-semibold underline" style={{ color: "var(--ti-accent)" }} onClick={() => navigate("/dashboard/ti/workspace/reportes")}>
+        <p className="rounded-2xl border border-sky-100 bg-sky-50/60 px-4 py-3 text-xs text-slate-600">
+          Aún no configuras KPIs propios.{" "}
+          <button type="button" className="font-semibold text-blue-700 underline" onClick={() => navigate("/dashboard/ti/workspace/reportes")}>
             Configurar en Reportes y KPIs
           </button>
         </p>
       ) : null}
 
-      <section className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-[220px] flex-1">
-          <FiSearch size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" style={{ color: "var(--ti-text-muted)" }} />
-          <input
-            value={filters.q}
-            onChange={(e) => updateSearchParams({ q: e.target.value })}
-            placeholder="Buscar por codigo, titulo o solicitante"
-            className="w-full py-1.5 pl-8 pr-3 text-sm outline-none transition"
-            style={{
-              minHeight: "36px",
-              borderRadius: "9999px",
-              border: "1px solid var(--ti-border-control)",
-              background: "var(--ti-surface)",
-              color: "var(--ti-text)",
-            }}
+      <SectionCard
+        index={3}
+        icon={FiLayers}
+        tone="bg-blue-50 text-blue-600"
+        title="Tablero de tickets"
+        subtitle="Cada columna es un estado; suelta la tarjeta para cambiarlo"
+      >
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-5 py-3">
+          <div className="relative min-w-[220px] flex-1">
+            <FiSearch size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" aria-hidden="true" />
+            <input
+              value={filters.q}
+              onChange={(e) => updateSearchParams({ q: e.target.value })}
+              placeholder="Buscar por código, título o solicitante"
+              aria-label="Buscar tickets"
+              className="min-h-[36px] w-full rounded-full border border-slate-200 bg-white py-1.5 pl-8 pr-3 text-sm text-slate-800 outline-none transition focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+            />
+          </div>
+          <ChipSelect aria-label="Filtrar por tipo" value={filters.ticket_type} onChange={(value) => updateSearchParams({ ticket_type: value })} options={TYPE_OPTIONS} />
+          <ChipSelect aria-label="Filtrar por prioridad" value={filters.priority} onChange={(value) => updateSearchParams({ priority: value })} options={PRIORITY_OPTIONS} />
+          <ChipSelect
+            aria-label="Filtrar por técnico asignado"
+            value={filters.assigned_ti_user_id}
+            onChange={(value) => updateSearchParams({ assigned_ti_user_id: value })}
+            options={[{ value: "", label: "Todos los técnicos" }, ...technicianOptions]}
           />
+          {hasActiveFilters ? (
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 active:scale-[0.97]"
+            >
+              <FiX size={12} /> Quitar filtros
+            </button>
+          ) : null}
         </div>
 
-        <ChipSelect aria-label="Filtrar por tipo" value={filters.ticket_type} onChange={(value) => updateSearchParams({ ticket_type: value })} options={TYPE_OPTIONS} />
-        <ChipSelect aria-label="Filtrar por prioridad" value={filters.priority} onChange={(value) => updateSearchParams({ priority: value })} options={PRIORITY_OPTIONS} />
-        <ChipSelect
-          aria-label="Filtrar por tecnico asignado"
-          value={filters.assigned_ti_user_id}
-          onChange={(value) => updateSearchParams({ assigned_ti_user_id: value })}
-          options={[{ value: "", label: "Todos los tecnicos" }, ...technicianOptions]}
-        />
-
-        {hasActiveFilters ? (
-          <button
-            type="button"
-            onClick={() => updateSearchParams({ ticket_type: null, priority: null, assigned_ti_user_id: null, q: null })}
-            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold transition"
-            style={{ color: "var(--ti-text-muted)" }}
-          >
-            <FiX size={12} /> Limpiar filtros
-          </button>
-        ) : null}
-      </section>
-
-      {loading ? (
-        <div className="px-5 py-8 text-sm" style={{ color: "var(--ti-text-muted)" }}>Cargando tickets...</div>
-      ) : (
-        <DndContext sensors={dndSensors} onDragEnd={handleKanbanDragEnd}>
-          <TicketKanbanBoard columns={kanbanColumns} selectedId={selectedTicketId} onSelectTicket={openInspector} />
-        </DndContext>
-      )}
+        <div className="p-4">
+          {loading ? (
+            <div className="flex gap-3 overflow-hidden" aria-busy="true">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="w-[280px] shrink-0 space-y-2">
+                  <div className="h-4 w-24 animate-pulse rounded bg-slate-100" />
+                  <div className="h-28 animate-pulse rounded-2xl bg-slate-100" />
+                  <div className="h-28 animate-pulse rounded-2xl bg-slate-100" />
+                </div>
+              ))}
+            </div>
+          ) : showEmpty ? (
+            <EmptyIllustrated
+              icon={hasActiveFilters ? FiSearch : FiCheckCircle}
+              accents={[FiLifeBuoy]}
+              tone={hasActiveFilters ? "slate" : "emerald"}
+              title={hasActiveFilters ? "Ningún ticket coincide" : "No hay tickets por ahora"}
+              description={hasActiveFilters ? "Quita los filtros para ver todos los tickets." : "Cuando alguien pida soporte, aparecerá aquí en la columna Abierto."}
+              action={hasActiveFilters ? <HeroButton icon={FiX} onClick={clearFilters}>Quitar filtros</HeroButton> : null}
+            />
+          ) : (
+            <DndContext sensors={dndSensors} onDragEnd={handleKanbanDragEnd}>
+              <TicketKanbanBoard columns={kanbanColumns} selectedId={selectedTicketId} onSelectTicket={openInspector} />
+            </DndContext>
+          )}
+        </div>
+      </SectionCard>
 
       <TicketInspector
         ticket={selectedTicket}

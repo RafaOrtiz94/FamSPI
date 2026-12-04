@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent, within } from "@testing-library/react";
 
 jest.mock("react-hot-toast", () => ({ __esModule: true, default: { success: jest.fn(), error: jest.fn() } }));
 jest.mock("../../../../core/api/rbacAdminApi", () => ({
@@ -81,12 +81,45 @@ describe("panel Roles y permisos", () => {
     expect(screen.queryByText("Acceso por usuario")).toBeNull();
   });
 
-  it("la sincronizacion pide confirmacion y no actua si se cancela", async () => {
-    jest.spyOn(window, "confirm").mockReturnValue(false);
+  it("la sincronizacion pide confirmacion en un modal y no actua si se cancela", async () => {
     render(<RbacCentralPanel />);
     fireEvent.click(await screen.findByRole("button", { name: "Sincronizar roles heredados" }));
-    expect(window.confirm).toHaveBeenCalledWith(expect.stringMatching(/cambia el acceso real/));
+    const dialog = await screen.findByRole("dialog", { name: "Sincronizar roles heredados" });
+    expect(dialog.textContent).toMatch(/cambia el acceso real/);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
     expect(api.syncRbacInherited).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("la sincronizacion se ejecuta al confirmar en el modal", async () => {
+    api.syncRbacInherited.mockResolvedValue({ added: 2, removed: 1 });
+    render(<RbacCentralPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sincronizar roles heredados" }));
+    const dialog = await screen.findByRole("dialog", { name: "Sincronizar roles heredados" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Sincronizar" }));
+    await waitFor(() => expect(api.syncRbacInherited).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Sincronizado: 2 agregadas, 1 retiradas."));
+  });
+
+  it("revocar un rol pide un motivo de al menos 5 caracteres en un modal", async () => {
+    api.getRbacUserAccess.mockResolvedValue({
+      user: { id: 7, role: "comercial" },
+      assignments: [{ id: 5, role: "logistica", source: "manual", expires_at: null }],
+      grants: [],
+    });
+    api.revokeRbacRole.mockResolvedValue({ user: { id: 7, role: "comercial" }, assignments: [], grants: [] });
+    render(<RbacCentralPanel />);
+    fireEvent.change(await screen.findByLabelText("Usuario"), { target: { value: "7" } });
+    fireEvent.click(await screen.findByRole("button", { name: /Revocar/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Revocar rol" });
+    const confirm = within(dialog).getByRole("button", { name: "Revocar rol" });
+    expect(confirm.disabled).toBe(true);
+    fireEvent.change(within(dialog).getByLabelText(/Motivo/), { target: { value: "abc" } });
+    expect(confirm.disabled).toBe(true);
+    expect(dialog.textContent).toMatch(/al menos 5 caracteres/);
+    fireEvent.change(within(dialog).getByLabelText(/Motivo/), { target: { value: "termino el reemplazo" } });
+    fireEvent.click(confirm);
+    await waitFor(() => expect(api.revokeRbacRole).toHaveBeenCalledWith("7", 5, "termino el reemplazo"));
   });
 
   it("al elegir un usuario muestra sus roles y bloquea envios duplicados mientras guarda", async () => {

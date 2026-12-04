@@ -139,59 +139,24 @@ const createContact = async (payload, actorId) => {
   return rows[0];
 };
 
+// Esquema real (migración 190, igual en Neon prod): 5 criterios S/N/D
+// (tiene_presupuesto, tiene_acceso, entiende_proceso_compra, relacion_con_eb,
+// tiene_coach) y `puntuacion` GENERATED (20 por cada S). Las columnas has_* y
+// total_score de la 189 ya no existen. Aquí solo se asegura la fila 1:1.
+const RATING_CRITERIA_IDS = [
+  "tiene_presupuesto",
+  "tiene_acceso",
+  "entiende_proceso_compra",
+  "relacion_con_eb",
+  "tiene_coach",
+];
+
 const refreshRating = async (opportunityId, actorId) => {
   const { rows } = await db.query(
-    `WITH influence AS (
-       SELECT
-         BOOL_OR(role = 'economic') AS has_economic_buyer,
-         BOOL_OR(role = 'coach') AS has_coach
-       FROM buying_influence
-       WHERE opportunity_id = $1
-     ),
-     competitors AS (
-       SELECT COUNT(*)::int AS total FROM competitor WHERE opportunity_id = $1
-     ),
-     flags AS (
-       SELECT COUNT(*) FILTER (WHERE severity IN ('high','critical') AND status = 'open')::int AS open_high
-       FROM opportunity_flag
-       WHERE opportunity_id = $1
-     ),
-     actions AS (
-       SELECT COUNT(*)::int AS mitigation_actions
-       FROM bs_action_item
-       WHERE opportunity_id = $1 AND status IN ('in_progress', 'done')
-     ),
-     opp AS (
-       SELECT CASE WHEN LENGTH(TRIM(COALESCE(singular_objective, ''))) > 0 THEN TRUE ELSE FALSE END AS has_clear_objective
-       FROM opportunity
-       WHERE id = $1
-     )
-     INSERT INTO opportunity_rating (
-       opportunity_id,
-       has_economic_buyer,
-       has_coach,
-       has_competition_strategy,
-       has_red_flag_mitigation,
-       has_clear_objective,
-       updated_by
-     )
-     SELECT
-       $1,
-       COALESCE((SELECT has_economic_buyer FROM influence), FALSE),
-       COALESCE((SELECT has_coach FROM influence), FALSE),
-       COALESCE((SELECT total FROM competitors), 0) > 0,
-       COALESCE((SELECT open_high FROM flags), 0) = 0 OR COALESCE((SELECT mitigation_actions FROM actions), 0) > 0,
-       COALESCE((SELECT has_clear_objective FROM opp), FALSE),
-       $2
+    `INSERT INTO opportunity_rating (opportunity_id, updated_by)
+     VALUES ($1, $2)
      ON CONFLICT (opportunity_id)
-     DO UPDATE SET
-       has_economic_buyer = EXCLUDED.has_economic_buyer,
-       has_coach = EXCLUDED.has_coach,
-       has_competition_strategy = EXCLUDED.has_competition_strategy,
-       has_red_flag_mitigation = EXCLUDED.has_red_flag_mitigation,
-       has_clear_objective = EXCLUDED.has_clear_objective,
-       updated_by = EXCLUDED.updated_by,
-       updated_at = NOW()
+     DO UPDATE SET updated_by = EXCLUDED.updated_by, updated_at = NOW()
      RETURNING *`,
     [opportunityId, actorId]
   );
@@ -236,7 +201,8 @@ const listOpportunities = async ({ q = "", stage = "", ownerId = null, mineOnly 
        o.competitive_position,
        o.summary,
        o.updated_at,
-       COALESCE(r.total_score, 0) AS total_score
+       COALESCE(r.puntuacion, 0) AS total_score,
+       COALESCE(r.puntuacion, 0) AS puntuacion
      FROM opportunity o
      LEFT JOIN accounts a ON a.id = o.account_id
      LEFT JOIN users u ON u.id = o.owner_id
@@ -257,13 +223,12 @@ const getOpportunityBase = async (opportunityId) => {
        o.*,
        a.name AS account_name,
        u.name AS owner_name,
-       COALESCE(r.total_score, 0) AS total_score,
-       r.has_economic_buyer,
-       r.has_coach,
-       r.has_competition_strategy,
-       r.has_red_flag_mitigation,
-       r.has_clear_objective,
-       r.manual_criteria
+       COALESCE(r.puntuacion, 0) AS total_score,
+       r.tiene_presupuesto,
+       r.tiene_acceso,
+       r.entiende_proceso_compra,
+       r.relacion_con_eb,
+       r.tiene_coach
      FROM opportunity o
      LEFT JOIN accounts a ON a.id = o.account_id
      LEFT JOIN users u ON u.id = o.owner_id
@@ -294,12 +259,8 @@ const getOpportunityDetail = async (opportunityId) => {
     opportunity,
     rating: {
       total_score: opportunity.total_score,
-      has_economic_buyer: opportunity.has_economic_buyer ?? false,
-      has_coach: opportunity.has_coach ?? false,
-      has_competition_strategy: opportunity.has_competition_strategy ?? false,
-      has_red_flag_mitigation: opportunity.has_red_flag_mitigation ?? false,
-      has_clear_objective: opportunity.has_clear_objective ?? false,
-      manual_criteria: opportunity.manual_criteria ?? {},
+      puntuacion: opportunity.total_score,
+      ...Object.fromEntries(RATING_CRITERIA_IDS.map((k) => [k, opportunity[k] || "D"])),
     },
     influences: influences.rows,
     flags: flags.rows,
@@ -755,47 +716,34 @@ const deleteComment = async (opportunityId, commentId, actorUser) => {
   return getOpportunityDetail(opportunityId);
 };
 
-// Criterios manuales (S/N/D) capturados en el tab "Valoración" del workspace de
-// FamSheets (OpportunityWorkspace.jsx, guardarCriterio). Se guardan como dato
-// informativo en opportunity_rating.manual_criteria; NO alteran total_score
-// (columna GENERATED ALWAYS calculada por refreshRating() a partir de señales
-// reales). Tras guardar, se dispara refreshRating() para devolver el score real
-// actualizado junto con los criterios manuales recién guardados.
-const MANUAL_RATING_CRITERIA_IDS = [
-  "tiene_presupuesto",
-  "tiene_acceso",
-  "entiende_proceso_compra",
-  "relacion_con_eb",
-  "tiene_coach",
-];
-const MANUAL_RATING_VALID_VALUES = new Set(["S", "N", "D"]);
+// Criterios S/N/D del tab "Valoración" (OpportunityWorkspace.jsx, guardarCriterio).
+// Se escriben en sus columnas; `puntuacion` la recalcula Postgres (GENERATED).
+const RATING_VALID_VALUES = new Set(["S", "N", "D"]);
 
 const updateOpportunityRating = async (opportunityId, payload, actorUser) => {
   const actorId = getActorId(actorUser);
 
   const criteria = {};
-  for (const criterioId of MANUAL_RATING_CRITERIA_IDS) {
+  for (const criterioId of RATING_CRITERIA_IDS) {
     const raw = payload?.[criterioId];
     if (raw === undefined) continue;
     const value = String(raw).toUpperCase();
-    if (!MANUAL_RATING_VALID_VALUES.has(value)) {
+    if (!RATING_VALID_VALUES.has(value)) {
       throw new Error(`Valor inválido para el criterio ${criterioId}`);
     }
     criteria[criterioId] = value;
   }
 
-  await db.query(
-    `INSERT INTO opportunity_rating (opportunity_id, manual_criteria, updated_by)
-     VALUES ($1, $2::jsonb, $3)
-     ON CONFLICT (opportunity_id)
-     DO UPDATE SET
-       manual_criteria = opportunity_rating.manual_criteria || EXCLUDED.manual_criteria,
-       updated_by = EXCLUDED.updated_by,
-       updated_at = NOW()`,
-    [opportunityId, JSON.stringify(criteria), actorId]
-  );
-
   await refreshRating(opportunityId, actorId);
+  const keys = Object.keys(criteria); // solo ids de la lista blanca
+  if (keys.length) {
+    await db.query(
+      `UPDATE opportunity_rating
+          SET ${keys.map((k, i) => `${k} = $${i + 2}`).join(", ")}, updated_at = NOW()
+        WHERE opportunity_id = $1`,
+      [opportunityId, ...keys.map((k) => criteria[k])]
+    );
+  }
 
   return getOpportunityDetail(opportunityId);
 };
@@ -965,7 +913,7 @@ const getManagerDashboard = async (actorUser) => {
       `SELECT COUNT(*)::int AS total
          FROM opportunity_rating r
          JOIN opportunity o ON o.id = r.opportunity_id
-        WHERE COALESCE(r.has_coach, FALSE) = FALSE
+        WHERE COALESCE(r.tiene_coach, 'D') <> 'S'
           AND ($1::integer IS NULL OR o.owner_id = $1)`,
       [ownerFilter]
     ),

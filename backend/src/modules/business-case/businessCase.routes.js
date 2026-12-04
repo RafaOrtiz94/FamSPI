@@ -7,6 +7,7 @@ const {
   validateEquipmentCapacity,
 } = require("../../middlewares/businessCaseValidation");
 const ctrl = require("./businessCase.controller");
+const { actAsBackofficeComercialOnPrivateBc } = require("./backofficeActingRole");
 const equipmentCatalogCtrl = require("./equipmentCatalog.controller");
 const determinationsCatalogCtrl = require("./determinationsCatalog.controller");
 const calculationTemplatesCtrl = require("./calculationTemplates.controller");
@@ -213,6 +214,7 @@ router.delete(
 // podran ver el resumen").
 router.get("/quality-summary", verifyToken, requireRole(["jefe_calidad", "bc_quality_summary"]), ctrl.getQualitySummaryList);
 router.get("/:id/quality-summary/items", verifyToken, requireRole(["jefe_calidad", "bc_quality_summary"]), ctrl.getQualitySummaryItems);
+router.get("/:id/quality-summary/export", verifyToken, requireRole(["jefe_calidad", "bc_quality_summary"]), ctrl.exportQualitySummary);
 // Matriz historica de inversiones adicionales (precios + cotizaciones de BCs
 // anteriores) para reutilizar en BCs nuevos. Solo roles de valores: el
 // cotizador asignado no ve precios de otros BCs.
@@ -235,8 +237,8 @@ router.put("/:id", verifyToken, requireRole(businessCaseRoles), ctrl.update);
 router.delete("/:id", verifyToken, requireRole(["gerencia", "admin"]), ctrl.remove);
 
 router.post("/:id/equipment", verifyToken, requireRole(businessCaseRoles), ctrl.selectEquipment);
-router.get("/:id/determinations", verifyToken, requireRole(businessCaseRoles), ctrl.getDeterminations);
-router.get("/:id/determinations/stat-document", verifyToken, requireRole(businessCaseRoles), ctrl.getDeterminationsGateInfo);
+router.get("/:id/determinations", verifyToken, actAsBackofficeComercialOnPrivateBc, requireRole(businessCaseRoles), ctrl.getDeterminations);
+router.get("/:id/determinations/stat-document", verifyToken, actAsBackofficeComercialOnPrivateBc, requireRole(businessCaseRoles), ctrl.getDeterminationsGateInfo);
 // Prediccion del motor (calibradores, controles, materiales): todos la ven; Jefe de Servicio la valida.
 // Motor de precios: sugerencia por producto vs ultima oferta aceptada/enviada.
 // Valida jefe_comercial (aceptar o cambiar con motivo; historico en bc_price_validations).
@@ -249,63 +251,63 @@ router.put(
   priceSuggestionsCtrl.validateSuggestions,
 );
 
-router.get("/:id/determinations/predictions", verifyToken, requireRole(businessCaseRoles), pricingLabCtrl.getDeterminationPredictions);
+router.get("/:id/determinations/predictions", verifyToken, actAsBackofficeComercialOnPrivateBc, requireRole(businessCaseRoles), pricingLabCtrl.getDeterminationPredictions);
 router.put(
   "/:id/determinations/predictions",
-  verifyToken,
+  verifyToken, actAsBackofficeComercialOnPrivateBc,
   requireRole(["jefe_servicio", "jefe_ti", "jefe_de_ti"]),
   auditSection("determinations", "write"),
   pricingLabCtrl.validateDeterminationPredictions,
 );
 router.post(
   "/:id/determinations/predictions/fill-sheet",
-  verifyToken,
+  verifyToken, actAsBackofficeComercialOnPrivateBc,
   requireRole(["jefe_servicio", "jefe_ti", "jefe_de_ti"]),
   auditSection("determinations", "write"),
   pricingLabCtrl.fillDeterminationPredictions,
 );
 // Entregas reales del proceso anterior del cliente (verdad del motor): todos las ven; Jefe de Servicio y TI las cargan.
-router.get("/:id/determinations/delivery-history", verifyToken, requireRole(businessCaseRoles), pricingLabCtrl.getDeliveryHistory);
+router.get("/:id/determinations/delivery-history", verifyToken, actAsBackofficeComercialOnPrivateBc, requireRole(businessCaseRoles), pricingLabCtrl.getDeliveryHistory);
 router.post(
   "/:id/determinations/delivery-history",
-  verifyToken,
+  verifyToken, actAsBackofficeComercialOnPrivateBc,
   requireRole(["jefe_servicio", "jefe_ti", "jefe_de_ti"]),
   upload.single("file"),
   auditSection("determinations", "write"),
   pricingLabCtrl.uploadDeliveryHistory,
 );
 // Estadisticas del laboratorio para el motor: todos las ven; Jefe de Servicio las llena.
-router.get("/:id/determinations/lab-statistics", verifyToken, requireRole(businessCaseRoles), pricingLabCtrl.getLabStatistics);
+router.get("/:id/determinations/lab-statistics", verifyToken, actAsBackofficeComercialOnPrivateBc, requireRole(businessCaseRoles), pricingLabCtrl.getLabStatistics);
 router.put(
   "/:id/determinations/lab-statistics",
-  verifyToken,
+  verifyToken, actAsBackofficeComercialOnPrivateBc,
   requireRole(["jefe_servicio", "jefe_ti", "jefe_de_ti"]),
   auditSection("determinations", "write"),
   pricingLabCtrl.saveLabStatistics,
 );
-router.post("/:id/determinations/lock-subsection", verifyToken, requireRole(businessCaseRoles), ctrl.lockDeterminationsSubsection);
-router.post("/:id/determinations/lock-all-technical-subsections", verifyToken, requireRole(businessCaseRoles), ctrl.lockAllDeterminationsTechnicalSubsections);
-router.post("/:id/determinations/request-unlock-subsection", verifyToken, requireRole(businessCaseRoles), ctrl.requestDeterminationsSubsectionUnlock);
-router.post("/:id/determinations/resolve-unlock-subsection", verifyToken, requireRole(["jefe_comercial"]), ctrl.resolveDeterminationsSubsectionUnlock);
-router.post("/:id/determinations/reopen-commercial", verifyToken, requireRole(["jefe_comercial"]), ctrl.reopenDeterminationsCommercial);
-router.post("/:id/determinations/renew-commercial-window", verifyToken, requireRole(["jefe_comercial"]), ctrl.renewDeterminationsCommercialWindow);
+router.post("/:id/determinations/lock-subsection", verifyToken, actAsBackofficeComercialOnPrivateBc, requireRole(businessCaseRoles), ctrl.lockDeterminationsSubsection);
+router.post("/:id/determinations/lock-all-technical-subsections", verifyToken, actAsBackofficeComercialOnPrivateBc, requireRole(businessCaseRoles), ctrl.lockAllDeterminationsTechnicalSubsections);
+router.post("/:id/determinations/request-unlock-subsection", verifyToken, actAsBackofficeComercialOnPrivateBc, requireRole(businessCaseRoles), ctrl.requestDeterminationsSubsectionUnlock);
+router.post("/:id/determinations/resolve-unlock-subsection", verifyToken, actAsBackofficeComercialOnPrivateBc, requireRole(["jefe_comercial"]), ctrl.resolveDeterminationsSubsectionUnlock);
+router.post("/:id/determinations/reopen-commercial", verifyToken, actAsBackofficeComercialOnPrivateBc, requireRole(["jefe_comercial"]), ctrl.reopenDeterminationsCommercial);
+router.post("/:id/determinations/renew-commercial-window", verifyToken, actAsBackofficeComercialOnPrivateBc, requireRole(["jefe_comercial"]), ctrl.renewDeterminationsCommercialWindow);
 router.post(
   "/:id/determinations/parse-quantities-file",
-  verifyToken,
+  verifyToken, actAsBackofficeComercialOnPrivateBc,
   requireRole(["backoffice_comercial", "jefe_comercial"]),
   upload.single("file"),
   ctrl.parseDeterminationsQuantitiesFile,
 );
 router.post(
   "/:id/determinations/stat-document",
-  verifyToken,
+  verifyToken, actAsBackofficeComercialOnPrivateBc,
   requireRole(businessCaseRoles),
   upload.single("file"),
   ctrl.uploadDeterminationsStatDocument,
 );
 router.post(
   "/:id/determinations/inspection-request",
-  verifyToken,
+  verifyToken, actAsBackofficeComercialOnPrivateBc,
   requireRole(businessCaseRoles),
   ctrl.requestEnvironmentInspection,
 );
@@ -332,7 +334,7 @@ router.post(
 );
 router.post(
   "/:id/determinations",
-  verifyToken,
+  verifyToken, actAsBackofficeComercialOnPrivateBc,
   requireRole(businessCaseRoles),
   validateDeterminationEquipment,
   validateEquipmentCapacity,
@@ -340,7 +342,7 @@ router.post(
 );
 router.put(
   "/:id/determinations/:detId",
-  verifyToken,
+  verifyToken, actAsBackofficeComercialOnPrivateBc,
   requireRole(businessCaseRoles),
   validateDeterminationEquipment,
   validateEquipmentCapacity,
@@ -348,7 +350,7 @@ router.put(
 );
 router.delete(
   "/:id/determinations/:detId",
-  verifyToken,
+  verifyToken, actAsBackofficeComercialOnPrivateBc,
   requireRole(businessCaseRoles),
   ctrl.removeDetermination,
 );
@@ -380,45 +382,45 @@ router.post("/sheets/clear-template-cache", verifyToken, requireRole(adminRoles)
 router.get("/:id/ui-guidance", verifyToken, requireRole(businessCaseRoles), ctrl.getUIGuidance);
 router.get(
   "/:id/offer-workspace",
-  verifyToken,
-  requireRole(["comercial", "asesor_comercial", "analista_comercial", "acp_comercial", "jefe_comercial"]),
+  verifyToken, actAsBackofficeComercialOnPrivateBc,
+  requireRole(["comercial", "asesor_comercial", "analista_comercial", "acp_comercial", "jefe_comercial", "backoffice_comercial"]),
   ctrl.getOfferWorkspace,
 );
 router.post(
   "/:id/offer-workspace/draft",
-  verifyToken,
-  requireRole(["acp_comercial", "jefe_comercial"]),
+  verifyToken, actAsBackofficeComercialOnPrivateBc,
+  requireRole(["acp_comercial", "jefe_comercial", "backoffice_comercial"]),
   ctrl.createOfferDraft,
 );
 router.post(
   "/:id/offer-workspace/:offerId/publish",
-  verifyToken,
-  requireRole(["acp_comercial", "jefe_comercial"]),
+  verifyToken, actAsBackofficeComercialOnPrivateBc,
+  requireRole(["acp_comercial", "jefe_comercial", "backoffice_comercial"]),
   upload.single("file"),
   ctrl.publishOfferVersion,
 );
 router.post(
   "/:id/offer-workspace/:offerId/send-signed",
-  verifyToken,
-  requireRole(["acp_comercial", "jefe_comercial"]),
+  verifyToken, actAsBackofficeComercialOnPrivateBc,
+  requireRole(["acp_comercial", "jefe_comercial", "backoffice_comercial"]),
   upload.single("file"),
   ctrl.sendSignedOfferVersion,
 );
 router.post(
   "/:id/offer-workspace/:offerId/regenerate",
-  verifyToken,
-  requireRole(["acp_comercial", "jefe_comercial"]),
+  verifyToken, actAsBackofficeComercialOnPrivateBc,
+  requireRole(["acp_comercial", "jefe_comercial", "backoffice_comercial"]),
   ctrl.regenerateOfferVersion,
 );
 router.post(
   "/:id/offer-workspace/:offerId/sync-pricing",
-  verifyToken,
-  requireRole(["acp_comercial", "jefe_comercial"]),
+  verifyToken, actAsBackofficeComercialOnPrivateBc,
+  requireRole(["acp_comercial", "jefe_comercial", "backoffice_comercial"]),
   ctrl.syncOfferPricingAndPdf,
 );
 router.post(
   "/:id/offer-workspace/:offerId/decision",
-  verifyToken,
+  verifyToken, actAsBackofficeComercialOnPrivateBc,
   requireRole(["comercial", "asesor_comercial", "analista_comercial"]),
   upload.single("file"),
   ctrl.decideOfferVersion,
@@ -516,10 +518,10 @@ router.post("/:id/investments/values/:catalogId/quotation-files/reuse", verifyTo
 router.get("/:id/investments/values/assignees", verifyToken, requireRole(investmentValuesRoles), ctrl.getInvestmentQuotationAssignees);
 router.post("/:id/investments/values/assignment", verifyToken, requireRole(investmentValuesRoles), ctrl.assignInvestmentQuotation);
 router.post("/:id/investments/values/request-quotation", verifyToken, requireRole(investmentValuesRoles), ctrl.requestInvestmentQuotation);
-router.get("/:id/consumption-items", verifyToken, requireRole(businessCaseRoles), ctrl.getConsumptionItems);
-router.put("/:id/consumption-items", verifyToken, requireRole(businessCaseRoles), ctrl.saveConsumptionItems);
-router.patch("/:id/consumption-items/:itemKey", verifyToken, requireRole(businessCaseRoles), ctrl.patchConsumptionItem);
-router.post("/:id/consumption-items/sync-from-sheet", verifyToken, requireRole(businessCaseRoles), ctrl.syncConsumptionFromSheet);
+router.get("/:id/consumption-items", verifyToken, actAsBackofficeComercialOnPrivateBc, requireRole(businessCaseRoles), ctrl.getConsumptionItems);
+router.put("/:id/consumption-items", verifyToken, actAsBackofficeComercialOnPrivateBc, requireRole(businessCaseRoles), ctrl.saveConsumptionItems);
+router.patch("/:id/consumption-items/:itemKey", verifyToken, actAsBackofficeComercialOnPrivateBc, requireRole(businessCaseRoles), ctrl.patchConsumptionItem);
+router.post("/:id/consumption-items/sync-from-sheet", verifyToken, actAsBackofficeComercialOnPrivateBc, requireRole(businessCaseRoles), ctrl.syncConsumptionFromSheet);
 router.get("/:id/dispatch-workspace", verifyToken, requireRole(businessCaseRoles), ctrl.getDispatchWorkspace);
 router.put(
   "/:id/dispatch-workspace/commercial-plan",

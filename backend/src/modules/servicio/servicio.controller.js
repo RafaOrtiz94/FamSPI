@@ -578,6 +578,18 @@ const ensureTechnicalActivitiesTable = async () => {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
   `);
+  await db.query(`
+    ALTER TABLE servicio.cronograma_actividades_tecnicas
+      ADD COLUMN IF NOT EXISTS execution_status TEXT NOT NULL DEFAULT 'pendiente',
+      ADD COLUMN IF NOT EXISTS execution_observations TEXT,
+      ADD COLUMN IF NOT EXISTS execution_recorded_at TIMESTAMPTZ,
+      ADD COLUMN IF NOT EXISTS execution_recorded_by INTEGER REFERENCES public.users(id) ON DELETE SET NULL,
+      ADD COLUMN IF NOT EXISTS reschedule_proposed_date DATE,
+      ADD COLUMN IF NOT EXISTS reschedule_observations TEXT,
+      ADD COLUMN IF NOT EXISTS reschedule_status TEXT NOT NULL DEFAULT 'none',
+      ADD COLUMN IF NOT EXISTS reschedule_reviewed_by INTEGER REFERENCES public.users(id) ON DELETE SET NULL,
+      ADD COLUMN IF NOT EXISTS reschedule_reviewed_at TIMESTAMPTZ;
+  `);
   await db.query(
     `CREATE INDEX IF NOT EXISTS idx_cronograma_actividades_tecnicas_activity_date
       ON servicio.cronograma_actividades_tecnicas (activity_date, status)`,
@@ -602,6 +614,9 @@ const listActividadesTecnicas = async (req, res) => {
           a.title,
           a.notes,
           a.status,
+          a.execution_status,
+          a.execution_observations,
+          a.execution_recorded_at,
           a.source_type,
           a.source_id,
           a.created_by,
@@ -761,6 +776,7 @@ const updateActividadTecnica = async (req, res) => {
 
 const getTechnicalScheduleFeedController = async (req, res) => {
   try {
+    await ensureTechnicalActivitiesTable();
     const data = await getTechnicalScheduleFeed({
       user: req.user,
       from: req.query?.from,
@@ -1906,6 +1922,47 @@ const postCorrectiveCaseActionController = async (req, res) => {
 // ===============================================================
 // ✅ EXPORTS
 // ===============================================================
+const registrarResultadoActividadTecnica = async (req, res) => {
+  try {
+    await ensureTechnicalActivitiesTable();
+    const id = Number(req.params.id);
+    const result = String(req.body?.result || '').toLowerCase();
+    const allowed = ['realizada', 'no_realizada', 'reprogramada', 'cancelada'];
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ ok: false, error: 'Actividad invalida' });
+    if (!allowed.includes(result)) return res.status(400).json({ ok: false, error: 'Resultado no permitido' });
+    const observations = String(req.body?.observations || '').trim() || null;
+    const proposedDate = String(req.body?.proposed_date || '').slice(0, 10);
+    if (result === 'reprogramada' && !/^\d{4}-\d{2}-\d{2}$/.test(proposedDate)) return res.status(400).json({ ok: false, error: 'Debes indicar la nueva fecha propuesta' });
+    const { rows: current } = await db.query('SELECT * FROM servicio.cronograma_actividades_tecnicas WHERE id = $1', [id]);
+    if (!current.length) return res.status(404).json({ ok: false, error: 'La actividad no existe' });
+    const ownerId = current[0].user_id ? Number(current[0].user_id) : null;
+    const roles = Array.isArray(req.user?.roles) ? req.user.roles : [req.user?.role];
+    const isChief = roles.some((role) => ['jefe_servicio', 'jefe_servicio_tecnico', 'admin', 'administrador'].includes(String(role || '').toLowerCase()));
+    if (!isChief && ownerId !== Number(req.user?.id)) return res.status(403).json({ ok: false, error: 'Solo el tecnico asignado puede registrar el resultado' });
+    const { rows } = await db.query(`UPDATE servicio.cronograma_actividades_tecnicas SET execution_status = $1, execution_observations = $2, execution_recorded_at = NOW(), execution_recorded_by = $3, reschedule_proposed_date = CASE WHEN $1 = 'reprogramada' THEN $5::date ELSE reschedule_proposed_date END, reschedule_observations = CASE WHEN $1 = 'reprogramada' THEN $2 ELSE reschedule_observations END, reschedule_status = CASE WHEN $1 = 'reprogramada' THEN 'pending' ELSE reschedule_status END, updated_at = NOW() WHERE id = $4 RETURNING *`, [result, observations, req.user?.id || null, id, result === 'reprogramada' ? proposedDate : null]);
+    const chiefIds = await getActiveUserIdsByRoles(['jefe_servicio', 'jefe_servicio_tecnico']);
+    await notifyServiceUsers({ userIds: result === 'reprogramada' ? chiefIds : [ownerId], skipUserId: req.user?.id, source: 'servicio.cronograma.resultado', title: result === 'reprogramada' ? 'Reprogramacion pendiente de aprobacion' : 'Resultado de actividad registrado', message: result === 'reprogramada' ? `La actividad «${current[0].title}» solicita nueva fecha ${proposedDate}.` : `Se registro el resultado «${result}» de «${current[0].title}».`, meta: { activity_id: id, result } });
+    res.json({ ok: true, row: rows[0] });
+  } catch (err) {
+    console.error('Error registrando resultado de actividad tecnica:', err);
+    res.status(500).json({ ok: false, error: 'Error al registrar el resultado de la actividad' });
+  }
+};
+
+const revisarReprogramacionActividad = async (req, res) => {
+  try {
+    await ensureTechnicalActivitiesTable();
+    const id = Number(req.params.id); const decision = String(req.body?.decision || '').toLowerCase();
+    if (!['approved', 'rejected'].includes(decision)) return res.status(400).json({ ok: false, error: 'Decision no permitida' });
+    const roles = Array.isArray(req.user?.roles) ? req.user.roles : [req.user?.role];
+    if (!roles.some((role) => ['jefe_servicio', 'jefe_servicio_tecnico', 'admin', 'administrador'].includes(String(role || '').toLowerCase()))) return res.status(403).json({ ok: false, error: 'Solo jefe_servicio puede revisar la reprogramacion' });
+    const { rows } = await db.query(`UPDATE servicio.cronograma_actividades_tecnicas SET reschedule_status = $1, reschedule_reviewed_by = $2, reschedule_reviewed_at = NOW(), activity_date = CASE WHEN $1 = 'approved' THEN reschedule_proposed_date ELSE activity_date END, updated_at = NOW() WHERE id = $3 AND reschedule_status = 'pending' RETURNING *`, [decision, req.user?.id || null, id]);
+    if (!rows.length) return res.status(404).json({ ok: false, error: 'No hay una reprogramacion pendiente' });
+    await notifyServiceUsers({ userIds: [Number(rows[0].user_id)], skipUserId: req.user?.id, source: 'servicio.cronograma.reprogramacion', title: decision === 'approved' ? 'Reprogramacion aprobada' : 'Reprogramacion rechazada', message: decision === 'approved' ? `La nueva fecha de «${rows[0].title}» fue aprobada.` : `La nueva fecha de «${rows[0].title}» fue rechazada.`, meta: { activity_id: id, decision } });
+    res.json({ ok: true, row: rows[0] });
+  } catch (err) { res.status(500).json({ ok: false, error: 'Error al revisar la reprogramacion' }); }
+};
+
 module.exports = {
   getCapacitaciones,
   createCapacitacion,
@@ -1916,6 +1973,8 @@ module.exports = {
   listActividadesTecnicas,
   createActividadTecnica,
   updateActividadTecnica,
+  registrarResultadoActividadTecnica,
+  revisarReprogramacionActividad,
   getTechnicalScheduleFeed: getTechnicalScheduleFeedController,
   getActionQueue: getActionQueueController,
   getEquipos,

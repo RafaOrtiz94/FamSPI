@@ -2,15 +2,18 @@
 // lo que requiere acción hoy —actividades, leads, cierres y Blue Sheets— con acceso directo a cada
 // registro, y el embudo como contexto subordinado.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
-import { FiArrowRight, FiCalendar, FiFileText, FiPlus, FiTarget, FiUser } from "react-icons/fi";
+import { Link, useNavigate } from "react-router-dom";
+import { FiAlertCircle, FiArrowRight, FiCalendar, FiCheckSquare, FiFileText, FiFlag, FiPlus, FiTarget, FiTrendingUp, FiUser, FiZap } from "react-icons/fi";
 import {
   fetchActivities, fetchBlueSheets, fetchCrmDashboard, fetchCrmPipeline, fetchLeads, fetchNextActions, fetchOpportunities, fetchSalesGoals,
 } from "../../../core/api/crmFamApi";
 import { useAuth } from "../../../core/auth/AuthContext";
 import { useUI } from "../../../core/ui/UIContext";
 import { ActivityFormModal } from "../components/ActivityModals";
-import { Badge, Btn, cx, EmptyState, ErrorNote, PageHeader, Panel, SkeletonRows, StatStrip, Tabs } from "../ui/kit";
+import { StatTile } from "../../../core/ui/components/PageKit";
+import { firstName } from "../../../core/utils/personName";
+import { greeting } from "../../comercial/components/dashboard/homeKit";
+import { Badge, Btn, cx, EmptyState, ErrorNote, PageHeader, Panel, SkeletonRows, Tabs } from "../ui/kit";
 import { daysFromToday, errorMessage, longDay, money, number, relativeDay, time } from "../ui/format";
 import { activityType, blueSheetStatus, isOpenActivity } from "../ui/status";
 import { accountBlueSheetPath } from "../ui/paths";
@@ -28,15 +31,15 @@ const listOf = (res) => (Array.isArray(res) ? res : res?.data || []);
 function WorkRow({ to, icon: Icon, title, meta, when, whenTone, right }) {
   return (
     <li>
-      <Link to={to} className="group flex items-center gap-3 px-4 py-3 transition-colors duration-100 hover:bg-fam-subtle sm:px-5">
-        <Icon className="h-4 w-4 shrink-0 text-fam-muted" aria-hidden="true" />
+      <Link to={to} className="group flex items-center gap-3 px-4 py-3 transition-colors duration-100 hover:bg-slate-50 sm:px-5">
+        <Icon className="h-4 w-4 shrink-0 text-slate-600" aria-hidden="true" />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-medium text-fam-text">{title}</span>
-          {meta && <span className="block truncate text-[13px] text-fam-muted">{meta}</span>}
+          <span className="block truncate text-sm font-medium text-slate-900">{title}</span>
+          {meta && <span className="block truncate text-[13px] text-slate-600">{meta}</span>}
         </span>
-        {right && <span className="fam-numeric hidden shrink-0 text-sm text-fam-text sm:block">{right}</span>}
+        {right && <span className="fam-numeric hidden shrink-0 text-sm text-slate-900 sm:block">{right}</span>}
         {when && <Badge tone={whenTone}>{when}</Badge>}
-        <FiArrowRight className="h-4 w-4 shrink-0 text-fam-muted opacity-0 transition-opacity duration-100 group-hover:opacity-100 group-focus-visible:opacity-100" aria-hidden="true" />
+        <FiArrowRight className="h-4 w-4 shrink-0 text-slate-600 opacity-0 transition-opacity duration-100 group-hover:opacity-100 group-focus-visible:opacity-100" aria-hidden="true" />
       </Link>
     </li>
   );
@@ -45,19 +48,20 @@ function WorkRow({ to, icon: Icon, title, meta, when, whenTone, right }) {
 function WorkGroup({ title, count, tone, children, moreTo, moreLabel }) {
   return (
     <div>
-      <div className="flex items-center justify-between gap-3 border-b border-fam-border bg-fam-canvas px-4 py-2 sm:px-5">
-        <h3 className="text-[13px] font-semibold text-fam-text">
-          {title} <span className={cx("fam-numeric ml-1 font-normal", tone === "danger" ? "text-fam-danger" : "text-fam-muted")}>{count}</span>
+      <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-4 py-2 sm:px-5">
+        <h3 className="text-[13px] font-semibold text-slate-900">
+          {title} <span className={cx("fam-numeric ml-1 font-normal", tone === "danger" ? "text-rose-700" : "text-slate-600")}>{count}</span>
         </h3>
-        {moreTo && <Link to={moreTo} className="text-[13px] text-fam-action underline underline-offset-2">{moreLabel}</Link>}
+        {moreTo && <Link to={moreTo} className="-my-2 inline-flex min-h-[40px] items-center text-[13px] font-medium text-blue-600 hover:text-blue-700 sm:min-h-0">{moreLabel}</Link>}
       </div>
-      <ul className="divide-y divide-fam-border">{children}</ul>
+      <ul className="divide-y divide-slate-200">{children}</ul>
     </div>
   );
 }
 
 export default function CrmDashboardPage() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const isManager = String(user?.role || "").split(",").map((r) => r.trim().toLowerCase()).some((r) => MANAGER_ROLES.includes(r));
   const { showToast } = useUI();
   const [scope, setScope] = useState("mine"); // un manager puede mirar al equipo completo
@@ -155,8 +159,8 @@ export default function CrmDashboardPage() {
   return (
     <div className="flex min-w-0 flex-col">
       <PageHeader
-        title="Mi día"
-        context={longDay().replace(/^./, (c) => c.toUpperCase())}
+        title={`${greeting()}${firstName(user) ? `, ${firstName(user)}` : ""}`}
+        context={`${longDay().replace(/^./, (c) => c.toUpperCase())} · Mi día en el CRM`}
         actions={(
           <>
             <Btn to={`${BASE}/leads`} icon={FiUser}>Leads</Btn>
@@ -174,44 +178,70 @@ export default function CrmDashboardPage() {
         )}
       </PageHeader>
 
-      <StatStrip
-        className="mb-6"
-        items={[
-          { label: "Requiere tu acción", value: state.loading ? "—" : `${number(totalPending)}${state.activities.length >= ACTIVITY_LIMIT ? "+" : ""}`, hint: "actividades, leads, cierres y Blue Sheets", tone: work.overdue.length ? "danger" : undefined },
-          { label: "Pipeline abierto", value: state.summary ? money(openStats.total_amount) : "—", hint: `${number(openStats.count)} oportunidad(es) abierta(s)`, to: `${BASE}/opportunities` },
-          { label: "Acciones del Blue Sheet", value: state.summary ? number(state.summary.my_open_actions) : "—", hint: "asignadas a ti, sin cerrar" },
-          ...(goal && goal.target_amount !== null ? [{
-            label: "Tu meta del mes",
-            value: `${goal.progress_pct ?? 0}%`,
-            hint: `${money(goal.sold_amount)} de ${money(goal.target_amount)}${goal.required_pipeline_amount ? ` · genera ${money(goal.required_pipeline_amount)} en pipeline` : ""}`,
-          }] : []),
-        ]}
-      />
+      <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatTile
+          index={0}
+          icon={work.overdue.length ? FiAlertCircle : FiZap}
+          tone={work.overdue.length ? "bg-rose-50 text-rose-600" : "bg-blue-50 text-blue-600"}
+          label="Te toca"
+          value={state.loading ? "—" : `${number(totalPending)}${state.activities.length >= ACTIVITY_LIMIT ? "+" : ""}`}
+          hint={work.overdue.length ? `${number(work.overdue.length)} actividad(es) vencida(s)` : "actividades, leads, cierres y Blue Sheets"}
+        />
+        <StatTile
+          index={1}
+          icon={FiTrendingUp}
+          tone="bg-sky-50 text-sky-600"
+          label="Pipeline abierto"
+          value={state.summary ? money(openStats.total_amount) : "—"}
+          hint={`${number(openStats.count)} oportunidad(es) abierta(s)`}
+          onClick={() => navigate(`${BASE}/opportunities`)}
+        />
+        <StatTile
+          index={2}
+          icon={FiCheckSquare}
+          tone="bg-indigo-50 text-indigo-600"
+          label="Acciones del Blue Sheet"
+          value={state.summary ? number(state.summary.my_open_actions) : "—"}
+          hint="asignadas a ti, sin cerrar"
+        />
+        <StatTile
+          index={3}
+          icon={FiFlag}
+          tone="bg-emerald-50 text-emerald-600"
+          label="Tu meta del mes"
+          value={goal && goal.target_amount !== null ? `${goal.progress_pct ?? 0}%` : "—"}
+          hint={goal && goal.target_amount !== null
+            ? `${money(goal.sold_amount)} de ${money(goal.target_amount)}${goal.required_pipeline_amount ? ` · genera ${money(goal.required_pipeline_amount)} en pipeline` : ""}`
+            : "Sin meta asignada este mes"}
+        />
+      </div>
 
       {next.items.length > 0 && (
         <Panel
           title="Qué atender primero"
+          icon={FiTarget}
+          tone="bg-amber-50 text-amber-600"
           hint={`Las ${next.items.length} oportunidades más urgentes ${scope === "team" ? "del equipo" : "de tu cartera"}, por lo que está detenido o por vencer`}
           flush
           className="mb-6"
         >
-          <ol className="mb-0 list-none divide-y divide-fam-border pl-0">
+          <ol className="mb-0 list-none divide-y divide-slate-200 pl-0">
             {next.items.map((item, index) => (
               <li key={item.opportunity_id}>
-                <Link to={`${BASE}/opportunities/${item.opportunity_id}`} className="group flex items-start gap-3 px-4 py-3 transition-colors duration-100 hover:bg-fam-subtle sm:px-5">
-                  <span className="fam-numeric mt-0.5 w-5 shrink-0 text-right text-[13px] text-fam-muted">{index + 1}</span>
+                <Link to={`${BASE}/opportunities/${item.opportunity_id}`} className="group flex items-start gap-3 px-4 py-3 transition-colors duration-100 hover:bg-slate-50 sm:px-5">
+                  <span className="fam-numeric mt-0.5 w-5 shrink-0 text-right text-[13px] text-slate-600">{index + 1}</span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium text-fam-text">{item.name}</span>
-                    <span className={cx("block text-[13px]", URGENT_CODES.includes(item.code) ? "text-fam-danger" : "text-fam-text")}>{item.reason}</span>
-                    <span className="block text-[13px] text-fam-muted">
+                    <span className="block truncate text-sm font-medium text-slate-900">{item.name}</span>
+                    <span className={cx("block text-[13px]", URGENT_CODES.includes(item.code) ? "text-rose-700" : "text-slate-900")}>{item.reason}</span>
+                    <span className="block text-[13px] text-slate-600">
                       {item.action}{item.more.length > 0 ? ` · Además: ${item.more.join("; ").toLowerCase()}` : ""}
                     </span>
-                    <span className="block truncate text-xs text-fam-muted">
+                    <span className="block truncate text-xs text-slate-600">
                       {[item.account_name || "Sin cuenta", item.stage_name, scope === "team" ? item.owner_name : null].filter(Boolean).join(" · ")}
                     </span>
                   </span>
-                  {item.estimated_amount != null && <span className="fam-numeric hidden shrink-0 text-sm text-fam-text sm:block">{money(item.estimated_amount)}</span>}
-                  <FiArrowRight className="mt-1 h-4 w-4 shrink-0 text-fam-muted opacity-0 transition-opacity duration-100 group-hover:opacity-100 group-focus-visible:opacity-100" aria-hidden="true" />
+                  {item.estimated_amount != null && <span className="fam-numeric hidden shrink-0 text-sm text-slate-900 sm:block">{money(item.estimated_amount)}</span>}
+                  <FiArrowRight className="mt-1 h-4 w-4 shrink-0 text-slate-600 opacity-0 transition-opacity duration-100 group-hover:opacity-100 group-focus-visible:opacity-100" aria-hidden="true" />
                 </Link>
               </li>
             ))}
@@ -220,7 +250,7 @@ export default function CrmDashboardPage() {
       )}
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
-        <Panel title="Requiere tu acción" flush>
+        <Panel title="Te toca" hint="Lo que espera una acción tuya hoy" icon={FiZap} tone="bg-blue-50 text-blue-600" flush>
           <ErrorNote message={state.error} onRetry={load} className="m-4" />
           {state.loading ? (
             <SkeletonRows rows={7} />
@@ -300,24 +330,24 @@ export default function CrmDashboardPage() {
           )}
         </Panel>
 
-        <Panel title="Embudo por fase" hint="Oportunidades abiertas" actions={<Btn variant="link" to={`${BASE}/opportunities`}>Abrir</Btn>}>
+        <Panel title="Embudo por fase" hint="Oportunidades abiertas" icon={FiTrendingUp} actions={<Btn size="sm" to={`${BASE}/opportunities`}>Abrir</Btn>}>
           {state.loading ? (
             <SkeletonRows rows={4} />
           ) : state.pipeline.length === 0 ? (
-            <p className="text-sm text-fam-muted">No se pudo cargar el embudo.</p>
+            <p className="text-sm text-slate-600">No se pudo cargar el embudo.</p>
           ) : (
             <ol className="space-y-3">
               {state.pipeline.map((s) => (
                 <li key={s.id}>
                   <div className="flex items-baseline justify-between gap-3">
-                    <span className="min-w-0 truncate text-sm text-fam-text">{s.name}</span>
-                    <span className="fam-numeric shrink-0 text-sm text-fam-text">{money(s.total_amount)}</span>
+                    <span className="min-w-0 truncate text-sm text-slate-900">{s.name}</span>
+                    <span className="fam-numeric shrink-0 text-sm text-slate-900">{money(s.total_amount)}</span>
                   </div>
                   <div className="mt-1 flex items-center gap-2">
-                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-fam-subtle" aria-hidden="true">
-                      <div className="h-full rounded-full bg-fam-action" style={{ width: `${(Number(s.total_amount || 0) / maxStage) * 100}%` }} />
+                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100" aria-hidden="true">
+                      <div className="h-full rounded-full bg-blue-600" style={{ width: `${(Number(s.total_amount || 0) / maxStage) * 100}%` }} />
                     </div>
-                    <span className="fam-numeric w-16 shrink-0 text-right text-xs text-fam-muted">{number(s.opportunity_count)} opp.</span>
+                    <span className="fam-numeric w-16 shrink-0 text-right text-xs text-slate-600">{number(s.opportunity_count)} opp.</span>
                   </div>
                 </li>
               ))}

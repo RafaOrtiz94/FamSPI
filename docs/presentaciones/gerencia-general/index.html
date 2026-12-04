@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mapa del sistema SPI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* VOICE work: presentación ejecutiva para Gerencia General, clara y ordenada
+   IDEA un plano de líneas de proceso, como el mapa de una red de transporte: cada carril es una línea, cada módulo una estación
+   PICTURE el mapa completo del flujo del SPI, con conexiones entre carriles; al tocar una estación se abre su ficha
+   COLOUR blanco, tinta azul noche, azul cielo de SPI como dominante, un color por carril; noche #0d1422
+   TYPE Space Grotesk para títulos y estaciones + Inter para el texto
+   LAYOUT laptop: título arriba, mapa a lo ancho con carriles horizontales; ficha superpuesta con captura a la izquierda; teléfono: carriles apilados y ficha a pantalla completa */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d1422);--ink:light-dark(#10203a,#e6edf7);--soft:light-dark(#4a5a73,#a8b6cc);--line:light-dark(#d9e2ee,#26344c);--card:light-dark(#ffffff,#141e30);--wash:light-dark(#f2f8fd,#111b2c);--sky:light-dark(#0284c7,#38bdf8);--c-control:light-dark(#4f46e5,#8b85ff);--c-vender:light-dark(#0284c7,#38bdf8);--c-compras:light-dark(#1d4ed8,#6b93ff);--c-abastecer:light-dark(#0f766e,#2dd4bf);--c-personas:light-dark(#c2410c,#fb923c);--c-motores:light-dark(#475569,#94a3b8)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,.st b{font-family:"Space Grotesk",Inter,sans-serif;letter-spacing:-.02em}
+.band{padding-block:clamp(24px,3.5vw,48px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+header.band{background:var(--wash);border-bottom:1px solid var(--line);padding-bottom:28px}
+.top{display:flex;flex-wrap:wrap;gap:20px 40px;align-items:end;justify-content:space-between}
+h1{font-size:clamp(32px,4.4vw,50px);line-height:1.05;margin:0;text-wrap:balance;max-width:24ch}
+.lead{color:var(--soft);font-size:17px;max-width:60ch;margin:12px 0 0}
+.facts{display:flex;gap:28px;flex-wrap:wrap}
+.facts div{display:flex;flex-direction:column}
+.facts b{font:600 clamp(28px,3vw,38px)/1 "Space Grotesk",sans-serif}
+.facts span{color:var(--soft);font-size:14px}
+.btn{font:600 16px Inter,sans-serif;min-height:44px;padding:0 20px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+.btn.go{background:var(--sky);border-color:var(--sky);color:#fff}
+.btn:focus-visible,.st:focus-visible,.dot:focus-visible{outline:3px solid var(--sky);outline-offset:2px}
+.map{position:relative;margin-top:8px}
+.map>svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.lane{position:relative;display:grid;grid-template-columns:210px minmax(0,1fr);gap:18px;align-items:center;padding:16px 0;border-bottom:1px dashed var(--line)}
+.lane:last-child{border-bottom:0}
+.lname{border-left:5px solid var(--c);padding-left:12px}
+.lname h2{font-size:19px;margin:0;line-height:1.15}
+.lname p{margin:4px 0 0;color:var(--soft);font-size:14px;line-height:1.4}
+.stations{display:flex;flex-wrap:wrap;gap:14px 34px;align-items:stretch}
+.st{position:relative;z-index:1;display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;width:162px;padding:12px 14px;border-radius:14px;border:1.5px solid color-mix(in srgb,var(--c) 45%,var(--line));background:var(--card);color:var(--ink);cursor:pointer;font:14px/1.35 Inter,sans-serif;transition:transform .15s,box-shadow .15s}
+.st:hover{transform:translateY(-2px);box-shadow:0 8px 20px color-mix(in srgb,var(--c) 22%,transparent)}
+.st .n{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--c);color:#fff;font:600 13px Inter,sans-serif}
+.st b{font-size:16px;line-height:1.15}
+.st small{color:var(--soft);font-size:13px}
+.st.ext{border-style:dashed}
+.st.seen{background:color-mix(in srgb,var(--c) 9%,var(--card))}
+.st.on{box-shadow:0 0 0 3px var(--c)}
+.lane .stations .st+.st::before{content:"";position:absolute;left:-30px;top:50%;width:24px;border-top:2px solid color-mix(in srgb,var(--c) 60%,transparent)}
+.lane.flat .stations .st+.st::before,.st.brk::before{display:none}
+.lane{padding:22px 0}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:2px}
+.chips span{font-size:13px;padding:5px 10px;border-radius:999px;border:1px solid var(--line);color:var(--soft);background:var(--card)}
+.legend{display:flex;flex-wrap:wrap;gap:8px 22px;color:var(--soft);font-size:14px;margin-top:18px}
+.legend i{display:inline-block;width:26px;border-top:2px dashed var(--sky);vertical-align:middle;margin-right:6px}
+.legend i.s{border-top-style:solid;border-color:var(--soft)}
+.note{font-size:13px;color:var(--soft);margin-top:10px}
+/* ficha */
+.sheet{position:fixed;inset:0;z-index:20;display:none;background:color-mix(in srgb,var(--ink) 35%,transparent);padding:max(2vw,10px)}
+.sheet.open{display:grid;place-items:center}
+.panel{width:min(1240px,100%);max-height:100%;overflow:auto;background:var(--bg);border-radius:20px;border-top:8px solid var(--c);box-shadow:0 30px 80px rgba(0,0,0,.25);display:flex;flex-direction:column}
+.ph{display:flex;gap:16px;align-items:start;justify-content:space-between;padding:22px 26px 10px}
+.ph .k{color:var(--c);font-weight:600;font-size:14px;margin:0}
+.ph h2{font-size:clamp(28px,3.4vw,42px);line-height:1.05;margin:4px 0 0}
+.x{width:44px;height:44px;flex:none;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:22px;cursor:pointer}
+.pb{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:26px;padding:8px 26px 20px}
+.shot{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--wash);aspect-ratio:16/9;display:grid;place-items:center}
+.shot img{width:100%;height:100%;object-fit:cover;object-position:top;display:block}
+.shot .ph0{padding:24px;text-align:center;color:var(--soft)}
+.meta{display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:12px;font-size:14px;color:var(--soft)}
+.meta code{color:var(--c);font-size:14px;overflow-wrap:anywhere}
+.para{font-size:19px;line-height:1.45;margin:14px 0 0;color:var(--ink)}
+.blk h3{font-size:18px;margin:0 0 8px;color:var(--c)}
+.blk{padding:14px 0;border-top:1px solid var(--line)}
+.blk:first-child{border-top:0;padding-top:0}
+.blk ol,.blk ul{margin:0;padding-left:22px}
+.blk li{margin:4px 0}
+.inno{background:color-mix(in srgb,var(--c) 10%,var(--card));border:1px solid color-mix(in srgb,var(--c) 35%,var(--line));border-radius:14px;padding:14px 16px}
+.inno p{margin:0}
+.pf{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:14px 26px 20px;border-top:1px solid var(--line);margin-top:auto}
+.rail{display:flex;flex-wrap:wrap;gap:6px;flex:1;justify-content:center}
+.dot{width:14px;height:14px;border-radius:50%;border:0;padding:0;background:color-mix(in srgb,var(--dc) 30%,var(--line));cursor:pointer}
+.dot.on{background:var(--dc);transform:scale(1.35)}
+.count{font-size:14px;color:var(--soft);white-space:nowrap}
+@media(max-width:860px){.lane{grid-template-columns:minmax(0,1fr);gap:10px}.map>svg{display:none}.stations{gap:10px}.st{width:calc(50% - 5px)}.lane .stations .st+.st::before{display:none}.pb{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.sheet{padding:0}.panel{border-radius:0;height:100%}.ph,.pb,.pf{padding-inline:16px}.rail{order:3;flex-basis:100%}}
+@media(prefers-reduced-motion:reduce){.st{transition:none}.st:hover{transform:none}#flow path{animation:none!important}}
+@keyframes dash{to{stroke-dashoffset:-24}}
+</style>
+</head>
+<body>
+<header class="band">
+<div class="wrap top">
+<div>
+<h1>SPI: del primer contacto con el cliente al control de la gerencia</h1>
+<p class="lead">Seis líneas de trabajo conectadas. Toca cualquier módulo para ver para qué sirve, cómo funciona, sus ventajas y lo que trae de nuevo, o recórrelos en orden.</p>
+</div>
+<div>
+<div class="facts" id="facts"></div>
+<div style="display:flex;gap:10px;margin-top:18px;flex-wrap:wrap"><button class="btn go" id="tour">Iniciar recorrido</button></div>
+</div>
+</div>
+</header>
+
+<main class="band">
+<div class="wrap">
+<div class="map" id="map"><svg id="flow" aria-hidden="true"></svg></div>
+<div class="legend"><span><i></i>Un carril alimenta a otro</span><span><i class="s"></i>Orden dentro del carril</span><span>Borde punteado: módulo fuera del menú de Gerencia General</span></div>
+<p class="note">Boceto con capturas del ambiente de pruebas (datos de prueba). Usa las flechas ← → del teclado dentro de una ficha.</p>
+</div>
+</main>
+
+<div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="t">
+<div class="panel" id="panel">
+<div class="ph"><div><p class="k" id="k"></p><h2 id="t"></h2></div><button class="x" id="close" aria-label="Cerrar">×</button></div>
+<div class="pb">
+<div><div class="shot" id="shot"></div><div class="meta" id="meta"></div><p class="para" id="para"></p></div>
+<div>
+<div class="blk"><h3>Cómo funciona</h3><ol id="como"></ol></div>
+<div class="blk"><h3>Ventajas</h3><ul id="vent"></ul></div>
+<div class="blk"><h3>Innovación</h3><div class="inno"><p id="inno"></p></div></div>
+</div>
+</div>
+<div class="pf"><button class="btn" id="prev">← Anterior</button><div class="rail" id="rail"></div><span class="count" id="count"></span><button class="btn go" id="next">Siguiente →</button></div>
+</div>
+</div>
+
+<script>
+{
+const LANES = [
+ {id:'control',sub:'Activos y tiempos por paso',name:'Torre de control',desc:'Lo que la gerencia decide y vigila cada día.'},
+ {id:'vender',name:'Vender',desc:'De la primera visita al negocio evaluado.'},
+ {id:'compras',sub:'Expedientes de compra',name:'Comprar y entregar equipos',desc:'Del contrato al equipo instalado y operando.'},
+ {id:'abastecer',name:'Abastecer al cliente',desc:'Reactivos e insumos dentro de lo contratado.'},
+ {id:'personas',name:'Personas',desc:'Todo el ciclo del colaborador.'},
+ {id:'motores',name:'Motores compartidos',desc:'Servicios que usan todos los procesos.',flat:true,chips:['Chat del proceso con correos trazables','Notificaciones','Documentos en Google Drive','Acceso por módulo y rol','Inicio con Google']}
+];
+const M = [
+ {id:'inicio',sub:'Te toca y panorama del día',lane:'control',name:'Inicio de gerencia',img:'00-inicio',ruta:'/dashboard/gerencia',roles:'Gerencia General',
+  para:'Abre el día con lo que espera la decisión de la gerencia y el estado de compras, ventas y Business Case.',
+  como:['Al entrar, el sistema lleva directo a este inicio.','“Te toca” reúne requisiciones, contratos, proformas, permisos y apelaciones pendientes, lo más antiguo primero.','Los indicadores muestran compras en curso, cumplimiento de visitas y casos esperando factibilidad.','El panorama se exporta a PDF con un botón.'],
+  vent:['Un solo vistazo reemplaza revisar correos y módulos uno por uno','Lo atrasado se ve primero: compras sin movimiento por más de 7 días','Cada pendiente abre directamente la pantalla donde se resuelve'],
+  inno:'La bandeja “Te toca” se calcula con las mismas reglas de permisos del backend: solo aparece lo que la gerencia realmente puede resolver.'},
+ {id:'crm',sub:'Leads, cuentas y embudo',lane:'vender',name:'CRM-FAM',img:'19-crm-fam',ruta:'/dashboard/crm-fam',roles:'Comercial, jefatura, gerencia',
+  para:'Lleva leads, cuentas, contactos y oportunidades del área comercial con la metodología Blue Sheet.',
+  como:['El asesor registra el lead y lo convierte en cuenta y contacto.','La oportunidad avanza por un embudo de seis fases, del análisis al contrato.','Cada oportunidad tiene su Blue Sheet: influencias de compra, banderas rojas y acciones.','“Mi día” muestra lo que requiere acción; gerencia cambia a “Todo el equipo”.'],
+  vent:['Pipeline del equipo sin hojas de cálculo','Búsqueda rápida con Ctrl K','Actividades y campañas en el mismo lugar'],
+  inno:'Metodología de venta estratégica Miller Heiman integrada al sistema, conectada con Work Management para pasar de la oportunidad al trabajo.'},
+ {id:'planes',sub:'Agenda de visitas y cumplimiento',lane:'vender',name:'Aprobación de planes',img:'03-aprobacion-planes',ruta:'/dashboard/comercial/aprobaciones-planificacion',roles:'Jefe comercial, gerencia',
+  para:'Aprueba el cronograma mensual de visitas de cada asesor y mide si se cumplió.',
+  como:['El asesor arma su cronograma del mes con clientes y fechas.','Lo envía a aprobación; el jefe comercial o la gerencia lo aprueba o lo rechaza con observación.','Las visitas reales se marcan en campo.','El sistema calcula el cumplimiento por cliente del mes.'],
+  vent:['Visibilidad de la agenda comercial antes de que ocurra','Cumplimiento medido con visitas reales, no con lo planificado','Historial de cronogramas por asesor'],
+  inno:'El cumplimiento se mide por cliente del mes: si una ciudad se repite en varias semanas, basta una visita, y el porcentaje deja de inflarse.'},
+ {id:'famsheets',sub:'Estrategia de cada oportunidad',lane:'vender',name:'FamSheets',img:'04-famsheets',ruta:'/dashboard/comercial/famsheets',roles:'Comercial, gerencia',
+  para:'Hoja estratégica de cada oportunidad grande: objetivo, influencias, competencia, riesgos y puntuación.',
+  como:['Se crea la hoja con título, objetivo único, cuenta, producto y monto.','Se registran influencias de compra, competidores, banderas rojas y acciones.','Cinco criterios Sí/No/Duda calculan la puntuación de la oportunidad.','La hoja se vincula al Business Case o a la compra que genera.'],
+  vent:['Estrategia comercial escrita y compartida','Dashboard gerencial con pipeline, foco y riesgos','Alertas de oportunidades sin coach o con acciones vencidas'],
+  inno:'Une la estrategia de venta con el expediente operativo: la misma oportunidad se sigue hasta el Business Case y la compra.'},
+ {id:'bc',sub:'¿Conviene el negocio?',lane:'vender',name:'Business Case',img:'02-business-case',ruta:'/dashboard/business-case',roles:'Comercial, financiero, servicio, operaciones, gerencia',
+  para:'Evalúa si conviene instalar un equipo en un cliente: inversión, consumo, rentabilidad y factibilidad de cada área.',
+  como:['Comercial elige equipo y determinaciones del catálogo.','El sistema calcula consumo, inversión y retorno.','Financiero, Servicio y Operaciones dan su factibilidad, cada uno en su pestaña.','El caso viable abre la compra y fija el máximo de entregas.'],
+  vent:['Decisiones con números, no con intuición','Se ve en qué área está detenido cada caso','Chat del proceso con todo el historial'],
+  inno:'Es la puerta de todo el flujo: de un BC viable nacen automáticamente la compra y los techos de entrega de consumibles.'},
+ {id:'contratos',sub:'Aprobación de gerencia',lane:'compras',name:'Contratos y compras',img:'01-contratos',ruta:'/dashboard/gerencia/aprobaciones-contratos',roles:'Gerencia General',
+  para:'Aprueba los contratos firmados por los clientes y sigue las proformas que esperan firma.',
+  como:['Cuando el cliente firma un contrato de compra privada, aparece aquí.','La gerencia lo aprueba o lo rechaza con motivo.','Las proformas firmadas las suben la gerencia o el asesor.','La aprobación habilita la logística del expediente.'],
+  vent:['Ningún equipo sale sin aprobación de gerencia','Lo más antiguo primero','Queda registrado quién aprobó y cuándo'],
+  inno:'La firma de gerencia es un paso del flujo, no un correo: desbloquea el siguiente paso de forma automática.'},
+ {id:'compras',lane:'compras',name:'Workspace de Compras',img:'06-compras',ruta:'/dashboard/purchases/workspace',roles:'Comercial, operaciones, logística, servicio, gerencia',
+  para:'Expedientes de compras públicas y privadas, de la oferta al acta de entrega firmada.',
+  como:['Cada expediente pasa por etapas: oferta, disponibilidad, contrato, inspección, instalación, entrega y acta.','Jefatura de operaciones confirma disponibilidad y reserva.','La tarjeta muestra el avance y a quién le toca actuar.','La línea de tiempo registra cada paso con persona y fecha.'],
+  vent:['Un solo lugar para compras públicas y privadas','“Te toca” por rol, sin perseguir a nadie','Avance visible en porcentaje'],
+  inno:'Las pantallas se actualizan en vivo cuando otro rol avanza el expediente, y la siguiente acción se calcula con las mismas reglas del backend.'},
+ {id:'equipos',sub:'Parque de equipos',lane:'compras',name:'Workspace de Equipos',img:'09-equipos',ruta:'/dashboard/equipos',roles:'Servicio, operaciones, gerencia',
+  para:'Parque de equipos: modelos, activos con serie, estado, cliente asignado e historial.',
+  como:['Cada modelo técnico agrupa sus activos con número de serie.','El activo tiene estado: en bodega, en tránsito, en cliente, en mantenimiento, dado de baja.','Se asigna a un cliente y sede.','El cronograma de mantenimiento se genera automáticamente.'],
+  vent:['Saber qué equipos están libres antes de negociar','Historial y documentos de cada equipo','Precio de venta y fechas de retiro o entrega'],
+  inno:'Separa modelo y activo físico: un mismo modelo tiene muchos activos, cada uno con su propia historia trazable.'},
+ {id:'servicio',sub:'Instalación y entrenamiento',lane:'compras',name:'Servicio técnico',img:'',ext:true,ruta:'/dashboard/servicio',roles:'Servicio técnico',
+  para:'Instalación, inspección, entrenamiento y mantenimiento de los equipos en el cliente.',
+  como:['Inspección del equipo (F.ST-07), con re-inspección solo del punto observado.','Entrenamiento al personal del cliente con encuesta (F.ST-06) y examen en línea (F.ST-08).','Mantenimientos preventivos según plan anual.','Actas de entrega firmadas.'],
+  vent:['Formularios de calidad digitales','Encuesta y examen por enlace público, sin cuenta','Regla del 80 % aplicada sola'],
+  inno:'El cliente responde la encuesta y el examen desde un enlace; el sistema califica cada respuesta y decide si pasa al siguiente paso.'},
+ {id:'maximos',sub:'Nace del Business Case',lane:'abastecer',name:'Máximos y saldos',img:'05-maximos-saldos',ruta:'/dashboard/comercial/delivery-ceilings',roles:'Comercial, operaciones, gerencia',
+  para:'Muestra, por cliente, cuánto se puede entregar según lo negociado y cuánto queda.',
+  como:['El techo nace del Business Case aprobado.','Cada línea tiene máximo, entregado, reservado y saldo.','Se filtra por estado y por compra pública o privada.','Es de consulta: nadie lo edita a mano.'],
+  vent:['Evita entregar por encima de lo negociado','Saldo visible antes de despachar','Mismo dato para comercial y operaciones'],
+  inno:'Los máximos salen solo del Business Case: no hay una cifra paralela que se pueda alterar.'},
+ {id:'consumibles',sub:'Pedidos, egresos y despachos',lane:'abastecer',name:'Control de Consumibles',img:'07-consumibles',ruta:'/dashboard/purchases/workspace/consumibles',roles:'Backoffice, logística, operaciones, gerencia',
+  para:'Pedidos y despachos de reactivos e insumos de cada cliente, con valores y contra el máximo contratado.',
+  como:['Cada cliente tiene su expediente con líneas base y pedidos mensuales.','Backoffice sube el egreso del ERP antes del despacho; la factura es opcional.','Logística despacha o devuelve; un excedente exige motivo.','Trazabilidad de lotes y resumen económico por expediente.'],
+  vent:['Gerencia ve el consumo en dólares','Excedentes y canjes pasan por revisión','Diferencias en entregas detectadas en 30 días'],
+  inno:'Reemplazó la hoja de cálculo con un registro que no se edita: nada sale sin su egreso del ERP, y los kits abiertos se convierten a unidades confirmadas.'},
+ {id:'inventario',sub:'Existencias por lote del ERP',lane:'abastecer',name:'Inventario de producto',img:'08-inventario-producto',ruta:'/dashboard/inventario-producto',roles:'Logística, operaciones; gerencia consulta',
+  para:'Existencias por lote según el ERP, actualizadas con el archivo del día.',
+  como:['Logística u operaciones suben el CSV del ERP.','Cada carga es una foto completa que reemplaza a la anterior.','Se ven existencias, alertas y planificación.','El historial guarda quién subió cada archivo.'],
+  vent:['Aviso si el inventario no está al día','Alertas de vencimiento y faltantes','Gerencia consulta sin riesgo de modificar'],
+  inno:'Usa el ERP como única fuente de verdad sin integración costosa: un CSV diario basta para tener existencias por lote en el SPI.'},
+ {id:'estructura',sub:'Organigrama vivo',lane:'personas',name:'Estructura de la compañía',img:'25-estructura',ruta:'/dashboard/estructura',roles:'Todo el personal; editan TH y gerencia',
+  para:'Organigrama vivo: cargos, quién los ocupa, a quién reportan y qué hace cada uno.',
+  como:['Áreas con sus cargos y personas, con foto del perfil.','Filtro por país: Ecuador, Perú o ambos.','Cada cargo tiene su perfil, funciones y alcance.','Las vacantes se muestran en el organigrama.'],
+  vent:['Claridad de roles para todos','Vacantes visibles','Líneas de coordinación entre áreas'],
+  inno:'El organigrama es consultable por todo el personal y se mantiene desde el mismo sistema que gestiona las contrataciones.'},
+ {id:'personal',sub:'Del pedido a la salida',lane:'personas',name:'Personal y requisiciones',img:'11-personal',ruta:'/dashboard/talento-humano/workspace-personal',roles:'Talento Humano, jefaturas, gerencia',
+  para:'Todo el ciclo laboral: solicitud de personal, selección, contratación, incorporación y salida.',
+  como:['Una jefatura pide personal; la gerencia revisa el primer paso.','TH publica la vacante con su propio enlace para postulantes.','Se elige al postulante y se completa su expediente.','La salida sigue un checklist de equipos y cuentas.'],
+  vent:['Un solo recorrido para todo el ciclo','Requisiciones en el “Te toca” de gerencia','Reportes de personal y documentación'],
+  inno:'Cada vacante tiene su enlace de postulación, y la desvinculación no se cierra hasta devolver equipos y cerrar cuentas.'},
+ {id:'asistencia',sub:'Marcaciones y horas extra',lane:'personas',name:'Asistencia',img:'13-asistencia',ruta:'/dashboard/talento-humano/asistencia-reportes',roles:'Talento Humano, gerencia',
+  para:'Marcaciones, incumplimientos, horas extra y salidas operacionales de cada colaborador.',
+  como:['El colaborador marca entrada, almuerzo, salida y visitas, con ubicación.','Puede marcar con un atajo del iPhone.','El sistema calcula incumplimientos y horas extra.','El reporte se exporta a PDF o Excel.'],
+  vent:['Horas extra salen de las marcaciones','Vista por hoy, mes o año','Formato de TH listo para exportar'],
+  inno:'Marcación con geolocalización y atajos del teléfono, que además alimenta otros procesos como los días compensatorios.'},
+ {id:'mapa',sub:'Equipo en campo',lane:'personas',name:'Mapa en vivo',img:'14-mapa-equipo',ruta:'/dashboard/gerencia/mapa-equipo',roles:'Gerencia, jefaturas',
+  para:'Última ubicación conocida del personal que está en salida operacional.',
+  como:['Cada punto es la última marcación con ubicación.','El color indica la antigüedad: hasta 30 minutos, hasta 2 horas, más.','La lista muestra persona, destino y hora.','No es seguimiento continuo.'],
+  vent:['Saber quién está en campo y dónde','Respeta la privacidad: solo marcaciones','Se actualiza con un botón'],
+  inno:'Ubica al equipo usando solo las marcaciones que el colaborador ya hace, sin rastreo permanente.'},
+ {id:'permisos',sub:'Solicitudes y aprobaciones',lane:'personas',name:'Permisos y vacaciones',img:'12-permisos',ruta:'/dashboard/talento-humano/permisos',roles:'Todo el personal; aprueban jefaturas',
+  para:'Solicitudes, aprobaciones y justificantes de permisos y vacaciones.',
+  como:['El colaborador solicita y adjunta su justificante.','La jefatura aprueba en parcial y luego en final.','El documento se firma en el motor de firmas.','Un feriado trabajado genera un día compensatorio verificado con la asistencia.'],
+  vent:['Saldo de vacaciones validado antes de aprobar','Álbum de colaboradores con disponibilidad','Historial completo'],
+  inno:'El día compensatorio se verifica solo con las 8 horas marcadas en la asistencia; si no hay marcación, decide TH.'},
+ {id:'entregas',sub:'EPP, ropa y herramientas',lane:'personas',name:'Entregas a colaboradores',img:'10-entregas-colab',ruta:'/dashboard/collab/resumen',roles:'TH, logística, gerencia',
+  para:'Lo entregado al personal: ropa de trabajo, EPP, herramientas, tarjeta corporativa.',
+  como:['Cada entrega se registra por categoría y colaborador.','Se genera un acta que el colaborador firma.','Se controlan renovaciones y retiros.','Gerencia ve el resumen ejecutivo.'],
+  vent:['Actas firmadas al 100 %','Renovaciones vencidas a la vista','Incidencias por categoría'],
+  inno:'Cada entrega queda respaldada con firma electrónica, lista para cualquier auditoría.'},
+ {id:'capacit',sub:'Formación con firmas',lane:'personas',name:'Capacitaciones',img:'21-capacitaciones',ruta:'/dashboard/capacitaciones',roles:'TH, jefaturas',
+  para:'Registro y seguimiento de la formación del equipo, hasta la firma de los asistentes.',
+  como:['Se registra la capacitación con instructor interno o externo.','Pasa por borrador, agendada, realizada y registro listo.','Los asistentes firman.','Queda el registro final firmado.'],
+  vent:['Formación documentada','Estados claros','Firmas sin papel'],
+  inno:'El registro de asistencia a la capacitación se firma dentro del sistema, sin hojas físicas.'},
+ {id:'control',lane:'control',name:'Control gerencial',img:'17-control-gerencial',ruta:'/dashboard/gerencia/control',roles:'Gerencia General',
+  para:'Dónde está cada equipo de TI, qué tiene cada persona y cuánto tardan los procesos clave.',
+  como:['Activos de TI con código QR: asignados, en bodega, disponibles.','Asignaciones por colaborador.','Tiempos de Business Case y de consumibles, paso por paso.','Resumen del CRM.'],
+  vent:['Cuellos de botella medidos por paso y área','Inventario de TI siempre actualizado','Solo lectura: sin riesgo'],
+  inno:'Mide el tiempo real de cada paso de los procesos con los registros del sistema, sin reportes manuales.'},
+ {id:'auditoria',sub:'Quién cambió qué',lane:'control',name:'Auditoría',img:'18-auditoria',ruta:'/dashboard/auditoria',roles:'Gerencia, TI',
+  para:'Qué cambió en el sistema, quién lo hizo y qué falló.',
+  como:['Cada creación, cambio o eliminación se registra automáticamente.','Se filtra por hoy, 7 o 30 días.','Se ve por módulo y por persona.','Se exporta a CSV.'],
+  vent:['Acciones fallidas y sensibles a la vista','Registro que no se puede modificar','Respaldo ante cualquier revisión'],
+  inno:'El registro lo hace el propio sistema en cada operación, no depende de que alguien recuerde anotarlo.'},
+ {id:'prepaud',sub:'Listo para GXP / ISO',lane:'control',name:'Preparación de auditoría',img:'23-prep-auditoria',ruta:'/dashboard/auditoria/preparacion',roles:'TI, Calidad, gerencia',
+  para:'Prepara la documentación para auditorías externas (GXP / ISO).',
+  como:['TI activa el modo auditoría.','Se trabaja un checklist por secciones con documentos requeridos.','Los documentos se ordenan en Google Drive.','Se dan accesos externos temporales al auditor.'],
+  vent:['Preparación centralizada','Acceso controlado','Lista clara de lo que falta'],
+  inno:'El auditor externo recibe un acceso temporal y acotado, sin cuentas permanentes.'},
+ {id:'firma',sub:'Firmas con sello y QR',lane:'motores',name:'Firma digital',img:'22-firma',ruta:'/dashboard/signatures/inbox',roles:'Todo el personal',
+  para:'Centro de firmas de todos los documentos del sistema.',
+  como:['Permisos, vacaciones, activos y entregas crean flujos de firma.','Cada firmante ve su paso pendiente.','Se firma con sello institucional y código QR.','Se descarga el documento final.'],
+  vent:['Un solo motor para todos los procesos','Varios firmantes en orden','Sin papel'],
+  inno:'Cualquier persona verifica un documento firmado con su código QR, desde un enlace público.'},
+ {id:'work',sub:'Tableros por equipo',lane:'motores',name:'Work Management',img:'20-work-management',ruta:'/dashboard/work-management',roles:'Todo el personal',
+  para:'Espacios de trabajo por equipo con proyectos e ítems.',
+  como:['Workspaces por equipo (por ejemplo los squads comerciales).','Proyectos con tablero, “Mi trabajo” y resumen.','Responsables y fechas por ítem.','Conectado con el CRM.'],
+  vent:['Carga de trabajo visible','Alertas de vencimiento','Todo dentro del SPI'],
+  inno:'Organiza el trabajo como un tablero tipo monday, conectado con los procesos y el CRM del SPI.'},
+ {id:'buzon',sub:'Sugerencias y quejas',lane:'motores',name:'Buzón de sugerencias',img:'26-buzon',ruta:'/dashboard/buzon-sugerencias',roles:'Todo el personal y visitantes',
+  para:'Canal para sugerencias y quejas, internas o externas.',
+  como:['Se elige sugerencia o queja.','Se escribe asunto y mensaje.','Se puede enviar de forma anónima.','Internos y externos se revisan por separado.'],
+  vent:['Voz para todo el personal','Anonimato real','Canal también para visitantes'],
+  inno:'Si el envío es anónimo, quien revisa no ve ni el nombre ni el correo.'}
+];
+const TOUR = ['inicio','crm','planes','famsheets','bc','contratos','compras','equipos','servicio','maximos','consumibles','inventario','estructura','personal','asistencia','mapa','permisos','entregas','capacit','control','auditoria','prepaud','firma','work','buzon'];
+const LINKS = [['bc','contratos','El caso viable abre la compra'],['equipos','consumibles','Equipo instalado: empieza el consumo']];
+const by = Object.fromEntries(M.map(m=>[m.id,m]));
+const order = TOUR.map(id=>by[id]);
+const seen = new Set();
+const $ = s=>document.querySelector(s);
+const col = l=>`var(--c-${l})`;
+
+$('#facts').innerHTML = [[M.length,'módulos'],[LANES.length,'líneas de trabajo'],[M.filter(m=>!m.ext).length,'en el menú de gerencia']].map(([n,t])=>`<div><b>${n}</b><span>${t}</span></div>`).join('');
+
+$('#map').insertAdjacentHTML('beforeend', LANES.map(l=>`<section class="lane${l.flat?' flat':''}" style="--c:${col(l.id)}"><div class="lname"><h2>${l.name}</h2><p>${l.desc}</p></div><div><div class="stations">${M.filter(m=>m.lane===l.id).map(m=>`<button class="st${m.ext?' ext':''}" id="st-${m.id}" data-id="${m.id}"><span class="n">${TOUR.indexOf(m.id)+1}</span><b>${m.name}</b><small>${m.sub}</small></button>`).join('')}</div>${l.chips?`<div class="chips" style="margin-top:12px">${l.chips.map(c=>`<span>${c}</span>`).join('')}</div>`:''}</div></section>`).join(''));
+
+const svg = $('#flow');
+const draw = ()=>{
+  const box = $('#map').getBoundingClientRect();
+  document.querySelectorAll('.stations').forEach(row=>{ let top=null; [...row.children].forEach(s=>{ s.classList.toggle('brk', top!==null && s.offsetTop!==top); top=s.offsetTop; }); });
+  if (box.width < 860) { svg.innerHTML=''; return; }
+  svg.innerHTML = LINKS.map(([a,b,label])=>{
+    const r1=$('#st-'+a).getBoundingClientRect(), r2=$('#st-'+b).getBoundingClientRect();
+    const x1=r1.left-box.left+r1.width/2, y1=r1.bottom-box.top;
+    const x2=r2.left-box.left+r2.width/2, y2=r2.top-box.top;
+    const my=y2-17, lx=(x1+x2)/2;
+    return `<path d="M${x1} ${y1} V${my} H${x2} V${y2-5}" fill="none" stroke="var(--sky)" stroke-width="2.5" stroke-dasharray="7 5" style="animation:dash 1.2s linear infinite"/><path d="M${x2-5} ${y2-9} L${x2} ${y2-2} L${x2+5} ${y2-9}" fill="none" stroke="var(--sky)" stroke-width="2.5"/><text x="${lx}" y="${my-6}" text-anchor="middle" font-size="13" font-weight="600" fill="var(--sky)" style="paint-order:stroke;stroke:var(--bg);stroke-width:5px">${label}</text>`;
+  }).join('');
+};
+const ro = new ResizeObserver(draw); ro.observe($('#map'));
+
+$('#rail').innerHTML = order.map((m,i)=>`<button class="dot" style="--dc:${col(m.lane)}" data-i="${i}" aria-label="${m.name}"></button>`).join('');
+
+let cur = -1;
+const open = i=>{
+  cur = (i+order.length)%order.length;
+  const m = order[cur], lane = LANES.find(l=>l.id===m.lane);
+  seen.add(m.id);
+  $('#panel').style.setProperty('--c', col(m.lane));
+  $('#k').textContent = lane.name + (m.ext ? ' · fuera del menú de gerencia' : '');
+  $('#t').textContent = m.name;
+  $('#shot').innerHTML = m.img ? `<img src="img/${m.img}.png" alt="Pantalla de ${m.name}" loading="lazy">` : `<div class="ph0"><b>Sin captura en este boceto</b><br>Este módulo no está en el menú de Gerencia General.</div>`;
+  $('#meta').innerHTML = `<span>Ruta: <code>${m.ruta}</code></span><span>Quién lo usa: ${m.roles}</span>`;
+  $('#para').textContent = m.para;
+  $('#como').innerHTML = m.como.map(s=>`<li>${s}</li>`).join('');
+  $('#vent').innerHTML = m.vent.map(s=>`<li>${s}</li>`).join('');
+  $('#inno').textContent = m.inno;
+  $('#count').textContent = `${cur+1} de ${order.length}`;
+  document.querySelectorAll('.dot').forEach((d,k)=>d.classList.toggle('on',k===cur));
+  document.querySelectorAll('.st').forEach(s=>{s.classList.toggle('on',s.dataset.id===m.id);s.classList.toggle('seen',seen.has(s.dataset.id));});
+  $('#sheet').classList.add('open');
+  $('#panel').scrollTop = 0;
+  if (location.hash !== '#'+m.id) history.replaceState(null,'','#'+m.id);
+  $('#next').focus({preventScroll:true});
+};
+const close = ()=>{ $('#sheet').classList.remove('open'); document.querySelectorAll('.st.on').forEach(s=>s.classList.remove('on')); history.replaceState(null,'',location.pathname+location.search); if(cur>=0) $('#st-'+order[cur].id).focus(); };
+
+$('#map').addEventListener('click', e=>{ const b=e.target.closest('.st'); if(b) open(TOUR.indexOf(b.dataset.id)); });
+$('#rail').addEventListener('click', e=>{ const d=e.target.closest('.dot'); if(d) open(+d.dataset.i); });
+$('#tour').addEventListener('click', ()=>open(0));
+$('#prev').addEventListener('click', ()=>open(cur-1));
+$('#next').addEventListener('click', ()=>open(cur+1));
+$('#close').addEventListener('click', close);
+$('#sheet').addEventListener('click', e=>{ if(e.target.id==='sheet') close(); });
+document.addEventListener('keydown', e=>{
+  if (!$('#sheet').classList.contains('open')) return;
+  if (e.key==='ArrowRight') open(cur+1);
+  else if (e.key==='ArrowLeft') open(cur-1);
+  else if (e.key==='Escape') close();
+});
+const fromHash = ()=>{ const id=location.hash.slice(1); if (by[id]) open(TOUR.indexOf(id)); };
+window.addEventListener('hashchange', fromHash);
+fromHash();
+}
+</script>
+</body>
+</html>

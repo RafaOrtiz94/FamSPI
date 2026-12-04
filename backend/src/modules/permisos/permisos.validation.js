@@ -379,6 +379,8 @@ async function validatePermisoRequest(data) {
         calamidad_grado_consanguinidad: data.calamidad_grado_consanguinidad,
         is_urgent: Boolean(data.is_urgent),
       });
+    case "compensatorio":
+      return { justificantes_requeridos: [], es_recuperable: false };
     default:
       throw new Error("Tipo de permiso no válido");
   }

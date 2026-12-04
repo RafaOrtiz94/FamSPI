@@ -1,5 +1,6 @@
 import React from "react";
 import { FiUser } from "react-icons/fi";
+import { ownerToLabel } from "../../../../core/utils/businessCaseFlowState";
 
 function formatDateTime(value) {
   if (!value) return "";
@@ -20,11 +21,11 @@ const SectionEditorBadge = ({ ownership = {} }) => {
   const when = isInProgress ? "" : formatDateTime(ownership.completedAt);
 
   return (
-    <div className="inline-flex items-center gap-1.5 rounded-full bg-gray-50 border border-gray-200 px-3 py-1 text-xs font-medium text-gray-600">
-      <FiUser size={12} className="text-gray-400" />
+    <div className="inline-flex items-center gap-1.5 rounded-full border border-sky-100 bg-white px-3 py-1 text-xs font-medium text-slate-600">
+      <FiUser size={12} className="shrink-0 text-slate-500" aria-hidden="true" />
       <span>
         {isInProgress ? "Editando: " : "Última edición: "}
-        <span className="font-semibold text-gray-800">{name}</span>
+        <span className="break-all font-semibold text-slate-800">{ownerToLabel(name)}</span>
         {when ? ` — ${when}` : ""}
       </span>
     </div>

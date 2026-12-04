@@ -7,6 +7,7 @@ import { googleLogin, sandboxLogin, localLogin } from "../../../core/api/authApi
 import { usePwaStatus } from "../../../core/pwa/PwaStatusContext";
 import Modal from "../../../core/ui/components/Modal";
 import famLogo from "../../../assets/famproject_logo.png";
+import { isChristmasSeason, greetingYear, LightsGarland, PineSprig, SnowLayer } from "../../../core/ui/seasonal/ChristmasDecor";
 
 const SANDBOX_AUTH = process.env.REACT_APP_SANDBOX_AUTH === "true";
 
@@ -134,8 +135,23 @@ export default function Login() {
   }
  };
 
+ const xmas = isChristmasSeason();
+
  return (
-  <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-gradient-to-br from-primary-dark via-primary to-primary-light dark:from-gray-900 dark:via-gray-800 dark:to-gray-900">
+  <div
+   className={`relative flex min-h-screen items-center justify-center overflow-hidden bg-gradient-to-br ${
+    xmas
+     ? "from-sky-100 via-white to-amber-50"
+     : "from-primary-dark via-primary to-primary-light dark:from-gray-900 dark:via-gray-800 dark:to-gray-900"
+   }`}
+  >
+   {xmas && (
+    <>
+     <div className="xmas-bokeh pointer-events-none absolute inset-0" aria-hidden="true" />
+     <SnowLayer className="absolute inset-0 h-full w-full" count={80} color="148,163,184" maxAlpha={0.75} />
+     <LightsGarland className="pointer-events-none absolute inset-x-0 top-0 h-10 w-full" bulbs={26} />
+    </>
+   )}
    <motion.div
     initial={{ opacity: 0 }}
     animate={{ opacity: 0.25 }}
@@ -147,8 +163,14 @@ export default function Login() {
     initial={{ opacity: 0, y: 40 }}
     animate={{ opacity: 1, y: 0 }}
     transition={{ duration: 0.8, ease: "easeOut" }}
-    className="relative z-10 w-[90%] max-w-[480px] rounded-3xl border border-white/40 bg-white/95 px-10 py-12 text-center shadow-2xl backdrop-blur-2xl dark:border-gray-700/40 dark:bg-gray-800/90"
+    className={`relative z-10 w-[90%] max-w-[480px] rounded-3xl border border-white/40 bg-white/95 px-10 py-12 text-center shadow-2xl backdrop-blur-2xl dark:border-gray-700/40 dark:bg-gray-800/90 ${xmas ? "xmas-card-ring" : ""}`}
    >
+    {xmas && (
+     <>
+      <PineSprig className="pointer-events-none absolute -left-5 -top-7 w-32 drop-shadow-sm sm:-left-8 sm:w-40" />
+      <PineSprig flip className="pointer-events-none absolute -right-5 -top-7 w-28 drop-shadow-sm sm:-right-8 sm:w-36" />
+     </>
+    )}
     <motion.img
      src={famLogo}
      alt="FamProject Logo"
@@ -158,6 +180,7 @@ export default function Login() {
      transition={{ duration: 0.6 }}
     />
 
+    {xmas && <p className="xmas-script xmas-gold-text -mt-1 mb-1 text-3xl">Felices fiestas</p>}
     <h2 className="mb-1 text-3xl font-bold tracking-tight text-neutral-800 dark:text-white">
      Portal Corporativo
     </h2>
@@ -284,6 +307,11 @@ export default function Login() {
      </span>{" "}
      · Todos los derechos reservados
     </p>
+    {xmas && (
+     <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">
+      FamProject te desea una feliz Navidad y un próspero {greetingYear()}
+     </p>
+    )}
 
     {/* Acceso discreto para pasantes: sin OAuth de Google, se autentican por
         usuario/contraseña propia. Deliberadamente no es un boton prominente

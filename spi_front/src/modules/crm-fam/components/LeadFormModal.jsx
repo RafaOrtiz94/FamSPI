@@ -102,23 +102,23 @@ export default function LeadFormModal({ lead, onClose, onSaved }) {
       <form onSubmit={submit} noValidate>
         <ErrorNote message={error} className="mb-4" />
         {dups && (
-          <div className="mb-4 rounded-lg bg-fam-warning-bg px-3 py-2.5 text-[13px] text-fam-text" role="alert">
-            <p className="font-semibold text-fam-warning">Puede que ya exista. Revisa antes de crear otro:</p>
+          <div className="mb-4 rounded-2xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-[13px] text-slate-900" role="alert">
+            <p className="font-semibold text-amber-700">Puede que ya exista. Revisa antes de crear otro:</p>
             <ul className="mb-0 mt-1.5 list-none space-y-1 pl-0">
               {dups.leads.map((l) => (
                 <li key={`l-${l.id}`}>
-                  Lead <Link to={`/dashboard/crm-fam/leads?sel=${l.id}`} target="_blank" rel="noopener noreferrer" className="text-fam-action underline underline-offset-2">{[l.first_name, l.last_name].filter(Boolean).join(" ") || l.company_name}</Link>
+                  Lead <Link to={`/dashboard/crm-fam/leads?sel=${l.id}`} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline underline-offset-2">{[l.first_name, l.last_name].filter(Boolean).join(" ") || l.company_name}</Link>
                   {l.company_name ? ` · ${l.company_name}` : ""} · {leadStatus(l.status).label.toLowerCase()} · coincide por {l.match}{l.owner_name ? ` · de ${l.owner_name}` : ""}
                 </li>
               ))}
               {dups.accounts.map((a) => (
                 <li key={`a-${a.id}`}>
-                  Cuenta <Link to={`/dashboard/crm-fam/accounts/${a.id}`} target="_blank" rel="noopener noreferrer" className="text-fam-action underline underline-offset-2">{a.account_name}</Link>{a.ruc ? ` · RUC ${a.ruc}` : ""}
+                  Cuenta <Link to={`/dashboard/crm-fam/accounts/${a.id}`} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline underline-offset-2">{a.account_name}</Link>{a.ruc ? ` · RUC ${a.ruc}` : ""}
                 </li>
               ))}
               {dups.clients.map((c) => <li key={`c-${c.id}`}>Cliente registrado: {c.name}{c.ruc ? ` · ${c.ruc}` : ""}</li>)}
             </ul>
-            <p className="mb-0 mt-1.5 text-fam-muted">Si es otro, pulsa “Crear de todos modos”.</p>
+            <p className="mb-0 mt-1.5 text-slate-600">Si es otro, pulsa “Crear de todos modos”.</p>
           </div>
         )}
         <div className="grid gap-4 sm:grid-cols-2">

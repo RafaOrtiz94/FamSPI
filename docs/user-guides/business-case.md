@@ -1,6 +1,8 @@
 # Guía de uso — Business Case (Caso de Negocio)
 
-> **Para quién es esta guía:** Comercial, asesor comercial, analista comercial, ACP comercial, backoffice, jefes de comercial y de operaciones, técnicos, gerencia y gerencia general que evalúa propuestas económicas y operacionales de instalación de equipos.
+> **Para quién es esta guía:** Comercial, asesor comercial, analista comercial, ACP comercial, backoffice, jefes de comercial y de operaciones, jefe financiero, jefe de calidad, técnicos, gerencia y gerencia general que evalúa propuestas económicas y operacionales de instalación de equipos.
+>
+> **Actualizada:** diciembre 2026. Incluye los consumibles obligatorios pendientes de cantidad, el precio reutilizado por unidad y el resumen de productos para Calidad.
 
 ---
 
@@ -28,6 +30,8 @@ El objetivo es evitar que se envíen propuestas sin análisis previo y asegurar 
 | `comercial`, `asesor_comercial`, `analista_comercial` | Crear y editar BC |
 | `acp_comercial`, `backoffice`, `backoffice_comercial` | Editar y apoyar |
 | `jefe_comercial`, `jefe_operaciones`, `jefe_tecnico` | Visión y edición |
+| `jefe_financiero` | Precios financieros de las inversiones; recibe el aviso cuando cambian |
+| `jefe_calidad` | Solo el resumen de productos de cada BC (sin el workspace completo) |
 | `gerencia`, `gerencia_general` | Acceso completo + decisión de viabilidad |
 | `admin` | Acceso para gestión |
 
@@ -99,6 +103,41 @@ El sistema calcula automáticamente:
 
 Puedes ajustar estos valores manualmente. El sistema recalcula al guardar.
 
+#### Consumibles obligatorios: quedan pendientes de cantidad
+
+Algunas inversiones traen consumibles que no pueden faltar:
+
+| Si agregas… | También se necesita |
+|---|---|
+| **Impresora** | **Tinta** y **A4 printer paper** |
+| **Impresora Zebra Termica ZD230** | **Etiquetas** |
+
+SPI no inventa la cantidad de esos consumibles. Al guardar la impresora, quedan marcados en ámbar como **"Pendiente de cantidad"**, y arriba de la lista aparece un aviso con cuántos faltan, por ejemplo: *"2 obligatorios pendientes de cantidad: Tinta (con Impresora), A4 printer paper (con Impresora)"*.
+
+1. Abre el consumible pendiente con el botón de cantidad.
+2. Escribe la cantidad real y sus características.
+3. Guarda.
+
+> **No bloquea:** puedes guardar la lista aunque haya pendientes, pero el aviso sigue hasta que tengan cantidad. Una vez que un obligatorio tiene cantidad, no se puede bajar a 0 mientras la impresora siga en la lista.
+>
+> **Pendientes en el filtro:** el filtro **En la lista** también muestra los pendientes, para que no se pierdan.
+
+Cada vez que se guarda un cambio de cantidad en inversiones, **jefe financiero** (y quienes editan inversiones) recibe un aviso **push y por correo** con el detalle de lo que cambió. Si hay obligatorios pendientes, el aviso los lista como *"Obligatoria con Impresora - pendiente de cantidad"*. El enlace lo lleva directo a **Precios financieros**.
+
+#### Precios financieros: reutilizar un precio de otro BC
+
+En **Precios financieros**, cada inversión tiene su historial de precios en otros Business Case. Con **Usar este precio** copias el precio de un BC anterior.
+
+El precio de un BC anterior corresponde a **la cantidad de ese BC**, así que SPI lo divide para obtener el precio por unidad:
+
+> **Ejemplo:** en el BC anterior, Tinta tiene **$160 por 2 unidades**. Al usar ese precio, SPI copia **$80 por unidad**. Si en este BC son 3 unidades, el total queda en **$240** (no $480).
+
+- En el historial, cada fila con más de una unidad muestra el unitario: *"Financiero $160,00 · Unitario $80,00 (÷ 2)"*.
+- El aviso al copiar repite la cuenta: *"$80,00 por unidad ($160,00 ÷ 2)"*.
+- Si el precio no se divide exacto (por ejemplo $100 ÷ 3), el unitario se guarda con 4 decimales para que el total no pierda centavos.
+
+> **El resumen de arriba no se divide:** el rango del historial muestra los precios tal como se guardaron en cada BC, sin dividir.
+
 ### Paso 8 — Registrar una "Decisión de Viabilidad"
 
 Las aprobaciones comerciales (`acp_comercial`, `jefe_comercial`, `gerencia`, `gerencia_general`) pueden registrar la decisión:
@@ -140,6 +179,33 @@ El responsable de la sección o un rol autorizado aprueba la reapertura. El caso
 
 ---
 
+## Flujo de Calidad — Resumen de productos del BC (jefe de calidad)
+
+El jefe de calidad no entra al workspace completo: tiene una vista de solo lectura con los productos de cada Business Case.
+
+### Paso 1 — Abrir el resumen
+
+En el menú, entra a **Business Case (resumen)** (`/dashboard/business-case/resumen`). A la izquierda está la lista de Business Cases con su cliente y su etapa.
+
+### Paso 2 — Elegir el Business Case
+
+Haz clic en un BC. A la derecha verás sus productos:
+
+- **Separados por equipo:** cada equipo elegido en el BC tiene su propio encabezado.
+- **En el orden del Sheets:** reactivos, calibradores, controles y materiales, en el mismo orden que la hoja de Sheets de ese equipo.
+- **Solo los que tienen cantidad:** los productos sin cantidad no aparecen. La columna **Cantidad anual** muestra la cantidad anual del Sheets; si no hay, la del producto a enviar.
+
+### Paso 3 — Descargar el Excel o abrir el Sheets
+
+| Botón | Qué hace |
+|---|---|
+| **Descargar Excel** | Baja el resumen con **una hoja por equipo**: Cliente, Estado del BC, Equipo, Producto, ID del Sheets, ID de catálogo, Tipo y Cantidad anual. |
+| **Abrir Sheets del BC** | Abre en otra pestaña la hoja de Google Sheets del Business Case. |
+
+> Si el BC todavía no tiene hoja generada, en lugar del botón verás **"Sheets aún no generado"**. Si Google te pide acceso al abrir el Sheets, solicítalo al dueño del archivo: SPI solo abre el enlace.
+
+---
+
 ## Roles — Secciones visibles
 
 El sistema controla qué secciones ve cada rol. Por ejemplo:
@@ -177,6 +243,18 @@ Significa que el equipo seleccionado no puede realizar esa determinación (por c
 
 Algunas secciones solo están visibles para ciertos roles. Si necesitas ver inversiones, verifica que tu rol esté en la lista autorizada.
 
+**[La tinta (o el papel, o las etiquetas) aparece como "Pendiente de cantidad"]**
+
+Agregaste una impresora y su consumible obligatorio todavía no tiene cantidad. Ponle la cantidad real y guarda. Mientras tanto, el aviso a jefe financiero lo lista como pendiente.
+
+**[Usé un precio de otro BC y me salió distinto del historial]**
+
+Es lo esperado: SPI divide el precio del BC anterior entre su cantidad para obtener el precio por unidad (por ejemplo, $160 por 2 = $80). Luego este BC lo multiplica por su propia cantidad.
+
+**[En el resumen de Calidad falta un producto]**
+
+El resumen solo muestra los productos con cantidad. Si el producto debería tener cantidad, revisa la cantidad anual en el Sheets del BC.
+
 **[El cálculo de ROI no se actualiza]**
 
 Asegúrate de guardar la sección luego de modificar valores. Si el problema persiste, usa el botón de **recalcular** o solicita apoyo a TI.
@@ -197,3 +275,6 @@ Solo roles con permiso (`gerencia` o `admin`) pueden eliminar BC. Un comercial n
 | Tomar una decisión de viabilidad | Ve a "Factibilidad" → registra la decisión (gerencia/ACP) |
 | Presentar la propuesta en PDF | Ve a "Exportar" → PDF o Excel |
 | Generar hoja colaborativa | Usa la opción de Google Sheets |
+| Completar la tinta de una impresora | En "Inversiones", busca la etiqueta "Pendiente de cantidad" y pon la cantidad real |
+| Reutilizar un precio de otro BC | En "Precios financieros", abre el historial y pulsa "Usar este precio" (se copia por unidad) |
+| Ver los productos de un BC (Calidad) | Menú "Business Case (resumen)" → elige el BC → "Descargar Excel" o "Abrir Sheets del BC" |

@@ -23,9 +23,9 @@ const downloadCsv = (filename, headers, rows) => {
   URL.revokeObjectURL(url);
 };
 
-function Bar({ value, max, tone = "bg-fam-action" }) {
+function Bar({ value, max, tone = "bg-blue-600" }) {
   return (
-    <div className="mt-1 h-1.5 w-full max-w-[240px] overflow-hidden rounded-full bg-fam-subtle" aria-hidden="true">
+    <div className="mt-1 h-1.5 w-full max-w-[240px] overflow-hidden rounded-full bg-slate-50" aria-hidden="true">
       <div className={`h-full rounded-full ${tone}`} style={{ width: `${max > 0 ? Math.min(100, (Number(value) / max) * 100) : 0}%` }} />
     </div>
   );
@@ -40,10 +40,10 @@ export function ExecutiveBoard({ url, setUrl }) {
   );
 
   const filters = (
-    <div className="mb-5 flex flex-wrap items-end gap-3">
+    <div className="mb-[1.25rem] flex flex-wrap items-end gap-3">
       <div className="w-full sm:w-44"><Field label="Cierre desde">{(p) => <TextInput {...p} type="date" value={url.from} onChange={(e) => setUrl({ from: e.target.value })} />}</Field></div>
       <div className="w-full sm:w-44"><Field label="Cierre hasta">{(p) => <TextInput {...p} type="date" value={url.to} onChange={(e) => setUrl({ to: e.target.value })} />}</Field></div>
-      <p className="pb-2 text-[13px] text-fam-muted">{!url.from && !url.to ? "Sin fechas: el año en curso." : ""}</p>
+      <p className="pb-2 text-[13px] text-slate-600">{!url.from && !url.to ? "Sin fechas: el año en curso." : ""}</p>
     </div>
   );
   if (loading && !data) return <>{filters}<SkeletonRows rows={8} /></>;
@@ -70,7 +70,7 @@ export function ExecutiveBoard({ url, setUrl }) {
       />
 
       {totals.open_without_date > 0 && (
-        <p className="mb-5 rounded-lg bg-fam-warning-bg px-3 py-2.5 text-[13px] text-fam-warning">
+        <p className="mb-[1.25rem] rounded-2xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-[13px] text-amber-700">
           {number(totals.open_without_date)} oportunidad(es) abierta(s) no tienen fecha de cierre estimada y quedan fuera del pronóstico. Complétalas en el embudo.
         </p>
       )}
@@ -89,7 +89,7 @@ export function ExecutiveBoard({ url, setUrl }) {
 
         <Panel title="Dónde se detiene el pipeline" hint="Oportunidades abiertas por fase y cuántas llevan 30 días o más en ella" flush>
           {slowest && slowest.stalled_count > 0 && (
-            <p className="border-b border-fam-border px-4 py-2.5 text-[13px] text-fam-text sm:px-5">
+            <p className="border-b border-slate-200 px-4 py-2.5 text-[13px] text-slate-900 sm:px-5">
               Mayor cuello de botella: <span className="font-semibold">{slowest.name}</span>, con {number(slowest.stalled_count)} detenida(s) por {money(slowest.stalled_amount)}.
             </p>
           )}
@@ -100,7 +100,7 @@ export function ExecutiveBoard({ url, setUrl }) {
               { key: "name", header: "Fase", render: (r) => <div><span className="font-medium">{r.name}</span><Bar value={r.amount} max={maxStage} /></div> },
               { key: "count", header: "Abiertas", align: "right", render: (r) => number(r.count) },
               { key: "avg_days", header: "Días prom.", align: "right", render: (r) => (r.avg_days === null ? "—" : number(r.avg_days)) },
-              { key: "stalled_count", header: "30+ días", align: "right", render: (r) => <span className={r.stalled_count ? "text-fam-warning" : undefined}>{number(r.stalled_count)}</span> },
+              { key: "stalled_count", header: "30+ días", align: "right", render: (r) => <span className={r.stalled_count ? "text-amber-700" : undefined}>{number(r.stalled_count)}</span> },
               { key: "amount", header: "Monto", align: "right", hideBelow: "sm", render: (r) => money(r.amount) },
             ]}
             rows={stages}
@@ -138,7 +138,7 @@ export function ExecutiveBoard({ url, setUrl }) {
                 caption="Cierres por mes"
                 rowKey="month"
                 columns={[
-                  { key: "month", header: "Mes", render: (r) => <div><span className="font-medium">{monthLabel(r.month)}</span><Bar value={r.sold_amount} max={maxMonth} tone="bg-fam-success" /></div> },
+                  { key: "month", header: "Mes", render: (r) => <div><span className="font-medium">{monthLabel(r.month)}</span><Bar value={r.sold_amount} max={maxMonth} tone="bg-emerald-500" /></div> },
                   { key: "sold_count", header: "Ganadas", align: "right", render: (r) => number(r.sold_count) },
                   { key: "lost_count", header: "Perdidas", align: "right", render: (r) => number(r.lost_count) },
                   { key: "sold_amount", header: "Vendido", align: "right", render: (r) => money(r.sold_amount) },
@@ -202,9 +202,9 @@ export function SalesGoals({ url, setUrl }) {
 
   return (
     <>
-      <div className="mb-5 flex flex-wrap items-end gap-3">
+      <div className="mb-[1.25rem] flex flex-wrap items-end gap-3">
         <div className="w-full sm:w-44"><Field label="Mes">{(p) => <TextInput {...p} type="month" value={month} onChange={(e) => setUrl({ month: e.target.value })} />}</Field></div>
-        <p className="pb-2 text-[13px] text-fam-muted">Escribe la meta de cada vendedor y sal del campo para guardarla. Vacío quita la meta.</p>
+        <p className="pb-2 text-[13px] text-slate-600">Escribe la meta de cada vendedor y sal del campo para guardarla. Vacío quita la meta.</p>
       </div>
       <ErrorNote message={error} onRetry={reload} className="mb-4" />
       {totals && (
@@ -226,7 +226,7 @@ export function SalesGoals({ url, setUrl }) {
               { key: "seller_name", header: "Vendedor", render: (r) => (
                 <div>
                   <span className="font-medium">{r.seller_name}</span>
-                  {r.target_amount !== null && <Bar value={r.sold_amount} max={r.target_amount} tone={r.progress_pct >= 100 ? "bg-fam-success" : "bg-fam-action"} />}
+                  {r.target_amount !== null && <Bar value={r.sold_amount} max={r.target_amount} tone={r.progress_pct >= 100 ? "bg-emerald-500" : "bg-blue-600"} />}
                 </div>
               ) },
               { key: "target_amount", header: "Meta", align: "right", render: (r) => (data.can_edit ? <GoalInput key={`${r.user_id}-${month}-${r.target_amount}`} seller={r} month={month} onSaved={reload} /> : (r.target_amount === null ? "Sin meta" : money(r.target_amount))) },

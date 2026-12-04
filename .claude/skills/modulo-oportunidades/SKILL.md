@@ -74,7 +74,7 @@ Ver también sección "Riesgos" de `CONTEXT.md` para dos huecos de autorización
 
 `backend/migrations/189_bluesheet_foundation.sql` — es la ÚNICA migración de las ~299 del repo que toca este módulo. No hay migraciones incrementales posteriores (a diferencia de business-case, que tiene decenas). Si se necesita un cambio de esquema, crear una migración nueva — no editar la 189, que ya puede estar aplicada en producción.
 
-Tablas: `accounts`, `contacts`, `opportunity` (tabla principal, UUID PK), `opportunity_rating` (1:1, `total_score` es columna `GENERATED ALWAYS ... STORED`, no editable por UPDATE), `buying_influence`, `red_flag_templates` + `opportunity_flag`, `competitor_catalog` + `competitor`, `action_templates` + `bs_action_item` (prefijo `bs_` = "blue sheet"), `opportunity_snapshot` (historial JSONB append-only), `bs_comment` (hilos + visibilidad team/private), `opportunity_process_link` (vínculo polimórfico a `bc_master`/`private_purchase_requests`/`equipment_purchase_requests`).
+Tablas: `accounts`, `contacts`, `opportunity` (tabla principal, UUID PK), `opportunity_rating` (1:1, esquema de la migración 190: 5 criterios S/N/D + `puntuacion` GENERATED; no hay has_* ni total_score), `buying_influence`, `red_flag_templates` + `opportunity_flag`, `competitor_catalog` + `competitor`, `action_templates` + `bs_action_item` (prefijo `bs_` = "blue sheet"), `opportunity_snapshot` (historial JSONB append-only), `bs_comment` (hilos + visibilidad team/private), `opportunity_process_link` (vínculo polimórfico a `bc_master`/`private_purchase_requests`/`equipment_purchase_requests`).
 
 **Trigger de negocio en SQL, no en JS**: `trg_buying_influence_euphoria_red_flag` → función `bs_handle_euphoria_red_flag()` — si `euphoria_panic >= 7` en una influencia compradora, se autogenera una `opportunity_flag` severidad `high` con guardia `WHERE NOT EXISTS` para no duplicar. Si auditas solo `opportunities.service.js` esta generación automática de banderas es invisible; está en la migración 189, no en el código Node.
 
@@ -82,9 +82,9 @@ Tablas: `accounts`, `contacts`, `opportunity` (tabla principal, UUID PK), `oppor
 
 ## El bug real que vas a encontrar si tocas la valoración manual
 
-`OpportunityWorkspace.jsx`, función `guardarCriterio` (~línea 408): al marcar cualquier criterio S/N/D de la valoración, llama `updateRating(id, nueva)` → `PUT /famsheets/:id/rating`. **Esa ruta no existe** en `opportunities.routes.js` — no hay `router.put("/:id/rating", ...)`. La función hace update optimista, la llamada falla, revierte el estado y muestra "No se pudo actualizar la valoración." El control está roto de punta a punta en producción hoy.
+`OpportunityWorkspace.jsx`, función `guardarCriterio` (~línea 408): al marcar un criterio S/N/D llama `updateRating(id, nueva)` → `PUT /famsheets/:id/rating` (ruta existente en `opportunities.routes.js`).
 
-El rating real (`opportunity_rating.total_score`) sí se actualiza, pero solo automáticamente vía `refreshRating()` en el backend — recalculado desde datos reales (hay coach entre las influencias, hay estrategia de competencia, banderas críticas mitigadas, objetivo claro) cada vez que se toca una influencia/flag/competidor/acción/objetivo. No hay endpoint para setear el criterio a mano; si vas a arreglar el botón, la corrección correcta es togglear el dato real que alimenta `refreshRating()`, no exponer un endpoint que escriba directo sobre `total_score` — esa columna es `GENERATED ALWAYS`, Postgres rechazaría el UPDATE.
+La valoración se edita a mano: `PUT /famsheets/:id/rating` escribe los 5 criterios S/N/D en sus columnas y Postgres recalcula `puntuacion`. `refreshRating()` solo asegura la fila. (Corregido 2026-12-02: el servicio usaba columnas de la 189 que no existen en prod.)
 
 ---
 
@@ -93,5 +93,5 @@ El rating real (`opportunity_rating.total_score`) sí se actualiza, pero solo au
 1. ¿Vas a agregar/cambiar un endpoint? → edítalo solo en `opportunities.routes.js`/`.controller.js`/`.service.js`; ambos prefijos (`/famsheets`, `/opportunities`) lo heredan automáticamente porque comparten router.
 2. ¿Vas a cambiar quién puede ver/editar? → actualiza las 3 listas de roles (routes READ/WRITE, service MANAGER_ROLES, frontend managerRoles) si el cambio debe ser consistente en toda la experiencia.
 3. ¿Vas a tocar el esquema? → migración nueva, nunca edites `189_bluesheet_foundation.sql`.
-4. ¿Vas a arreglar la valoración manual rota? → no reintroduzcas un endpoint que escriba `total_score` directo (es columna generada); haz que el toggle manual dispare el dato real correspondiente y deje que `refreshRating()` recalcule.
+4. ¿Tocas la valoración? → el esquema real es el de la migración 190 (verificado en Neon prod); no reintroduzcas has_*/total_score/manual_criteria.
 5. ¿Buscaste "OpportunitiesPage" con grep? → confirma si el resultado es `comercial/pages` (FamSheets real) o `crm-fam/pages` (CRM externo, módulo distinto).

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { useConfirmDialog } from "../../../../core/ui/components/ReasonModal";
 import { FiTrash2, FiCheckCircle, FiRefreshCw } from "react-icons/fi";
 import { listViaticoInvoices, deleteViaticoInvoice, deleteViaticoInvoicesBatch, setViaticoInvoiceCategory, enrichViaticoInvoiceFromSri } from "../../../../core/api/viaticosApi";
 import { useUI } from "../../../../core/ui/UIContext";
@@ -7,6 +8,7 @@ import { Spinner, toMoney, fmtDate, tripInfo, INVOICE_CATEGORIES, categoryOption
 
 // Paso 1 del wizard: facturas se ordenan por salida y categorizan con los datos del SRI.
 export default function TripInvoiceReview({ allowances = [], onChange }) {
+  const [confirm, confirmDialog] = useConfirmDialog();
   const { showToast } = useUI();
   const [byAllowance, setByAllowance] = useState({});
   const [loading, setLoading] = useState(true);
@@ -60,10 +62,7 @@ export default function TripInvoiceReview({ allowances = [], onChange }) {
   }, [byAllowance, load]);
 
   const remove = async (invoice) => {
-    if (!window.confirm(
-      `¿Eliminar la factura de ${invoice.supplier_name || "este proveedor"} por ${toMoney(invoice.total)}? `
-      + "Se quitará de este viático y no se volverá a asignar automáticamente."
-    )) return;
+    if (!(await confirm({ title: "Eliminar factura", description: `Vas a quitar la factura de ${invoice.supplier_name || "este proveedor"} por ${toMoney(invoice.total)}. Se quitará de este viático y no se volverá a asignar automáticamente.`, confirmLabel: "Eliminar factura", destructive: true }))) return;
     setRemovingId(invoice.id);
     try {
       await deleteViaticoInvoice(invoice.id);
@@ -79,7 +78,7 @@ export default function TripInvoiceReview({ allowances = [], onChange }) {
 
   const deleteSelected = async () => {
     if (!selectedIds.length) return;
-    if (!window.confirm(`Â¿Eliminar las ${selectedIds.length} facturas seleccionadas? Se quitaran de sus viaticos y no se reasignaran automaticamente.`)) return;
+    if (!(await confirm({ title: "Eliminar facturas", description: `Vas a quitar ${selectedIds.length} facturas de sus viáticos. No se volverán a asignar automáticamente.`, confirmLabel: "Eliminar facturas", destructive: true }))) return;
     setRemovingId("batch");
     try {
       const result = await deleteViaticoInvoicesBatch(selectedIds);
@@ -120,7 +119,7 @@ export default function TripInvoiceReview({ allowances = [], onChange }) {
   };
 
   if (loading) {
-    return <div className="flex items-center gap-2 py-6 text-sm text-fam-muted"><Spinner /> Cargando tus facturas...</div>;
+    return <div className="flex items-center gap-2 py-6 text-sm text-slate-600"><Spinner /> Cargando tus facturas...</div>;
   }
 
   const total = Object.values(byAllowance).reduce((sum, l) => sum + l.length, 0);
@@ -134,10 +133,12 @@ export default function TripInvoiceReview({ allowances = [], onChange }) {
   ));
 
   return (
+    <>
+      {confirmDialog}
     <div className="space-y-3">
       <div>
-        <h3 className="text-sm font-semibold text-fam-text">Revisa las facturas de cada salida</h3>
-        <p className="mt-1 text-xs text-fam-muted">
+        <h3 className="text-sm font-semibold text-slate-900">Revisa las facturas de cada salida</h3>
+        <p className="mt-1 text-xs text-slate-600">
           {total
             ? "Ya las ordenamos por fecha y consultamos el SRI para completar y categorizar cada factura. Sin tarifa por km se admiten todos los tipos; con tarifa, solo alimentación y hospedaje son reembolsables. Puedes quitar las que no correspondan al viaje."
             : "Todavia no hay facturas en tus salidas. Si tuviste gastos, sube el TXT del SRI abajo; si no, sigue al siguiente paso."}
@@ -151,8 +152,8 @@ export default function TripInvoiceReview({ allowances = [], onChange }) {
       )}
 
       {total > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-fam-border px-3 py-2">
-          <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-fam-text">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2">
+          <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-900">
             <input type="checkbox" checked={allSelected} onChange={toggleAll} disabled={removingId !== null} />
             Seleccionar todas las facturas
           </label>
@@ -160,7 +161,7 @@ export default function TripInvoiceReview({ allowances = [], onChange }) {
             type="button"
             onClick={deleteSelected}
             disabled={!selectedIds.length || removingId !== null}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-fam-danger px-2.5 py-1.5 text-xs font-semibold text-fam-danger hover:bg-fam-danger-bg disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-rose-700 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
           >
             <FiTrash2 size={12} /> {removingId === "batch" ? "Eliminando..." : `Eliminar seleccionadas (${selectedIds.length})`}
           </button>
@@ -170,28 +171,28 @@ export default function TripInvoiceReview({ allowances = [], onChange }) {
       {allowances.map((a) => {
         const invoices = byAllowance[a.id] || [];
         return (
-          <div key={a.id} className="rounded-xl border border-fam-border">
-            <div className="flex items-center justify-between border-b border-fam-border bg-fam-subtle px-3 py-2">
+          <div key={a.id} className="rounded-xl border border-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-3 py-2">
               <div className="flex flex-wrap items-center gap-2">
-                <p className="text-sm font-semibold text-fam-text">{tripInfo(a).label}</p>
+                <p className="text-sm font-semibold text-slate-900">{tripInfo(a).label}</p>
                 {suspectedDuplicateIds.has(Number(a.id)) && (
-                  <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-900">Posible duplicada</span>
+                  <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-900">Posible duplicada</span>
                 )}
               </div>
-              <p className="text-xs text-fam-muted">
+              <p className="text-xs text-slate-600">
                 {invoices.length} factura{invoices.length !== 1 ? "s" : ""} ·{" "}
-                <span className="font-mono font-semibold text-fam-text">{toMoney(invoices.reduce((sum, i) => sum + Number(i.total || 0), 0))}</span>
+                <span className="font-mono font-semibold text-slate-900">{toMoney(invoices.reduce((sum, i) => sum + Number(i.total || 0), 0))}</span>
                 {invoices.some((i) => i.reimbursable_amount != null) && (
-                  <span className="ml-1 font-mono font-semibold text-fam-warning">
+                  <span className="ml-1 font-mono font-semibold text-amber-700">
                     · reconocido {toMoney(invoices.reduce((sum, i) => sum + Number(i.reimbursable_amount ?? i.total ?? 0), 0))}
                   </span>
                 )}
               </p>
             </div>
             {invoices.length === 0 ? (
-              <p className="px-3 py-3 text-xs text-fam-muted">Sin facturas en esta salida.</p>
+              <p className="px-3 py-3 text-xs text-slate-600">Sin facturas en esta salida.</p>
             ) : (
-              <ul className="divide-y divide-fam-border">
+              <ul className="divide-y divide-slate-200">
                 {invoices.map((inv) => (
                   <li key={inv.id} className="px-3 py-3">
                     <div className="flex flex-wrap items-center gap-3">
@@ -205,25 +206,25 @@ export default function TripInvoiceReview({ allowances = [], onChange }) {
                       <div className="min-w-0 flex-1">
                         <dl className="space-y-0.5">
                           <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
-                            <dt className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-fam-muted">Razón social</dt>
-                            <dd className="min-w-0 truncate text-sm font-medium text-fam-text" title={inv.supplier_name || "Proveedor no disponible"}>
+                            <dt className="shrink-0 text-xs font-semibold uppercase tracking-wide text-slate-600">Razón social</dt>
+                            <dd className="min-w-0 truncate text-sm font-medium text-slate-900" title={inv.supplier_name || "Proveedor no disponible"}>
                               {inv.supplier_name || "Proveedor no disponible"}
                             </dd>
                           </div>
                           <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
-                            <dt className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-fam-muted">RUC / identificación tributaria</dt>
-                            <dd className="font-mono text-xs text-fam-text">
+                            <dt className="shrink-0 text-xs font-semibold uppercase tracking-wide text-slate-600">RUC / identificación tributaria</dt>
+                            <dd className="font-mono text-xs text-slate-900">
                               {inv.supplier_ruc || "No disponible"}
                             </dd>
                           </div>
                         </dl>
-                        <p className="text-xs text-fam-muted">{fmtDate(inv.issue_date)}{inv.sequential ? ` · ${inv.establishment || ""}-${inv.emission_point || ""}-${inv.sequential}` : ""}</p>
+                        <p className="text-xs text-slate-600">{fmtDate(inv.issue_date)}{inv.sequential ? ` · ${inv.establishment || ""}-${inv.emission_point || ""}-${inv.sequential}` : ""}</p>
                       </div>
                       <select
                         value={String(inv.category || "").toLowerCase()}
                         onChange={(e) => setCategory(inv, e.target.value)}
                         aria-label="Tipo de gasto"
-                        className={`rounded-lg border px-2 py-1.5 text-xs ${inv.category ? "border-fam-border text-fam-text" : "border-fam-warning bg-fam-warning-bg text-fam-warning"}`}
+                        className={`rounded-lg border px-2 py-1.5 text-xs ${inv.category ? "border-slate-200 text-slate-900" : "border-amber-700 bg-amber-50 text-amber-700"}`}
                       >
                         {!inv.category && <option value="">Elige el tipo de gasto</option>}
                         {categoryOptionsFor(INVOICE_CATEGORIES, inv.category).map((c) => <option key={c.value} value={c.value} disabled={c.disabled}>{c.label}</option>)}
@@ -234,13 +235,13 @@ export default function TripInvoiceReview({ allowances = [], onChange }) {
                         onClick={() => remove(inv)}
                         disabled={removingId === inv.id}
                         aria-label={`Eliminar factura de ${inv.supplier_name || "este proveedor"}`}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-fam-border px-2.5 py-1.5 text-xs font-semibold text-fam-danger hover:bg-fam-danger-bg disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
                       >
                         <FiTrash2 size={12} /> {removingId === inv.id ? "Eliminando..." : "Eliminar factura"}
                       </button>
                     </div>
                     <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-[11px] text-fam-muted">
+                      <p className="text-xs text-slate-600">
                         {inv.sri_enrichment_status === "enriched"
                           ? `Detalle del SRI disponible${inv.lines?.length ? ` · ${inv.lines.length} linea(s)` : ""}`
                           : inv.sri_enrichment_status === "processing"
@@ -258,7 +259,7 @@ export default function TripInvoiceReview({ allowances = [], onChange }) {
                           type="button"
                           onClick={() => enrichFromSri(inv)}
                           disabled={enrichingId === inv.id}
-                          className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-semibold text-fam-primary hover:bg-fam-subtle disabled:opacity-50"
+                          className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold text-blue-700 hover:bg-slate-50 disabled:opacity-50"
                         >
                           <FiRefreshCw size={11} className={enrichingId === inv.id ? "animate-spin" : ""} />
                           {enrichingId === inv.id ? "Consultando..." : "Consultar al SRI"}
@@ -267,16 +268,16 @@ export default function TripInvoiceReview({ allowances = [], onChange }) {
                     </div>
                     <LimitNotice invoice={inv} />
                     {Array.isArray(inv.lines) && inv.lines.length > 0 && (
-                      <details className="mt-2 rounded-lg bg-fam-subtle px-3 py-2">
-                        <summary className="cursor-pointer text-xs font-medium text-fam-text">Ver productos y servicios</summary>
+                      <details className="mt-2 rounded-lg bg-slate-50 px-3 py-2">
+                        <summary className="cursor-pointer text-xs font-medium text-slate-900">Ver productos y servicios</summary>
                         <ul className="mt-2 space-y-2">
                           {inv.lines.map((line) => (
-                            <li key={line.id || line.line_number} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-t border-fam-border pt-2 text-xs">
-                              <span className="min-w-0 flex-1 text-fam-text">{line.description}</span>
-                              <span className="text-fam-muted">{line.quantity ? `${line.quantity} × ${toMoney(line.unit_price)}` : ""}</span>
-                              <span className="font-medium text-fam-text">{toMoney(line.subtotal)}</span>
+                            <li key={line.id || line.line_number} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-t border-slate-200 pt-2 text-xs">
+                              <span className="min-w-0 flex-1 text-slate-900">{line.description}</span>
+                              <span className="text-slate-600">{line.quantity ? `${line.quantity} × ${toMoney(line.unit_price)}` : ""}</span>
+                              <span className="font-medium text-slate-900">{toMoney(line.subtotal)}</span>
                               {line.suggested_category && (
-                                <span className="w-full text-[11px] text-fam-muted">
+                                <span className="w-full text-xs text-slate-600">
                                   Sugerencia por detalle: {line.suggested_category}
                                   {line.category_confidence ? ` (${Math.round(Number(line.category_confidence) * 100)}%)` : ""}
                                 </span>
@@ -295,10 +296,11 @@ export default function TripInvoiceReview({ allowances = [], onChange }) {
       })}
 
       {total > 0 && (
-        <p className="flex items-center gap-1.5 text-xs text-fam-success">
+        <p className="flex items-center gap-1.5 text-xs text-emerald-700">
           <FiCheckCircle size={12} /> Las facturas de dias sin salida se descartan solas.
         </p>
       )}
     </div>
+    </>
   );
 }

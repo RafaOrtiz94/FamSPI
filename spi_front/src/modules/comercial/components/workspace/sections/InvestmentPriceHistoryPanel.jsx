@@ -2,6 +2,16 @@ import React, { useCallback, useState } from "react";
 import { FiChevronDown, FiChevronRight, FiClock, FiCopy, FiExternalLink, FiLink, FiPaperclip } from "react-icons/fi";
 import { getInvestmentPriceHistory, reuseInvestmentQuotationFile } from "../../../../../core/api/businessCaseApi";
 
+// El precio guardado en el BC de origen es el total de su cantidad (ej. $160 por
+// 2 tintas = $80 c/u). Al reutilizarlo se copia el unitario para no multiplicar
+// el total de otro BC por la cantidad de este.
+export const reusedUnitPrice = (row) => {
+  const price = Number(row?.financial_unit_price);
+  if (!Number.isFinite(price)) return null;
+  const qty = Number(row?.quantity);
+  return qty > 1 ? Math.round((price / qty) * 10000) / 10000 : price;
+};
+
 const money = (value) =>
   Number(value || 0).toLocaleString("es-EC", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -101,7 +111,7 @@ export default function InvestmentPriceHistoryPanel({
                 ["Ultima vez", formatDate(summary.last_priced_at)],
               ].map(([label, value]) => (
                 <div key={label} className="rounded-xl bg-slate-50 px-3 py-2">
-                  <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</div>
+                  <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</div>
                   <div className="mt-0.5 font-semibold text-slate-900">{value}</div>
                 </div>
               ))}
@@ -127,6 +137,7 @@ export default function InvestmentPriceHistoryPanel({
                         </div>
                         <div className="mt-0.5 text-slate-700">
                           Financiero <strong>${money(row.financial_unit_price)}</strong>
+                          {Number(row.quantity) > 1 && hasPrice ? ` · Unitario $${money(reusedUnitPrice(row))} (÷ ${row.quantity})` : ""}
                           {row.depreciation_percentage != null ? ` · Dep. ${row.depreciation_percentage}%` : ""}
                           {Number(row.operational_unit_price) > 0 ? ` · Operativo $${money(row.operational_unit_price)}` : ""}
                         </div>

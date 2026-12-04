@@ -8370,7 +8370,19 @@ const applyEntryRegularization = async (req, res) => {
   }
 };
 
+// Combustible de la semana del propio colaborador: lo calcula viaticos con sus salidas cerradas.
+const getMyWeeklyFuel = async (req, res) => {
+  try {
+    const data = await viaticosService.getMyWeeklyFuel({ actorUser: req.user });
+    return res.json({ ok: true, data });
+  } catch (error) {
+    logger.error({ error: error?.message }, "[ATTENDANCE] No se pudo calcular el combustible de la semana");
+    return res.status(error.status || 500).json({ ok: false, message: error.status ? error.message : "No se pudo calcular el combustible de la semana" });
+  }
+};
+
 module.exports = {
+  getMyWeeklyFuel,
   clockIn,
   clockOutLunch,
   clockInLunch,

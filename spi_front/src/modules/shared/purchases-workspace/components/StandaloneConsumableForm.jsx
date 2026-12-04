@@ -115,7 +115,7 @@ const StandaloneConsumableForm = ({
   const [clientQuery, setClientQuery] = useState("");
   const [clientResults, setClientResults] = useState([]);
   const [manualAssignedAdvisor, setManualAssignedAdvisor] = useState(null);
-  const assignedAdvisor = bcLocked ? bcAssignedAdvisor : manualAssignedAdvisor;
+  const assignedAdvisor = manualAssignedAdvisor || (bcLocked ? bcAssignedAdvisor : null);
   const [clientsLoading, setClientsLoading] = useState(false);
   const [equipmentQuery, setEquipmentQuery] = useState("");
   const [equipmentOptions, setEquipmentOptions] = useState([]);
@@ -263,6 +263,49 @@ const StandaloneConsumableForm = ({
     setField("equipmentIds", nextIds);
   };
 
+  const clientSearch = (
+        <div className="space-y-2">
+          <div className="relative">
+            <FiSearch size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#94A3B8]" />
+            <input
+              value={clientQuery}
+              onChange={(event) => setClientQuery(event.target.value)}
+              disabled={disabled}
+              placeholder="Buscar cliente por nombre o razon social"
+              className={`${inputClassName} !pl-9`}
+            />
+          </div>
+          {clientsLoading ? (
+            <div className="flex items-center gap-2 rounded-xl border border-soft-border bg-paper-white px-3 py-2 text-xs text-warm-ash">
+              <FiLoader size={14} className="animate-spin text-action-blue" />
+              Buscando clientes...
+            </div>
+          ) : null}
+          {clientResults.length ? (
+            <div className="max-h-44 overflow-y-auto rounded-2xl border border-soft-border bg-white">
+              {clientResults.slice(0, 8).map((client) => (
+                <button
+                  key={client.id}
+                  type="button"
+                  onClick={() => handleSelectClient(client)}
+                  className="flex w-full cursor-pointer items-start justify-between gap-3 border-b border-[#F1F5F9] px-3 py-3 text-left last:border-b-0 hover:bg-[#F8FAFC] active:scale-[0.99]"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium text-ink-slate">{getClientLabel(client)}</p>
+                    <p className="truncate text-xs text-warm-ash">
+                      {getActiveAssignment(client)?.assigned_to_name
+                        ? `Asignado a ${getActiveAssignment(client).assigned_to_name}`
+                        : client?.shipping_city || "Sin ciudad"}
+                    </p>
+                  </div>
+                  <span className="rounded-full bg-[#DBEAFE] px-2.5 py-1 text-[11px] font-semibold text-[#1D4ED8]">Elegir</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+  );
+
   return (
     <div className="space-y-5">
       {showProcessFields && (
@@ -296,7 +339,17 @@ const StandaloneConsumableForm = ({
         <div className="grid gap-4 lg:grid-cols-2">
           <LockedField label="Entidad contratante" value={value?.contractingEntity} />
           <div className="space-y-2">
-            <LockedField label="Cliente" value={value?.clientLabel} />
+            {value?.clientId ? (
+              <LockedField label="Cliente" value={value?.clientLabel} />
+            ) : (
+              <div className="space-y-2">
+                <span className="text-xs font-medium text-ink-slate">Cliente *</span>
+                <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  El cliente del business case{value?.clientLabel ? <> (<strong>{value.clientLabel}</strong>)</> : null} no coincide con ningun cliente registrado. Buscalo por otro nombre o registralo.
+                </p>
+                {clientSearch}
+              </div>
+            )}
             <ClientActionButtons
               clientId={value?.clientId}
               assignedAdvisor={assignedAdvisor}
@@ -344,46 +397,7 @@ const StandaloneConsumableForm = ({
               )}
             </div>
           ) : (
-            <div className="space-y-2">
-              <div className="relative">
-                <FiSearch size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#94A3B8]" />
-                <input
-                  value={clientQuery}
-                  onChange={(event) => setClientQuery(event.target.value)}
-                  disabled={disabled}
-                  placeholder="Buscar cliente por nombre o razon social"
-                  className={`${inputClassName} !pl-9`}
-                />
-              </div>
-              {clientsLoading ? (
-                <div className="flex items-center gap-2 rounded-xl border border-soft-border bg-paper-white px-3 py-2 text-xs text-warm-ash">
-                  <FiLoader size={14} className="animate-spin text-action-blue" />
-                  Buscando clientes...
-                </div>
-              ) : null}
-              {clientResults.length ? (
-                <div className="max-h-44 overflow-y-auto rounded-2xl border border-soft-border bg-white">
-                  {clientResults.slice(0, 8).map((client) => (
-                    <button
-                      key={client.id}
-                      type="button"
-                      onClick={() => handleSelectClient(client)}
-                      className="flex w-full cursor-pointer items-start justify-between gap-3 border-b border-[#F1F5F9] px-3 py-3 text-left last:border-b-0 hover:bg-[#F8FAFC] active:scale-[0.99]"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-ink-slate">{getClientLabel(client)}</p>
-                        <p className="truncate text-xs text-warm-ash">
-                          {getActiveAssignment(client)?.assigned_to_name
-                            ? `Asignado a ${getActiveAssignment(client).assigned_to_name}`
-                            : client?.shipping_city || "Sin ciudad"}
-                        </p>
-                      </div>
-                      <span className="rounded-full bg-[#DBEAFE] px-2.5 py-1 text-[11px] font-semibold text-[#1D4ED8]">Elegir</span>
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-            </div>
+            clientSearch
           )}
           <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-soft-border bg-paper-white px-3 py-2 text-xs text-[#475569]">
             <input

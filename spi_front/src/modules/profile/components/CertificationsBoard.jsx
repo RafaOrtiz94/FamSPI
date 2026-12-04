@@ -288,7 +288,7 @@ const CreateCertificationModal = ({ onClose, onSuccess }) => {
 
         {/* Category selector — chip row on mobile, cards on md+ */}
         <div className="space-y-3">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Categoria</p>
+          <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Categoria</p>
 
           {/* Mobile: compact chip strip */}
           <div className="flex gap-2 sm:hidden">
@@ -306,7 +306,7 @@ const CreateCertificationModal = ({ onClose, onSuccess }) => {
                   }`}
                 >
                   <Icon size={16} />
-                  <span className="text-[10px] font-semibold leading-tight">{option.shortLabel}</span>
+                  <span className="text-xs font-semibold leading-tight">{option.shortLabel}</span>
                 </button>
               );
             })}
@@ -335,7 +335,7 @@ const CreateCertificationModal = ({ onClose, onSuccess }) => {
                     </div>
                     <div>
                       <p className="text-sm font-semibold text-slate-900">{option.label}</p>
-                      <p className="mt-0.5 text-[11px] text-slate-500">{option.shortLabel}</p>
+                      <p className="mt-0.5 text-xs text-slate-500">{option.shortLabel}</p>
                     </div>
                   </div>
                 </button>
@@ -488,10 +488,10 @@ const ViewCertificationModal = ({ certification, onClose, onDelete }) => {
             {certification?.title || "Credencial"}
           </h3>
           <div className="mt-1.5 flex flex-wrap gap-1.5">
-            <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${accent.soft}`}>
+            <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${accent.soft}`}>
               {config.label}
             </span>
-            <span className={`rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold ${status.color}`}>
+            <span className={`rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold ${status.color}`}>
               {status.label}
             </span>
           </div>
@@ -516,7 +516,7 @@ const ViewCertificationModal = ({ certification, onClose, onDelete }) => {
             { label: "Expiracion", value: formatDateSafe(certification?.expiry_date) || "Sin caducidad" },
           ].map(({ label, value }) => (
             <div key={label} className="rounded-[16px] bg-slate-50 px-4 py-3">
-              <p className="text-[11px] uppercase tracking-wider text-slate-400">{label}</p>
+              <p className="text-xs uppercase tracking-wider text-slate-400">{label}</p>
               <p className="mt-1 text-sm font-medium text-slate-900">{value}</p>
             </div>
           ))}
@@ -524,7 +524,7 @@ const ViewCertificationModal = ({ certification, onClose, onDelete }) => {
 
         {certification?.description && (
           <div className="rounded-[16px] border border-slate-200 bg-white px-4 py-3">
-            <p className="text-[11px] uppercase tracking-wider text-slate-400">Observacion</p>
+            <p className="text-xs uppercase tracking-wider text-slate-400">Observacion</p>
             <p className="mt-1 text-sm text-slate-700">{certification.description}</p>
           </div>
         )}
@@ -590,13 +590,13 @@ const CredentialCard = ({ certification, onOpen, onDelete }) => {
 
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
         <div className="rounded-2xl bg-slate-50 px-3 py-2">
-          <p className="text-[11px] uppercase tracking-wide text-slate-500">Emision</p>
+          <p className="text-xs uppercase tracking-wide text-slate-500">Emision</p>
           <p className="mt-1 text-sm font-medium text-slate-900">
             {formatDateSafe(certification?.issue_date) || "No registrada"}
           </p>
         </div>
         <div className="rounded-2xl bg-slate-50 px-3 py-2">
-          <p className="text-[11px] uppercase tracking-wide text-slate-500">Registro</p>
+          <p className="text-xs uppercase tracking-wide text-slate-500">Registro</p>
           <p className="mt-1 truncate text-sm font-medium text-slate-900">
             {certification?.metadata?.registration_number || "No registrado"}
           </p>
@@ -704,7 +704,7 @@ const SenescytRecordCard = () => {
           </div>
         </div>
         <span
-          className={`rounded-full px-2 py-1 text-[10px] font-semibold ${
+          className={`rounded-full px-2 py-1 text-xs font-semibold ${
             senescytDoc ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"
           }`}
         >

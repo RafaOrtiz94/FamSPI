@@ -1,18 +1,21 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FiSearch, FiCalendar, FiUser, FiGrid, FiLogIn, FiHome, FiBell, FiCheckCircle, FiClock, FiUploadCloud } from 'react-icons/fi';
+import { motion, useReducedMotion } from 'framer-motion';
+import {
+  FiArrowRight, FiBriefcase, FiCalendar, FiCheckCircle, FiClock, FiFileText, FiGrid,
+  FiLogIn, FiRefreshCw, FiSearch, FiUploadCloud, FiUser, FiXCircle, FiZap,
+} from 'react-icons/fi';
 import api from '../../../core/api';
 import { useAuth } from '../../../core/auth/useAuth';
-
 import { formatDateSafe } from '../../../shared/utils/dateUtils';
 import { isPendingForUser, getFlowStateBadge, resolvePurchaseOrigin, getPurchaseOriginBadge } from '../../../core/utils/businessCaseFlowState';
-import { DashboardLayout, DashboardHeader } from '../../../core/ui/layouts/DashboardLayout';
+import { AnimatedTabs, EmptyIllustrated, HeroButton, KpiTile, PageHero, fadeUp } from '../../../core/ui/components/PageKit';
 import Modal from '../../../core/ui/components/Modal';
 import BusinessCaseTemplatePage from '../pages/BusinessCaseTemplatePage';
+import { shortBcCode } from '../../../core/utils/businessCaseFlowState';
 
 // Normalizador robusto para diferentes wrappers de respuesta del backend
 const normalizeBusinessCases = (payload) => {
-  // Prioridad: array directo > payload.items > payload.data > payload.rows > etc.
   if (Array.isArray(payload)) return payload;
   if (payload && Array.isArray(payload.items)) return payload.items;
   if (payload && Array.isArray(payload.data)) return payload.data;
@@ -22,106 +25,107 @@ const normalizeBusinessCases = (payload) => {
   return [];
 };
 
-const getOriginBadge = getPurchaseOriginBadge;
-
 const resolveInitiator = (bc = {}) => {
-  const name =
-    bc.created_by_name ||
-    bc.createdByName ||
-    bc.modern_bc_metadata?.created_by_name ||
-    bc.modern_bc_metadata?.createdByName ||
-    null;
-  const email =
-    bc.created_by_email ||
-    bc.createdByEmail ||
-    bc.modern_bc_metadata?.created_by_email ||
-    bc.modern_bc_metadata?.createdByEmail ||
-    null;
-  const id = bc.created_by || bc.createdBy || null;
-  return name || email || (id ? `Usuario ${id}` : "No disponible");
+  const name = bc.created_by_name || bc.modern_bc_metadata?.created_by_name || bc.modern_bc_metadata?.createdByName || null;
+  const email = bc.created_by_email || bc.modern_bc_metadata?.created_by_email || bc.modern_bc_metadata?.createdByEmail || null;
+  return name || email || 'No disponible';
 };
 
 const isOwnedByUser = (bc, user) =>
   (user?.id && Number(bc.created_by) === Number(user.id)) ||
   (user?.email && String(bc.created_by_email || '').toLowerCase() === String(user.email).toLowerCase());
 
-const BusinessCaseCard = ({ bc, onSelect, highlight }) => {
-  const origin = resolvePurchaseOrigin(bc);
-  const originBadge = getOriginBadge(origin);
+// Estados terminales del flow_state (deriveBusinessCaseFlowState en el backend).
+const CLOSED_CODES = new Set(['no_viable', 'cerrado_aprobacion', 'rechazado_gerencia', 'cancelado']);
+const isClosed = (bc) => CLOSED_CODES.has(bc.flow_state?.code);
+const isViable = (bc) => bc.flow_state?.code === 'viable';
+
+const KPI_FILTERS = {
+  pendientes: (bc, ctx) => isPendingForUser(bc, ctx.role),
+  en_curso: (bc) => !isClosed(bc) && !isViable(bc),
+  viables: isViable,
+  cerrados: isClosed,
+};
+
+const TAB_FILTERS = {
+  todos: () => true,
+  mios: (bc, ctx) => isOwnedByUser(bc, ctx.user),
+  publica: (bc) => resolvePurchaseOrigin(bc) === 'publica',
+  privada: (bc) => resolvePurchaseOrigin(bc) === 'privada',
+};
+
+const isAutoFromPurchases = (bc) =>
+  bc.modern_bc_metadata?.source_module === 'equipment_purchases' || bc.modern_bc_metadata?.auto_created === true;
+
+const BusinessCaseCard = ({ bc, onSelect, mine, index }) => {
+  const reduce = useReducedMotion();
+  const originBadge = getPurchaseOriginBadge(resolvePurchaseOrigin(bc));
   const flowBadge = getFlowStateBadge(bc);
 
   return (
-    <div
-      className={`bg-white/90 backdrop-blur-sm rounded-xl p-6 shadow-sm hover:shadow-md transition-all duration-200 cursor-pointer group border-2 ${
-        highlight ? 'border-amber-300 ring-2 ring-amber-100' : 'border-transparent'
-      }`}
+    <motion.button
+      type="button"
+      {...fadeUp(reduce, Math.min(index, 8))}
+      whileHover={reduce ? undefined : { y: -2 }}
       onClick={() => onSelect(bc.id)}
+      className={`group flex w-full flex-col gap-3 rounded-2xl border bg-white p-4 text-left transition-shadow hover:shadow-md hover:shadow-sky-100 ${
+        mine ? 'border-blue-200 ring-2 ring-blue-50' : 'border-slate-200'
+      }`}
     >
-      {highlight && (
-        <div className="mb-3 inline-flex items-center gap-1.5 rounded-full bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-white">
-          <FiBell className="h-3 w-3" />
-          <span>TU TURNO</span>
-        </div>
-      )}
-
-      <div className={`mb-3 inline-flex items-center gap-2 rounded-full px-2.5 py-1 text-[11px] font-semibold ${originBadge.className}`}>
-        <span>{originBadge.label}</span>
-      </div>
-
-      <div className="flex items-start justify-between mb-4 gap-2">
-        <div className="min-w-0">
-          <h3 className="text-lg font-semibold text-gray-900 group-hover:text-blue-600 transition-colors truncate">
-            {bc.code}
-          </h3>
-          <p className="text-sm text-gray-600 truncate">{bc.client_name}</p>
-          {(bc.title || bc.name) && (
-            <p className="text-xs text-gray-500 mt-1 truncate">{bc.title || bc.name}</p>
-          )}
-        </div>
-        <span className={`shrink-0 px-2 py-1 text-xs font-medium rounded-full whitespace-nowrap ${flowBadge.className}`}>
-          {flowBadge.label}
+      <div className="flex items-start gap-3">
+        <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${mine ? 'bg-blue-50 text-blue-600' : 'bg-sky-50 text-sky-600'}`}>
+          <FiBriefcase size={19} aria-hidden="true" />
         </span>
-      </div>
-
-      {(bc.modern_bc_metadata?.source_module === "equipment_purchases" ||
-        bc.modern_bc_metadata?.auto_created === true) && (
-        <div className="mb-3 inline-flex items-center gap-2 rounded-full bg-emerald-100 px-2.5 py-1 text-[11px] font-semibold text-emerald-800">
-          <span>Auto desde Compras Publicas</span>
-          {bc.modern_bc_metadata?.source_purchase_request_id && (
-            <span className="text-emerald-700">
-              #{String(bc.modern_bc_metadata.source_purchase_request_id).slice(0, 8)}
-            </span>
-          )}
-        </div>
-      )}
-
-      <div className="space-y-2 text-sm text-gray-500">
-        <div className="flex items-center gap-2">
-          <FiCalendar className="h-4 w-4 shrink-0" />
-          <span>Creado: {formatDateSafe(bc.created_at)}</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <FiUser className="h-4 w-4 shrink-0" />
-          <span className="truncate">Iniciado por: {resolveInitiator(bc)}</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <FiClock className="h-4 w-4 shrink-0" />
-          <span>Actualizado: {formatDateSafe(bc.updated_at)}</span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="font-mono text-sm font-semibold text-slate-900">{bc.code}</p>
+            {mine && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-blue-600 px-2 py-0.5 text-xs font-semibold text-white">
+                <FiZap size={12} aria-hidden="true" /> Te toca
+              </span>
+            )}
+          </div>
+          <p className="mt-0.5 truncate text-sm font-medium text-slate-800">{bc.client_name || 'Cliente sin nombre'}</p>
+          {(bc.title || bc.name) && <p className="truncate text-xs text-slate-600">{bc.title || bc.name}</p>}
         </div>
       </div>
 
-      <button
-        className="w-full mt-6 bg-blue-600 text-white py-2 px-4 rounded-lg hover:bg-blue-700 transition-colors font-medium"
-        onClick={(e) => {
-          e.stopPropagation();
-          onSelect(bc.id);
-        }}
-      >
-        Abrir Workspace
-      </button>
-    </div>
+      <div className="flex flex-wrap gap-2">
+        <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${flowBadge.className}`}>{flowBadge.label}</span>
+        <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${originBadge.className}`}>{originBadge.label}</span>
+        {isAutoFromPurchases(bc) && (
+          <span className="rounded-full border border-emerald-100 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
+            Creado desde Compras
+          </span>
+        )}
+      </div>
+
+      <dl className="grid gap-1.5 text-xs text-slate-600">
+        <div className="flex items-center gap-2"><FiUser size={12} aria-hidden="true" /><span className="truncate">Inició: {resolveInitiator(bc)}</span></div>
+        <div className="flex items-center gap-2"><FiCalendar size={12} aria-hidden="true" /><span>Creado el {formatDateSafe(bc.created_at)}</span></div>
+        <div className="flex items-center gap-2"><FiClock size={12} aria-hidden="true" /><span>Último cambio {formatDateSafe(bc.updated_at)}</span></div>
+      </dl>
+
+      <span className="mt-auto inline-flex items-center gap-1 text-sm font-semibold text-blue-700">
+        Abrir caso <FiArrowRight size={14} className="transition group-hover:translate-x-0.5" aria-hidden="true" />
+      </span>
+    </motion.button>
   );
 };
+
+const CardSkeleton = () => (
+  <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
+    <div className="flex gap-3">
+      <div className="h-11 w-11 animate-pulse rounded-xl bg-slate-100" />
+      <div className="flex-1 space-y-2">
+        <div className="h-4 w-1/2 animate-pulse rounded bg-slate-100" />
+        <div className="h-3 w-3/4 animate-pulse rounded bg-slate-100" />
+      </div>
+    </div>
+    <div className="h-6 w-2/3 animate-pulse rounded-full bg-slate-100" />
+    <div className="h-12 animate-pulse rounded-xl bg-slate-100" />
+  </div>
+);
 
 const BusinessCasePicker = () => {
   const navigate = useNavigate();
@@ -129,331 +133,213 @@ const BusinessCasePicker = () => {
   const [businessCases, setBusinessCases] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
-  const [activeFilter, setActiveFilter] = useState('todos');
+  const [kpi, setKpi] = useState(null);
+  const [tab, setTab] = useState('todos');
   const [error, setError] = useState(null);
   const [showTemplateModal, setShowTemplateModal] = useState(false);
 
-  // Fetch business cases on mount
-  useEffect(() => {
-    const fetchBusinessCases = async () => {
-      try {
-        setLoading(true);
-        setError(null);
-
-        // Use the authenticated API client (with automatic token injection via interceptor)
-        // pageSize explicito: el backend por defecto pagina a 20 y este picker
-        // no tiene UI de paginacion -- sin esto, cualquier BC mas antiguo que
-        // los 20 mas recientes queda invisible aunque el usuario tenga acceso
-        // (el buscador de arriba solo filtra sobre lo ya cargado, no re-consulta).
-        const response = await api.get('/business-case', { params: { pageSize: 500 } });
-
-        // Normalize API response to get the array safely
-        const bcList = normalizeBusinessCases(response.data);
-
-        // Map to our component structure with tolerance for field names
-        const normalizedCases = bcList.map(bc => ({
-          id: bc.businessCaseId || bc.id, // businessCaseId como principal
-          code: bc.bc_number || bc.code || bc.number || 'BC',
-          client_name: bc.client_name || '',
-          created_at: bc.created_at || bc.createdAt || bc.created || bc.updated_at || bc.updatedAt || bc.updated || null,
-          updated_at: bc.updated_at || bc.updatedAt || bc.updated || bc.created_at || bc.createdAt || bc.created || null,
-          current_stage: bc.current_stage || bc.bc_stage || bc.stage || bc.status || '',
-          status: bc.status || bc.state || 'draft',
-          bc_purchase_type: bc.bc_purchase_type || bc.bcPurchaseType || "",
-          created_by: bc.created_by || bc.createdBy || null,
-          created_by_name: bc.created_by_name || bc.createdByName || null,
-          created_by_email: bc.created_by_email || bc.createdByEmail || null,
-          flow_state: bc.flow_state || null,
-          modern_bc_metadata: bc.modern_bc_metadata || {},
-          extra: bc.extra || {},
-        }));
-
-        setBusinessCases(normalizedCases);
-      } catch (err) {
-        console.error('Error fetching business cases:', err);
-
-        // Handle 401 Unauthorized with elegant UI
-        if (err.response?.status === 401) {
-          setError('SESSION_EXPIRED');
-        } else {
-          setError('Error cargando lista de Business Cases');
-        }
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchBusinessCases();
+  const fetchBusinessCases = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      // pageSize explicito: el backend pagina a 20 por defecto y esta lista no tiene paginacion;
+      // el buscador filtra solo sobre lo ya cargado.
+      const response = await api.get('/business-case', { params: { pageSize: 500 } });
+      const normalizedCases = normalizeBusinessCases(response.data).map((bc) => ({
+        id: bc.businessCaseId || bc.id,
+        // El listado no trae numero de BC: N.º corto desde el id (mismo formato que la cabecera del caso).
+        code: bc.bc_number || bc.code || bc.number || shortBcCode(bc.businessCaseId || bc.business_case_id || bc.id),
+        client_name: bc.client_name || '',
+        title: bc.title || bc.name || '',
+        created_at: bc.created_at || bc.createdAt || bc.updated_at || null,
+        updated_at: bc.updated_at || bc.updatedAt || bc.created_at || null,
+        current_stage: bc.current_stage || bc.bc_stage || bc.stage || bc.status || '',
+        status: bc.status || bc.state || 'draft',
+        bc_purchase_type: bc.bc_purchase_type || bc.bcPurchaseType || '',
+        created_by: bc.created_by || bc.createdBy || null,
+        created_by_name: bc.created_by_name || bc.createdByName || null,
+        created_by_email: bc.created_by_email || bc.createdByEmail || null,
+        flow_state: bc.flow_state || null,
+        modern_bc_metadata: bc.modern_bc_metadata || {},
+        extra: bc.extra || {},
+      }));
+      setBusinessCases(normalizedCases);
+    } catch (err) {
+      console.error('Error fetching business cases:', err);
+      setError(err.response?.status === 401 ? 'SESSION_EXPIRED' : 'No se pudo cargar la lista de Business Case. Intenta con Actualizar.');
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const handleSelectBC = (bcId) => {
-    navigate(`/dashboard/business-case/workspace/${bcId}`);
-  };
+  useEffect(() => { fetchBusinessCases(); }, [fetchBusinessCases]);
 
-  // Base: busqueda + filtro elegido. El orden real (pendientes primero) se
-  // aplica despues, en pendingCases/otherCases, para que "Pendientes para
-  // ti" siempre encabece la vista sin importar el filtro de texto activo.
-  const searchedCases = useMemo(() => businessCases.filter((bc) => {
+  const handleSelectBC = (bcId) => navigate(`/dashboard/business-case/workspace/${bcId}`);
+
+  const ctx = useMemo(() => ({ role, user }), [role, user]);
+
+  const counts = useMemo(() => ({
+    pendientes: businessCases.filter((bc) => KPI_FILTERS.pendientes(bc, ctx)).length,
+    en_curso: businessCases.filter((bc) => KPI_FILTERS.en_curso(bc)).length,
+    viables: businessCases.filter(isViable).length,
+    cerrados: businessCases.filter(isClosed).length,
+    todos: businessCases.length,
+    mios: businessCases.filter((bc) => TAB_FILTERS.mios(bc, ctx)).length,
+    publica: businessCases.filter((bc) => TAB_FILTERS.publica(bc)).length,
+    privada: businessCases.filter((bc) => TAB_FILTERS.privada(bc)).length,
+  }), [businessCases, ctx]);
+
+  const filteredCases = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
-    if (!term) return true;
-    return bc.code.toLowerCase().includes(term) || bc.client_name.toLowerCase().includes(term);
-  }), [businessCases, searchTerm]);
+    return businessCases.filter((bc) => {
+      if (term && !`${bc.code} ${bc.client_name} ${bc.title}`.toLowerCase().includes(term)) return false;
+      if (kpi && !KPI_FILTERS[kpi](bc, ctx)) return false;
+      return TAB_FILTERS[tab](bc, ctx);
+    });
+  }, [businessCases, searchTerm, kpi, tab, ctx]);
 
-  const filteredCases = useMemo(() => searchedCases.filter((bc) => {
-    if (activeFilter === 'todos') return true;
-    if (activeFilter === 'pendientes') return isPendingForUser(bc, role);
-    if (activeFilter === 'mios') return isOwnedByUser(bc, user);
-    if (activeFilter === 'viables') return bc.flow_state?.code === 'viable';
-    return true;
-  }), [searchedCases, activeFilter, role, user]);
-
-  // Orden real, no cosmetico: dentro de "pendientes para ti", el que lleva
-  // MAS tiempo esperando va primero (updated_at ascendente) para que nada
-  // se quede olvidado; el resto va por actividad reciente (updated_at
-  // descendente), como antes.
+  // Lo que te toca primero y, dentro, el que más tiempo lleva esperando; el resto por actividad reciente.
   const pendingCases = useMemo(
-    () => filteredCases
-      .filter((bc) => isPendingForUser(bc, role))
-      .sort((a, b) => new Date(a.updated_at || 0) - new Date(b.updated_at || 0)),
+    () => filteredCases.filter((bc) => isPendingForUser(bc, role)).sort((a, b) => new Date(a.updated_at || 0) - new Date(b.updated_at || 0)),
     [filteredCases, role],
   );
   const otherCases = useMemo(
-    () => filteredCases
-      .filter((bc) => !isPendingForUser(bc, role))
-      .sort((a, b) => new Date(b.updated_at || 0) - new Date(a.updated_at || 0)),
+    () => filteredCases.filter((bc) => !isPendingForUser(bc, role)).sort((a, b) => new Date(b.updated_at || 0) - new Date(a.updated_at || 0)),
     [filteredCases, role],
   );
 
-  const totalPendingForUser = useMemo(
-    () => businessCases.filter((bc) => isPendingForUser(bc, role)).length,
-    [businessCases, role],
-  );
+  const hasFilters = Boolean(searchTerm.trim() || kpi || tab !== 'todos');
+  const clearFilters = () => { setSearchTerm(''); setKpi(null); setTab('todos'); };
 
-  if (loading) {
+  if (error === 'SESSION_EXPIRED') {
     return (
-      <DashboardLayout includeWidgets={false}>
-        <DashboardHeader title="Selecciona un Business Case" subtitle="Elige el caso en el que vas a trabajar" />
-
-        {/* Search skeleton */}
-        <div className="bg-white rounded-xl p-6 shadow-sm">
-          <div className="h-12 bg-gray-200 rounded-lg animate-pulse"></div>
-        </div>
-
-        {/* Cards skeleton */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {[...Array(6)].map((_, i) => (
-            <div key={i} className="bg-white rounded-xl p-6 shadow-sm animate-pulse">
-              <div className="h-6 bg-gray-200 rounded mb-3"></div>
-              <div className="h-4 bg-gray-200 rounded mb-2"></div>
-              <div className="h-4 bg-gray-200 rounded w-3/4 mb-4"></div>
-              <div className="h-8 bg-gray-200 rounded"></div>
-            </div>
-          ))}
-        </div>
-      </DashboardLayout>
+      <div className="mx-auto flex w-full max-w-7xl flex-col gap-4">
+        <section className="rounded-3xl border border-slate-200 bg-white">
+          <EmptyIllustrated
+            icon={FiLogIn}
+            tone="amber"
+            title="Tu sesión expiró"
+            description="Vuelve a iniciar sesión para ver los Business Case."
+            action={<HeroButton primary icon={FiLogIn} onClick={() => navigate('/login')}>Iniciar sesión</HeroButton>}
+          />
+        </section>
+      </div>
     );
   }
-
-  if (error) {
-    // Handle session expired with elegant UI
-    if (error === 'SESSION_EXPIRED') {
-      return (
-        <DashboardLayout includeWidgets={false}>
-          <div className="flex items-center justify-center py-12">
-            <div className="max-w-md w-full bg-white rounded-xl p-8 shadow-sm text-center">
-              <div className="text-amber-500 mb-4">
-                <FiLogIn className="mx-auto h-12 w-12" />
-              </div>
-              <h2 className="text-xl font-semibold text-gray-900 mb-2">Sesión expirada</h2>
-              <p className="text-gray-600 mb-6">
-                Tu sesión ha expirado o no tienes permisos para acceder a esta información.
-              </p>
-              <div className="space-y-3">
-                <button
-                  onClick={() => navigate('/login')}
-                  className="w-full bg-blue-600 text-white py-2 px-4 rounded-lg hover:bg-blue-700 transition-colors font-medium flex items-center justify-center gap-2"
-                >
-                  <FiLogIn className="h-4 w-4" />
-                  Iniciar sesión
-                </button>
-                <button
-                  onClick={() => navigate('/')}
-                  className="w-full bg-gray-600 text-white py-2 px-4 rounded-lg hover:bg-gray-700 transition-colors font-medium flex items-center justify-center gap-2"
-                >
-                  <FiHome className="h-4 w-4" />
-                  Ir al inicio
-                </button>
-              </div>
-            </div>
-          </div>
-        </DashboardLayout>
-      );
-    }
-
-    // Generic error UI
-    return (
-      <DashboardLayout includeWidgets={false}>
-        <div className="flex items-center justify-center py-12">
-          <div className="max-w-md w-full bg-white rounded-xl p-8 shadow-sm text-center">
-            <div className="text-red-500 mb-4">
-              <svg className="mx-auto h-12 w-12" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.732-.833-2.5 0L4.268 16.5c-.77.833.192 2.5 1.732 2.5z" />
-              </svg>
-            </div>
-            <h2 className="text-xl font-semibold text-gray-900 mb-2">Error cargando Business Cases</h2>
-            <p className="text-gray-600 mb-6">{error}</p>
-            <button
-              onClick={() => window.location.reload()}
-              className="bg-red-600 text-white px-6 py-2 rounded-lg hover:bg-red-700 transition-colors"
-            >
-              Reintentar
-            </button>
-          </div>
-        </div>
-      </DashboardLayout>
-    );
-  }
-
-  const totalResults = filteredCases.length;
 
   return (
-    <DashboardLayout includeWidgets={false}>
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <DashboardHeader title="Selecciona un Business Case" subtitle="Elige el caso en el que vas a trabajar" />
-        {role === 'jefe_comercial' && (
-          <button
-            type="button"
-            onClick={() => setShowTemplateModal(true)}
-            className="flex shrink-0 items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-700"
-          >
-            <FiUploadCloud className="h-4 w-4" />
-            Actualizar plantilla base
-          </button>
+    <div className="mx-auto flex w-full max-w-7xl flex-col gap-4">
+      <PageHero
+        eyebrow="Comercial · Business Case"
+        title="Business Case"
+        subtitle={counts.pendientes > 0
+          ? `Tienes ${counts.pendientes} caso${counts.pendientes !== 1 ? 's' : ''} esperando por ti. Aparecen primero, el más antiguo arriba.`
+          : 'Elige el caso en el que vas a trabajar. Cuando un caso espere por ti, aparecerá primero.'}
+        icon={FiBriefcase}
+        accents={[FiFileText, FiCheckCircle]}
+        chips={[
+          counts.pendientes > 0 && { label: `${counts.pendientes} te toca${counts.pendientes !== 1 ? 'n' : ''}`, icon: FiZap },
+          { label: `${counts.todos} en total`, icon: FiGrid },
+        ]}
+        actions={(
+          <>
+            <HeroButton icon={FiRefreshCw} onClick={fetchBusinessCases} disabled={loading}>Actualizar</HeroButton>
+            {role === 'jefe_comercial' && (
+              <HeroButton primary icon={FiUploadCloud} onClick={() => setShowTemplateModal(true)}>Plantilla base</HeroButton>
+            )}
+          </>
         )}
+      />
+
+      {error && (
+        <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700" role="alert">{error}</div>
+      )}
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <KpiTile index={0} icon={FiZap} tone="bg-blue-50 text-blue-600" label="Te toca" value={loading ? '…' : counts.pendientes} active={kpi === 'pendientes'} onClick={() => setKpi(kpi === 'pendientes' ? null : 'pendientes')} />
+        <KpiTile index={1} icon={FiClock} tone="bg-amber-50 text-amber-600" label="En curso" value={loading ? '…' : counts.en_curso} active={kpi === 'en_curso'} onClick={() => setKpi(kpi === 'en_curso' ? null : 'en_curso')} />
+        <KpiTile index={2} icon={FiCheckCircle} tone="bg-emerald-50 text-emerald-600" label="Viables" value={loading ? '…' : counts.viables} active={kpi === 'viables'} onClick={() => setKpi(kpi === 'viables' ? null : 'viables')} />
+        <KpiTile index={3} icon={FiXCircle} tone="bg-rose-50 text-rose-600" label="Cerrados" value={loading ? '…' : counts.cerrados} hint="No viables, aprobados o cancelados" active={kpi === 'cerrados'} onClick={() => setKpi(kpi === 'cerrados' ? null : 'cerrados')} />
       </div>
 
-      <Modal
-        open={showTemplateModal}
-        onClose={() => setShowTemplateModal(false)}
-        title="Plantilla base del Business Case"
-        maxWidth="max-w-3xl"
-      >
-        <BusinessCaseTemplatePage />
-      </Modal>
+      <section className="flex flex-col gap-3 rounded-3xl border border-slate-200 bg-white p-3 sm:p-4">
+        <AnimatedTabs
+          layoutId="bc-picker-tabs"
+          active={tab}
+          onChange={setTab}
+          tabs={[
+            { key: 'todos', label: 'Todos', icon: FiGrid, badge: counts.todos },
+            { key: 'mios', label: 'Creados por mí', icon: FiUser, badge: counts.mios },
+            { key: 'publica', label: 'Compra pública', icon: FiFileText, badge: counts.publica },
+            { key: 'privada', label: 'Compra privada', icon: FiBriefcase, badge: counts.privada },
+          ]}
+        />
+        <label className="relative block">
+          <span className="sr-only">Buscar Business Case</span>
+          <FiSearch className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} aria-hidden="true" />
+          <input
+            type="search"
+            placeholder="Buscar por código, cliente o título"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white pl-10 pr-4 text-sm text-slate-800 outline-none transition focus:border-blue-300 focus:ring-2 focus:ring-blue-100"
+          />
+        </label>
+      </section>
 
-      {/* Resumen rapido: cuantos son realmente tu turno hoy */}
-      {totalPendingForUser > 0 && (
-        <div className="flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-5 py-4">
-          <FiBell className="h-6 w-6 text-amber-500 shrink-0" />
-          <p className="text-sm text-amber-800">
-            Tienes <span className="font-bold">{totalPendingForUser}</span> Business Case{totalPendingForUser !== 1 ? 's' : ''} esperando por ti.
-            Se muestran primero, ordenados por más tiempo de espera.
-          </p>
+      {loading ? (
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {[0, 1, 2, 3, 4, 5].map((i) => <CardSkeleton key={i} />)}
         </div>
-      )}
-
-      {/* Search and Filters */}
-      <div className="bg-white rounded-xl p-6 shadow-sm">
-          <div className="flex flex-col md:flex-row gap-4">
-            {/* Search */}
-            <div className="flex-1 relative">
-              <FiSearch className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-5 w-5" />
-              <input
-                type="text"
-                placeholder="Buscar por código o cliente..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full pl-10 pr-4 py-3 border border-gray-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-colors"
-              />
-            </div>
-
-            {/* Filters */}
-            <div className="flex flex-wrap gap-2">
-              {[
-                { key: 'todos', label: 'Todos', icon: FiGrid },
-                { key: 'pendientes', label: `Pendientes para ti (${totalPendingForUser})`, icon: FiBell },
-                { key: 'mios', label: 'Mis creados', icon: FiUser },
-                { key: 'viables', label: 'Viables', icon: FiCheckCircle },
-              ].map(({ key, label, icon: Icon }) => (
-                <button
-                  key={key}
-                  onClick={() => setActiveFilter(key)}
-                  className={`px-4 py-3 rounded-lg font-medium transition-colors flex items-center gap-2 whitespace-nowrap ${
-                    activeFilter === key
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-white text-gray-700 hover:bg-gray-50'
-                  }`}
-                >
-                  <Icon className="h-4 w-4" />
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* Results */}
-        {totalResults === 0 ? (
-          <div className="text-center py-12">
-            <div className="text-gray-400 mb-4">
-              <FiGrid className="mx-auto h-12 w-12" />
-            </div>
-            <h3 className="text-lg font-semibold text-gray-900 mb-2">
-              No se encontraron Business Cases
-            </h3>
-            <p className="text-gray-600 mb-6">
-              {searchTerm ? 'Intenta con otros términos de búsqueda' : 'No hay casos disponibles en este momento'}
-            </p>
-            {searchTerm && (
-              <button
-                onClick={() => setSearchTerm('')}
-                className="text-blue-600 hover:text-blue-800 font-medium"
-              >
-                Limpiar búsqueda
-              </button>
-            )}
-          </div>
-        ) : (
-          <>
-            <div className="flex items-center justify-between mb-6">
-              <p className="text-gray-600">
-                {totalResults} caso{totalResults !== 1 ? 's' : ''} encontrado{totalResults !== 1 ? 's' : ''}
-              </p>
-            </div>
-
-            {pendingCases.length > 0 && (
-              <div className="mb-8">
-                <div className="mb-3 flex items-center gap-2">
-                  <FiBell className="h-4 w-4 text-amber-500" />
-                  <h2 className="text-sm font-bold uppercase tracking-wide text-amber-700">
-                    Pendientes para ti ({pendingCases.length})
-                  </h2>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                  {pendingCases.map((bc) => (
-                    <BusinessCaseCard key={bc.id} bc={bc} onSelect={handleSelectBC} highlight />
-                  ))}
-                </div>
+      ) : filteredCases.length === 0 ? (
+        <section className="rounded-3xl border border-slate-200 bg-white">
+          {hasFilters ? (
+            <EmptyIllustrated
+              icon={FiSearch}
+              tone="sky"
+              title="Ningún caso coincide con los filtros"
+              description="Prueba con otro término o quita los filtros para ver todos los casos."
+              action={<HeroButton onClick={clearFilters}>Quitar filtros</HeroButton>}
+            />
+          ) : (
+            <EmptyIllustrated
+              icon={FiBriefcase}
+              accents={[FiFileText]}
+              tone="sky"
+              title="Todavía no hay Business Case"
+              description="Los casos se crean desde una compra pública o privada. Cuando tengas uno asignado aparecerá aquí."
+            />
+          )}
+        </section>
+      ) : (
+        <>
+          {pendingCases.length > 0 && (
+            <section className="flex flex-col gap-3">
+              <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
+                <FiZap className="text-blue-600" size={16} aria-hidden="true" /> Te toca ({pendingCases.length})
+              </h2>
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+                {pendingCases.map((bc, i) => <BusinessCaseCard key={bc.id} bc={bc} onSelect={handleSelectBC} mine index={i} />)}
               </div>
-            )}
-
-            {otherCases.length > 0 && (
-              <div>
-                {pendingCases.length > 0 && (
-                  <h2 className="mb-3 text-sm font-bold uppercase tracking-wide text-gray-400">
-                    Otros Business Case ({otherCases.length})
-                  </h2>
-                )}
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                  {otherCases.map((bc) => (
-                    <BusinessCaseCard key={bc.id} bc={bc} onSelect={handleSelectBC} highlight={false} />
-                  ))}
-                </div>
+            </section>
+          )}
+          {otherCases.length > 0 && (
+            <section className="flex flex-col gap-3 pb-24">
+              {pendingCases.length > 0 && (
+                <h2 className="text-base font-semibold text-slate-900">Otros casos ({otherCases.length})</h2>
+              )}
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+                {otherCases.map((bc, i) => <BusinessCaseCard key={bc.id} bc={bc} onSelect={handleSelectBC} mine={false} index={i} />)}
               </div>
-            )}
+            </section>
+          )}
         </>
       )}
-    </DashboardLayout>
+
+      <Modal open={showTemplateModal} onClose={() => setShowTemplateModal(false)} title="Plantilla base del Business Case" maxWidth="max-w-3xl">
+        <BusinessCaseTemplatePage />
+      </Modal>
+    </div>
   );
 };
 

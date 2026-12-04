@@ -33,13 +33,13 @@ function SectionLink({ item, count, onNavigate }) {
       end={item.exact}
       onClick={onNavigate}
       className={({ isActive }) => cx(
-        "-mb-px inline-flex items-center gap-2 whitespace-nowrap border-b-[3px] px-3 py-2.5 text-sm transition-colors duration-100",
-        isActive ? "border-fam-action font-semibold text-fam-text" : "border-transparent text-fam-muted hover:text-fam-text",
+        "inline-flex min-h-[36px] items-center gap-2 whitespace-nowrap rounded-xl px-3 text-sm transition-colors duration-100",
+        isActive ? "bg-blue-600 font-semibold text-white" : "text-slate-600 hover:bg-slate-50 hover:text-slate-900",
       )}
     >
       {item.label}
       {count > 0 && (
-        <span className="fam-numeric rounded-md bg-fam-warning-bg px-1.5 text-xs font-medium text-fam-warning" title={item.countHint}>
+        <span className="fam-numeric rounded-full bg-amber-100 px-1.5 text-xs font-medium text-amber-800" title={item.countHint}>
           {count}<span className="sr-only"> {item.countHint}</span>
         </span>
       )}
@@ -100,12 +100,12 @@ export default function CrmShell() {
 
   return (
     <div className="flex min-w-0 flex-col">
-      <div className="mb-6 flex items-center gap-3 border-b border-fam-border">
+      <div className="mb-[1rem] flex items-center gap-2 rounded-2xl border border-slate-200 bg-white p-1.5">
         {/* Escritorio: secciones en línea */}
-        <nav aria-label="Secciones del CRM" className="hidden min-w-0 items-center lg:flex">
+        <nav aria-label="Secciones del CRM" className="hidden min-w-0 items-center gap-0.5 lg:flex">
           {PRIMARY.map((item) => <SectionLink key={item.key} item={withHint(item)} count={countFor(item.key)} />)}
-          <span className="mx-2 hidden h-5 w-px bg-fam-border xl:block" aria-hidden="true" />
-          <span className="hidden xl:flex">
+          <span className="mx-2 hidden h-5 w-px bg-slate-200 xl:block" aria-hidden="true" />
+          <span className="hidden gap-0.5 xl:flex">
             {secondary.map((item) => <SectionLink key={item.key} item={item} count={0} />)}
           </span>
         </nav>
@@ -121,22 +121,22 @@ export default function CrmShell() {
             aria-expanded={sectionsOpen}
             aria-controls="crm-sections"
             onClick={() => setSectionsOpen((v) => !v)}
-            className="-mb-px inline-flex min-h-[44px] items-center gap-2 border-b-[3px] border-fam-action px-1 text-sm font-semibold text-fam-text"
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-blue-600 px-3 text-sm font-semibold text-white"
           >
             {current.label}
             <FiChevronDown className={cx("h-4 w-4 transition-transform duration-100", sectionsOpen && "rotate-180")} aria-hidden="true" />
           </button>
           {sectionsOpen && (
-            <nav id="crm-sections" aria-label="Secciones del CRM" className="absolute left-0 z-20 mt-1 w-64 rounded-xl border border-fam-border bg-fam-raised p-1 shadow-[var(--shadow-popover)]">
+            <nav id="crm-sections" aria-label="Secciones del CRM" className="absolute left-0 z-20 mt-2 w-64 rounded-2xl border border-slate-200 bg-white p-1 shadow-lg shadow-slate-200/70">
               {all.map((item) => (
                 <NavLink
                   key={item.key}
                   to={item.path}
                   end={item.exact}
-                  className={({ isActive }) => cx("flex min-h-[44px] items-center justify-between rounded-lg px-3 text-sm", isActive ? "bg-fam-selected font-semibold text-fam-text" : "text-fam-text hover:bg-fam-subtle")}
+                  className={({ isActive }) => cx("flex min-h-[44px] items-center justify-between rounded-xl px-3 text-sm", isActive ? "bg-sky-50 font-semibold text-slate-900" : "text-slate-900 hover:bg-slate-50")}
                 >
                   {item.label}
-                  {countFor(item.key) > 0 && <span className="fam-numeric rounded-md bg-fam-warning-bg px-1.5 text-xs font-medium text-fam-warning">{countFor(item.key)}</span>}
+                  {countFor(item.key) > 0 && <span className="fam-numeric rounded-md bg-amber-50 px-1.5 text-xs font-medium text-amber-700">{countFor(item.key)}</span>}
                 </NavLink>
               ))}
             </nav>
@@ -146,12 +146,12 @@ export default function CrmShell() {
         <button
           type="button"
           onClick={() => setPaletteOpen(true)}
-          className="mb-1.5 ml-auto inline-flex min-h-[36px] items-center gap-2 rounded-lg border border-fam-border bg-fam-surface px-3 text-sm text-fam-muted transition-colors duration-100 hover:border-fam-control hover:text-fam-text"
+          className="ml-auto inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-600 transition-colors duration-100 hover:border-slate-300 hover:text-slate-900"
         >
           <FiSearch className="h-4 w-4" aria-hidden="true" />
           <span className="hidden sm:inline">Buscar en el CRM</span>
           <span className="sm:hidden">Buscar</span>
-          <kbd className="ml-2 hidden rounded border border-fam-border px-1.5 text-[11px] md:inline">{isMac ? "⌘" : "Ctrl"} K</kbd>
+          <kbd className="ml-2 hidden rounded-md border border-slate-200 bg-slate-50 px-1.5 text-xs font-medium text-slate-600 shadow-none md:inline">{isMac ? "⌘" : "Ctrl"} K</kbd>
         </button>
       </div>
 
@@ -166,7 +166,7 @@ function NavMore({ items, active }) {
   const location = useLocation();
   const navigate = useNavigate();
   return (
-    <span className={cx("-mb-px inline-flex border-b-[3px]", active ? "border-fam-action" : "border-transparent")}>
+    <span className={cx("inline-flex rounded-xl", active && "bg-sky-50")}>
       <Menu
         label="Más"
         variant="ghost"

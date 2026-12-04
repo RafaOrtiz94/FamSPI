@@ -195,6 +195,16 @@ export const listPurchasesNoInvoice = async (viaticoId) => {
  return data?.data || [];
 };
 
+export const updatePurchaseNoInvoice = async (purchaseId, payload, options = {}) => {
+ const { data } = await api.patch(`/viaticos/purchases/${purchaseId}`, payload, { headers: options.flow ? { "x-viaticos-flow": options.flow } : {} });
+ return data?.data || data;
+};
+
+export const deletePurchaseNoInvoice = async (purchaseId, options = {}) => {
+ const { data } = await api.delete(`/viaticos/purchases/${purchaseId}`, { headers: options.flow ? { "x-viaticos-flow": options.flow } : {} });
+ return data?.data || data;
+};
+
 export const approvePurchaseNoInvoice = async (purchaseId, payload) => {
  const { data } = await api.patch(`/viaticos/purchases/${purchaseId}/approve`, payload);
  return data?.data || data;

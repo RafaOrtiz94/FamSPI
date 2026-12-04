@@ -21,6 +21,7 @@ const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 const PARTICIPANT_ROLES = Object.freeze([
   "acp_comercial",
+  "backoffice_comercial",
   "jefe_comercial",
   "jefe_servicio",
   "jefe_operaciones",
@@ -28,6 +29,27 @@ const PARTICIPANT_ROLES = Object.freeze([
   "jefe_ti",
   "contador",
 ]);
+// Quien llena reactivos depende del tipo de compra: ACP en publica, Backoffice comercial en privada.
+const REACTIVOS_OWNER_ROLES = new Set(["acp_comercial", "backoffice_comercial"]);
+const isPrivatePurchase = (value) => String(value || "").trim().toLowerCase().startsWith("private")
+  || String(value || "").trim().toLowerCase() === "comodato_privado";
+const reactivosOwnerRole = (bcPurchaseType) => (isPrivatePurchase(bcPurchaseType) ? "backoffice_comercial" : "acp_comercial");
+// El dueno de reactivos del otro tipo de compra no participa en este BC.
+// Rol con el que participa: el principal si es de la lista; si no, backoffice comercial por rol
+// adicional (lorena/karen). jefe_ti conserva el suyo aunque tenga el adicional.
+const participantRoleOf = (user) => {
+  const main = String(user?.role || "").trim().toLowerCase();
+  if (PARTICIPANT_ROLES.includes(main)) return main;
+  const extras = Array.isArray(user?.extra_roles) ? user.extra_roles.map((r) => String(r || "").trim().toLowerCase()) : [];
+  return extras.includes("backoffice_comercial") ? "backoffice_comercial" : main;
+};
+const filterParticipantsByPurchaseType = (users = [], bcPurchaseType) => {
+  const owner = reactivosOwnerRole(bcPurchaseType);
+  return users.map((user) => ({ ...user, role: participantRoleOf(user) })).filter((user) => {
+    const role = String(user?.role || "").trim().toLowerCase();
+    return !REACTIVOS_OWNER_ROLES.has(role) || role === owner;
+  });
+};
 const REMINDER_OFFSETS_HOURS = Object.freeze([24, 36, 42, 46, 47, 48]);
 const REMINDER_AFTER_DEADLINE_HOURS = 6;
 
@@ -215,7 +237,7 @@ function formatHours(value) {
 
 async function getBusinessCaseRow(businessCaseId, client = db) {
   const { rows } = await client.query(
-    `SELECT id, client_name, created_by, modern_bc_metadata
+    `SELECT id, client_name, created_by, bc_purchase_type, modern_bc_metadata
        FROM equipment_purchase_requests
       WHERE id = $1
       LIMIT 1`,
@@ -417,16 +439,16 @@ async function getParticipants(businessCaseId) {
   if (!businessCase) return { businessCase: null, participants: [] };
 
   const { rows } = await db.query(
-    `SELECT id, email, fullname, role
+    `SELECT id, email, fullname, role, extra_roles
        FROM users
       WHERE active = true
-        AND (role = ANY($1::text[]) OR id = $2)
+        AND (role = ANY($1::text[]) OR COALESCE(extra_roles, '{}'::text[]) && $1::text[] OR id = $2)
         AND ($3 = '' OR lower(email) <> $3)
       ORDER BY id`,
     [PARTICIPANT_ROLES, businessCase.created_by || null, SYSTEM_NOTIFICATION_EMAIL],
   );
   const unique = new Map();
-  rows.forEach((user) => {
+  filterParticipantsByPurchaseType(rows, businessCase.bc_purchase_type).forEach((user) => {
     const key = String(user.email || user.id).trim().toLowerCase();
     if (key && !unique.has(key)) unique.set(key, user);
   });
@@ -485,7 +507,7 @@ function buildPersonalPendingTasks({ role, metadata = {}, consumptionItems = [],
     });
   }
 
-  if (normalizedRole === "acp_comercial" && locks.reactivos !== true) {
+  if (REACTIVOS_OWNER_ROLES.has(normalizedRole) && locks.reactivos !== true) {
     tasks.push({
       key: "determinations_reactivos",
       label: "Validar reactivos",
@@ -521,7 +543,7 @@ function isParticipantStageComplete({ role, metadata = {}, investments = [] }) {
   const locks = toObject(gate.section_locks);
   const selectedInvestments = investments.filter((item) => item.selected !== false);
 
-  if (normalizedRole === "acp_comercial") {
+  if (REACTIVOS_OWNER_ROLES.has(normalizedRole)) {
     return locks.reactivos === true;
   }
 
@@ -568,10 +590,10 @@ async function getPersonalPendingTaskContext(businessCaseId) {
       [businessCaseId],
     ),
     db.query(
-      `SELECT id, email, fullname, role
+      `SELECT id, email, fullname, role, extra_roles
          FROM users
         WHERE active = true
-          AND (role = ANY($1::text[]) OR id = $2)
+          AND (role = ANY($1::text[]) OR COALESCE(extra_roles, '{}'::text[]) && $1::text[] OR id = $2)
           AND ($3 = '' OR lower(email) <> $3)
         ORDER BY id`,
       [PARTICIPANT_ROLES, businessCase.created_by || null, SYSTEM_NOTIFICATION_EMAIL],
@@ -580,7 +602,7 @@ async function getPersonalPendingTaskContext(businessCaseId) {
 
   return {
     businessCase,
-    participants: participantResult.rows || [],
+    participants: filterParticipantsByPurchaseType(participantResult.rows || [], businessCase.bc_purchase_type),
     consumptionItems: consumptionResult.rows || [],
     investments: investmentResult.rows || [],
   };
@@ -1021,6 +1043,7 @@ module.exports = {
   getReminderCode,
   buildPersonalPendingTasks,
   isParticipantStageComplete,
+  filterParticipantsByPurchaseType,
   ensurePostStatisticsWindow,
   claimNotificationEvent,
   notifyParticipants,

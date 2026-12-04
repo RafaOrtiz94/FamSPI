@@ -1,6 +1,6 @@
 // Accesorios obligatorios de inversiones adicionales. Debe coincidir con
 // backend/src/modules/business-case/investmentRequiredItems.js (el backend
-// tambien los agrega y rechaza quitarlos, esto solo adelanta el efecto en la UI).
+// los lista como pendientes de cantidad y rechaza quitarlos; esto adelanta el efecto en la UI).
 export const REQUIRED_INVESTMENT_RULES = Object.freeze([
   { trigger: "impresora", required: ["tinta", "a4 printer paper"] },
   { trigger: "impresora zebra termica zd230 ethernet y usb", required: ["etiquetas"] },
@@ -30,26 +30,18 @@ export const getActiveTriggersFor = (items, item) => {
     .filter((trigger) => trigger && hasQuantity(trigger));
 };
 
-// Agrega con cantidad 1 los requeridos que faltan. Devuelve la lista nueva y
-// los items agregados (para marcarlos como pendientes de guardar).
-export const applyRequiredInvestmentItems = (items) => {
-  const added = [];
-  let next = items;
+// Requeridos con disparador activo y sin cantidad: quedan "pendientes de
+// cantidad" (no se inventa un 1). Devuelve [{ item, trigger }].
+export const getPendingRequiredItems = (items) => {
+  const pending = [];
   REQUIRED_INVESTMENT_RULES.forEach((rule) => {
-    const trigger = findByName(next, rule.trigger);
+    const trigger = findByName(items, rule.trigger);
     if (!trigger || !hasQuantity(trigger)) return;
     rule.required.forEach((requiredName) => {
-      const required = findByName(next, requiredName);
-      if (!required || hasQuantity(required)) return;
-      const updated = {
-        ...required,
-        quantity: 1,
-        selected: true,
-        characteristics: required.characteristics || `Obligatorio con ${trigger.name}`,
-      };
-      next = next.map((row) => (row.id === required.id ? updated : row));
-      added.push({ item: updated, trigger });
+      const required = findByName(items, requiredName);
+      if (!required || hasQuantity(required) || pending.some((entry) => entry.item.id === required.id)) return;
+      pending.push({ item: required, trigger });
     });
   });
-  return { items: next, added };
+  return pending;
 };

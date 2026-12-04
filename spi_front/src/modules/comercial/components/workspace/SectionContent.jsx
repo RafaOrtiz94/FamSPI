@@ -104,7 +104,7 @@ const SectionContent = ({
        type="button"
        onClick={handleLock}
        disabled={lockBusy}
-       className="px-3 py-1.5 text-xs font-semibold rounded-full bg-gray-900 text-white hover:bg-gray-800 disabled:opacity-60"
+       className="px-3 py-1.5 text-xs font-semibold rounded-full bg-blue-600 text-white hover:bg-blue-700 active:scale-[0.97] disabled:opacity-60"
       >
        Cerrar sección
       </button>

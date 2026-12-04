@@ -387,6 +387,7 @@ const googleCallback = async (req, res) => {
       id: user.id,
       email: user.email,
       fullname: user.fullname,
+      first_name: data.given_name || null,
       role: roleValue,
       department,
       scope: roleMeta.scope,
@@ -409,7 +410,8 @@ const googleCallback = async (req, res) => {
 
     // Firmar tokens
     const accessToken = signAccess(userProfile);
-    const refreshToken = signRefresh({ id: user.id, email: user.email });
+    // first_name viaja en el refresh para que el saludo no se pierda al renovar el token.
+    const refreshToken = signRefresh({ id: user.id, email: user.email, first_name: userProfile.first_name });
 
     // Registrar sesión
     const ip =
@@ -643,13 +645,14 @@ const refreshToken = async (req, res) => {
       id: u.id,
       email: u.email,
       fullname: u.fullname,
+      first_name: decoded.first_name || null,
       role: u.role,
       department,
       scope: roleMeta.scope,
       dashboard: roleMeta.dashboard,
       extra_roles: u.extra_roles || [],
     });
-    const newRefreshToken = signRefresh({ id: u.id, email: u.email });
+    const newRefreshToken = signRefresh({ id: u.id, email: u.email, first_name: decoded.first_name || null });
 
     // Actualiza sesión activa con nuevo refresh
     const updated = await updateSessionRefreshToken({

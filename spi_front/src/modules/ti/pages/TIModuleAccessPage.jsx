@@ -32,6 +32,8 @@ import {
   FiPhoneCall,
   FiLink,
   FiTrendingUp,
+  FiUser,
+  FiX,
 } from "react-icons/fi";
 import { getUsers } from "../../../core/api/usersApi";
 import {
@@ -42,15 +44,16 @@ import {
   updateGlobalModuleStatus,
 } from "../../../core/api/moduleAccessApi";
 import Modal from "../../../core/ui/components/Modal";
+import { AnimatedTabs, EmptyIllustrated, PageHero, StatTile } from "../../../core/ui/components/PageKit";
 import RbacCentralPanel from "../components/RbacCentralPanel";
 
 const STAGE_LABELS = { production: "Producción", testing: "Pruebas (whitelist)", construction: "En construcción" };
 const STAGE_BADGE = {
-  production: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-300 dark:border-emerald-800",
-  testing: "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:border-amber-800",
-  construction: "bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700",
+  production: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  testing: "bg-amber-50 text-amber-700 border-amber-200",
+  construction: "bg-slate-100 text-slate-600 border-slate-200",
 };
-const STAGE_ICON = { production: "✅", testing: "🔬", construction: "🚧" };
+const STAGE_ICON = { production: FiCheckCircle, testing: FiSearch, construction: FiTool };
 
 const GROUP_META = {
   inicio: { label: "Inicio", icon: FiHome },
@@ -105,7 +108,7 @@ const Toggle = ({ checked, onChange, disabled = false }) => (
     disabled={disabled}
     onClick={() => onChange(!checked)}
     className={`relative h-6 w-11 shrink-0 rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-400 disabled:cursor-not-allowed disabled:opacity-50 ${
-      checked ? "bg-blue-600" : "bg-slate-300 dark:bg-slate-600"
+      checked ? "bg-blue-600" : "bg-slate-300"
     }`}
   >
     <span
@@ -118,6 +121,7 @@ const Toggle = ({ checked, onChange, disabled = false }) => (
 
 const TIModuleAccessPage = () => {
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [users, setUsers] = useState([]);
   const [catalog, setCatalog] = useState([]);
@@ -142,6 +146,7 @@ const TIModuleAccessPage = () => {
         setCatalog(c || []);
         setGlobalStatuses(g || []);
       } catch (error) {
+        setLoadError(true);
         toast.error("No se pudo cargar el workspace de módulos");
       } finally {
         setLoading(false);
@@ -329,76 +334,92 @@ const TIModuleAccessPage = () => {
 
   const discardChanges = () => setState(initialState);
 
+  const stageCount = useMemo(() => {
+    const c = { production: 0, testing: 0, construction: 0 };
+    for (const mod of catalog) {
+      const stage = (globalStatusMap[mod.key] || {}).stage || "production";
+      if (stage in c) c[stage] += 1;
+    }
+    return c;
+  }, [catalog, globalStatusMap]);
+
+  const hero = (
+    <PageHero
+      eyebrow="Tecnología · Accesos"
+      title="Gestor de módulos"
+      subtitle="Decide qué módulos ve cada persona y en qué etapa está cada módulo del sistema: producción, pruebas o en construcción."
+      icon={FiShield}
+      accents={[FiGrid, FiUsers, FiGlobe]}
+      chips={[
+        !loading && catalog.length ? { icon: FiGrid, label: `${catalog.length} módulos` } : null,
+        !loading && stageCount.testing ? { icon: FiSearch, label: `${stageCount.testing} en pruebas` } : null,
+        !loading && stageCount.construction ? { icon: FiTool, label: `${stageCount.construction} en construcción` } : null,
+      ]}
+    />
+  );
+
   if (loading) {
     return (
-      <div className="flex min-h-[50vh] flex-col items-center justify-center gap-3 p-6 text-slate-500 dark:text-slate-400">
-        <div className="h-8 w-8 animate-spin rounded-full border-4 border-blue-500 border-t-transparent" />
-        <p className="text-sm">Cargando workspace de módulos…</p>
+      <div className="mx-auto flex max-w-6xl flex-col gap-5" aria-busy="true">
+        {hero}
+        <div className="h-12 animate-pulse rounded-2xl bg-slate-100" />
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[280px_1fr]">
+          <div className="h-96 animate-pulse rounded-3xl bg-slate-100" />
+          <div className="h-96 animate-pulse rounded-3xl bg-slate-100" />
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="mx-auto max-w-6xl space-y-5 p-4 sm:p-6">
-      <div className="flex flex-col gap-1">
-        <div className="flex items-center gap-2">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-600/10 text-blue-600 dark:bg-blue-400/10 dark:text-blue-300">
-            <FiShield size={18} />
-          </span>
-          <h1 className="text-xl font-bold text-slate-800 dark:text-slate-100 sm:text-2xl">Gestor de Módulos</h1>
-        </div>
-        <p className="text-sm text-slate-500 dark:text-slate-400">
-          Controla el acceso por usuario y define el estado global (producción / pruebas / construcción) de cada módulo del sistema.
-        </p>
-      </div>
+    <div className="mx-auto flex max-w-6xl flex-col gap-5">
+      {hero}
 
-      <div className="flex gap-1 border-b border-slate-200 dark:border-slate-700">
-        {[
-          ["users", "Por Usuario", FiUsers],
-          ["global", "Estado Global", FiGlobe],
-          ["rbac", "Roles y permisos", FiShield],
-        ].map(([k, l, Icon]) => (
-          <button
-            key={k}
-            onClick={() => setTab(k)}
-            className={`-mb-px flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-sm font-medium transition-colors ${
-              tab === k
-                ? "border-blue-600 text-blue-700 dark:border-blue-400 dark:text-blue-300"
-                : "border-transparent text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
-            }`}
-          >
-            <Icon size={14} /> {l}
-          </button>
-        ))}
-      </div>
+      {loadError ? (
+        <div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          No se pudo cargar todo el gestor. Recarga la página para intentarlo de nuevo.
+        </div>
+      ) : null}
+
+      <AnimatedTabs
+        layoutId="ti-modules-tabs"
+        active={tab}
+        onChange={setTab}
+        tabs={[
+          { key: "users", label: "Por usuario", icon: FiUsers },
+          { key: "global", label: "Estado global", icon: FiGlobe },
+          { key: "rbac", label: "Roles y permisos", icon: FiShield },
+        ]}
+      />
 
       {tab === "rbac" && <RbacCentralPanel />}
 
       {tab === "global" && (
         <div className="space-y-4">
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            Define si cada módulo está en <strong>Producción</strong> (todos acceden), <strong>Pruebas</strong> (solo whitelist) o{" "}
-            <strong>En construcción</strong> (nadie accede, excepto TI).
-          </p>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <StatTile index={0} icon={FiCheckCircle} tone="bg-emerald-50 text-emerald-600" label="Producción" value={stageCount.production} hint="Todos acceden" />
+            <StatTile index={1} icon={FiSearch} tone="bg-amber-50 text-amber-600" label="Pruebas" value={stageCount.testing} hint="Solo la lista de correos" />
+            <StatTile index={2} icon={FiTool} tone="bg-slate-100 text-slate-600" label="En construcción" value={stageCount.construction} hint="Nadie, salvo TI" />
+          </div>
 
           {editingModule && (
-            <div className="space-y-4 rounded-2xl border border-blue-200 bg-blue-50 p-5 dark:border-blue-800 dark:bg-blue-950/40">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-blue-900 dark:text-blue-200">
-                  Editando: <em>{editingModule.label}</em>
+            <div className="space-y-4 rounded-3xl border border-blue-200 bg-blue-50/70 p-5">
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="text-sm font-semibold text-blue-900">
+                  Etapa del módulo: <span className="font-bold">{editingModule.label}</span>
                 </h3>
-                <button onClick={() => setEditingModule(null)} className="text-xs text-blue-500 hover:text-blue-700 dark:text-blue-300">
-                  ✕ Cancelar
+                <button type="button" onClick={() => setEditingModule(null)} className="inline-flex items-center gap-1 rounded-xl px-2 py-1 text-xs font-semibold text-blue-700 transition hover:bg-white active:scale-[0.97]">
+                  <FiX size={12} /> Cancelar
                 </button>
               </div>
               <div className="flex flex-wrap gap-3">
                 {["production", "testing", "construction"].map((s) => (
                   <label
                     key={s}
-                    className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm font-medium transition-colors ${
+                    className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm font-medium transition-colors active:scale-[0.97] ${
                       editingModule.stage === s
-                        ? STAGE_BADGE[s] + " border-2"
-                        : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                        ? `${STAGE_BADGE[s]} border-2`
+                        : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
                     }`}
                   >
                     <input
@@ -409,38 +430,38 @@ const TIModuleAccessPage = () => {
                       onChange={() => setEditingModule((v) => ({ ...v, stage: s }))}
                       className="sr-only"
                     />
-                    {STAGE_ICON[s]} {STAGE_LABELS[s]}
+                    {React.createElement(STAGE_ICON[s], { size: 14 })} {STAGE_LABELS[s]}
                   </label>
                 ))}
               </div>
               {editingModule.stage === "testing" && (
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Whitelist de emails (uno por línea o separados por coma)
+                  <label className="text-xs font-semibold text-slate-700">
+                    Correos con acceso de prueba (uno por línea o separados por coma)
                   </label>
                   <textarea
                     value={whitelistInput}
                     onChange={(e) => setWhitelistInput(e.target.value)}
                     rows={4}
                     placeholder={"usuario@fam-project.com\notro@fam-project.com"}
-                    className="w-full resize-none rounded-xl border border-slate-200 bg-white p-3 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-blue-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                    className="w-full resize-none rounded-xl border border-slate-200 bg-white p-3 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-blue-400"
                   />
                 </div>
               )}
               <button
                 disabled={saving}
                 onClick={saveGlobalStatus}
-                className="rounded-xl bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2 text-sm font-semibold text-white transition hover:bg-blue-700 active:scale-[0.97] disabled:opacity-50"
               >
-                {saving ? "Guardando…" : "Guardar estado"}
+                <FiSave size={14} /> {saving ? "Guardando…" : "Guardar etapa"}
               </button>
             </div>
           )}
 
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
-            <div className="grid grid-cols-[1fr_auto_auto] gap-4 border-b border-slate-100 bg-slate-50 px-5 py-3 text-xs font-semibold uppercase tracking-wider text-slate-400 dark:border-slate-700 dark:bg-slate-800/60">
+          <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white">
+            <div className="grid grid-cols-[1fr_auto_auto] gap-4 border-b border-slate-100 bg-slate-50 px-5 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500">
               <span>Módulo</span>
-              <span>Estado</span>
+              <span>Etapa</span>
               <span></span>
             </div>
             {catalog.map((mod) => {
@@ -448,25 +469,26 @@ const TIModuleAccessPage = () => {
               return (
                 <div
                   key={mod.key}
-                  className="grid grid-cols-[1fr_auto_auto] items-center gap-4 border-b border-slate-50 px-5 py-3 last:border-0 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/40"
+                  className="grid grid-cols-[1fr_auto_auto] items-center gap-4 border-b border-slate-50 px-5 py-3 last:border-0 hover:bg-slate-50"
                 >
                   <div>
-                    <p className="text-sm font-medium text-slate-800 dark:text-slate-100">{mod.label}</p>
-                    <p className="font-mono text-xs text-slate-400 dark:text-slate-500">{mod.key}</p>
+                    <p className="text-sm font-medium text-slate-800">{mod.label}</p>
+                    <p className="font-mono text-xs text-slate-500">{mod.key}</p>
                     {gs.stage === "testing" && gs.whitelist_emails?.length > 0 && (
-                      <p className="mt-0.5 text-xs text-amber-600 dark:text-amber-400">
-                        {gs.whitelist_emails.length} email{gs.whitelist_emails.length !== 1 ? "s" : ""} en whitelist
+                      <p className="mt-0.5 text-xs text-amber-700">
+                        {gs.whitelist_emails.length} correo{gs.whitelist_emails.length !== 1 ? "s" : ""} con acceso de prueba
                       </p>
                     )}
                   </div>
-                  <span className={`whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-semibold ${STAGE_BADGE[gs.stage]}`}>
-                    {STAGE_ICON[gs.stage]} {STAGE_LABELS[gs.stage]}
+                  <span className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-semibold ${STAGE_BADGE[gs.stage] || STAGE_BADGE.production}`}>
+                    {React.createElement(STAGE_ICON[gs.stage] || FiCheckCircle, { size: 12 })} {STAGE_LABELS[gs.stage] || gs.stage}
                   </span>
                   <button
+                    type="button"
                     onClick={() => openEditGlobal(mod)}
-                    className="whitespace-nowrap text-xs font-medium text-blue-600 hover:text-blue-800 hover:underline dark:text-blue-400"
+                    className="whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 active:scale-[0.97]"
                   >
-                    Editar
+                    Cambiar etapa
                   </button>
                 </div>
               );
@@ -478,21 +500,22 @@ const TIModuleAccessPage = () => {
       {tab === "users" && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-[280px_1fr]">
           {/* User picker */}
-          <div className="flex flex-col rounded-2xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
-            <div className="border-b border-slate-100 p-3 dark:border-slate-800">
+          <div className={`${selectedUser ? "hidden lg:flex" : "flex"} flex-col rounded-3xl border border-slate-200 bg-white`}>
+            <div className="border-b border-slate-100 p-3">
               <div className="relative">
-                <FiSearch className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
+                <FiSearch className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" size={14} />
                 <input
                   value={userSearch}
                   onChange={(e) => setUserSearch(e.target.value)}
                   placeholder="Buscar usuario o rol…"
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-8 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                  aria-label="Buscar usuario"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-8 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400"
                 />
               </div>
             </div>
             <div className="max-h-[32rem] overflow-y-auto lg:max-h-[calc(100vh-20rem)]">
               {filteredUsers.length === 0 && (
-                <p className="p-4 text-center text-xs text-slate-400">Sin resultados</p>
+                <p className="p-4 text-center text-xs text-slate-600">Nadie coincide con la búsqueda.</p>
               )}
               {filteredUsers.map((u) => {
                 const active = String(u.id) === String(userId);
@@ -501,22 +524,22 @@ const TIModuleAccessPage = () => {
                     key={u.id}
                     type="button"
                     onClick={() => requestSelectUser(String(u.id))}
-                    className={`flex w-full items-center gap-2.5 border-b border-slate-50 px-3 py-2.5 text-left transition-colors last:border-0 dark:border-slate-800 ${
-                      active ? "bg-blue-50 dark:bg-blue-950/40" : "hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                    className={`flex w-full items-center gap-2.5 border-b border-slate-50 px-3 py-2.5 text-left transition-colors last:border-0 ${
+                      active ? "bg-blue-50" : "hover:bg-slate-50"
                     } ${u.active === false ? "opacity-50" : ""}`}
                   >
                     <span
                       className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
-                        active ? "bg-blue-600 text-white" : "bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300"
+                        active ? "bg-blue-600 text-white" : "bg-slate-200 text-slate-600"
                       }`}
                     >
                       {initials(u.fullname || u.name || u.email)}
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium text-slate-800 dark:text-slate-100">
+                      <span className="block truncate text-sm font-medium text-slate-800">
                         {u.fullname || u.name || u.email}
                       </span>
-                      <span className="block truncate text-xs capitalize text-slate-400 dark:text-slate-500">
+                      <span className="block truncate text-xs capitalize text-slate-500">
                         {roleLabel(u.role) || "sin rol"}
                         {u.active === false ? " · inactivo" : ""}
                       </span>
@@ -530,47 +553,54 @@ const TIModuleAccessPage = () => {
           {/* Module panel */}
           <div className="space-y-4">
             {!selectedUser ? (
-              <div className="flex min-h-[16rem] flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-8 text-center text-slate-400 dark:border-slate-700 dark:bg-slate-900/40">
-                <FiUsers size={28} />
-                <p className="text-sm">Selecciona un usuario para gestionar sus módulos</p>
+              <div className="rounded-3xl border border-slate-200 bg-white">
+                <EmptyIllustrated icon={FiUser} accents={[FiGrid, FiShield]} tone="sky" title="Elige a una persona" description="Selecciona un usuario de la lista para ver y cambiar los módulos a los que accede." />
               </div>
             ) : (
               <>
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-slate-200 bg-white p-4">
+                  <button
+                    type="button"
+                    onClick={() => requestSelectUser("")}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 active:scale-[0.97] lg:hidden"
+                  >
+                    <FiUsers size={14} /> Cambiar de usuario
+                  </button>
                   <div className="flex items-center gap-3">
                     <span className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-600 text-sm font-semibold text-white">
                       {initials(selectedUser.fullname || selectedUser.name || selectedUser.email)}
                     </span>
                     <div>
-                      <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                      <p className="text-sm font-semibold text-slate-800">
                         {selectedUser.fullname || selectedUser.name || selectedUser.email}
                       </p>
-                      <p className="text-xs capitalize text-slate-500 dark:text-slate-400">
+                      <p className="text-xs capitalize text-slate-500">
                         {roleLabel(selectedUser.role) || "sin rol"}
                         {selectedUser.department_name ? ` · ${selectedUser.department_name}` : ""}
                       </p>
                     </div>
                   </div>
-                  <div className="text-sm text-slate-500 dark:text-slate-400">
-                    Módulos activos: <span className="font-semibold text-slate-800 dark:text-slate-100">{enabledCount}</span> / {catalog.length}
+                  <div className="text-sm text-slate-500">
+                    Módulos activos: <span className="font-semibold text-slate-800">{enabledCount}</span> / {catalog.length}
                   </div>
                 </div>
 
                 <div className="relative">
-                  <FiSearch className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
+                  <FiSearch className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" size={14} />
                   <input
                     value={moduleSearch}
                     onChange={(e) => setModuleSearch(e.target.value)}
                     placeholder="Buscar módulo por nombre, clave o ruta…"
-                    className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-8 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                    aria-label="Buscar módulo"
+                    className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-8 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400"
                   />
                 </div>
 
                 <div className="space-y-3">
                   {filteredGroupedCatalog.length === 0 && (
-                    <p className="rounded-2xl border border-dashed border-slate-200 p-6 text-center text-sm text-slate-400 dark:border-slate-700">
-                      Ningún módulo coincide con la búsqueda.
-                    </p>
+                    <div className="rounded-3xl border border-slate-200 bg-white">
+                      <EmptyIllustrated icon={FiSearch} tone="slate" title="Ningún módulo coincide" description="Prueba con otro nombre, clave o ruta." />
+                    </div>
                   )}
                   {filteredGroupedCatalog.map(([groupKey, mods]) => {
                     const enabledInGroup = mods.filter((m) => Boolean(state[m.key])).length;
@@ -578,18 +608,18 @@ const TIModuleAccessPage = () => {
                     const noneEnabled = enabledInGroup === 0;
                     const { label, icon: GroupIcon } = getGroupMeta(groupKey);
                     return (
-                      <div key={groupKey} className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700">
-                        <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 p-3 dark:bg-slate-800/60">
+                      <div key={groupKey} className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+                        <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 p-3">
                           <button type="button" onClick={() => toggleGroup(groupKey)} className="flex items-center gap-2 text-left">
                             {expandedGroups[groupKey] ? (
-                              <FiChevronDown className="text-slate-400" size={14} />
+                              <FiChevronDown className="text-slate-500" size={14} />
                             ) : (
-                              <FiChevronRight className="text-slate-400" size={14} />
+                              <FiChevronRight className="text-slate-500" size={14} />
                             )}
-                            <GroupIcon className="text-slate-500 dark:text-slate-400" size={15} />
+                            <GroupIcon className="text-slate-500" size={15} />
                             <div>
-                              <div className="text-sm font-semibold text-slate-800 dark:text-slate-100">{label}</div>
-                              <div className="text-xs text-slate-500 dark:text-slate-400">
+                              <div className="text-sm font-semibold text-slate-800">{label}</div>
+                              <div className="text-xs text-slate-500">
                                 {enabledInGroup}/{mods.length} activos
                               </div>
                             </div>
@@ -597,7 +627,7 @@ const TIModuleAccessPage = () => {
                           <div className="flex items-center gap-1.5">
                             <button
                               type="button"
-                              className="rounded-md border border-slate-300 px-2 py-1 text-xs text-slate-600 hover:bg-white disabled:opacity-40 dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-700"
+                              className="rounded-md border border-slate-300 px-2 py-1 text-xs text-slate-600 hover:bg-white disabled:opacity-40"
                               onClick={() => setGroupEnabled(mods, true)}
                               disabled={allEnabled}
                             >
@@ -605,7 +635,7 @@ const TIModuleAccessPage = () => {
                             </button>
                             <button
                               type="button"
-                              className="rounded-md border border-slate-300 px-2 py-1 text-xs text-slate-600 hover:bg-white disabled:opacity-40 dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-700"
+                              className="rounded-md border border-slate-300 px-2 py-1 text-xs text-slate-600 hover:bg-white disabled:opacity-40"
                               onClick={() => setGroupEnabled(mods, false)}
                               disabled={noneEnabled}
                             >
@@ -622,29 +652,29 @@ const TIModuleAccessPage = () => {
                                   key={mod.key}
                                   className={`flex items-center justify-between gap-3 rounded-lg border p-3 transition-colors ${
                                     changed
-                                      ? "border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-950/30"
-                                      : "border-slate-200 dark:border-slate-700"
+                                      ? "border-amber-300 bg-amber-50"
+                                      : "border-slate-200"
                                   }`}
                                 >
                                   <div className="min-w-0">
-                                    <div className="flex items-center gap-1.5 text-sm font-medium text-slate-800 dark:text-slate-100">
+                                    <div className="flex items-center gap-1.5 text-sm font-medium text-slate-800">
                                       {state[mod.key] ? (
                                         <FiCheckCircle className="shrink-0 text-emerald-500" size={13} />
                                       ) : (
-                                        <FiXCircle className="shrink-0 text-slate-300 dark:text-slate-600" size={13} />
+                                        <FiXCircle className="shrink-0 text-slate-300" size={13} />
                                       )}
                                       <span className="truncate">{mod.label}</span>
                                       {overrideKeys.has(mod.key) && (
                                         <span
                                           title="Este usuario tiene una configuración explícita para este módulo (no usa el valor por defecto)"
-                                          className="shrink-0 rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400"
+                                          className="shrink-0 rounded-full bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-slate-500"
                                         >
                                           personalizado
                                         </span>
                                       )}
                                     </div>
-                                    <div className="truncate font-mono text-xs text-slate-400 dark:text-slate-500">{mod.key}</div>
-                                    <div className="truncate text-[11px] text-slate-400 dark:text-slate-600">
+                                    <div className="truncate font-mono text-xs text-slate-500">{mod.key}</div>
+                                    <div className="truncate text-xs text-slate-500">
                                       {(mod.path_prefixes || []).join(" | ")}
                                     </div>
                                   </div>
@@ -671,18 +701,18 @@ const TIModuleAccessPage = () => {
         <div
           className={`sticky bottom-4 z-10 flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-4 shadow-lg backdrop-blur ${
             hasUnsavedChanges
-              ? "border-amber-300 bg-amber-50/95 dark:border-amber-700 dark:bg-amber-950/80"
-              : "border-slate-200 bg-white/95 dark:border-slate-700 dark:bg-slate-900/90"
+              ? "border-amber-300 bg-amber-50/95"
+              : "border-slate-200 bg-white/95"
           }`}
         >
           <div className="flex items-center gap-2 text-sm">
             {hasUnsavedChanges ? (
               <>
                 <FiAlertTriangle className="text-amber-500" size={16} />
-                <span className="font-medium text-amber-700 dark:text-amber-300">Tienes cambios sin guardar</span>
+                <span className="font-medium text-amber-700">Tienes cambios sin guardar</span>
               </>
             ) : (
-              <span className="text-slate-500 dark:text-slate-400">Sin cambios pendientes</span>
+              <span className="text-slate-500">Sin cambios pendientes</span>
             )}
           </div>
           <div className="flex items-center gap-2">
@@ -690,7 +720,7 @@ const TIModuleAccessPage = () => {
               <button
                 type="button"
                 onClick={discardChanges}
-                className="flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-600 hover:bg-white dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-800"
+                className="flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-600 hover:bg-white"
               >
                 <FiRotateCcw size={14} /> Descartar
               </button>
@@ -714,21 +744,21 @@ const TIModuleAccessPage = () => {
         maxWidth="max-w-sm"
       >
         <div className="space-y-4 p-1">
-          <p className="text-sm text-slate-600 dark:text-slate-300">
-            Tienes cambios sin guardar para <strong>{selectedUser?.fullname || selectedUser?.email}</strong>. Si cambias de usuario ahora, se perderán.
+          <p className="text-sm text-slate-600">
+            Tienes cambios sin guardar para <strong>{selectedUser?.fullname || selectedUser?.email}</strong>. Si eliges a otra persona ahora, se perderán.
           </p>
           <div className="flex justify-end gap-2">
             <button
               type="button"
               onClick={() => setConfirmSwitchUser(null)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-600 hover:bg-slate-50 dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-800"
+              className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-600 hover:bg-slate-50"
             >
               Seguir editando
             </button>
             <button
               type="button"
               onClick={confirmDiscardAndSwitch}
-              className="rounded-lg bg-rose-600 px-3 py-2 text-sm font-semibold text-white hover:bg-rose-700"
+              className="rounded-xl border border-rose-200 bg-white px-3 py-2 text-sm font-semibold text-rose-700 transition hover:bg-rose-50 active:scale-[0.97]"
             >
               Descartar y cambiar
             </button>

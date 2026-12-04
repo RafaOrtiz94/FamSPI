@@ -40,6 +40,7 @@ const TABS = [
   { id: "dispatch", label: "Por despachar", icon: FiTruck, roles: ["jefe_logistica", "logistica"], match: (f) => f.dispatches_to_ship > 0,
     // Cuenta egresos (igual que el KPI "Egresos por despachar"), no expedientes.
     count: (f) => f.dispatches_to_ship },
+  { id: "receipts", label: "Diferencias", icon: FiAlertCircle, roles: ["jefe_logistica"], match: (f) => f.receipts_to_resolve > 0, count: (f) => f.receipts_to_resolve, hideEmpty: true },
   { id: "billing", label: "Por facturar", icon: FiFileText, roles: ["backoffice_comercial"], match: toInvoice, count: (f) => f.dispatches_to_invoice, hideEmpty: true },
   { id: "extra", label: "Excedentes y canjes", icon: FiAlertCircle, roles: ["jefe_operaciones"], match: (f) => f.orders_pending_extra > 0 || f.swaps_pending > 0 },
   { id: "files", label: "Expedientes", icon: FiArchive, roles: null, match: (f) => f.status === "registered" },
@@ -49,6 +50,7 @@ const TABS = [
 const EMPTY_TRAY = {
   drafts: { variant: "inbox", title: "No tienes borradores", hint: "Usa Nuevo expediente para empezar el control de un contrato." },
   egress: { variant: "done", title: "Nada por egresar", hint: "Cada pedido aprobado aparecera aqui hasta que subas el inventario del ERP y registres su egreso y factura." },
+  receipts: { variant: "done", title: "Sin diferencias por resolver", hint: "Cuando un cliente reporte una diferencia en su recepcion aparecera aqui para reponer o cerrar con motivo." },
   dispatch: { variant: "done", title: "Todo despachado", hint: "No hay egresos registrados por backoffice esperando salida de bodega." },
   billing: { variant: "done", title: "Nada por facturar", hint: "Egresos anteriores al cambio de flujo que siguen sin factura." },
   extra: { variant: "done", title: "Sin pendientes de revision", hint: "No hay excedentes ni canjes esperando tu decision." },
@@ -74,7 +76,7 @@ const ConsumablesControlPage = () => {
     if (!canUploadInventory) return;
     getProductInventoryStatus().then(setInventoryStatus).catch(() => {});
   }, [canUploadInventory]);
-  const tab = params.get("tab") || visibleTabs[0].id;
+  const tab = params.get("tab") || "";
   const selectedFileId = params.get("file");
 
   const [overview, setOverview] = useState({ items: [] });
@@ -118,7 +120,11 @@ const ConsumablesControlPage = () => {
     if (tab === "drafts" && selectedStatus && selectedStatus !== "draft") setQuery({ tab: "files" });
   }, [tab, selectedStatus]); // eslint-disable-line react-hooks/exhaustive-deps
   const counts = Object.fromEntries(visibleTabs.filter((t) => t.match).map((t) => [t.id, t.count ? items.filter(t.match).reduce((sum, f) => sum + t.count(f), 0) : items.filter(t.match).length]));
-  const activeTab = visibleTabs.find((t) => t.id === tab) || visibleTabs[0];
+  // Sin pestaña elegida se abre la primera bandeja con trabajo pendiente (o Expedientes), nunca una vacia.
+  const activeTab = visibleTabs.find((t) => t.id === tab)
+    || visibleTabs.find((t) => t.match && counts[t.id] > 0)
+    || visibleTabs.find((t) => t.id === "files")
+    || visibleTabs[0];
   const listed = activeTab.match ? items.filter(activeTab.match) : [];
 
   const periods = useMemo(() => Array.from(new Set(economics.map((row) => row.period))).sort().reverse(), [economics]);
@@ -135,7 +141,7 @@ const ConsumablesControlPage = () => {
       <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-ink-slate">Control de Consumibles</h1>
-          <p className="text-sm text-warm-ash">Expedientes, pedidos mensuales, despachos con egreso y saldos contra el maximo contratado.</p>
+          <p className="text-sm text-warm-ash">Expedientes, pedidos, despachos con egreso y saldos contra el maximo contratado.</p>
         </div>
         <div className="flex flex-wrap gap-2 self-start">
         {canCreate && (

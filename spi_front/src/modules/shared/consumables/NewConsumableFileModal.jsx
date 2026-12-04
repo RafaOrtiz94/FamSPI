@@ -43,6 +43,8 @@ const NewConsumableFileModal = ({ open, onClose, onCreated }) => {
       const preview = await previewStandaloneBusinessCaseFile({ fileBase64: await readFileAsBase64(file), fileName: file.name });
       setDraft((current) => ({
         ...current,
+        // Nombre sugerido desde el archivo del BC ("BC HOSPITAL X - AREA - MES"); el comercial lo puede cambiar.
+        processName: current.processName || file.name.replace(/\.[^.]+$/, "").replace(/^BC\s+/i, "").trim(),
         processCode: preview.process_code || current.processCode,
         contractingEntity: preview.contracting_entity || current.contractingEntity,
         contractObject: preview.contract_object || current.contractObject,
@@ -94,19 +96,26 @@ const NewConsumableFileModal = ({ open, onClose, onCreated }) => {
         contractObject: draft.contractObject,
         equipmentIds: draft.equipmentIds,
       });
+      let bcWarning = false;
       if (bcFile) {
         try {
-          await importStandaloneBusinessCaseFile(detail.file.id, {
+          const imported = await importStandaloneBusinessCaseFile(detail.file.id, {
             fileBase64: await readFileAsBase64(bcFile),
             fileName: bcFile.name,
             mimeType: bcFile.type || "application/octet-stream",
           });
+          const unmatched = imported?.import_summary?.unmatched_names || [];
+          const matchedCount = imported?.import_summary?.matched?.length || 0;
+          if (unmatched.length) {
+            bcWarning = true;
+            showToast(`Se cargaron ${matchedCount} cantidades del business case; ${unmatched.length} item(s) no coinciden con el catalogo (ej.: ${unmatched.slice(0, 3).join(", ")}). Revisalos antes de registrar.`, "error");
+          }
         } catch (bcApplyError) {
           showToast(bcApplyError?.response?.data?.message || bcApplyError?.message || "No se pudieron aplicar las cantidades del business case", "error");
         }
       }
       reset();
-      showToast("Expediente creado en borrador", "success");
+      if (!bcWarning) showToast("Expediente creado en borrador", "success");
       onCreated(detail.file);
     } catch (createError) {
       showToast(createError?.response?.data?.message || createError?.message || "No se pudo crear el expediente", "error");

@@ -4,6 +4,7 @@ import {
   FiBarChart2,
   FiCamera,
   FiCheck,
+  FiClock,
   FiCpu,
   FiDownload,
   FiFileText,
@@ -18,6 +19,7 @@ import {
 import { useUI } from "../../../core/ui/UIContext";
 import { getUsers } from "../../../core/api/usersApi";
 import Modal from "../../../core/ui/components/Modal";
+import { EmptyIllustrated, HeroButton, PageHero, StatTile } from "../../../core/ui/components/PageKit";
 import {
   createTiAsset,
   downloadTiActa,
@@ -77,7 +79,7 @@ const DepBar = ({ pct }) => {
   const color = pct >= 90 ? "bg-red-400" : pct >= 60 ? "bg-amber-400" : "bg-emerald-400";
   return (
     <div className="mt-1.5">
-      <div className="flex justify-between text-[10px] text-slate-400 mb-0.5">
+      <div className="flex justify-between text-xs text-slate-500 mb-0.5">
         <span>Depreciación</span>
         <span className={pct >= 90 ? "text-red-600 font-semibold" : pct >= 60 ? "text-amber-600 font-semibold" : "text-emerald-600 font-semibold"}>{pct}%</span>
       </div>
@@ -89,14 +91,11 @@ const DepBar = ({ pct }) => {
 };
 
 const SectionLabel = ({ children }) => (
-  <p className="text-xs font-semibold uppercase tracking-wide text-slate-400 mb-3">{children}</p>
+  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-3">{children}</p>
 );
 
-const EmptyState = ({ icon: Icon, message }) => (
-  <div className="flex flex-col items-center justify-center py-10 text-center">
-    <Icon size={28} className="text-slate-200 mb-2" />
-    <p className="text-sm text-slate-400">{message}</p>
-  </div>
+const EmptyState = ({ icon, message }) => (
+  <EmptyIllustrated icon={icon} tone="slate" title={message} />
 );
 
 // ─── Main page ────────────────────────────────────────────────────────────────
@@ -105,6 +104,7 @@ const TIAssetsFinancieroPage = () => {
   const { showToast } = useUI();
 
   const [loading, setLoading]     = useState(false);
+  const [loadError, setLoadError]   = useState(false);
   const [saving, setSaving]       = useState(false);
   const [assets, setAssets]       = useState([]);
   const [users, setUsers]         = useState([]);
@@ -135,11 +135,13 @@ const TIAssetsFinancieroPage = () => {
 
   const loadAll = useCallback(async () => {
     setLoading(true);
+    setLoadError(false);
     try {
       const [assetRows, userRows] = await Promise.all([listTiAssets(), getUsers()]);
       setAssets(Array.isArray(assetRows) ? assetRows : []);
       setUsers(Array.isArray(userRows) ? userRows : []);
     } catch {
+      setLoadError(true);
       showToast("No se pudo cargar activos TI", "error");
     } finally {
       setLoading(false);
@@ -372,32 +374,31 @@ const TIAssetsFinancieroPage = () => {
   // ─── Render ─────────────────────────────────────────────────────────────────
 
   return (
-    <div className="flex min-w-0 flex-col space-y-5 p-4 sm:p-6">
+    <div className="flex min-w-0 flex-col space-y-5">
 
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900">Activos de TI</h1>
-          <p className="text-xs text-slate-500 mt-0.5">Vista financiera — lectura, depreciación y reportes</p>
+      <PageHero
+        eyebrow="Tecnología · Vista financiera"
+        title="Activos de TI"
+        subtitle="Consulta cada equipo con su factura, su depreciación y sus actas. Aquí se registran los equipos nuevos y se descargan los reportes."
+        icon={FiCpu}
+        accents={[FiBarChart2, FiFileText, FiClock]}
+        chips={[
+          !loading && stats.deprecated > 0 ? { icon: FiAlertTriangle, label: `${stats.deprecated} ya depreciados` } : null,
+          !loading && stats.damaged > 0 ? { icon: FiClock, label: `${stats.damaged} en incidencia` } : null,
+        ]}
+        actions={
+          <>
+            <HeroButton icon={FiRefreshCw} onClick={loadAll} disabled={loading}>{loading ? "Actualizando…" : "Actualizar"}</HeroButton>
+            <HeroButton icon={FiPlus} primary onClick={() => setShowCreate(true)}>Nuevo equipo</HeroButton>
+          </>
+        }
+      />
+
+      {loadError ? (
+        <div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          No se pudieron cargar los activos. Intenta con Actualizar.
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={loadAll}
-            className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50 transition-colors active:scale-[0.97]"
-          >
-            <FiRefreshCw size={14} /> Actualizar
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowCreate(true)}
-            className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700 transition-colors active:scale-[0.97]"
-          >
-            <FiPlus size={14} />
-            Nuevo equipo
-          </button>
-        </div>
-      </div>
+      ) : null}
 
       {/* Create asset form */}
       <Modal
@@ -463,7 +464,7 @@ const TIAssetsFinancieroPage = () => {
                 Fotos del estado inicial ({form.condition_photos.length}/2) *
               </label>
               <div className="grid gap-2 sm:grid-cols-2">
-                <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-900 bg-slate-900 px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-slate-800">
+                <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-blue-600 px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-700 active:scale-[0.97]">
                   <FiCamera size={15} />
                   Tomar foto
                   <input
@@ -492,19 +493,19 @@ const TIAssetsFinancieroPage = () => {
                   />
                 </label>
               </div>
-              <p className="mt-1 text-[11px] text-slate-500">Toma 2 fotos desde la cÃ¡mara. La selecciÃ³n de archivo queda como respaldo.</p>
+              <p className="mt-1 text-xs text-slate-500">Toma 2 fotos desde la cÃ¡mara. La selecciÃ³n de archivo queda como respaldo.</p>
               {form.condition_photo_previews.length > 0 && (
                 <div className="mt-3 grid grid-cols-2 gap-3">
                   {form.condition_photo_previews.map((src, index) => (
                     <div key={src} className="relative overflow-hidden rounded-xl border border-slate-200 bg-white">
                       <img src={src} alt={`Estado inicial ${index + 1}`} className="h-28 w-full object-cover" />
-                      <span className="absolute left-2 top-2 rounded-full bg-slate-900/80 px-2 py-0.5 text-[10px] font-semibold text-white">
+                      <span className="absolute left-2 top-2 rounded-full bg-white/90 px-2 py-0.5 text-xs font-semibold text-slate-700 shadow-sm">
                         Foto {index + 1}
                       </span>
                       <button
                         type="button"
                         onClick={() => removeConditionPhoto(index)}
-                        className="absolute right-2 top-2 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-semibold text-slate-700 shadow-sm hover:bg-white"
+                        className="absolute right-2 top-2 rounded-full bg-white/90 px-2 py-0.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-white"
                       >
                         Quitar
                       </button>
@@ -536,32 +537,25 @@ const TIAssetsFinancieroPage = () => {
       </Modal>
 
       {/* KPI strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-        {[
-          { label: "Total", value: stats.total, color: "text-slate-800" },
-          { label: "Asignados", value: stats.assigned, color: "text-blue-700" },
-          { label: "Disponibles", value: stats.available, color: "text-emerald-700" },
-          { label: "En incidencia", value: stats.damaged, color: "text-amber-700" },
-          { label: "Depreciados", value: stats.deprecated, color: "text-red-600" },
-        ].map((k) => (
-          <div key={k.label} className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-[0_2px_10px_rgba(0,0,0,0.06)]">
-            <p className="text-xs text-slate-400">{k.label}</p>
-            <p className={`text-2xl font-bold mt-0.5 ${k.color}`}>{k.value}</p>
-          </div>
-        ))}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+        <StatTile index={0} loading={loading} icon={FiCpu} tone="bg-sky-50 text-sky-600" label="Total" value={stats.total} hint="Equipos registrados" onClick={() => setStatusFilter("")} />
+        <StatTile index={1} loading={loading} icon={FiUser} tone="bg-blue-50 text-blue-600" label="Asignados" value={stats.assigned} hint="Con un colaborador" onClick={() => setStatusFilter("assigned")} />
+        <StatTile index={2} loading={loading} icon={FiCheck} tone="bg-emerald-50 text-emerald-600" label="Disponibles" value={stats.available} hint="Listos para entregar" onClick={() => setStatusFilter("available")} />
+        <StatTile index={3} loading={loading} icon={FiAlertTriangle} tone="bg-amber-50 text-amber-600" label="En incidencia" value={stats.damaged} hint="Dañados o en mantenimiento" onClick={() => setStatusFilter("damaged")} />
+        <StatTile index={4} loading={loading} icon={FiClock} tone="bg-rose-50 text-rose-600" label="Depreciados" value={stats.deprecated} hint="Al 100 % de su vida útil" />
       </div>
 
       {/* Main panel */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
 
         {/* Asset list — col 2/5 */}
-        <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white shadow-[0_2px_10px_rgba(0,0,0,0.06)] flex flex-col">
+        <div className="lg:col-span-2 rounded-3xl border border-slate-200 bg-white flex flex-col">
           {/* Filters */}
           <div className="p-3 border-b border-slate-100 space-y-2">
             <div className="relative">
-              <FiSearch size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <FiSearch size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
               <input
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-3 py-2 text-sm placeholder:text-slate-400 focus:border-slate-400 focus:bg-white focus:outline-none transition-colors"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-3 py-2 text-sm placeholder:text-slate-500 focus:border-slate-400 focus:bg-white focus:outline-none transition-colors"
                 placeholder="Buscar equipo, serie, IMEI, factura o colaborador..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -581,9 +575,11 @@ const TIAssetsFinancieroPage = () => {
           {/* List */}
           <div className="flex-1 overflow-auto p-2 space-y-1 max-h-[520px]">
             {loading ? (
-              <EmptyState icon={FiRefreshCw} message="Cargando activos..." />
+              <div className="space-y-2 p-1" aria-busy="true">
+                {[0, 1, 2, 3].map((i) => <div key={i} className="h-16 animate-pulse rounded-2xl bg-slate-100" />)}
+              </div>
             ) : filtered.length === 0 ? (
-              <EmptyState icon={FiCpu} message={search || statusFilter ? "Sin resultados para este filtro" : "No hay activos registrados"} />
+              <EmptyState icon={FiCpu} message={search || statusFilter ? "Ningún equipo coincide. Quita los filtros." : "Aún no hay equipos registrados"} />
             ) : filtered.map((a) => (
               <button
                 key={a.id}
@@ -601,7 +597,7 @@ const TIAssetsFinancieroPage = () => {
                     <p className="text-xs text-slate-500 mt-0.5 truncate">
                       {[a.brand, a.model].filter(Boolean).join(" · ") || "Sin especificar"}
                     </p>
-                    {a.serial_number && <p className="text-xs font-mono text-slate-400 mt-0.5">{a.serial_number}</p>}
+                    {a.serial_number && <p className="text-xs font-mono text-slate-500 mt-0.5">{a.serial_number}</p>}
                     <p className="text-xs text-slate-500 mt-0.5">{a.assigned_to_name || "Sin asignación"}</p>
                   </div>
                   <StatusBadge status={a.status} />
@@ -613,9 +609,9 @@ const TIAssetsFinancieroPage = () => {
         </div>
 
         {/* Detail panel — col 3/5 */}
-        <div className="lg:col-span-3 rounded-xl border border-slate-200 bg-white shadow-[0_2px_10px_rgba(0,0,0,0.06)]">
+        <div className="lg:col-span-3 rounded-3xl border border-slate-200 bg-white">
           {!selected ? (
-            <EmptyState icon={FiCpu} message="Selecciona un equipo para ver sus detalles" />
+            <EmptyState icon={FiCpu} message="Elige un equipo de la lista para ver su detalle" />
           ) : (
             <div className="p-5 space-y-6 overflow-auto max-h-[640px]">
 
@@ -664,7 +660,7 @@ const TIAssetsFinancieroPage = () => {
                       style={{ width: `${Math.min(selected.depreciation_pct, 100)}%` }}
                     />
                   </div>
-                  <div className="flex justify-between mt-1.5 text-[10px] text-slate-400">
+                  <div className="flex justify-between mt-1.5 text-xs text-slate-500">
                     <span>Vida útil 3 años</span>
                     <span>Residual: {selected.residual_pct}%</span>
                   </div>
@@ -692,7 +688,7 @@ const TIAssetsFinancieroPage = () => {
                     ["Último mantenimiento", selected.last_maintenance_at ? String(selected.last_maintenance_at).slice(0, 10) : "-"],
                   ].map(([lbl, val]) => (
                     <div key={lbl}>
-                      <p className="text-xs text-slate-400">{lbl}</p>
+                      <p className="text-xs text-slate-500">{lbl}</p>
                       <p className="text-slate-800 font-medium">{val}</p>
                     </div>
                   ))}
@@ -735,7 +731,7 @@ const TIAssetsFinancieroPage = () => {
                     Este activo fue registrado sin evidencia fotogrÃ¡fica inicial. Carga exactamente 2 fotos para completar la trazabilidad.
                   </p>
                   <div className="grid gap-2 sm:grid-cols-2">
-                    <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-900 bg-slate-900 px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-slate-800">
+                    <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-blue-600 px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-700 active:scale-[0.97]">
                       <FiCamera size={15} />
                       Tomar foto
                       <input
@@ -769,13 +765,13 @@ const TIAssetsFinancieroPage = () => {
                       {conditionBackfill.previews.map((src, index) => (
                         <div key={src} className="relative overflow-hidden rounded-xl border border-slate-200 bg-white">
                           <img src={src} alt={`Foto de regularizaciÃ³n ${index + 1}`} className="h-36 w-full object-cover" />
-                          <span className="absolute left-2 top-2 rounded-full bg-slate-900/80 px-2 py-0.5 text-[10px] font-semibold text-white">
+                          <span className="absolute left-2 top-2 rounded-full bg-white/90 px-2 py-0.5 text-xs font-semibold text-slate-700 shadow-sm">
                             Foto {index + 1}
                           </span>
                           <button
                             type="button"
                             onClick={() => removeBackfillConditionPhoto(index)}
-                            className="absolute right-2 top-2 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-semibold text-slate-700 shadow-sm hover:bg-white"
+                            className="absolute right-2 top-2 rounded-full bg-white/90 px-2 py-0.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-white"
                           >
                             Quitar
                           </button>
@@ -808,12 +804,12 @@ const TIAssetsFinancieroPage = () => {
                     <div>
                       <p className="text-sm font-medium text-slate-800">{selected.assigned_to_name}</p>
                       {selected.assigned_at && (
-                        <p className="text-xs text-slate-400">Desde {new Date(selected.assigned_at).toLocaleDateString("es-EC")}</p>
+                        <p className="text-xs text-slate-500">Desde {new Date(selected.assigned_at).toLocaleDateString("es-EC")}</p>
                       )}
                     </div>
                   </div>
                 ) : (
-                  <p className="text-sm text-slate-400">Sin asignación actual</p>
+                  <p className="text-sm text-slate-500">Sin asignación actual</p>
                 )}
               </div>
 
@@ -821,9 +817,9 @@ const TIAssetsFinancieroPage = () => {
               <div className="border-t border-slate-100 pt-4">
                 <SectionLabel>Historial de asignaciones</SectionLabel>
                 {detailLoading ? (
-                  <p className="text-xs text-slate-400 py-3 text-center">Cargando...</p>
+                  <p className="text-xs text-slate-500 py-3 text-center">Cargando...</p>
                 ) : assignHistory.length === 0 ? (
-                  <p className="text-xs text-slate-400 py-3 text-center">Sin movimientos registrados</p>
+                  <p className="text-xs text-slate-500 py-3 text-center">Sin movimientos registrados</p>
                 ) : (
                   <div className="rounded-xl border border-slate-100 overflow-hidden max-h-48 overflow-y-auto">
                     {assignHistory.map((h, i) => (
@@ -834,7 +830,7 @@ const TIAssetsFinancieroPage = () => {
                             : `Entrega a ${h.assigned_to_name || "usuario"}`}
                         </p>
                         {h.reason && <p className="text-slate-500 mt-0.5">Motivo: {h.reason}</p>}
-                        <p className="text-slate-400 mt-0.5">
+                        <p className="text-slate-500 mt-0.5">
                           {new Date(h.created_at).toLocaleString("es-EC", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}
                           {h.created_by_name && ` · por ${h.created_by_name}`}
                         </p>
@@ -848,7 +844,7 @@ const TIAssetsFinancieroPage = () => {
               <div className="border-t border-slate-100 pt-4">
                 <SectionLabel>Actas generadas</SectionLabel>
                 {detailLoading ? (
-                  <p className="text-xs text-slate-400 py-3 text-center">Cargando...</p>
+                  <p className="text-xs text-slate-500 py-3 text-center">Cargando...</p>
                 ) : actas.length === 0 ? (
                   legacyNoActaAssignment ? (
                     <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-3">
@@ -856,7 +852,7 @@ const TIAssetsFinancieroPage = () => {
                         <FiAlertTriangle size={15} className="mt-0.5 shrink-0 text-amber-600" />
                         <div className="min-w-0">
                           <p className="text-xs font-semibold text-amber-800">Acta histórica previa a SPI</p>
-                          <p className="mt-1 text-[11px] leading-relaxed text-amber-700">
+                          <p className="mt-1 text-xs leading-relaxed text-amber-700">
                             Esta entrega fue registrada antes de que SPI generara actas automáticamente. Carga aquí el PDF del acta firmada para vincularlo al equipo.
                           </p>
                           <label className="mt-2 inline-flex cursor-pointer">
@@ -871,13 +867,13 @@ const TIAssetsFinancieroPage = () => {
                       </div>
                     </div>
                   ) : (
-                    <p className="text-xs text-slate-400 py-3 text-center">Sin actas generadas</p>
+                    <p className="text-xs text-slate-500 py-3 text-center">Sin actas generadas</p>
                   )
                 ) : (
                   <div className="space-y-2">
                     {legacyNoActaAssignment && (
                       <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5">
-                        <p className="text-[11px] leading-relaxed text-amber-800">Acta histórica previa a SPI. Puedes reemplazar el PDF firmado si es necesario.</p>
+                        <p className="text-xs leading-relaxed text-amber-800">Acta histórica previa a SPI. Puedes reemplazar el PDF firmado si es necesario.</p>
                         <label className="inline-flex shrink-0 cursor-pointer">
                           <span className="flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100 transition-colors">
                             {uploadingLegacyActa ? <FiRefreshCw size={11} className="animate-spin" /> : <FiUploadCloud size={11} />}
@@ -894,18 +890,18 @@ const TIAssetsFinancieroPage = () => {
                       <div key={acta.id} className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 ${isAnnulled ? "border-red-100 bg-red-50/40" : "border-slate-100 bg-slate-50"}`}>
                         <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${acta.tipo === "entrega" ? "bg-blue-50 text-blue-700" : "bg-amber-50 text-amber-700"}`}>
+                            <span className={`rounded-full px-2 py-0.5 text-xs font-semibold uppercase ${acta.tipo === "entrega" ? "bg-blue-50 text-blue-700" : "bg-amber-50 text-amber-700"}`}>
                               {acta.tipo}
                             </span>
                             <span className="text-xs font-mono text-slate-500">{acta.acta_code || `#${String(acta.id).padStart(6, "0")}`}</span>
                             {isAnnulled
-                              ? <span className="flex items-center gap-0.5 rounded-full bg-red-50 px-1.5 py-0.5 text-[10px] font-semibold text-red-700"><FiAlertTriangle size={9} /> Anulada</span>
+                              ? <span className="flex items-center gap-0.5 rounded-full bg-red-50 px-1.5 py-0.5 text-xs font-semibold text-red-700"><FiAlertTriangle size={9} /> Anulada</span>
                               : acta.is_complete
-                              ? <span className="flex items-center gap-0.5 rounded-full bg-green-50 px-1.5 py-0.5 text-[10px] font-semibold text-green-700"><FiCheck size={9} /> Firmada</span>
-                              : <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">Pendiente</span>
+                              ? <span className="flex items-center gap-0.5 rounded-full bg-green-50 px-1.5 py-0.5 text-xs font-semibold text-green-700"><FiCheck size={9} /> Firmada</span>
+                              : <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-xs font-semibold text-amber-700">Pendiente</span>
                             }
                           </div>
-                          <p className="text-[10px] text-slate-400 mt-0.5">
+                          <p className="text-xs text-slate-500 mt-0.5">
                             {acta.recipient_nombre || "-"} · {new Date(acta.generated_at).toLocaleDateString("es-EC")}
                           </p>
                         </div>
@@ -944,10 +940,10 @@ const TIAssetsFinancieroPage = () => {
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
                             <p className="text-xs font-semibold text-slate-700">{label}</p>
-                            <p className="text-[10px] text-slate-400 mt-0.5">{desc}</p>
+                            <p className="text-xs text-slate-500 mt-0.5">{desc}</p>
                             {isFactura ? (
                               <div className="mt-3 max-w-xs">
-                                <label className="block text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500">
+                                <label className="block text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">
                                   Número de factura
                                 </label>
                                 <input
@@ -961,23 +957,23 @@ const TIAssetsFinancieroPage = () => {
                             ) : null}
                             {doc ? (
                               <div className="flex items-center gap-2 mt-1.5 flex-wrap">
-                                <span className="flex items-center gap-1 rounded-full bg-green-50 px-2 py-0.5 text-[10px] font-semibold text-green-700">
+                                <span className="flex items-center gap-1 rounded-full bg-green-50 px-2 py-0.5 text-xs font-semibold text-green-700">
                                   <FiCheck size={9} /> Subido
                                 </span>
-                                <span className="text-[10px] text-slate-400 font-mono truncate max-w-[140px]">
+                                <span className="text-xs text-slate-500 font-mono truncate max-w-[140px]">
                                   {doc.filename}
                                 </span>
-                                <span className="text-[10px] text-slate-400">
+                                <span className="text-xs text-slate-500">
                                   {new Date(doc.uploaded_at).toLocaleDateString("es-EC")}
                                 </span>
                                 {isFactura && doc.invoice_number ? (
-                                  <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-mono text-slate-500 border border-slate-200">
+                                  <span className="rounded-full bg-white px-2 py-0.5 text-xs font-mono text-slate-500 border border-slate-200">
                                     Factura {doc.invoice_number}
                                   </span>
                                 ) : null}
                               </div>
                             ) : (
-                              <span className="inline-flex mt-1.5 items-center rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
+                              <span className="inline-flex mt-1.5 items-center rounded-full bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">
                                 Pendiente
                               </span>
                             )}
@@ -999,7 +995,7 @@ const TIAssetsFinancieroPage = () => {
                             <label className="cursor-pointer">
                               <span className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs font-medium transition-colors ${
                                 uploading
-                                  ? "border-slate-200 bg-slate-100 text-slate-400 cursor-wait"
+                                  ? "border-slate-200 bg-slate-100 text-slate-500 cursor-wait"
                                   : doc
                                   ? "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
                                   : "border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100"
@@ -1028,9 +1024,9 @@ const TIAssetsFinancieroPage = () => {
                         {/* SHA-256 integrity chip */}
                         {doc?.sha256 && (
                           <div className="mt-2 flex items-center gap-1.5">
-                            <span className="text-[10px] text-slate-400">SHA-256:</span>
+                            <span className="text-xs text-slate-500">SHA-256:</span>
                             <span
-                              className="font-mono text-[10px] text-slate-500 bg-white border border-slate-200 rounded px-1.5 py-0.5 cursor-pointer hover:bg-slate-50"
+                              className="font-mono text-xs text-slate-500 bg-white border border-slate-200 rounded px-1.5 py-0.5 cursor-pointer hover:bg-slate-50"
                               title={doc.sha256}
                               onClick={() => navigator.clipboard?.writeText(doc.sha256)}
                             >
@@ -1050,9 +1046,9 @@ const TIAssetsFinancieroPage = () => {
       </div>
 
       {/* Reports section */}
-      <div className="rounded-xl border border-slate-200 bg-white shadow-[0_2px_10px_rgba(0,0,0,0.06)] p-5">
+      <div className="rounded-3xl border border-slate-200 bg-white p-5">
         <div className="flex items-center gap-2 mb-5">
-          <FiBarChart2 size={15} className="text-slate-400" />
+          <FiBarChart2 size={15} className="text-slate-500" />
           <span className="text-sm font-semibold text-slate-800">Reportes PDF</span>
         </div>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -1060,7 +1056,7 @@ const TIAssetsFinancieroPage = () => {
           {/* By equipment */}
           <div className="rounded-xl border border-slate-200 p-4 space-y-3">
             <p className="text-xs font-semibold text-slate-700">Por equipo</p>
-            <p className="text-xs text-slate-400">Historial completo, actas y depreciación de un activo.</p>
+            <p className="text-xs text-slate-500">Historial completo, actas y depreciación de un activo.</p>
             <select
               value={selectedId || ""}
               onChange={(e) => { const found = assets.find((a) => String(a.id) === e.target.value); if (found) handleSelect(found); }}
@@ -1083,7 +1079,7 @@ const TIAssetsFinancieroPage = () => {
           {/* By collaborator */}
           <div className="rounded-xl border border-slate-200 p-4 space-y-3">
             <p className="text-xs font-semibold text-slate-700">Por colaborador</p>
-            <p className="text-xs text-slate-400">Todos los activos asignados (actuales e históricos) de una persona.</p>
+            <p className="text-xs text-slate-500">Todos los activos asignados (actuales e históricos) de una persona.</p>
             <select
               value={reportCollab}
               onChange={(e) => setReportCollab(e.target.value)}
@@ -1106,7 +1102,7 @@ const TIAssetsFinancieroPage = () => {
           {/* General / maintenance */}
           <div className="rounded-xl border border-slate-200 p-4 space-y-3">
             <p className="text-xs font-semibold text-slate-700">General (cronograma)</p>
-            <p className="text-xs text-slate-400">Cronograma de mantenimientos de todos los activos para el año.</p>
+            <p className="text-xs text-slate-500">Cronograma de mantenimientos de todos los activos para el año.</p>
             <input
               type="number"
               min={2020}
@@ -1128,7 +1124,7 @@ const TIAssetsFinancieroPage = () => {
           {/* Actas de entrega-recepcion */}
           <div className="rounded-xl border border-slate-200 p-4 space-y-3">
             <p className="text-xs font-semibold text-slate-700">Actas de entrega-recepción</p>
-            <p className="text-xs text-slate-400">Todas las actas, ordenadas por N° de acta. Filtro opcional por número.</p>
+            <p className="text-xs text-slate-500">Todas las actas, ordenadas por N° de acta. Filtro opcional por número.</p>
             <input
               type="text"
               value={reportActaCode}

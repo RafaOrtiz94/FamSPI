@@ -10,30 +10,30 @@ const catalog = [
 ];
 
 describe("accesorios obligatorios de inversiones", () => {
-  it("agrega tinta y papel al elegir impresora", () => {
-    const { additions, violations } = resolveRequiredInvestmentItems({
+  it("deja tinta y papel pendientes de cantidad al elegir impresora (sin inventar 1)", () => {
+    const { pending, violations } = resolveRequiredInvestmentItems({
       catalog,
       incoming: [{ catalog_id: 17, quantity: 2 }],
     });
     expect(violations).toEqual([]);
-    expect(additions.map((item) => item.catalog_id).sort()).toEqual([19, 49]);
-    expect(additions.every((item) => item.quantity === 1)).toBe(true);
+    expect(pending.map((item) => item.catalog_id).sort()).toEqual([19, 49]);
+    expect(pending.every((item) => item.trigger === "Impresora" && item.quantity === undefined)).toBe(true);
   });
 
   it("la Zebra exige etiquetas, no tinta ni papel", () => {
-    const { additions } = resolveRequiredInvestmentItems({
+    const { pending } = resolveRequiredInvestmentItems({
       catalog,
       incoming: [{ catalog_id: 21, quantity: 1 }],
     });
-    expect(additions.map((item) => item.catalog_id)).toEqual([48]);
+    expect(pending.map((item) => item.catalog_id)).toEqual([48]);
   });
 
   it("no duplica lo que ya esta en la lista", () => {
-    const { additions } = resolveRequiredInvestmentItems({
+    const { pending } = resolveRequiredInvestmentItems({
       catalog: catalog.map((row) => (row.id === 19 ? { ...row, quantity: 3 } : row)),
       incoming: [{ catalog_id: 17, quantity: 1 }],
     });
-    expect(additions.map((item) => item.catalog_id)).toEqual([49]);
+    expect(pending.map((item) => item.catalog_id)).toEqual([49]);
   });
 
   it("rechaza dejar en 0 un obligatorio mientras haya impresora", () => {
@@ -45,20 +45,20 @@ describe("accesorios obligatorios de inversiones", () => {
   });
 
   it("quitar la impresora junto con sus consumibles es valido", () => {
-    const { additions, violations } = resolveRequiredInvestmentItems({
+    const { pending, violations } = resolveRequiredInvestmentItems({
       catalog: catalog.map((row) => ([17, 19, 49].includes(row.id) ? { ...row, quantity: 1 } : row)),
       incoming: [{ catalog_id: 17, quantity: 0 }, { catalog_id: 19, quantity: 0 }],
     });
     expect(violations).toEqual([]);
-    expect(additions).toEqual([]);
+    expect(pending).toEqual([]);
   });
 
   it("un item de Otros llamado Impresora no dispara la regla", () => {
-    const { additions } = resolveRequiredInvestmentItems({
+    const { pending } = resolveRequiredInvestmentItems({
       catalog: [...catalog, { id: 900, name: "Impresora", quantity: 1, parent_catalog_id: 67 }],
       incoming: [],
     });
-    expect(additions).toEqual([]);
+    expect(pending).toEqual([]);
   });
 });
 

@@ -375,7 +375,7 @@ export default function BusinessCaseTemplatePage() {
               <p className="text-sm font-semibold text-slate-800 break-words">{latest.filename}</p>
               <p className="mt-1 text-xs text-slate-500">Subida el {formatTimestamp(latest.uploaded_at)} por {latest.uploaded_by_name}</p>
               {STATUS_BADGES[latest.status] ? (
-                <span className={`mt-2 inline-block rounded-full px-2 py-0.5 text-[11px] font-semibold ${STATUS_BADGES[latest.status].className}`}>
+                <span className={`mt-2 inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${STATUS_BADGES[latest.status].className}`}>
                   {STATUS_BADGES[latest.status].label}
                 </span>
               ) : null}
@@ -483,7 +483,7 @@ export default function BusinessCaseTemplatePage() {
                   </div>
                 </div>
                 {STATUS_BADGES[version.status] ? (
-                  <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${STATUS_BADGES[version.status].className}`}>
+                  <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${STATUS_BADGES[version.status].className}`}>
                     {STATUS_BADGES[version.status].label}
                   </span>
                 ) : null}

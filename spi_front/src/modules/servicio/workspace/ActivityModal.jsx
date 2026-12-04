@@ -6,7 +6,7 @@ import Modal from "../../../core/ui/components/Modal";
 import Button from "../../../core/ui/components/Button";
 import { useUI } from "../../../core/ui/UIContext";
 import Fst07ResultPanel from "../components/solicitudes/Fst07ResultPanel";
-import { updateTechnicalActivity } from "../../../core/api/availabilityApi";
+import { updateTechnicalActivity, registerTechnicalActivityResult, reviewTechnicalActivityReschedule } from "../../../core/api/availabilityApi";
 import { ServiceFormBody, FormTile } from "./ServiceForms";
 import { SERVICE_FORMS, formsForCategory, formContextFor, formPrefillFor } from "./formRegistry";
 import {
@@ -45,6 +45,10 @@ export const activityFromEvent = (event) => {
     sourceType: event.source_type,
     category: event.category,
     activityId: event.activity_id || null,
+    executionStatus: event.execution_status || "pendiente",
+    executionObservations: event.execution_observations || "",
+    rescheduleDate: event.reschedule_proposed_date || "",
+    rescheduleStatus: event.reschedule_status || "none",
   };
 };
 
@@ -180,6 +184,9 @@ const ActivityModal = ({ activity, open, onClose, onDone, canAct = false, canEdi
   const { showToast } = useUI();
   const [step, setStep] = useState("detail");
   const [saving, setSaving] = useState(false);
+  const [executionStatus, setExecutionStatus] = useState(activity?.executionStatus || "pendiente");
+  const [executionObservations, setExecutionObservations] = useState(activity?.executionObservations || "");
+  const [rescheduleDate, setRescheduleDate] = useState(activity?.rescheduleDate || "");
 
   if (!activity) return null;
   const { meta } = activity;
@@ -208,6 +215,17 @@ const ActivityModal = ({ activity, open, onClose, onDone, canAct = false, canEdi
     } finally {
       setSaving(false);
     }
+  };
+
+  const saveExecution = async () => {
+    setSaving(true);
+    try {
+      await registerTechnicalActivityResult(activity.activityId, { result: executionStatus, observations: executionObservations, proposed_date: rescheduleDate });
+      showToast("Resultado de actividad registrado", "success");
+      onDone?.();
+      onClose?.();
+    } catch (err) { showToast(err?.response?.data?.error || err?.response?.data?.message || "No se pudo registrar el resultado", "error"); }
+    finally { setSaving(false); }
   };
 
   const formKey = step.startsWith("form:") ? step.slice(5) : null;
@@ -264,6 +282,18 @@ const ActivityModal = ({ activity, open, onClose, onDone, canAct = false, canEdi
               <Detail icon={FiCalendar} label={activity.dateLabel || "Fecha"} value={activity.date ? formatDayLong(activity.date) : null} />
             </div>
             <Detail icon={FiFileText} label="Notas" value={activity.notes} />
+            {activity.activityId && canAct ? (
+              <div className="space-y-2 rounded-[var(--st-radius-md)] border p-3" style={{ borderColor: "var(--st-border)", background: "var(--st-surface-sunken)" }}>
+                <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--st-text-muted)" }}>Resultado de la actividad</p>
+                <select value={executionStatus} onChange={(e) => setExecutionStatus(e.target.value)} className={inputClass} style={inputStyle}>
+                  <option value="pendiente">Pendiente</option><option value="realizada">Realizada</option><option value="no_realizada">No realizada</option><option value="reprogramada">Reprogramada</option><option value="cancelada">Cancelada</option>
+                </select>
+                {executionStatus === "reprogramada" ? <input type="date" value={rescheduleDate} onChange={(e) => setRescheduleDate(e.target.value)} className={inputClass} style={inputStyle} /> : null}
+                <textarea rows={2} value={executionObservations} onChange={(e) => setExecutionObservations(e.target.value)} placeholder="Observaciones" className={inputClass} style={inputStyle} />
+                <Button onClick={saveExecution} loading={saving} disabled={executionStatus === "pendiente"}>Guardar resultado</Button>
+                {activity.rescheduleStatus === "pending" && canEdit ? <div className="flex gap-2"><Button variant="primary" onClick={async () => { await reviewTechnicalActivityReschedule(activity.activityId, "approved"); onDone?.(); onClose?.(); }}>Aprobar fecha</Button><Button variant="secondary" onClick={async () => { await reviewTechnicalActivityReschedule(activity.activityId, "rejected"); onDone?.(); onClose?.(); }}>Rechazar</Button></div> : null}
+              </div>
+            ) : null}
 
             {forms.length ? (
               <div>

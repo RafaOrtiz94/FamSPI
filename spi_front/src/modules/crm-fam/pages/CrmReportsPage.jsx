@@ -33,8 +33,8 @@ const asList = (v) => (Array.isArray(v) ? v : []);
 // Barra proporcional dentro de una celda: comparar magnitudes sin un gráfico aparte.
 function Bar({ value, max }) {
   return (
-    <div className="mt-1 h-1.5 w-full max-w-[240px] overflow-hidden rounded-full bg-fam-subtle" aria-hidden="true">
-      <div className="h-full rounded-full bg-fam-action" style={{ width: `${max > 0 ? Math.min(100, (Number(value) / max) * 100) : 0}%` }} />
+    <div className="mt-1 h-1.5 w-full max-w-[240px] overflow-hidden rounded-full bg-slate-50" aria-hidden="true">
+      <div className="h-full rounded-full bg-blue-600" style={{ width: `${max > 0 ? Math.min(100, (Number(value) / max) * 100) : 0}%` }} />
     </div>
   );
 }
@@ -81,7 +81,7 @@ function ForecastReport({ url, setUrl }) {
             )}
           </Field>
         </div>
-        {data?.date_start && <p className="pb-2 text-[13px] text-fam-muted">Cierre estimado entre el <span className="fam-numeric text-fam-text">{date(data.date_start)}</span> y el <span className="fam-numeric text-fam-text">{date(data.date_end)}</span></p>}
+        {data?.date_start && <p className="pb-2 text-[13px] text-slate-600">Cierre estimado entre el <span className="fam-numeric text-slate-900">{date(data.date_start)}</span> y el <span className="fam-numeric text-slate-900">{date(data.date_end)}</span></p>}
       </div>
       <ErrorNote message={error} onRetry={reload} />
       {loading && !data ? <SkeletonRows rows={4} /> : error ? null : rows.length === 0 ? (
@@ -263,7 +263,7 @@ function WinLossReport({ url, setUrl }) {
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-end gap-3"><DateRange from={url.from} to={url.to} onChange={setUrl} /></div>
-      <p className="max-w-3xl text-sm text-fam-muted">Compara el Blue Sheet de las oportunidades que ganamos con el de las que perdimos: qué estaba mejor documentado en las ganadas.</p>
+      <p className="max-w-3xl text-sm text-slate-600">Compara el Blue Sheet de las oportunidades que ganamos con el de las que perdimos: qué estaba mejor documentado en las ganadas.</p>
       <ErrorNote message={error} onRetry={reload} />
       {loading && !data ? <SkeletonRows rows={5} /> : error ? null : !won && !lost ? (
         <EmptyState title="Sin oportunidades cerradas con Blue Sheet" hint="La comparación necesita oportunidades ganadas o perdidas que tengan Blue Sheet en el rango elegido." />
@@ -277,7 +277,7 @@ function WinLossReport({ url, setUrl }) {
                 { key: "label", header: "Indicador (promedio)" },
                 { key: "won", header: `Ganadas (${number(won?.opportunities)})`, align: "right", render: (r) => fmt(r.won, r.unit) },
                 { key: "lost", header: `Perdidas (${number(lost?.opportunities)})`, align: "right", render: (r) => fmt(r.lost, r.unit) },
-                { key: "delta", header: "Diferencia", align: "right", render: (r) => (r.delta === null ? "—" : <span className={cx("font-medium", r.good ? "text-fam-success" : "text-fam-danger")}>{r.delta > 0 ? "+" : ""}{r.delta.toFixed(1)}</span>) },
+                { key: "delta", header: "Diferencia", align: "right", render: (r) => (r.delta === null ? "—" : <span className={cx("font-medium", r.good ? "text-emerald-700" : "text-rose-700")}>{r.delta > 0 ? "+" : ""}{r.delta.toFixed(1)}</span>) },
               ]}
               rows={rows}
             />

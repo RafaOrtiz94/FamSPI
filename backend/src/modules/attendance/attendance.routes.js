@@ -261,6 +261,8 @@ router.post("/permission-entry-start", verifyToken, attendanceMarkLimiter, contr
 router.post("/permission-exit-finish", verifyToken, attendanceMarkLimiter, controller.finishPermissionExit);
 router.post("/exception/status", verifyToken, attendanceMarkLimiter, controller.updateExceptionStatus);
 router.get("/exception/active", verifyToken, controller.getActiveException);
+// Combustible de la semana del propio colaborador (salidas operacionales con vehiculo personal).
+router.get("/me/fuel-week", verifyToken, controller.getMyWeeklyFuel);
 
 // Overtime endpoints
 router.post("/overtime", verifyToken, controller.markOvertime);

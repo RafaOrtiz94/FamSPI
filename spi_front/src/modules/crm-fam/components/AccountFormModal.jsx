@@ -41,8 +41,8 @@ export default function AccountFormModal({ account, onClose, onSaved }) {
       <form onSubmit={submit} noValidate>
         <ErrorNote message={error} className="mb-4" />
         {existing?.id && (
-          <p className="mb-4 text-sm text-fam-text">
-            Ya existe: <Link to={`/dashboard/crm-fam/accounts/${existing.id}`} className="text-fam-action underline">{existing.account_name}</Link>
+          <p className="mb-4 text-sm text-slate-900">
+            Ya existe: <Link to={`/dashboard/crm-fam/accounts/${existing.id}`} className="text-blue-600 underline">{existing.account_name}</Link>
           </p>
         )}
         <div className="grid gap-4 sm:grid-cols-2">

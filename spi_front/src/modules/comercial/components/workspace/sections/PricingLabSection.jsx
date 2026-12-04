@@ -262,7 +262,7 @@ const ItemsTable = ({ items = [] }) => {
         <td className="px-4 py-3 text-slate-700">{formatNumber(item.testsPerKit, 2)}</td>
         <td className="px-4 py-3 text-slate-700">
          <p>{formatSheetValues(item.sheetRows, "annualQty")}</p>
-         <p className="mt-1 max-w-[260px] text-[11px] leading-4 text-slate-400">{formatSources(item.sheetRows)}</p>
+         <p className="mt-1 max-w-[260px] text-xs leading-4 text-slate-400">{formatSources(item.sheetRows)}</p>
         </td>
         <td className="px-4 py-3 text-slate-700">{formatSheetValues(item.sheetRows, "plannedQty")}</td>
         <td className="px-4 py-3 font-semibold text-slate-900">{formatNumber(item.calculatedQuantity, 4)}</td>
@@ -367,7 +367,7 @@ const PredictiveModelPanel = ({ model }) => {
     <div className="rounded-xl border border-violet-100 bg-white p-3">
      <p className="text-xs text-slate-500">Exactitud proxy</p>
      <p className="mt-1 font-bold text-slate-950">{proxyValidation.quantityAccuracyPercent === null || proxyValidation.quantityAccuracyPercent === undefined ? "No medible" : `${formatNumber(proxyValidation.quantityAccuracyPercent, 3)}%`}</p>
-     <p className="mt-1 text-[11px] text-slate-400">No certifica consumo real</p>
+     <p className="mt-1 text-xs text-slate-400">No certifica consumo real</p>
     </div>
     <div className="rounded-xl border border-violet-100 bg-white p-3">
      <p className="text-xs text-slate-500">Coincidencia exacta proxy</p>
@@ -400,7 +400,7 @@ const PredictiveModelPanel = ({ model }) => {
        ? "Pendiente"
        : `${formatNumber(learningSummary.exactMatchPercent, 2)}%`}
      </p>
-     <p className="mt-1 text-[11px] text-slate-400">
+     <p className="mt-1 text-xs text-slate-400">
       {learningSummary.exactMatchProducts || 0}/{learningSummary.evaluatedProducts || 0} cantidades exactas
      </p>
     </div>
@@ -449,17 +449,17 @@ const PredictiveModelPanel = ({ model }) => {
          <td className="px-4 py-3 text-slate-700">{item.historical?.peerCount || 0}</td>
          <td className="px-4 py-3 text-xs text-slate-600">
           <p>{item.productKnowledge?.identity?.status === "verified_catalog" ? "Catalogo verificado" : "Solo codigo de proveedor"}</p>
-          <p className="mt-1 text-[11px] text-slate-400">
+          <p className="mt-1 text-xs text-slate-400">
            DET/KIT: {formatNumber(item.productKnowledge?.verifiedSpecifications?.testsPerKit, 0)}
            {" · "}Estabilidad: {formatNumber(item.productKnowledge?.verifiedSpecifications?.stabilityDays, 0)} dias
           </p>
-          <p className="mt-1 text-[11px] text-slate-400">
+          <p className="mt-1 text-xs text-slate-400">
            Perfil observado: {item.productKnowledge?.observedReactiveProfile?.length || 0} reactivo(s)
           </p>
          </td>
          <td className="px-4 py-3 text-xs text-slate-500">
           <p>{item.recommendationSource === "audited_formula" ? "Formula auditada" : item.recommendationSource === "experimental_history" ? "Historial: requiere revision" : "No disponible"}</p>
-          {item.historical?.selectedMethod && <p className="mt-1 text-[10px] text-slate-400">{item.historical.selectedMethod}</p>}
+          {item.historical?.selectedMethod && <p className="mt-1 text-xs text-slate-400">{item.historical.selectedMethod}</p>}
          </td>
         </tr>
        ))}
@@ -1271,7 +1271,7 @@ const EquipmentCard = ({ entry, rows, defaultOpen = false, onSaveValidation, onR
        <div key={key} className="rounded-2xl border border-slate-200 bg-white p-3">
         <p className="text-xs text-slate-500">{INPUT_LABELS[key] || key}</p>
         <p className="mt-1 text-base font-bold text-slate-900">{formatNumber(value, 4)}</p>
-        <p className="mt-1 truncate text-[11px] text-slate-400" title={entry.inputEvidence?.[key]?.source}>
+        <p className="mt-1 truncate text-xs text-slate-400" title={entry.inputEvidence?.[key]?.source}>
          {entry.inputEvidence?.[key]?.source || "Sin fuente"}
         </p>
        </div>
@@ -1481,17 +1481,17 @@ export default function PricingLabSection() {
  const sync = data?.sheetSync || {};
  return (
   <div className="space-y-5">
-   <header className="overflow-hidden rounded-3xl border border-indigo-200 bg-gradient-to-br from-slate-950 via-indigo-950 to-blue-900 p-6 text-white shadow-lg">
+   <header className="overflow-hidden rounded-3xl border border-sky-100 bg-gradient-to-br from-sky-50 via-white to-indigo-50 p-5 text-slate-800 sm:p-6">
     <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
      <div className="max-w-3xl">
       <div className="flex flex-wrap items-center gap-2">
-       <span className="rounded-full border border-amber-300/40 bg-amber-300/15 px-3 py-1 text-xs font-bold text-amber-100">EN CONSTRUCCIÓN</span>
-       <span className="inline-flex items-center gap-1 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-xs font-semibold">
+       <span className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-700">En construcción</span>
+       <span className="inline-flex items-center gap-1 rounded-full border border-sky-100 bg-white px-3 py-1 text-xs font-semibold text-slate-700">
         <FiShield size={13} /> Solo Jefe TI
        </span>
       </div>
-      <h2 className="mt-4 text-2xl font-bold tracking-tight">Laboratorio de cálculo automático</h2>
-      <p className="mt-2 text-sm leading-6 text-indigo-100">
+      <h2 className="mt-3 text-xl font-semibold text-slate-900 sm:text-2xl">Laboratorio de cálculo automático</h2>
+      <p className="mt-2 text-sm leading-6 text-slate-600">
        Lee las cantidades del Sheet en memoria, las conecta con los paquetes auditados y aplica las mismas reglas de columnas que usa la oferta. No guarda consumos ni escribe precios en la oferta oficial.
       </p>
      </div>
@@ -1499,7 +1499,7 @@ export default function PricingLabSection() {
       type="button"
       onClick={() => loadPreview({ refresh: true })}
       disabled={refreshing}
-      className="inline-flex items-center justify-center gap-2 rounded-2xl bg-white px-4 py-3 text-sm font-bold text-indigo-900 shadow-sm transition hover:bg-indigo-50 disabled:opacity-60"
+      className="inline-flex items-center justify-center gap-2 min-h-[40px] rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700 active:scale-[0.97] disabled:opacity-60"
      >
       <FiRefreshCw className={refreshing ? "animate-spin" : ""} />
       {refreshing ? "Leyendo…" : "Leer Sheet y calcular sin guardar"}

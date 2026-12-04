@@ -12,6 +12,8 @@ import {
   listProductInventoryGroups,
   previewProductInventoryImport,
   setProductCatalogLink,
+  setProductPresentationEquivalence,
+  pairProductUnitCode,
   setProductGroupExcluded,
   setProductSettings,
   downloadProductInventoryReport,
@@ -19,11 +21,13 @@ import {
 import { searchConsumableCatalog } from "../../../core/api/consumableFilesApi";
 import PlanningTab from "./PlanningTab";
 import InventoryFreshnessBanner from "./InventoryFreshnessBanner";
+import KitOpeningsCard from "./KitOpeningsCard";
 
-const fmt = (value) => Number(value || 0).toLocaleString("es-EC", { maximumFractionDigits: 2 });
+const fmt = (value) => Number(value || 0).toLocaleString("es-EC", { maximumFractionDigits: 0 });
 const fmtDate = (value) => (value ? new Date(`${String(value).slice(0, 10)}T00:00:00`).toLocaleDateString("es-EC") : "—");
 const fmtDateTime = (value) => (value ? new Date(value).toLocaleString("es-EC") : "—");
 const apiMessage = (error, fallback) => error?.response?.data?.message || fallback;
+const presentationLabel = (kind) => ({ kit: "kits", unit: "unidades", determination: "determinaciones", other: "presentaciones" }[kind] || "presentaciones");
 
 const readAsBase64 = (file) => new Promise((resolve, reject) => {
   const reader = new FileReader();
@@ -102,6 +106,51 @@ const CatalogLinkEditor = ({ product, run }) => {
   );
 };
 
+const PairUnitSuggestion = ({ product, run }) => {
+  const suggestion = product.pair_suggestion;
+  const [pieces, setPieces] = useState(suggestion?.units_per_kit || "");
+  if (!suggestion) return null;
+  const confirm = () => run(() => pairProductUnitCode(product.code, { kit_code: suggestion.kit_code, units_per_kit: Number(pieces) })).catch(() => {});
+  return (
+    <div className="flex flex-wrap items-end gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">
+      <p className="w-full font-semibold">Parece la unidad suelta del kit {suggestion.kit_code} ({suggestion.kit_name}). Confirma solo si es asi.</p>
+      <label className="text-xs">Unidades por kit
+        <input type="number" min="2" step="1" value={pieces} onChange={(e) => setPieces(e.target.value)} className="ml-1 h-8 w-20 rounded-lg border border-amber-300 bg-white px-2" />
+      </label>
+      <button type="button" disabled={!(Number(pieces) >= 2)} onClick={confirm} className={`${smallBtn} bg-action-blue text-white`}>Confirmar como unidad suelta</button>
+    </div>
+  );
+};
+
+const PresentationEditor = ({ product, run }) => {
+  const [factor, setFactor] = useState(product.base_units_per_erp_unit ?? "");
+  const [kind, setKind] = useState(product.presentation_kind || "kit");
+  const [notes, setNotes] = useState(product.presentation_notes || "");
+  const save = () => run(() => setProductPresentationEquivalence(product.code, {
+    catalog_consumable_id: product.catalog_consumable_id,
+    base_units_per_erp_unit: Number(factor), presentation_kind: kind, notes,
+  })).catch(() => {});
+  if (!product.catalog_consumable_id) return product.pair_suggestion ? null : <p className="text-xs text-caution-amber">Primero enlaza una presentacion del catalogo. No se adivinan equivalencias por el codigo ERP.</p>;
+  return (
+    <div className="flex flex-wrap items-end gap-2 rounded-lg border border-sky-100 bg-sky-50/50 p-2">
+      <p className="w-full text-xs font-semibold text-ink-slate">Equivalencia revisada</p>
+      <label className="text-xs text-warm-ash">Tipo
+        <select value={kind} onChange={(e) => setKind(e.target.value)} className="ml-1 h-8 rounded-lg border border-slate-300 bg-white px-2">
+          <option value="kit">Kit</option><option value="unit">Unidad</option><option value="determination">Determinacion</option><option value="other">Otro</option>
+        </select>
+      </label>
+      <label className="text-xs text-warm-ash">Unidades por presentacion
+        <input type="number" min="1" step="1" value={factor} onChange={(e) => setFactor(e.target.value)} className="ml-1 h-8 w-24 rounded-lg border border-slate-300 bg-white px-2" />
+      </label>
+      <label className="text-xs text-warm-ash">Nota
+        <input value={notes} onChange={(e) => setNotes(e.target.value)} className="ml-1 h-8 w-40 rounded-lg border border-slate-300 bg-white px-2" />
+      </label>
+      <button type="button" disabled={!factor} onClick={save} className={`${smallBtn} bg-action-blue text-white`}>Confirmar equivalencia</button>
+      <p className="w-full text-[11px] text-warm-ash">Debe coincidir con las unidades por kit de la presentacion elegida. Si no existe, crea primero su version.</p>
+    </div>
+  );
+};
+
 const ProductSettingsPanel = ({ product, onSaved }) => {
   const [minValue, setMinValue] = useState(product.min_stock ?? "");
   const [busy, setBusy] = useState(false);
@@ -153,6 +202,32 @@ const ProductSettingsPanel = ({ product, onSaved }) => {
         {message && <span className="text-warm-ash">{message}</span>}
       </div>
       <CatalogLinkEditor product={product} run={run} />
+      <PairUnitSuggestion product={product} run={run} />
+      <PresentationEditor key={`${product.code}-${product.presentation_kind || ""}-${product.base_units_per_erp_unit || ""}`} product={product} run={run} />
+    </div>
+  );
+};
+
+const RelatedPresentations = ({ product }) => {
+  const all = product.related_presentations || [];
+  const related = all.filter((presentation) => presentation.code !== product.code);
+  if (!related.length) return null;
+  // Resumen del producto: kits completos + unidades sueltas, sin mezclar los codigos (cada uno sale por su cuenta).
+  const kits = all.filter((p) => p.kind === "kit").reduce((sum, p) => sum + Number(p.stock || 0), 0);
+  const units = all.filter((p) => p.kind === "unit").reduce((sum, p) => sum + Number(p.stock || 0), 0);
+  const base = all.reduce((sum, p) => sum + Number(p.stock || 0) * Number(p.units_per_presentation || 0), 0);
+  return (
+    <div className="mb-3 rounded-xl border border-sky-100 bg-sky-50/60 p-3 text-xs text-ink-slate">
+      <p className="font-semibold">Producto: {fmt(kits)} kit(s) completos{units > 0 || all.some((p) => p.kind === "unit") ? ` + ${fmt(units)} unidad(es) sueltas` : ""} (= {fmt(base)} unidades base)</p>
+      <p className="mt-1 text-xs text-warm-ash">Cada codigo sale por separado en el egreso. Las unidades sueltas aparecen al convertir un kit en el ERP.</p>
+      <ul className="mt-2 space-y-1 border-t border-sky-100 pt-2">
+        {related.map((presentation) => (
+          <li key={presentation.code} className="flex flex-wrap justify-between gap-x-3">
+            <span><span className="font-mono">{presentation.code}</span> {presentation.name}</span>
+            <span className="font-mono">{fmt(presentation.stock)} {presentationLabel(presentation.kind)} · {fmt(presentation.units_per_presentation)} u. por presentacion</span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 };
@@ -354,6 +429,8 @@ const StockTab = ({ products, loading, onSaved, readOnly = false }) => {
                       <td className="py-2 pr-3 text-xs text-warm-ash">{p.group_name || "—"}</td>
                       <td className={`py-2 pr-3 text-right font-mono font-semibold ${p.stock <= 0 ? "text-red-600" : "text-ink-slate"}`}>
                         {fmt(p.stock)} <span className="text-[11px] font-normal text-warm-ash">{p.unit || ""}</span>
+                        {p.equivalence_status === "reviewed" && <span className="ml-1 block text-[10px] font-normal text-sky-700">{fmt(p.stock)} {presentationLabel(p.presentation_kind)} = {fmt(Number(p.stock) * Number(p.base_units_per_erp_unit))} unidades base</span>}
+                        {p.equivalence_status === "unreviewed" && <span className="ml-1 block text-[10px] font-normal text-caution-amber">equivalencia pendiente</span>}
                         {p.min_stock !== null && p.stock > 0 && p.stock < p.min_stock && (
                           <span className="ml-1 rounded-full bg-red-100 px-1.5 text-[10px] font-semibold text-red-700">bajo min</span>
                         )}
@@ -365,6 +442,7 @@ const StockTab = ({ products, loading, onSaved, readOnly = false }) => {
                       <tr className="bg-paper-white/70">
                         <td />
                         <td colSpan={6} className="py-2 pr-3">
+                          <RelatedPresentations product={p} />
                           {!readOnly && <ProductSettingsPanel key={`${p.code}-${p.min_stock}`} product={p} onSaved={onSaved} />}
                           <table className="w-full text-xs">
                             <thead className="text-warm-ash">
@@ -679,6 +757,7 @@ const ProductInventoryPage = () => {
       {readOnly && (
         <p className="rounded-xl border border-sky-100 bg-sky-50 px-4 py-2 text-xs text-sky-800">Vista de consulta: la carga del inventario y los ajustes los hacen Logística y Operaciones.</p>
       )}
+      {tab === "stock" && <KitOpeningsCard />}
       {tab === "stock" && <StockTab products={products} loading={loading} onSaved={load} readOnly={readOnly} />}
       {tab === "alerts" && <AlertsTab alerts={alerts} days={days} onDays={setDays} loading={loading} onChanged={load} readOnly={readOnly} />}
       {tab === "planning" && <PlanningTab />}

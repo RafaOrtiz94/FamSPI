@@ -90,9 +90,9 @@ export function TiActaEditModal({ open, acta, onClose, onSaved }) {
       <div className="space-y-4">
         <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
           <div className="flex flex-wrap items-center gap-2 mb-1">
-            <span className="rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[10px] font-semibold text-violet-700">TI</span>
-            <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${acta?.tipo === "entrega" ? "bg-blue-50 text-blue-700" : "bg-amber-50 text-amber-700"}`}>{acta?.tipo}</span>
-            {acta?.acta_code && <span className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-mono text-slate-500">{acta.acta_code}</span>}
+            <span className="rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-xs font-semibold text-violet-700">TI</span>
+            <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${acta?.tipo === "entrega" ? "bg-blue-50 text-blue-700" : "bg-amber-50 text-amber-700"}`}>{acta?.tipo}</span>
+            {acta?.acta_code && <span className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-xs font-mono text-slate-500">{acta.acta_code}</span>}
           </div>
           <p className="text-xs text-slate-500">
             Corrige nombre, cédula, cargo y fecha de entrega. Los equipos asignados no se modifican.

@@ -197,6 +197,16 @@ async function listCurrent({ search, group } = {}) {
             (MIN(l.expires_at) FILTER (WHERE l.lot_stock > 0))::text AS next_expiry,
             MAX(l.catalog_consumable_id) AS catalog_consumable_id,
             MAX(c.name) AS catalog_name,
+            MAX(p.base_units_per_erp_unit)::float AS base_units_per_erp_unit,
+            MAX(p.presentation_kind) AS presentation_kind,
+            MAX(p.notes) AS presentation_notes,
+            MAX(p.reviewed_at) AS presentation_reviewed_at,
+            MAX(root.id) AS family_catalog_id,
+            MAX(root.name) AS family_catalog_name,
+            MAX(root.units_per_kit)::float AS family_units_per_kit,
+            CASE WHEN MAX(p.product_code) IS NOT NULL THEN 'reviewed'
+                 WHEN MAX(l.catalog_consumable_id) IS NOT NULL THEN 'unreviewed'
+                 ELSE 'unlinked' END AS equivalence_status,
             CASE WHEN MAX(k.catalog_consumable_id) IS NOT NULL THEN 'manual'
                  WHEN MAX(l.catalog_consumable_id) IS NOT NULL THEN 'auto' END AS link_source,
             MAX(s.min_stock)::float AS min_stock,
@@ -210,12 +220,43 @@ async function listCurrent({ search, group } = {}) {
        LEFT JOIN public.product_inventory_settings s ON s.product_code = l.product_code
        LEFT JOIN public.product_inventory_links k ON k.product_code = l.product_code
        LEFT JOIN public.catalog_consumables c ON c.id = l.catalog_consumable_id
+       LEFT JOIN public.product_inventory_presentations p ON p.product_code = l.product_code
+       LEFT JOIN public.catalog_consumables root ON root.id = COALESCE(c.product_root_id, c.id)
       ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
       GROUP BY l.product_code
       ORDER BY MAX(l.product_name)`,
     params,
   );
-  return rows;
+  // ERP conserva cada codigo y empaque. SPI suma solo equivalencias revisadas para mostrar
+  // disponibilidad operativa sin fingir que las unidades sueltas son kits fisicos.
+  const families = new Map();
+  for (const row of rows) {
+    if (row.equivalence_status !== "reviewed" || !row.family_catalog_id) continue;
+    const key = Number(row.family_catalog_id);
+    const family = families.get(key) || {
+      id: key,
+      name: row.family_catalog_name || row.catalog_name,
+      presentations: [],
+    };
+    family.presentations.push({
+      code: row.code, name: row.name, stock: Number(row.stock || 0), unit: row.unit || null,
+      kind: row.presentation_kind, units_per_presentation: Number(row.base_units_per_erp_unit),
+    });
+    families.set(key, family);
+  }
+  const kitsByCode = new Map(rows.filter((row) => row.presentation_kind === "kit").map((row) => [row.code, row]));
+  return rows.map((row) => {
+    const family = families.get(Number(row.family_catalog_id));
+    const base = row.equivalence_status !== "reviewed" && /-FAM$/i.test(row.code) ? kitsByCode.get(row.code.replace(/-FAM$/i, "")) : null;
+    const pairSuggestion = base ? {
+      kit_code: base.code,
+      kit_name: base.name,
+      // "4 X 3 ML" en el nombre del kit = 4 unidades por kit (solo sugerencia: logistica lo confirma).
+      units_per_kit: Number((String(base.name || "").match(/(\d+)\s*X\s/i) || [])[1]) || null,
+    } : null;
+    const result = family ? { ...row, related_presentations: family.presentations } : row;
+    return pairSuggestion ? { ...result, pair_suggestion: pairSuggestion } : result;
+  });
 }
 
 const DEFAULT_EXPIRY_DAYS = 90;
@@ -282,7 +323,9 @@ async function getAlerts({ days } = {}) {
                 WHERE ${NOT_EXCLUDED_GROUP}
                 GROUP BY l.product_code) p
          LEFT JOIN public.product_inventory_settings s ON s.product_code = p.code
-        WHERE p.stock <= 0 OR p.stock < s.min_stock
+        WHERE (p.stock <= 0 OR p.stock < s.min_stock)
+          AND NOT (p.stock <= 0 AND EXISTS (SELECT 1 FROM public.product_inventory_presentations pp
+                                             WHERE pp.product_code = p.code AND pp.presentation_kind = 'unit'))
         ORDER BY p.stock, p.name`,
     ),
     db.query(
@@ -381,8 +424,46 @@ async function getStockByCatalog(ids) {
       ORDER BY l.expires_at NULLS LAST, l.lot`,
     [catalogIds.slice(0, 200)],
   );
-  const result = Object.fromEntries(rows.map((row) => [row.catalog_id, { ...row, lots_detail: [] }]));
+  const { rows: presentations } = await db.query(
+    `SELECT l.catalog_consumable_id AS catalog_id, l.product_code AS code, MAX(l.product_name) AS name,
+            MAX(l.product_stock)::float AS stock, MAX(l.unit) AS unit,
+            MAX(p.presentation_kind) AS presentation_kind,
+            MAX(p.base_units_per_erp_unit)::float AS units_per_presentation
+       FROM public.product_inventory_lots l
+       JOIN public.product_inventory_imports i ON i.id = l.import_id AND i.is_current
+       LEFT JOIN public.product_inventory_presentations p ON p.product_code = l.product_code
+      WHERE l.catalog_consumable_id = ANY($1::int[])
+      GROUP BY l.catalog_consumable_id, l.product_code
+      ORDER BY l.catalog_consumable_id, l.product_code`,
+    [catalogIds.slice(0, 200)],
+  );
+  const result = Object.fromEntries(rows.map((row) => [row.catalog_id, { ...row, lots_detail: [], presentations: [] }]));
   for (const lot of lots) result[lot.catalog_id]?.lots_detail.push({ lot: lot.lot, expires_at: lot.expires_at, stock: lot.stock });
+  for (const presentation of presentations) result[presentation.catalog_id]?.presentations.push(presentation);
+  // Todos los codigos ERP revisados de la familia (kit y unidad suelta suelen estar en versiones distintas),
+  // con la existencia del CSV vigente de cada codigo.
+  const { rows: family } = await db.query(
+    `SELECT req.id AS catalog_id, p.product_code AS code, p.presentation_kind, p.catalog_consumable_id AS presentation_catalog_id,
+            p.base_units_per_erp_unit::float AS units_per_presentation,
+            COALESCE(st.stock, 0)::float AS stock, st.name
+       FROM public.catalog_consumables req
+       JOIN public.catalog_consumables fc ON COALESCE(fc.product_root_id, fc.id) = COALESCE(req.product_root_id, req.id)
+       JOIN public.product_inventory_presentations p ON p.catalog_consumable_id = fc.id
+       LEFT JOIN LATERAL (
+         SELECT MAX(l.product_stock) AS stock, MAX(l.product_name) AS name
+           FROM public.product_inventory_lots l
+           JOIN public.product_inventory_imports i ON i.id = l.import_id AND i.is_current
+          WHERE l.product_code = p.product_code
+       ) st ON TRUE
+      WHERE req.id = ANY($1::int[])
+      ORDER BY req.id, p.base_units_per_erp_unit DESC, p.product_code`,
+    [catalogIds.slice(0, 200)],
+  );
+  for (const row of family) {
+    const key = row.catalog_id;
+    if (!result[key]) result[key] = { catalog_id: key, stock: 0, lots_detail: [], presentations: [] };
+    (result[key].family = result[key].family || []).push(row);
+  }
   return result;
 }
 
@@ -409,6 +490,53 @@ async function setCatalogLink({ code, catalogId, user }) {
     } else {
       await client.query("DELETE FROM public.product_inventory_links WHERE product_code = $1", [productCode]);
     }
+    const { rows: [current] } = await client.query("SELECT id FROM public.product_inventory_imports WHERE is_current");
+    if (current) await applyCatalogLinks(client, current.id);
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+  const matches = await listCurrent({ search: productCode });
+  return matches.find((product) => product.code === productCode) || { code: productCode };
+}
+
+// No se adivina la equivalencia: la presentacion elegida define la misma unidad base.
+async function setPresentationEquivalence({ code, catalogId, baseUnitsPerErpUnit, presentationKind, notes = null, user }) {
+  const productCode = String(code || "").trim();
+  const id = Number(catalogId);
+  const factor = Number(baseUnitsPerErpUnit);
+  const kind = String(presentationKind || "").trim().toLowerCase();
+  if (!productCode) throw buildError("Codigo de producto requerido", { code: "CODE_REQUIRED" });
+  if (!Number.isInteger(id) || id <= 0) throw buildError("Presentacion de catalogo invalida", { code: "INVALID_CATALOG_ID" });
+  if (!Number.isInteger(factor) || factor <= 0) throw buildError("Las unidades por presentacion deben ser un entero mayor a cero", { code: "PRESENTATION_FACTOR_REQUIRED" });
+  if (!new Set(["kit", "unit", "determination", "other"]).has(kind)) throw buildError("Tipo de presentacion invalido", { code: "PRESENTATION_KIND_INVALID" });
+  const client = await db.getClient();
+  try {
+    await client.query("BEGIN");
+    const { rows: [catalog] } = await client.query("SELECT id, units_per_kit FROM public.catalog_consumables WHERE id = $1 FOR UPDATE", [id]);
+    if (!catalog) throw buildError("Presentacion de catalogo no encontrada", { status: 404, code: "CATALOG_NOT_FOUND" });
+    if (Math.abs(Number(catalog.units_per_kit || 0) - factor) > 0.0005) {
+      throw buildError("La equivalencia debe coincidir con las unidades por kit de la presentacion elegida. Crea o selecciona la presentacion correcta primero.", { status: 409, code: "PRESENTATION_FACTOR_MISMATCH" });
+    }
+    await client.query(
+      `INSERT INTO public.product_inventory_presentations
+         (product_code, catalog_consumable_id, base_units_per_erp_unit, presentation_kind, notes, reviewed_by, reviewed_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())
+       ON CONFLICT (product_code) DO UPDATE SET catalog_consumable_id = EXCLUDED.catalog_consumable_id,
+         base_units_per_erp_unit = EXCLUDED.base_units_per_erp_unit, presentation_kind = EXCLUDED.presentation_kind,
+         notes = EXCLUDED.notes, reviewed_by = EXCLUDED.reviewed_by, reviewed_at = NOW(), updated_at = NOW()`,
+      [productCode, id, factor, kind, String(notes || "").trim() || null, user.id],
+    );
+    await client.query(
+      `INSERT INTO public.product_inventory_links (product_code, catalog_consumable_id, updated_by, updated_at)
+       VALUES ($1, $2, $3, NOW())
+       ON CONFLICT (product_code) DO UPDATE SET catalog_consumable_id = EXCLUDED.catalog_consumable_id,
+         updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+      [productCode, id, user.id],
+    );
     const { rows: [current] } = await client.query("SELECT id FROM public.product_inventory_imports WHERE is_current");
     if (current) await applyCatalogLinks(client, current.id);
     await client.query("COMMIT");
@@ -477,7 +605,73 @@ async function listImports() {
   return rows;
 }
 
+// Kits abiertos en egresos de los ultimos 60 dias. "Pendiente en ERP" mientras no se cargue un CSV
+// posterior a la apertura (el CSV es la foto que ya refleja la conversion kit -> unidades).
+async function listKitOpenings() {
+  const { rows } = await db.query(
+    `SELECT o.id, o.kit_product_code, o.unit_product_code, o.kits_opened, o.units_per_kit::float AS units_per_kit,
+            o.units_used::float AS units_used, o.units_left::float AS units_left, o.opened_at,
+            c.name AS catalog_name, u.fullname AS opened_by_name, dl.egreso_number,
+            o.kit_stock_before::float AS kit_stock_before,
+            (SELECT MAX(l.product_stock)::float FROM public.product_inventory_lots l
+               JOIN public.product_inventory_imports i ON i.id = l.import_id AND i.is_current
+              WHERE l.product_code = o.kit_product_code) AS kit_stock_now,
+            o.opened_at > COALESCE((SELECT MAX(uploaded_at) FROM public.product_inventory_imports WHERE is_current), 'epoch') AS pending_erp
+       FROM public.consumable_kit_openings o
+       LEFT JOIN public.catalog_consumables c ON c.id = o.catalog_consumable_id
+       LEFT JOIN public.users u ON u.id = o.opened_by
+       LEFT JOIN public.consumable_dispatch_lines dl ON dl.id = o.dispatch_line_id
+      WHERE o.opened_at > NOW() - INTERVAL '60 days'
+      ORDER BY o.opened_at DESC
+      LIMIT 100`,
+  );
+  // pendiente: aun no hay CSV posterior; reflejado: en el CSV posterior el kit bajo al menos lo convertido;
+  // revisar: hay CSV posterior y el kit no bajo (la conversion no se hizo en el ERP o entro compra).
+  return rows.map((row) => ({
+    ...row,
+    erp_status: row.pending_erp ? "pending"
+      : row.kit_stock_before === null || row.kit_stock_before === undefined
+        || Number(row.kit_stock_now || 0) <= Number(row.kit_stock_before) - Number(row.kits_opened) + 0.0005 ? "reflected" : "check",
+  }));
+}
+
+// Empareja un codigo de unidad suelta con su kit: crea (o reutiliza) la version "unidad" de la familia
+// con DET/KIT = unidades base por unidad y registra la equivalencia revisada.
+async function pairUnitCode({ code, kitCode, unitsPerKit, user }) {
+  const productCode = String(code || "").trim();
+  const pieces = Number(unitsPerKit);
+  if (!productCode || !kitCode) throw buildError("Codigo de unidad y de kit requeridos", { code: "CODE_REQUIRED" });
+  if (!Number.isInteger(pieces) || pieces < 2) throw buildError("Indica cuantas unidades trae el kit (2 o mas)", { code: "UNITS_PER_KIT_REQUIRED" });
+  const { rows: [kit] } = await db.query(
+    `SELECT p.base_units_per_erp_unit::float AS factor, c.id, c.name, c.type, c.supplier, c.version, COALESCE(c.product_root_id, c.id) AS root_id
+       FROM public.product_inventory_presentations p JOIN public.catalog_consumables c ON c.id = p.catalog_consumable_id
+      WHERE p.product_code = $1 AND p.presentation_kind = 'kit'`,
+    [String(kitCode).trim()],
+  );
+  if (!kit) throw buildError("El kit debe tener su equivalencia revisada como kit", { status: 409, code: "KIT_NOT_REVIEWED" });
+  const unitFactor = kit.factor / pieces;
+  if (!Number.isInteger(unitFactor)) throw buildError(`El kit tiene ${kit.factor} unidades base: no se divide en ${pieces} unidades enteras`, { status: 409, code: "UNIT_FACTOR_NOT_INTEGER" });
+  let { rows: [version] } = await db.query(
+    `SELECT id FROM public.catalog_consumables
+      WHERE COALESCE(product_root_id, id) = $1 AND units_per_kit = $2 AND TRIM(COALESCE(supplier_code, '')) = $3 LIMIT 1`,
+    [kit.root_id, unitFactor, productCode],
+  );
+  if (!version) {
+    ({ rows: [version] } = await db.query(
+      `INSERT INTO public.catalog_consumables (name, type, units_per_kit, status, supplier, supplier_code, product_root_id, version)
+       VALUES ($1, $2, $3, 'active', $4, $5, $6, $7) RETURNING id`,
+      [`${kit.name} (unidad)`, kit.type, unitFactor, kit.supplier, productCode, kit.root_id, kit.version],
+    ));
+  }
+  return setPresentationEquivalence({
+    code: productCode, catalogId: version.id, baseUnitsPerErpUnit: unitFactor, presentationKind: "unit",
+    notes: `Unidad suelta del kit ${kitCode} (${pieces} por kit)`, user,
+  });
+}
+
 module.exports = {
+  pairUnitCode,
+  listKitOpenings,
   previewImport,
   confirmImport,
   listCurrent,
@@ -488,6 +682,7 @@ module.exports = {
   setProductSettings,
   getStockByCatalog,
   setCatalogLink,
+  setPresentationEquivalence,
   listGroups,
   setGroupExcluded,
   summarizeProducts,

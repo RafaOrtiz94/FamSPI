@@ -12,6 +12,7 @@ import {
   FiTool,
   FiList,
   FiBookOpen,
+  FiShare2,
   FiCpu,
   FiCheckCircle,
   FiCalendar,
@@ -182,6 +183,14 @@ const investmentPriceHistoryLink = {
   icon: FiLayers,
   path: "/dashboard/business-case/inversiones-historico",
   category: "reportes",
+};
+
+// Estructura de la compania: consulta para todo el personal interno (la edita Talento Humano / gerencia).
+const orgStructureLink = {
+  name: "Estructura de la compañía",
+  icon: FiShare2,
+  path: "/dashboard/estructura",
+  category: "personas",
 };
 
 const linksInteresLink = {
@@ -365,14 +374,7 @@ const firmaLink = {
   category: "herramientas",
 };
 
-const clientRequestsReviewLink = {
-  name: "Solicitudes Cliente",
-  icon: FiClipboard,
-  path: "/dashboard/backoffice/client-requests",
-  category: "ventas",
-};
-
-// Cartera de clientes para backoffice_comercial via extra_roles (ver
+// Gestion de clientes (incluye la pestaña Solicitudes) para backoffice_comercial via extra_roles y para calidad (ver
 // migrations/276_users_extra_roles.sql, ej. lorena.loaiza). Misma
 // ClientesPage que usan comercial/operaciones, montada en su propia ruta
 // (ver AppRoutes.jsx) para no ampliar el resto de subrutas comerciales.
@@ -390,6 +392,13 @@ const bcQualitySummaryLink = {
   icon: FiClipboard,
   path: "/dashboard/business-case/resumen",
   category: "reportes",
+};
+
+const creditsLink = {
+  name: "Créditos",
+  icon: FiDollarSign,
+  path: "/dashboard/finanzas/creditos",
+  category: "finanzas",
 };
 
 const viaticosLink = {
@@ -530,7 +539,7 @@ export const getPriorityGroups = (scope, role, auditActive, extraRoles = []) => 
   else if (["finanzas", "jefe_finanzas", "jefe_financiero", "financiero", "contador"].includes(scope)) {
     groups.primary.push(viaticosLink, collabEntregasLink, asistenciaReportesLink, permisosLink);
     if (scope === "jefe_financiero" || roleSet.has("jefe_financiero")) {
-      groups.primary.push(consumablesControlLink);
+      groups.primary.push(creditsLink, consumablesControlLink);
     }
     if (!hideBusinessCaseForFinance) {
       groups.primary.push(businessCaseLink);
@@ -680,7 +689,7 @@ export const getPriorityGroups = (scope, role, auditActive, extraRoles = []) => 
 
   // 🎨 CALIDAD - Control de calidad
   else if (["calidad", "jefe_calidad"].includes(scope)) {
-    groups.primary.push(clientRequestsReviewLink, solicitudesTalentoLink, permisosLink);
+    groups.primary.push(clientRequestsPortfolioLink, solicitudesTalentoLink, permisosLink);
     // Bug real: jefe_calidad y calidad comparten scope="calidad" (ver
     // resolveRoleMeta en auth.controller.js) -- scope nunca es "jefe_calidad".
     // Hay que mirar el rol crudo para no darle este link tambien a "calidad".
@@ -745,6 +754,9 @@ export const getPriorityGroups = (scope, role, auditActive, extraRoles = []) => 
   if (!isExternalUser && !Object.values(groups).some((group) => group.includes(workManagementLink))) {
     groups.secondary.push(workManagementLink);
   }
+  if (!isExternalUser) {
+    groups.secondary.push(orgStructureLink);
+  }
 
   // El panel permite a cualquier usuario interno autenticado registrar una
   // sugerencia o queja; por eso el acceso debe estar disponible sin depender
@@ -760,13 +772,6 @@ export const getPriorityGroups = (scope, role, auditActive, extraRoles = []) => 
   // por URL directa pero no tiene como descubrir el apartado desde el
   // navbar -- mismo patron de bug que pruebas tecnicas arriba.
   if (Array.isArray(extraRoles) && extraRoles.includes("backoffice_comercial")) {
-    if (
-      !groups.critical.includes(clientRequestsReviewLink) &&
-      !groups.primary.includes(clientRequestsReviewLink) &&
-      !groups.secondary.includes(clientRequestsReviewLink)
-    ) {
-      groups.primary.push(clientRequestsReviewLink);
-    }
     if (
       !groups.critical.includes(clientRequestsPortfolioLink) &&
       !groups.primary.includes(clientRequestsPortfolioLink) &&
@@ -1274,7 +1279,10 @@ const NavigationBar = () => {
   const MOBILE_TAB_LIMIT = 5;
   const hasMobileOverflow = allMobileLinks.length > MOBILE_TAB_LIMIT;
   const bottomTabs = hasMobileOverflow ? allMobileLinks.slice(0, MOBILE_TAB_LIMIT - 1) : allMobileLinks;
-  const moreSheetLinks = hasMobileOverflow ? allMobileLinks.slice(MOBILE_TAB_LIMIT - 1) : [];
+  const moreSheetLinks = React.useMemo(
+    () => (hasMobileOverflow ? allMobileLinks.slice(MOBILE_TAB_LIMIT - 1) : []),
+    [hasMobileOverflow, allMobileLinks],
+  );
   // Misma categorización funcional que los botones de escritorio, así la
   // hoja "Más módulos" del dock móvil no es una lista suelta sino las
   // mismas secciones (Ventas, Compras y Equipos, Personas...).
@@ -1345,7 +1353,7 @@ const NavigationBar = () => {
 
       {/* Hoja "Más módulos" — el resto de los accesos, fuera de las 5 pestañas.
      z-[9999]: por encima de TODOS los widgets flotantes fijos del shell
-     (NotificationBell z-90, KickoffRankingFab z-89, MobileFabDock z-[9998],
+     (NotificationBell z-90, KickoffRankingFab z-89, MobileFabDock z-[1050],
      etc.) — antes el overlay quedaba en z-30 y esos botones se veían encima
      del fondo oscuro, colándose sobre la hoja. */}
       <AnimatePresence>

@@ -12,6 +12,10 @@ const apiOrigin = () => {
 const client = axios.create({ baseURL: `${apiOrigin()}/api/v1/consumable-receipts/public`, withCredentials: false, timeout: 15000 });
 
 const fmt = (value) => Number(value || 0).toLocaleString("es-EC", { maximumFractionDigits: 3 });
+// El cliente cuenta cajas: si el item tiene determinaciones por caja, se muestra y se captura en cajas.
+const perBoxOf = (item) => (Number(item.per_box) > 1 ? Number(item.per_box) : 1);
+const qtyOf = (item) => Number(item.units || 0) / perBoxOf(item);
+const unitOf = (item) => item.unit_label || (perBoxOf(item) > 1 ? "caja(s)" : "u");
 const fmtDay = (value) => (value ? new Date(`${String(value).slice(0, 10)}T00:00:00`).toLocaleDateString("es-EC") : "—");
 const INPUT = "min-h-12 w-full rounded-xl border border-slate-300 px-3 text-base focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-200";
 
@@ -34,7 +38,7 @@ const ConsumableReceiptPublicPage = () => {
     setError(null);
     try {
       const receivedLines = (data.items || []).filter((item) => received[item.id] !== undefined && received[item.id] !== "")
-        .map((item) => ({ id: item.id, received_units: Number(received[item.id]) }));
+        .map((item) => ({ id: item.id, received_units: Number(received[item.id]) * perBoxOf(item) }));
       const res = await client.post(`/${token}`, { ...form, decision, received_lines: receivedLines });
       setData(res.data.data);
     } catch (e) {
@@ -49,7 +53,7 @@ const ConsumableReceiptPublicPage = () => {
   }
 
   const nameOk = form.receiver_name.trim().length >= 3;
-  const hasQtyDiff = (data.items || []).some((item) => received[item.id] !== undefined && received[item.id] !== "" && Number(received[item.id]) !== Number(item.units));
+  const hasQtyDiff = (data.items || []).some((item) => received[item.id] !== undefined && received[item.id] !== "" && Math.abs(Number(received[item.id]) - qtyOf(item)) > 1e-6);
   const pending = data.status === "pending";
   return (
     <main className="mx-auto max-w-xl space-y-5 p-4 sm:p-6">
@@ -67,17 +71,18 @@ const ConsumableReceiptPublicPage = () => {
               <p className="text-xs text-slate-500">Lote {item.lot || "—"} · vence {fmtDay(item.lot_expires_at)}</p>
             </div>
             <div className="shrink-0 text-right">
-              <p className="font-mono text-sm">{fmt(item.units)} u</p>
+              <p className="font-mono text-sm">{fmt(qtyOf(item))} {unitOf(item)}</p>
+              {perBoxOf(item) > 1 && !item.erp_kind && <p className="text-xs text-slate-500">{fmt(item.units)} determinaciones</p>}
               {pending && (
                 <label className="mt-1 flex items-center justify-end gap-1 text-xs text-slate-500">
                   Llego
                   <input
                     type="number" min="0" inputMode="decimal"
                     value={received[item.id] ?? ""}
-                    placeholder={fmt(item.units)}
+                    placeholder={fmt(qtyOf(item))}
                     onChange={(e) => setReceived((p) => ({ ...p, [item.id]: e.target.value }))}
                     aria-label={`Cantidad recibida de ${item.item_name}`}
-                    className={`h-9 w-20 rounded-lg border px-2 text-right font-mono text-sm ${received[item.id] !== undefined && received[item.id] !== "" && Number(received[item.id]) !== Number(item.units) ? "border-red-400 text-red-700" : "border-slate-300"}`}
+                    className={`h-9 w-20 rounded-lg border px-2 text-right font-mono text-sm ${received[item.id] !== undefined && received[item.id] !== "" && Math.abs(Number(received[item.id]) - qtyOf(item)) > 1e-6 ? "border-red-400 text-red-700" : "border-slate-300"}`}
                   />
                 </label>
               )}

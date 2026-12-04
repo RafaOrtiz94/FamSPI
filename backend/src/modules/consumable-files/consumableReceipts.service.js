@@ -54,12 +54,13 @@ async function loadByToken(token) {
 async function getPublicReceipt(token) {
   const receipt = await loadByToken(token);
   const { rows: items } = await db.query(
-    `SELECT dl.id, l.item_name || COALESCE(' · ' || vc.supplier_code || COALESCE(' (' || dl.packages::float::text || ' x ' || dl.units_per_box::float::text || ')', ''), '') AS item_name, dl.lot, dl.lot_expires_at::text AS lot_expires_at, dl.sent_units::float AS units,
+    `SELECT dl.id, l.item_name || COALESCE(' · ' || vc.supplier_code || COALESCE(' (' || dl.packages::float::text || ' x ' || dl.units_per_box::float::text || ')', ''), '') AS item_name, dl.lot, dl.lot_expires_at::text AS lot_expires_at, dl.sent_units::float AS units, COALESCE(dl.units_per_box, l.units_per_box)::float AS per_box, ep.presentation_kind AS erp_kind, ep.base_units_per_erp_unit::float AS erp_factor,
             dl.egreso_number, dl.dispatch_date::text AS dispatch_date
        FROM public.consumable_dispatch_lines dl
        JOIN public.consumable_order_lines ol ON ol.id = dl.consumable_order_line_id
        JOIN public.consumable_file_lines l ON l.id = ol.consumable_file_line_id
        LEFT JOIN public.catalog_consumables vc ON vc.id = dl.catalog_consumable_id
+       LEFT JOIN public.product_inventory_presentations ep ON ep.product_code = dl.erp_product_code
       WHERE dl.dispatch_batch_id = $1 AND dl.sent_units > 0
       ORDER BY 2`,
     [receipt.dispatch_batch_id],
@@ -74,7 +75,7 @@ async function getPublicReceipt(token) {
     receiver_name: receipt.receiver_name,
     responded_at: receipt.responded_at,
     notes: receipt.status === "pending" ? null : receipt.notes,
-    items: items.map(({ id, item_name, lot, lot_expires_at, units }) => ({ id: Number(id), item_name, lot, lot_expires_at, units })),
+    items: items.map(({ id, item_name, lot, lot_expires_at, units, per_box, erp_kind, erp_factor }) => ({ id: Number(id), item_name, lot, lot_expires_at, units, per_box: ["kit", "unit"].includes(erp_kind) && erp_factor > 0 ? erp_factor : per_box > 1 ? per_box : 1, unit_label: erp_kind === "unit" ? "unidad(es)" : erp_kind === "kit" ? "kit(s)" : null, erp_kind: erp_kind || null })),
   };
 }
 

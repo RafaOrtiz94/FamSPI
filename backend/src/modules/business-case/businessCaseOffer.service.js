@@ -33,6 +33,10 @@ const OFFER_TEMPLATE_PATH = path.resolve(__dirname, "../../../Mapeador_Sheets/fo
 const OFFER_PDF_LOGO_PATH = path.resolve(__dirname, "../../assets/logo_famproject.png");
 const VIEWER_COMMERCIAL_ROLES = new Set(["comercial", "asesor_comercial", "analista_comercial"]);
 const MANAGER_ROLES = new Set(["acp_comercial", "jefe_comercial", "jefe_de_comercial"]);
+// En BC privados backoffice comercial tambien genera la oferta (en publicos, ACP / jefe comercial).
+const { isPrivatePurchaseType, BACKOFFICE_COMERCIAL, OWN_BC_ROLES } = require("./backofficeActingRole");
+const isBcOfferManagerRole = (role, context) =>
+  MANAGER_ROLES.has(role) || (role === BACKOFFICE_COMERCIAL && isPrivatePurchaseType(context?.bc_purchase_type));
 const PRIVATE_OFFER_MANAGER_ROLES = new Set(["acp_comercial", "jefe_comercial", "jefe_de_comercial", "gerencia", "gerencia_general"]);
 const OFFER_CREATOR_ALLOWED_STATUSES = new Set(["accepted", "rejected"]);
 const OFFER_PUBLISHABLE_STATUSES = new Set(["draft", "rejected"]);
@@ -697,7 +701,7 @@ function resolveOfferOwner(contextOrId, sourceType = "business_case") {
 
 function assertOfferViewer(context, user) {
   const normalizedRole = normalizeRole(user?.role);
-  const isManager = MANAGER_ROLES.has(normalizedRole);
+  const isManager = isBcOfferManagerRole(normalizedRole, context);
   const isCreatorCommercial =
     VIEWER_COMMERCIAL_ROLES.has(normalizedRole) &&
     Number(user?.id) > 0 &&
@@ -720,7 +724,7 @@ function assertOfferViewer(context, user) {
 function assertOfferManager(context, user) {
   const access = assertOfferViewer(context, user);
   if (!access.isManager) {
-    const error = new Error("Solo ACP Comercial o Jefe Comercial pueden gestionar la oferta");
+    const error = new Error("Solo ACP Comercial, Jefe Comercial o Backoffice Comercial (BC privado) pueden gestionar la oferta");
     error.status = 403;
     error.code = "BC_OFFER_MANAGER_REQUIRED";
     throw error;
@@ -2745,13 +2749,18 @@ async function notifyUsers(userIds = [], payloadFactory) {
   }));
 }
 
-async function getManagerUserIds() {
+// En BC privados tambien avisa a backoffice comercial (rol principal o adicional, sin jefe_ti ni otros
+// roles propios del BC, ver backofficeActingRole.js).
+async function getManagerUserIds(context = null) {
+  const withBackoffice = isPrivatePurchaseType(context?.bc_purchase_type);
   const { rows } = await db.query(
     `SELECT id
        FROM users
       WHERE active = true
-        AND lower(role) = ANY($1::text[])`,
-    [["acp_comercial", "jefe_comercial", "jefe_de_comercial"]],
+        AND (lower(role) = ANY($1::text[])
+          OR ($2::boolean AND (lower(role) = $3
+            OR ($3 = ANY(COALESCE(extra_roles, '{}'::text[])) AND NOT lower(role) = ANY($4::text[])))))`,
+    [["acp_comercial", "jefe_comercial", "jefe_de_comercial"], withBackoffice, BACKOFFICE_COMERCIAL, OWN_BC_ROLES],
   );
   return rows.map((row) => Number(row.id)).filter((value) => Number.isInteger(value) && value > 0);
 }
@@ -2778,7 +2787,7 @@ async function notifyOfferPublished({ businessCaseId, context, offerVersionId, v
 }
 
 async function notifyOfferRejected({ businessCaseId, context, offerVersionId, versionNumber, reason }) {
-  const managerIds = await getManagerUserIds();
+  const managerIds = await getManagerUserIds(context);
   await notifyUsers(managerIds, (userId) => ({
     userId,
     template: "custom_html",
@@ -2801,7 +2810,7 @@ async function notifyOfferRejected({ businessCaseId, context, offerVersionId, ve
 
 function deriveOfferPermissions(context, user, latestOffer) {
   const normalizedRole = normalizeRole(user?.role);
-  const isManager = MANAGER_ROLES.has(normalizedRole);
+  const isManager = isBcOfferManagerRole(normalizedRole, context);
   const isCreatorCommercial =
     VIEWER_COMMERCIAL_ROLES.has(normalizedRole) &&
     Number(context?.created_by) === Number(user?.id);
@@ -3234,7 +3243,7 @@ async function createOfferDraftForContext(context, user, target = null) {
 
   const isReplacementAfterRejection = String(latest?.status || "").trim().toLowerCase() === "rejected";
   if (isReplacementAfterRejection && context?.source_type !== "private_purchase") {
-    const managerIds = await getManagerUserIds();
+    const managerIds = await getManagerUserIds(context);
     await notifyUsers(managerIds, (userId) => ({
       userId,
       template: "custom_html",

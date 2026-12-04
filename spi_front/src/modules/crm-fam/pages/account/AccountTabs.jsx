@@ -1,7 +1,7 @@
 // Pestañas de la Cuenta 360 que listan registros relacionados: contactos, oportunidades y actividad.
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { FiPlus } from "react-icons/fi";
+import { FiActivity, FiPlus, FiTrendingUp, FiUsers } from "react-icons/fi";
 import { fetchAccountTimeline, fetchContacts, fetchOpportunities } from "../../../../core/api/crmFamApi";
 import { useUI } from "../../../../core/ui/UIContext";
 import ContactFormModal from "../../components/ContactFormModal";
@@ -19,7 +19,7 @@ export function AccountContacts({ accountId }) {
   const rows = listOf(data);
 
   return (
-    <Panel title="Contactos" flush actions={<Btn variant="primary" size="sm" icon={FiPlus} onClick={() => setAdding(true)}>Nuevo contacto</Btn>}>
+    <Panel title="Contactos" icon={FiUsers} flush actions={<Btn variant="primary" size="sm" icon={FiPlus} onClick={() => setAdding(true)}>Nuevo contacto</Btn>}>
       <ErrorNote message={error} onRetry={reload} className="m-4" />
       {loading ? <SkeletonRows rows={4} /> : error ? null : rows.length === 0 ? (
         <EmptyState title="Sin contactos" hint="Registra a las personas con las que tratas en esta cuenta." action={<Btn variant="primary" icon={FiPlus} onClick={() => setAdding(true)}>Nuevo contacto</Btn>} />
@@ -31,8 +31,8 @@ export function AccountContacts({ accountId }) {
               <span className="font-medium">{c.full_name || [c.first_name, c.last_name].filter(Boolean).join(" ")}{c.is_primary_contact && <Badge tone="info" className="ml-2">Principal</Badge>}</span>
             ) },
             { key: "job_title", header: "Cargo", hideBelow: "sm" },
-            { key: "email", header: "Correo", render: (c) => (c.email ? <a href={`mailto:${c.email}`} className="text-fam-action underline underline-offset-2">{c.email}</a> : <span className="text-fam-muted">—</span>) },
-            { key: "phone", header: "Teléfono", hideBelow: "md", render: (c) => (c.phone || c.mobile ? <a href={`tel:${c.phone || c.mobile}`} className="fam-numeric text-fam-action underline underline-offset-2">{c.phone || c.mobile}</a> : <span className="text-fam-muted">—</span>) },
+            { key: "email", header: "Correo", render: (c) => (c.email ? <a href={`mailto:${c.email}`} className="text-blue-600 underline underline-offset-2">{c.email}</a> : <span className="text-slate-600">—</span>) },
+            { key: "phone", header: "Teléfono", hideBelow: "md", render: (c) => (c.phone || c.mobile ? <a href={`tel:${c.phone || c.mobile}`} className="fam-numeric text-blue-600 underline underline-offset-2">{c.phone || c.mobile}</a> : <span className="text-slate-600">—</span>) },
           ]}
           rows={rows}
         />
@@ -50,7 +50,7 @@ export function AccountOpportunities({ accountId }) {
   const onSort = (key) => setSort((s) => ({ key, dir: s.key === key && s.dir === "asc" ? "desc" : "asc" }));
 
   return (
-    <Panel title="Oportunidades" flush actions={<Btn size="sm" to={`${BASE}/opportunities`}>Abrir embudo</Btn>}>
+    <Panel title="Oportunidades" icon={FiTrendingUp} flush actions={<Btn size="sm" to={`${BASE}/opportunities`}>Abrir embudo</Btn>}>
       <ErrorNote message={error} onRetry={reload} className="m-4" />
       {loading ? <SkeletonRows rows={4} /> : error ? null : rows.length === 0 ? (
         <EmptyState title="Sin oportunidades" hint="Las oportunidades de esta cuenta aparecerán aquí; se crean desde un lead calificado o desde el embudo." />
@@ -62,8 +62,8 @@ export function AccountOpportunities({ accountId }) {
           columns={[
             { key: "name", header: "Oportunidad", sortable: true, render: (o) => (
               <div className="min-w-0">
-                <Link to={`${BASE}/opportunities/${o.id}`} className="font-medium text-fam-action underline underline-offset-2">{o.name}</Link>
-                <div className="fam-id text-xs text-fam-muted">{o.opportunity_code}</div>
+                <Link to={`${BASE}/opportunities/${o.id}`} className="font-medium text-blue-600 underline underline-offset-2">{o.name}</Link>
+                <div className="fam-id text-xs text-slate-600">{o.opportunity_code}</div>
               </div>
             ) },
             { key: "stage_name", header: "Fase", sortable: true, hideBelow: "sm" },
@@ -105,7 +105,7 @@ export function AccountTimeline({ accountId, limit, title = "Actividad de la cue
   const events = (kind ? all.filter((e) => e.kind === kind) : all).slice(0, limit || undefined);
 
   return (
-    <Panel title={title} hint={limit ? undefined : "Leads, oportunidades, actividades, documentos y compras vinculadas (últimos 10 de cada tipo)"}>
+    <Panel title={title} icon={FiActivity} tone="bg-amber-50 text-amber-600" hint={limit ? undefined : "Leads, oportunidades, actividades, documentos y compras vinculadas (últimos 10 de cada tipo)"}>
       <ErrorNote message={error} onRetry={reload} className="mb-4" />
       {!limit && present.length > 1 && (
         <div className="mb-4 flex flex-wrap gap-2" role="group" aria-label="Filtrar por tipo">
@@ -115,7 +115,7 @@ export function AccountTimeline({ accountId, limit, title = "Actividad de la cue
               type="button"
               aria-pressed={kind === k}
               onClick={() => setKind(k)}
-              className={cx("rounded-full border px-3 py-1 text-[13px] transition-colors duration-100", kind === k ? "border-fam-action bg-fam-selected font-medium text-fam-text" : "border-fam-border text-fam-muted hover:text-fam-text")}
+              className={cx("rounded-full border px-3 py-1 text-[13px] transition-colors duration-100", kind === k ? "border-blue-600 bg-sky-50 font-medium text-slate-900" : "border-slate-200 text-slate-600 hover:text-slate-900")}
             >
               {k ? KINDS[k] : "Todo"}
             </button>
@@ -123,19 +123,19 @@ export function AccountTimeline({ accountId, limit, title = "Actividad de la cue
         </div>
       )}
       {loading ? <SkeletonRows rows={4} /> : error ? null : events.length === 0 ? (
-        <p className="text-sm text-fam-muted">Todavía no hay movimientos registrados en esta cuenta.</p>
+        <p className="text-sm text-slate-600">Todavía no hay movimientos registrados en esta cuenta.</p>
       ) : (
-        <ol className="relative ml-1.5 space-y-4 border-l border-fam-border pl-5">
+        <ol className="relative ml-1.5 space-y-4 border-l border-slate-200 pl-[1.25rem]">
           {events.map((e) => (
             <li key={e.id} className="relative">
-              <span className="absolute -left-[25px] top-1.5 h-2 w-2 rounded-full bg-fam-control ring-4 ring-fam-surface" aria-hidden="true" />
-              <p className="text-xs text-fam-muted"><span className="font-medium text-fam-text">{KINDS[e.kind]}</span> · <span className="fam-numeric">{date(e.date)}</span></p>
-              <p className="text-sm text-fam-text">
-                {e.to ? <Link to={e.to} className="text-fam-action underline underline-offset-2">{e.title}</Link>
-                  : e.href ? <a href={e.href} target="_blank" rel="noopener noreferrer" className="text-fam-action underline underline-offset-2">{e.title}</a>
+              <span className="absolute -left-[25px] top-1.5 h-2 w-2 rounded-full bg-slate-300 ring-4 ring-white" aria-hidden="true" />
+              <p className="text-xs text-slate-600"><span className="font-medium text-slate-900">{KINDS[e.kind]}</span> · <span className="fam-numeric">{date(e.date)}</span></p>
+              <p className="text-sm text-slate-900">
+                {e.to ? <Link to={e.to} className="text-blue-600 underline underline-offset-2">{e.title}</Link>
+                  : e.href ? <a href={e.href} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline underline-offset-2">{e.title}</a>
                   : e.title}
               </p>
-              {e.meta && <p className="text-[13px] text-fam-muted">{e.meta}</p>}
+              {e.meta && <p className="text-[13px] text-slate-600">{e.meta}</p>}
             </li>
           ))}
         </ol>

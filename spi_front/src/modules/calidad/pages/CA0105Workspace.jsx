@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
-import { FiFolder, FiFile, FiLock, FiClock, FiLayers, FiEdit3, FiShield } from "react-icons/fi";
+import { PageHero } from "../../../core/ui/components/PageKit";
+import { FiCheckCircle, FiClock, FiEdit3, FiFile, FiFileText, FiFolder, FiLayers, FiLock, FiShield } from "react-icons/fi";
 import { useAuth } from "../../../core/auth/useAuth";
 import CA0105Stepper from "../components/CA0105Stepper";
 import Modal from "../../../core/ui/components/Modal";
@@ -86,18 +87,10 @@ export default function CA0105Workspace() {
   };
 
   return (
-    <div className={WORKSPACE_PAGE_CLASS}>
-      <header className="bg-white border-b border-gray-200 px-6 py-4">
-        <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
-          <FiFolder className="text-blue-600" />
-          Gestión y Control de Documentos
-        </h1>
-        <p className="text-sm text-gray-600 mt-1">
-          Sistema de gestión documental GXP/ISO con versionado, permisos y trazabilidad.
-        </p>
-      </header>
+    <div className={`${WORKSPACE_PAGE_CLASS} mx-auto w-full max-w-7xl gap-5`}>
+      <PageHero eyebrow="CA-01-05 · Documentos" title="Gestión y control de documentos" subtitle="Documentos del sistema de calidad con versiones, permisos y trazabilidad." icon={FiFolder} accents={[FiFileText, FiCheckCircle]} />
 
-      <div className="flex-1 p-6">
+      <div className="flex-1">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
           {summaryCards.map((card, index) => (
             <div

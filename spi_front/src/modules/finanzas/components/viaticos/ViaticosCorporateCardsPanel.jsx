@@ -33,23 +33,23 @@ export default function ViaticosCorporateCardsPanel({ showToast }) {
     <section className={`${SURFACE} overflow-hidden`}>
       <button type="button" onClick={() => setOpen((v) => !v)} className="flex w-full items-center justify-between gap-3 px-5 py-3 text-left">
         <div className="flex items-center gap-2">
-          <FiCreditCard size={14} className="text-fam-muted" />
-          <span className="text-sm font-semibold text-fam-text">Tarjeta corporativa por colaborador</span>
-          {open && !loading && <span className="rounded-full bg-fam-subtle px-2 py-0.5 text-[11px] font-semibold text-fam-muted">{withCard} con tarjeta</span>}
+          <FiCreditCard size={14} className="text-slate-600" />
+          <span className="text-sm font-semibold text-slate-900">Tarjeta corporativa por colaborador</span>
+          {open && !loading && <span className="rounded-full bg-slate-50 px-2 py-0.5 text-xs font-semibold text-slate-600">{withCard} con tarjeta</span>}
         </div>
-        {open ? <FiChevronUp size={14} className="text-fam-muted" /> : <FiChevronDown size={14} className="text-fam-muted" />}
+        {open ? <FiChevronUp size={14} className="text-slate-600" /> : <FiChevronDown size={14} className="text-slate-600" />}
       </button>
       {open && (
-        <div className="border-t border-fam-border px-5 py-3">
-          <p className="mb-2 text-xs text-fam-muted">Con tarjeta: si la factura dice pago con tarjeta se registra como tarjeta corporativa. Sin tarjeta: todo se registra como gasto del colaborador.</p>
+        <div className="border-t border-slate-200 px-5 py-3">
+          <p className="mb-2 text-xs text-slate-600">Con tarjeta: si la factura dice pago con tarjeta se registra como tarjeta corporativa. Sin tarjeta: todo se registra como gasto del colaborador.</p>
           {loading ? (
-            <div className="flex items-center gap-2 py-3 text-sm text-fam-muted"><Spinner /> Cargando...</div>
+            <div className="flex items-center gap-2 py-3 text-sm text-slate-600"><Spinner /> Cargando...</div>
           ) : (
-            <div className="divide-y divide-fam-border">
+            <div className="divide-y divide-slate-200">
               {rows.map((row) => (
                 <label key={row.user_id} className="flex cursor-pointer items-center justify-between gap-3 py-2 text-sm">
-                  <span className="min-w-0 truncate text-fam-text">{row.user_name}</span>
-                  <span className="flex items-center gap-2 text-xs text-fam-muted">
+                  <span className="min-w-0 truncate text-slate-900">{row.user_name}</span>
+                  <span className="flex items-center gap-2 text-xs text-slate-600">
                     {savingId === row.user_id && <Spinner size={12} />}
                     {row.has_corporate_card ? "Con tarjeta" : "Sin tarjeta"}
                     <input type="checkbox" checked={Boolean(row.has_corporate_card)} disabled={savingId === row.user_id} onChange={() => toggle(row)} className="h-4 w-4 accent-[#2563EB]" />

@@ -71,7 +71,7 @@ export function ActivityFormModal({ defaults = {}, onClose, onSaved }) {
     <Modal open title="Nueva actividad" onClose={onClose} maxWidth="max-w-xl" disableClose={saving}>
       <form onSubmit={submit} noValidate>
         <ErrorNote message={error} className="mb-4" />
-        {defaults.context && <p className="mb-4 text-sm text-fam-muted">Para: <span className="text-fam-text">{defaults.context}</span></p>}
+        {defaults.context && <p className="mb-4 text-sm text-slate-600">Para: <span className="text-slate-900">{defaults.context}</span></p>}
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Tipo">
             {(p) => (
@@ -175,9 +175,9 @@ export function ActivityCloseModal({ activity, onClose, onSaved }) {
   return (
     <Modal open title="Registrar cierre" onClose={onClose} maxWidth="max-w-2xl" disableClose={saving}>
       <form onSubmit={(e) => { e.preventDefault(); save(); }} noValidate>
-        <p className="mb-4 text-sm text-fam-muted">{activity.subject}</p>
+        <p className="mb-4 text-sm text-slate-600">{activity.subject}</p>
         {activity.visit_client_name && (
-          <p className="mb-4 rounded-lg bg-fam-warning-bg px-3 py-2 text-sm text-fam-warning">
+          <p className="mb-4 rounded-2xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-700">
             La visita a <strong>{activity.visit_client_name}</strong> ya quedó registrada en asistencia. Falta el resultado comercial.
           </p>
         )}
@@ -192,8 +192,8 @@ export function ActivityCloseModal({ activity, onClose, onSaved }) {
           <Field label="Próximo paso" optional>
             {(p) => <TextArea {...p} rows={2} value={form.nextStep} onChange={set("nextStep")} placeholder="Enviar cotización, coordinar demo, levantar Business Case…" />}
           </Field>
-          <fieldset className="rounded-xl border border-fam-border p-4">
-            <legend className="px-1 text-[13px] font-medium text-fam-text">Evidencia <span className="font-normal text-fam-muted">(opcional)</span></legend>
+          <fieldset className="rounded-xl border border-slate-200 p-4">
+            <legend className="px-1 text-[13px] font-medium text-slate-900">Evidencia <span className="font-normal text-slate-600">(opcional)</span></legend>
             <div className="mb-3 grid gap-4 sm:grid-cols-2">
               <Field label="Nombre del documento" optional>
                 {(p) => <TextInput {...p} value={form.documentName} onChange={set("documentName")} placeholder={file?.name || "Acta de visita"} />}

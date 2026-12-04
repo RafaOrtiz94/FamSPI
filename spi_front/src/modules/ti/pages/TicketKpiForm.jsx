@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { FiSave, FiX } from "react-icons/fi";
+import { FiCalendar, FiEye, FiFilter, FiSave, FiTarget, FiType, FiX } from "react-icons/fi";
 import {
   createTiKpiDefinition,
   getTiKpiMetricCatalog,
@@ -11,8 +11,7 @@ import { getUsers } from "../../../core/api/usersApi";
 import { useUI } from "../../../core/ui/UIContext";
 import { WORKSPACE_PAGE_CLASS } from "../../../core/ui/workspaceLayout";
 import { toStatusLabel } from "../../../core/utils/workflowUi";
-import Button from "../../../core/ui/components/Button";
-import "../design/tokens.css";
+import { HeroButton, PageHero, SectionCard } from "../../../core/ui/components/PageKit";
 
 const TI_TECHNICIAN_ROLES = new Set([
   "ti", "jefe_ti", "admin_ti", "jefe_de_ti", "tecnico", "ing_servicio", "esp_app",
@@ -21,33 +20,48 @@ const TI_TECHNICIAN_ROLES = new Set([
 
 const PERIOD_OPTIONS = [
   { value: "current_month", label: "Mes actual" },
-  { value: "last_7_days", label: "Ultimos 7 dias" },
-  { value: "last_30_days", label: "Ultimos 30 dias" },
-  { value: "last_n_months", label: "Ultimos N meses" },
-  { value: "all_time", label: "Todo el historico" },
+  { value: "last_7_days", label: "Últimos 7 días" },
+  { value: "last_30_days", label: "Últimos 30 días" },
+  { value: "last_n_months", label: "Últimos N meses" },
+  { value: "all_time", label: "Todo el histórico" },
 ];
 
-const fieldStyle = {
-  minHeight: "var(--ti-control-height)",
-  borderRadius: "var(--ti-radius-control)",
-  border: "1px solid var(--ti-border-control)",
-  background: "var(--ti-surface)",
-  color: "var(--ti-text)",
-};
+const fieldClass =
+  "w-full min-h-[40px] rounded-xl border bg-white px-3 py-2 text-sm text-slate-800 outline-none transition focus:ring-2 disabled:opacity-60";
+const fieldOk = "border-slate-200 focus:border-blue-400 focus:ring-blue-100";
+const fieldBad = "border-rose-300 focus:border-rose-400 focus:ring-rose-100";
 
-const panelStyle = {
-  background: "var(--ti-surface)",
-  border: "1px solid var(--ti-border)",
-  borderRadius: "var(--ti-radius-panel)",
-  padding: "20px",
-};
-
-function Field({ label, children, helper }) {
+function Field({ label, children, helper, error }) {
   return (
     <label className="flex flex-col gap-1.5 text-sm">
-      <span className="text-xs font-semibold uppercase tracking-[0.08em]" style={{ color: "var(--ti-text-muted)" }}>{label}</span>
+      <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</span>
       {children}
-      {helper ? <span className="text-xs" style={{ color: "var(--ti-text-muted)" }}>{helper}</span> : null}
+      {error ? <span className="text-xs text-rose-700">{error}</span> : helper ? <span className="text-xs text-slate-600">{helper}</span> : null}
+    </label>
+  );
+}
+
+// Boton tipo pastilla para elegir uno o varios valores de un filtro.
+function Pill({ active, onClick, children }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={`min-h-[40px] rounded-full border px-3.5 py-2 text-xs font-semibold transition active:scale-[0.97] sm:min-h-0 sm:px-3 sm:py-1 ${
+        active ? "border-blue-300 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function Check({ checked, onChange, children }) {
+  return (
+    <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-800">
+      <input type="checkbox" checked={checked} onChange={onChange} className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-200" />
+      {children}
     </label>
   );
 }
@@ -67,6 +81,8 @@ const emptyForm = {
   is_active: true,
 };
 
+const BACK = "/dashboard/ti/workspace/reportes";
+
 const TicketKpiForm = () => {
   const navigate = useNavigate();
   const { id } = useParams();
@@ -77,11 +93,14 @@ const TicketKpiForm = () => {
   const [technicians, setTechnicians] = useState([]);
   const [form, setForm] = useState(emptyForm);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
 
   useEffect(() => {
     (async () => {
       setLoading(true);
+      setLoadError(false);
       try {
         const [catalogData, users] = await Promise.all([
           getTiKpiMetricCatalog(),
@@ -94,8 +113,8 @@ const TicketKpiForm = () => {
           const definitions = await listTiKpiDefinitions();
           const existing = definitions.find((def) => String(def.id) === String(id));
           if (!existing) {
-            showToast("KPI no encontrado", "error");
-            navigate("/dashboard/ti/workspace/reportes");
+            showToast("Ese KPI ya no existe", "error");
+            navigate(BACK);
             return;
           }
           setForm({
@@ -114,6 +133,7 @@ const TicketKpiForm = () => {
           });
         }
       } catch (error) {
+        setLoadError(true);
         showToast(error?.response?.data?.message || "No se pudo cargar el formulario", "error");
       } finally {
         setLoading(false);
@@ -137,7 +157,7 @@ const TicketKpiForm = () => {
   };
 
   const summary = useMemo(() => {
-    if (!form.metric_type) return "Selecciona una metrica para ver el resumen.";
+    if (!form.metric_type) return "Elige qué mide el KPI y aquí verás cómo queda.";
     const metricLabel = selectedMetric?.label || form.metric_type;
     const filterParts = Object.entries(form.filters || {}).map(([key, values]) => {
       const field = catalog.filterableFields.find((f) => f.value === key);
@@ -154,20 +174,18 @@ const TicketKpiForm = () => {
     return [
       metricLabel,
       filterParts.length ? `filtrado por ${filterParts.join(" · ")}` : "sin filtros adicionales",
-      `periodo: ${form.period_type === "last_n_months" ? `ultimos ${form.period_months} meses` : periodLabel.toLowerCase()}`,
+      `periodo: ${form.period_type === "last_n_months" ? `últimos ${form.period_months} meses` : periodLabel.toLowerCase()}`,
     ].join(" — ");
   }, [form, selectedMetric, catalog.filterableFields, technicians]);
 
+  const nameError = submitted && form.name.trim().length < 3 ? "El nombre debe tener al menos 3 caracteres." : "";
+  const metricError = submitted && !form.metric_type ? "Elige qué va a medir este KPI." : "";
+  const goalError = submitted && form.hasGoal && form.goal_value === "" ? "Escribe el valor de la meta o quita la meta." : "";
+
   const handleSubmit = async (event) => {
     event.preventDefault();
-    if (!form.name.trim() || form.name.trim().length < 3) {
-      showToast("El nombre debe tener al menos 3 caracteres", "warning");
-      return;
-    }
-    if (!form.metric_type) {
-      showToast("Selecciona un tipo de metrica", "warning");
-      return;
-    }
+    setSubmitted(true);
+    if (form.name.trim().length < 3 || !form.metric_type || (form.hasGoal && form.goal_value === "")) return;
 
     const payload = {
       name: form.name.trim(),
@@ -192,7 +210,7 @@ const TicketKpiForm = () => {
         await createTiKpiDefinition(payload);
         showToast("KPI creado", "success");
       }
-      navigate("/dashboard/ti/workspace/reportes");
+      navigate(BACK);
     } catch (error) {
       showToast(error?.response?.data?.message || "No se pudo guardar el KPI", "error");
     } finally {
@@ -200,164 +218,159 @@ const TicketKpiForm = () => {
     }
   };
 
+  const hero = (
+    <PageHero
+      eyebrow="Workspace TI · Reportes y KPIs"
+      title={isEditing ? "Editar KPI" : "Nuevo KPI"}
+      subtitle="Un KPI es un número con meta que el equipo de TI ve en su tablero. Cuatro pasos y listo."
+      icon={FiTarget}
+      accents={[FiFilter, FiCalendar, FiEye]}
+      actions={<HeroButton icon={FiX} onClick={() => navigate(BACK)}>Volver</HeroButton>}
+    />
+  );
+
   if (loading) {
     return (
-      <div className={`${WORKSPACE_PAGE_CLASS} ti-scope`}>
-        <p className="text-sm" style={{ color: "var(--ti-text-muted)" }}>Cargando...</p>
+      <div className={`${WORKSPACE_PAGE_CLASS} mx-auto w-full max-w-5xl gap-5`} aria-busy="true">
+        {hero}
+        {[0, 1, 2].map((i) => <div key={i} className="h-40 animate-pulse rounded-3xl bg-slate-100" />)}
       </div>
     );
   }
 
   return (
-    <div className={`${WORKSPACE_PAGE_CLASS} ti-scope gap-6`}>
-      <header>
-        <p className="text-xs font-semibold uppercase tracking-[0.12em]" style={{ color: "var(--ti-text-muted)" }}>Workspace TI · Reportes y KPIs</p>
-        <h1 className="mt-1 text-[clamp(1.4rem,2.5vw,1.75rem)] font-bold tracking-[-0.02em]" style={{ color: "var(--ti-text)" }}>
-          {isEditing ? "Editar KPI" : "Nuevo KPI"}
-        </h1>
-      </header>
+    <div className={`${WORKSPACE_PAGE_CLASS} mx-auto w-full max-w-5xl gap-5`}>
+      {hero}
 
-      <form onSubmit={handleSubmit} className="grid gap-6 lg:grid-cols-[minmax(0,1.6fr)_minmax(280px,1fr)]">
-        <div className="space-y-6">
-          <div style={panelStyle} className="space-y-4">
-            <h2 className="text-sm font-semibold" style={{ color: "var(--ti-text)" }}>1. Nombre y metrica</h2>
-            <Field label="Nombre del KPI">
-              <input value={form.name} onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))} className="w-full px-3 py-2 text-sm outline-none" style={fieldStyle} placeholder="Ej. Tickets criticos abiertos" />
-            </Field>
-            <Field label="Descripcion (opcional)">
-              <textarea value={form.description} onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))} rows={2} className="w-full resize-none px-3 py-2 text-sm outline-none" style={fieldStyle} />
-            </Field>
-            <Field label="Tipo de metrica">
-              <select value={form.metric_type} onChange={(e) => setForm((p) => ({ ...p, metric_type: e.target.value }))} className="w-full px-3 py-2 text-sm outline-none" style={fieldStyle}>
-                <option value="">Selecciona una metrica</option>
-                {catalog.metrics.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
-              </select>
-            </Field>
-          </div>
+      {loadError ? (
+        <div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          No se pudo cargar todo el formulario. Vuelve atrás e inténtalo de nuevo.
+        </div>
+      ) : null}
 
-          <div style={panelStyle} className="space-y-4">
-            <h2 className="text-sm font-semibold" style={{ color: "var(--ti-text)" }}>2. Filtros (opcionales)</h2>
-            {catalog.filterableFields.map((field) => (
-              <div key={field.value} className="space-y-2">
-                <p className="text-xs font-semibold uppercase tracking-[0.08em]" style={{ color: "var(--ti-text-muted)" }}>{field.label}</p>
-                {field.type === "enum" ? (
-                  <div className="flex flex-wrap gap-2">
-                    {(field.options || []).map((option) => {
-                      const active = (form.filters[field.value] || []).includes(option);
-                      return (
-                        <button
-                          type="button"
-                          key={option}
-                          onClick={() => toggleFilterValue(field.value, option)}
-                          className="px-2.5 py-1 text-xs font-semibold capitalize transition"
-                          style={{
-                            borderRadius: "var(--ti-radius-badge)",
-                            border: `1px solid ${active ? "var(--ti-accent)" : "var(--ti-border-control)"}`,
-                            background: active ? "var(--ti-selected)" : "transparent",
-                            color: active ? "var(--ti-accent)" : "var(--ti-text-muted)",
-                          }}
-                        >
-                          {toStatusLabel(option)}
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : field.value === "assigned_ti_user_id" ? (
-                  <div className="flex flex-wrap gap-2">
-                    {technicians.map((tech) => {
-                      const active = (form.filters[field.value] || []).includes(String(tech.id));
-                      return (
-                        <button
-                          type="button"
-                          key={tech.id}
-                          onClick={() => toggleFilterValue(field.value, String(tech.id))}
-                          className="px-2.5 py-1 text-xs font-semibold transition"
-                          style={{
-                            borderRadius: "var(--ti-radius-badge)",
-                            border: `1px solid ${active ? "var(--ti-accent)" : "var(--ti-border-control)"}`,
-                            background: active ? "var(--ti-selected)" : "transparent",
-                            color: active ? "var(--ti-accent)" : "var(--ti-text-muted)",
-                          }}
-                        >
-                          {tech.fullname || tech.email}
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <input
-                    placeholder="Separar valores con coma"
-                    value={(form.filters[field.value] || []).join(", ")}
-                    onChange={(e) => {
-                      const values = e.target.value.split(",").map((v) => v.trim()).filter(Boolean);
-                      setForm((p) => ({ ...p, filters: { ...p.filters, [field.value]: values } }));
-                    }}
-                    className="w-full px-3 py-2 text-sm outline-none"
-                    style={fieldStyle}
-                  />
-                )}
-              </div>
-            ))}
-          </div>
-
-          <div style={panelStyle} className="space-y-4">
-            <h2 className="text-sm font-semibold" style={{ color: "var(--ti-text)" }}>3. Periodo y meta</h2>
-            <Field label="Periodo">
-              <select value={form.period_type} onChange={(e) => setForm((p) => ({ ...p, period_type: e.target.value }))} className="w-full px-3 py-2 text-sm outline-none" style={fieldStyle}>
-                {PERIOD_OPTIONS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
-              </select>
-            </Field>
-            {form.period_type === "last_n_months" ? (
-              <Field label="Cantidad de meses">
-                <input type="number" min={1} max={24} value={form.period_months} onChange={(e) => setForm((p) => ({ ...p, period_months: e.target.value }))} className="w-full px-3 py-2 text-sm outline-none" style={fieldStyle} />
+      <form onSubmit={handleSubmit} noValidate className="grid gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(260px,1fr)]">
+        <div className="space-y-5">
+          <SectionCard index={1} icon={FiType} tone="bg-blue-50 text-blue-600" title="1. Nombre y qué mide">
+            <div className="space-y-4 p-5">
+              <Field label="Nombre del KPI" error={nameError}>
+                <input
+                  value={form.name}
+                  onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
+                  className={`${fieldClass} ${nameError ? fieldBad : fieldOk}`}
+                  placeholder="Ej. Tickets críticos abiertos"
+                  aria-invalid={Boolean(nameError)}
+                />
               </Field>
-            ) : null}
+              <Field label="Descripción (opcional)">
+                <textarea value={form.description} onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))} rows={2} className={`${fieldClass} ${fieldOk} resize-none`} />
+              </Field>
+              <Field label="Qué mide" error={metricError}>
+                <select value={form.metric_type} onChange={(e) => setForm((p) => ({ ...p, metric_type: e.target.value }))} className={`${fieldClass} ${metricError ? fieldBad : fieldOk}`} aria-invalid={Boolean(metricError)}>
+                  <option value="">Elige una métrica</option>
+                  {catalog.metrics.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                </select>
+              </Field>
+            </div>
+          </SectionCard>
 
-            <label className="flex items-center gap-2 text-sm" style={{ color: "var(--ti-text)" }}>
-              <input type="checkbox" checked={form.hasGoal} onChange={(e) => setForm((p) => ({ ...p, hasGoal: e.target.checked }))} />
-              Definir una meta / umbral
-            </label>
-            {form.hasGoal ? (
-              <div className="grid grid-cols-2 gap-3">
-                <Field label="Valor meta">
-                  <input type="number" step="0.01" value={form.goal_value} onChange={(e) => setForm((p) => ({ ...p, goal_value: e.target.value }))} className="w-full px-3 py-2 text-sm outline-none" style={fieldStyle} />
-                </Field>
-                <Field label="Direccion" helper={form.goal_direction === "lte" ? "Cumple si el valor es menor o igual" : "Cumple si el valor es mayor o igual"}>
-                  <select value={form.goal_direction} onChange={(e) => setForm((p) => ({ ...p, goal_direction: e.target.value }))} className="w-full px-3 py-2 text-sm outline-none" style={fieldStyle}>
-                    <option value="gte">Mayor o igual (≥)</option>
-                    <option value="lte">Menor o igual (≤)</option>
-                  </select>
-                </Field>
-              </div>
-            ) : null}
-          </div>
+          <SectionCard index={2} icon={FiFilter} tone="bg-sky-50 text-sky-600" title="2. Filtros" subtitle="Opcional: mide solo una parte de los tickets">
+            <div className="space-y-4 p-5">
+              {catalog.filterableFields.length === 0 ? <p className="text-sm text-slate-600">No hay filtros disponibles para este KPI.</p> : null}
+              {catalog.filterableFields.map((field) => (
+                <div key={field.value} className="space-y-2">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{field.label}</p>
+                  {field.type === "enum" ? (
+                    <div className="flex flex-wrap gap-2">
+                      {(field.options || []).map((option) => (
+                        <Pill key={option} active={(form.filters[field.value] || []).includes(option)} onClick={() => toggleFilterValue(field.value, option)}>
+                          {toStatusLabel(option)}
+                        </Pill>
+                      ))}
+                    </div>
+                  ) : field.value === "assigned_ti_user_id" ? (
+                    <div className="flex flex-wrap gap-2">
+                      {technicians.map((tech) => (
+                        <Pill key={tech.id} active={(form.filters[field.value] || []).includes(String(tech.id))} onClick={() => toggleFilterValue(field.value, String(tech.id))}>
+                          {tech.fullname || tech.email}
+                        </Pill>
+                      ))}
+                    </div>
+                  ) : (
+                    <input
+                      placeholder="Separa los valores con coma"
+                      aria-label={field.label}
+                      value={(form.filters[field.value] || []).join(", ")}
+                      onChange={(e) => {
+                        const values = e.target.value.split(",").map((v) => v.trim()).filter(Boolean);
+                        setForm((p) => ({ ...p, filters: { ...p.filters, [field.value]: values } }));
+                      }}
+                      className={`${fieldClass} ${fieldOk}`}
+                    />
+                  )}
+                </div>
+              ))}
+            </div>
+          </SectionCard>
 
-          <div style={panelStyle} className="space-y-3">
-            <h2 className="text-sm font-semibold" style={{ color: "var(--ti-text)" }}>4. Visibilidad</h2>
-            <label className="flex items-center gap-2 text-sm" style={{ color: "var(--ti-text)" }}>
-              <input type="checkbox" checked={form.show_in_workspace} onChange={(e) => setForm((p) => ({ ...p, show_in_workspace: e.target.checked }))} />
-              Mostrar en la franja de KPI del workspace (visible para todo TI)
-            </label>
-            <label className="flex items-center gap-2 text-sm" style={{ color: "var(--ti-text)" }}>
-              <input type="checkbox" checked={form.show_in_reports} onChange={(e) => setForm((p) => ({ ...p, show_in_reports: e.target.checked }))} />
-              Incluir en el reporte mensual
-            </label>
-            <label className="flex items-center gap-2 text-sm" style={{ color: "var(--ti-text)" }}>
-              <input type="checkbox" checked={form.is_active} onChange={(e) => setForm((p) => ({ ...p, is_active: e.target.checked }))} />
-              Activo
-            </label>
-          </div>
+          <SectionCard index={3} icon={FiCalendar} tone="bg-amber-50 text-amber-600" title="3. Periodo y meta">
+            <div className="space-y-4 p-5">
+              <Field label="Periodo">
+                <select value={form.period_type} onChange={(e) => setForm((p) => ({ ...p, period_type: e.target.value }))} className={`${fieldClass} ${fieldOk}`}>
+                  {PERIOD_OPTIONS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+                </select>
+              </Field>
+              {form.period_type === "last_n_months" ? (
+                <Field label="Cantidad de meses">
+                  <input type="number" min={1} max={24} value={form.period_months} onChange={(e) => setForm((p) => ({ ...p, period_months: e.target.value }))} className={`${fieldClass} ${fieldOk}`} />
+                </Field>
+              ) : null}
+
+              <Check checked={form.hasGoal} onChange={(e) => setForm((p) => ({ ...p, hasGoal: e.target.checked }))}>
+                Definir una meta o umbral
+              </Check>
+              {form.hasGoal ? (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Field label="Valor de la meta" error={goalError}>
+                    <input type="number" step="0.01" value={form.goal_value} onChange={(e) => setForm((p) => ({ ...p, goal_value: e.target.value }))} className={`${fieldClass} ${goalError ? fieldBad : fieldOk}`} aria-invalid={Boolean(goalError)} />
+                  </Field>
+                  <Field label="Se cumple cuando…" helper={form.goal_direction === "lte" ? "El valor es menor o igual a la meta" : "El valor es mayor o igual a la meta"}>
+                    <select value={form.goal_direction} onChange={(e) => setForm((p) => ({ ...p, goal_direction: e.target.value }))} className={`${fieldClass} ${fieldOk}`}>
+                      <option value="gte">Mayor o igual (≥)</option>
+                      <option value="lte">Menor o igual (≤)</option>
+                    </select>
+                  </Field>
+                </div>
+              ) : null}
+            </div>
+          </SectionCard>
+
+          <SectionCard index={4} icon={FiEye} tone="bg-indigo-50 text-indigo-600" title="4. Dónde se ve">
+            <div className="space-y-3 p-5">
+              <Check checked={form.show_in_workspace} onChange={(e) => setForm((p) => ({ ...p, show_in_workspace: e.target.checked }))}>
+                En el tablero de tickets (lo ve todo TI)
+              </Check>
+              <Check checked={form.show_in_reports} onChange={(e) => setForm((p) => ({ ...p, show_in_reports: e.target.checked }))}>
+                En el reporte mensual
+              </Check>
+              <Check checked={form.is_active} onChange={(e) => setForm((p) => ({ ...p, is_active: e.target.checked }))}>
+                Activo
+              </Check>
+            </div>
+          </SectionCard>
 
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="secondary" icon={FiX} onClick={() => navigate("/dashboard/ti/workspace/reportes")}>Cancelar</Button>
-            <Button type="submit" variant="primary" icon={FiSave} loading={saving}>Guardar KPI</Button>
+            <button type="button" onClick={() => navigate(BACK)} disabled={saving} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 active:scale-[0.97] disabled:opacity-60">
+              <FiX size={14} /> Cancelar
+            </button>
+            <button type="submit" disabled={saving} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-700 active:scale-[0.97] disabled:opacity-60">
+              <FiSave size={14} /> {saving ? "Guardando…" : "Guardar KPI"}
+            </button>
           </div>
         </div>
 
-        <aside className="h-fit space-y-2" style={panelStyle}>
-          <h2 className="text-sm font-semibold" style={{ color: "var(--ti-text)" }}>Resumen</h2>
-          <p className="text-sm leading-relaxed" style={{ color: "var(--ti-text-muted)" }}>{summary}</p>
-        </aside>
+        <SectionCard index={2} icon={FiEye} tone="bg-sky-50 text-sky-600" title="Así quedará" className="h-fit lg:sticky lg:top-4">
+          <p className="p-5 text-sm leading-relaxed text-slate-700">{summary}</p>
+        </SectionCard>
       </form>
     </div>
   );

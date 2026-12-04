@@ -446,7 +446,7 @@ export default function OfferWorkspaceSection({ businessCase, permissions, owner
                 type="button"
                 onClick={handleCreateDraft}
                 disabled={busyAction !== ""}
-                className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-60"
+                className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-700 active:scale-[0.97] disabled:opacity-60"
               >
                 <FiFileText size={15} />
                 {latestOffer ? "Nueva versión" : "Crear oferta"}

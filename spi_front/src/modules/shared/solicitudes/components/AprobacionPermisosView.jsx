@@ -698,6 +698,7 @@ const AprobacionPermisosView = ({ compact = false }) => {
       personal: "Permiso Personal",
       salud: "Permiso por Salud",
       calamidad: "Calamidad Domestica",
+      compensatorio: "Día compensatorio (feriado trabajado)",
     };
     return tipos[solicitud.tipo_permiso] || "Permiso";
   };
@@ -816,14 +817,14 @@ const AprobacionPermisosView = ({ compact = false }) => {
               <span className="text-xs font-bold text-gray-900">{getTipoLabel(solicitud)}</span>
               {getStatusBadge(solicitud.status)}
               {solicitud.is_urgent && (
-                <span className="inline-flex items-center px-1.5 py-0.5 text-[10px] font-bold rounded bg-red-100 text-red-700 border border-red-200">
+                <span className="inline-flex items-center px-1.5 py-0.5 text-xs font-bold rounded bg-red-100 text-red-700 border border-red-200">
                   URGENTE
                 </span>
               )}
               {solicitud.provisional_status && (() => {
                 const pm = PROVISIONAL_STATUS_META[String(solicitud.provisional_status).toLowerCase()];
                 return pm ? (
-                  <span className={`inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded border ${pm.badge}`}>
+                  <span className={`inline-flex items-center px-1.5 py-0.5 text-xs font-semibold rounded border ${pm.badge}`}>
                     {pm.label}
                   </span>
                 ) : null;
@@ -833,7 +834,7 @@ const AprobacionPermisosView = ({ compact = false }) => {
               <FiUsers className="inline mr-1" />
               {solicitud.user_fullname || solicitud.user_email || "Sin solicitante"}
               {solicitud.user_email && solicitud.user_fullname ? (
-                <span className="text-[11px] text-gray-500 ml-1">({solicitud.user_email})</span>
+                <span className="text-xs text-gray-500 ml-1">({solicitud.user_email})</span>
               ) : null}
             </p>
             <div className="flex items-center gap-3 text-xs text-gray-500">
@@ -848,7 +849,7 @@ const AprobacionPermisosView = ({ compact = false }) => {
               )}
             </div>
           </div>
-          <div className="text-right text-[10px] text-gray-400 whitespace-nowrap">
+          <div className="text-right text-xs text-gray-400 whitespace-nowrap">
             ID: #{solicitud.requester_sequence || solicitud.id}
           </div>
         </div>
@@ -871,14 +872,14 @@ const AprobacionPermisosView = ({ compact = false }) => {
                 </Button>
               )}
             </div>
-            <p className="text-[11px] text-emerald-800 mt-1">Estado: {getRecoveryCoordinationLabel(solicitud)}</p>
+            <p className="text-xs text-emerald-800 mt-1">Estado: {getRecoveryCoordinationLabel(solicitud)}</p>
             {recoveryCoordinationDeadline && (
-              <p className="text-[11px] text-emerald-800 mt-1">
+              <p className="text-xs text-emerald-800 mt-1">
                 Coordinar hasta: {formatDateShort(recoveryCoordinationDeadline)}
               </p>
             )}
             {solicitud?.charged_to_vacation && (
-              <p className="text-[11px] text-amber-800 mt-1">
+              <p className="text-xs text-amber-800 mt-1">
                 Registro histórico de descuento:
                 {" "}
                 {Number(solicitud?.charged_vacation_hours || 0) || recoveryTotal || 0}h
@@ -890,27 +891,27 @@ const AprobacionPermisosView = ({ compact = false }) => {
             {recoveryPlan.length > 0 ? (
               <div className="mt-1 space-y-1">
                 {recoveryPlan.slice(0, 4).map((row, idx) => (
-                  <p key={`${solicitud.id}-recovery-${idx}`} className="text-[11px] text-emerald-800">
+                  <p key={`${solicitud.id}-recovery-${idx}`} className="text-xs text-emerald-800">
                     {row?.date || "N/A"} · {row?.start_time || "--:--"} - {row?.end_time || "--:--"}
                     {row?.notes ? ` · ${row.notes}` : ""}
                   </p>
                 ))}
                 {recoveryPlan.length > 4 && (
-                  <p className="text-[11px] text-emerald-700">+{recoveryPlan.length - 4} tramo(s) adicionales</p>
+                  <p className="text-xs text-emerald-700">+{recoveryPlan.length - 4} tramo(s) adicionales</p>
                 )}
               </div>
             ) : (
-              <p className="text-[11px] text-emerald-800 mt-1">Sin tramos definidos aún.</p>
+              <p className="text-xs text-emerald-800 mt-1">Sin tramos definidos aún.</p>
             )}
             {(canApproveRecoveryProposal || canApproverFinalize) && (
               <div className="mt-2">
                 {canApproveRecoveryProposal && (
-                  <p className="text-[11px] text-emerald-800">
+                  <p className="text-xs text-emerald-800">
                     Existe una propuesta de coordinación pendiente. Cualquiera de las dos partes puede aprobarla y cerrarla.
                   </p>
                 )}
                 {canApproverFinalize && (
-                  <p className="text-[11px] text-emerald-800">
+                  <p className="text-xs text-emerald-800">
                     Hay una contrapropuesta del solicitante pendiente de decisión definitiva.
                   </p>
                 )}
@@ -920,32 +921,32 @@ const AprobacionPermisosView = ({ compact = false }) => {
         )}
 
         <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-lg border border-gray-100 bg-gray-50 p-2.5">
-          <div className="text-[11px]">
+          <div className="text-xs">
             <p className="text-gray-500">Solicitante</p>
             <p className="font-medium text-gray-800 truncate">{solicitud.user_email || "N/A"}</p>
           </div>
-          <div className="text-[11px]">
+          <div className="text-xs">
             <p className="text-gray-500">Creado</p>
             <p className="font-medium text-gray-800">{formatDateTime(solicitud.created_at)}</p>
           </div>
-          <div className="text-[11px]">
+          <div className="text-xs">
             <p className="text-gray-500">Aprobador asignado</p>
             <p className="font-medium text-gray-800 truncate">{approverDisplay}</p>
           </div>
           {isVacation && solicitud.periodo_vacaciones && (
-            <div className="text-[11px]">
+            <div className="text-xs">
               <p className="text-gray-500">Periodo</p>
               <p className="font-medium text-gray-800">{solicitud.periodo_vacaciones}</p>
             </div>
           )}
           {vacationShift && (
-            <div className="text-[11px]">
+            <div className="text-xs">
               <p className="text-gray-500">Jornada</p>
               <p className="font-medium text-gray-800">{vacationShift}</p>
             </div>
           )}
           {solicitud.aprobacion_parcial_at && (
-            <div className="text-[11px]">
+            <div className="text-xs">
               <p className="text-gray-500">Aprobación parcial</p>
               <p className="font-medium text-gray-800 truncate">
                 {formatDateTime(solicitud.aprobacion_parcial_at)}
@@ -954,7 +955,7 @@ const AprobacionPermisosView = ({ compact = false }) => {
             </div>
           )}
           {solicitud.aprobacion_final_at && (
-            <div className="text-[11px]">
+            <div className="text-xs">
               <p className="text-gray-500">Aprobación final</p>
               <p className="font-medium text-gray-800 truncate">
                 {formatDateTime(solicitud.aprobacion_final_at)}
@@ -979,10 +980,10 @@ const AprobacionPermisosView = ({ compact = false }) => {
 
         {hasPendingCancellation && (
           <div className="bg-amber-50 border border-amber-200 rounded-lg p-2 mt-2">
-            <p className="text-amber-700 font-semibold text-[11px] uppercase tracking-tighter">
+            <p className="text-amber-700 font-semibold text-xs uppercase tracking-tighter">
               Solicitud de cancelación pendiente:
             </p>
-            <p className="text-amber-800 text-[11px] mt-0.5">
+            <p className="text-amber-800 text-xs mt-0.5">
               {solicitud.cancellation_request_reason || "Sin motivo registrado"}
             </p>
           </div>
@@ -990,7 +991,7 @@ const AprobacionPermisosView = ({ compact = false }) => {
 
         {hasJustificantes(solicitud) && (
           <div className="bg-blue-50 border border-blue-200 rounded-lg p-2 mt-2">
-            <p className="text-[11px] font-semibold text-blue-900 mb-1.5">Documentos justificantes:</p>
+            <p className="text-xs font-semibold text-blue-900 mb-1.5">Documentos justificantes:</p>
             <div className="flex flex-wrap gap-1.5">
               {solicitud.justificantes_urls.map((url, idx) => (
                 <a
@@ -998,7 +999,7 @@ const AprobacionPermisosView = ({ compact = false }) => {
                   href={url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 px-2 py-1 bg-white border border-blue-300 rounded text-[10px] font-medium text-blue-700 hover:bg-blue-100 transition-colors"
+                  className="inline-flex items-center gap-1 px-2 py-1 bg-white border border-blue-300 rounded text-xs font-medium text-blue-700 hover:bg-blue-100 transition-colors"
                 >
                   <FiEye className="w-3 h-3" />
                   Doc {idx + 1}
@@ -1025,7 +1026,7 @@ const AprobacionPermisosView = ({ compact = false }) => {
 
         {hasExternalCoordinationEvidence(solicitud) && (
           <div className="bg-slate-50 border border-slate-200 rounded-lg p-2 mt-2">
-            <p className="text-[11px] font-semibold text-slate-900 mb-1.5">Evidencia de coordinación externa:</p>
+            <p className="text-xs font-semibold text-slate-900 mb-1.5">Evidencia de coordinación externa:</p>
             <div className="flex flex-wrap gap-1.5">
               {solicitud.external_coordination_urls.map((url, idx) => (
                 <a
@@ -1033,7 +1034,7 @@ const AprobacionPermisosView = ({ compact = false }) => {
                   href={url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 px-2 py-1 bg-white border border-slate-300 rounded text-[10px] font-medium text-slate-700 hover:bg-slate-100 transition-colors"
+                  className="inline-flex items-center gap-1 px-2 py-1 bg-white border border-slate-300 rounded text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors"
                 >
                   <FiEye className="w-3 h-3" />
                   Evidencia {idx + 1}
@@ -1045,12 +1046,12 @@ const AprobacionPermisosView = ({ compact = false }) => {
 
         {solicitud.pdf_generado_url && (
           <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-2 mt-2">
-            <p className="text-[11px] font-semibold text-emerald-900 mb-1.5">Formulario PDF generado:</p>
+            <p className="text-xs font-semibold text-emerald-900 mb-1.5">Formulario PDF generado:</p>
             <a
               href={solicitud.pdf_generado_url}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 px-2 py-1 bg-white border border-emerald-300 rounded text-[10px] font-medium text-emerald-700 hover:bg-emerald-100 transition-colors"
+              className="inline-flex items-center gap-1 px-2 py-1 bg-white border border-emerald-300 rounded text-xs font-medium text-emerald-700 hover:bg-emerald-100 transition-colors"
             >
               <FiDownload className="w-3 h-3" />
               {isCancelledStatus ? "Descargar F.RH-10 cancelado" : "Descargar F.RH-10"}
@@ -1060,12 +1061,12 @@ const AprobacionPermisosView = ({ compact = false }) => {
 
         {canViewLegalForThis && !isRejectedStatus && solicitud.pdf_validacion_legal_url && (
           <div className="bg-slate-50 border border-slate-200 rounded-lg p-2 mt-2">
-            <p className="text-[11px] font-semibold text-slate-900 mb-1.5">Constancia legal de firma:</p>
+            <p className="text-xs font-semibold text-slate-900 mb-1.5">Constancia legal de firma:</p>
             <a
               href={solicitud.pdf_validacion_legal_url}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 px-2 py-1 bg-white border border-slate-300 rounded text-[10px] font-medium text-slate-700 hover:bg-slate-100 transition-colors"
+              className="inline-flex items-center gap-1 px-2 py-1 bg-white border border-slate-300 rounded text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors"
             >
               <FiDownload className="w-3 h-3" />
               {isCancelledStatus ? "Descargar validación legal cancelada" : "Descargar validación legal"}
@@ -1075,11 +1076,11 @@ const AprobacionPermisosView = ({ compact = false }) => {
 
         {showAdvancedSignatureWidget && !isRejectedStatus && signatureSummary && (
           <div className={`rounded-lg border p-2 mt-2 ${signatureStatusColor}`}>
-            <p className="text-[11px] font-semibold mb-1.5 flex items-center gap-1">
+            <p className="text-xs font-semibold mb-1.5 flex items-center gap-1">
               <FiShield className="w-3 h-3" />
               FamSign workflow ({signatureSummary.estado || "pendiente"})
             </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[10px]">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
               <div>
                 <p className="font-semibold">Solicitante</p>
                 <p>
@@ -1215,7 +1216,7 @@ const AprobacionPermisosView = ({ compact = false }) => {
         {isTalentRole && String(solicitud.provisional_status || "").toLowerCase() === "pendiente_regularizacion" && (
           <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-3 space-y-2">
             <p className="text-xs font-semibold text-rose-900">Regularización pendiente — acción requerida</p>
-            <p className="text-[11px] text-rose-800">
+            <p className="text-xs text-rose-800">
               El justificante fue rechazado. Debes decidir cómo regularizar esta ausencia urgente.
             </p>
             <div className="flex flex-wrap gap-2">
@@ -1259,25 +1260,25 @@ const AprobacionPermisosView = ({ compact = false }) => {
           </h4>
           <p className="text-xs text-gray-600 mt-1 truncate">{getEnrollmentRequesterName(enrollment)}</p>
         </div>
-        <span className="rounded-full bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-700">
+        <span className="rounded-full bg-indigo-50 px-2 py-1 text-xs font-semibold text-indigo-700">
           ID #{enrollment.id}
         </span>
       </div>
 
       <div className="mt-3 grid grid-cols-1 gap-2 rounded-lg border border-indigo-100 bg-indigo-50 p-3 sm:grid-cols-2">
-        <div className="text-[11px]">
+        <div className="text-xs">
           <p className="text-gray-500">Institucion</p>
           <p className="font-medium text-gray-800">{enrollment.institution_name || "No registrada"}</p>
         </div>
-        <div className="text-[11px]">
+        <div className="text-xs">
           <p className="text-gray-500">Correo</p>
           <p className="font-medium text-gray-800 break-all">{enrollment.user_email || "No disponible"}</p>
         </div>
-        <div className="text-[11px]">
+        <div className="text-xs">
           <p className="text-gray-500">Inicio</p>
           <p className="font-medium text-gray-800">{formatDateShort(enrollment.valid_from)}</p>
         </div>
-        <div className="text-[11px]">
+        <div className="text-xs">
           <p className="text-gray-500">Vence</p>
           <p className="font-medium text-gray-800">{formatDateShort(enrollment.valid_until)}</p>
         </div>
@@ -1660,7 +1661,7 @@ const AprobacionPermisosView = ({ compact = false }) => {
                     className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end rounded-lg border border-gray-200 bg-gray-50 p-2"
                   >
                     <div className="sm:col-span-3">
-                      <label className="text-[11px] text-gray-600">Fecha</label>
+                      <label className="text-xs text-gray-600">Fecha</label>
                       <input
                         type="date"
                         value={row.date || ""}
@@ -1673,7 +1674,7 @@ const AprobacionPermisosView = ({ compact = false }) => {
                       />
                     </div>
                     <div className="sm:col-span-2">
-                      <label className="text-[11px] text-gray-600">Inicio</label>
+                      <label className="text-xs text-gray-600">Inicio</label>
                       <input
                         type="time"
                         value={row.start_time || ""}
@@ -1686,7 +1687,7 @@ const AprobacionPermisosView = ({ compact = false }) => {
                       />
                     </div>
                     <div className="sm:col-span-2">
-                      <label className="text-[11px] text-gray-600">Fin</label>
+                      <label className="text-xs text-gray-600">Fin</label>
                       <input
                         type="time"
                         value={row.end_time || ""}
@@ -1699,7 +1700,7 @@ const AprobacionPermisosView = ({ compact = false }) => {
                       />
                     </div>
                     <div className="sm:col-span-4">
-                      <label className="text-[11px] text-gray-600">Notas</label>
+                      <label className="text-xs text-gray-600">Notas</label>
                       <input
                         type="text"
                         value={row.notes || ""}
@@ -1713,7 +1714,7 @@ const AprobacionPermisosView = ({ compact = false }) => {
                       />
                     </div>
                     <div className="sm:col-span-1 text-center">
-                      <p className="text-[11px] text-gray-600">h</p>
+                      <p className="text-xs text-gray-600">h</p>
                       <p className="text-xs font-semibold text-indigo-700">{computedHours || "-"}</p>
                     </div>
                     <div className="sm:col-span-12">

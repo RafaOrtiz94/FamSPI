@@ -1,53 +1,71 @@
-import React, { useMemo, useState } from "react";
-import { FiMail, FiSend, FiFileText, FiUsers, FiCheckCircle, FiActivity } from "react-icons/fi";
-import { useAuth } from "../../../core/auth/useAuth";
-import CA0113Stepper from "../components/CA0113Stepper";
-import Modal from "../../../core/ui/components/Modal";
-import { WORKSPACE_PAGE_CLASS } from "../../../core/ui/workspaceLayout";
+import React from "react";
+import { FiAlertTriangle, FiCheckCircle, FiInbox, FiMail, FiSend, FiUsers } from "react-icons/fi";
+import QualityRecordsModule from "../components/QualityRecordsModule";
+import { dateLabel } from "../components/QualityModuleWorkspace";
 
-const laneCards = [
-  { key: "communications", title: "Comunicaciones", description: "Comunicados y avisos", accent: "from-blue-500 to-cyan-600", icon: FiMail },
-  { key: "recipients", title: "Destinatarios", description: "Destinatarios por rol", accent: "from-green-500 to-emerald-600", icon: FiUsers },
-  { key: "attachments", title: "Adjuntos", description: "Archivos adjuntos", accent: "from-violet-500 to-purple-600", icon: FiFileText },
-  { key: "templates", title: "Plantillas", description: "Templates de comunicación", accent: "from-orange-500 to-amber-600", icon: FiSend },
-];
+/*
+ * CA-01-13 Comunicación interna y externa (V05).
+ * Cada comunicado (Roche QN/MKT/SBN, ARCSA, interno) se revisa, se distribuye a los clientes del producto
+ * o al personal y se registra en F.CA-16. Plazo: máximo 10 días hábiles desde que se recibe.
+ */
+const CLASS = { qn: "QN", mkt: "MKT", sbn: "SBN", arcsa: "Autoridad", otro: "Otro" };
+const MEDIUM = { fisico: "Físico", email: "Correo", memorando: "Memorando", cartelera: "Cartelera", telefono: "Teléfono", quipux: "Quipux" };
+const AREA = { comercial: "Comercial", servicio: "Servicio técnico", bodega: "Bodega", operaciones: "Operaciones", calidad: "Calidad", administracion: "Administración", finanzas: "Finanzas", ti: "Tecnología", otro: "Otra área" };
+const today = () => new Date().toLocaleDateString("en-CA");
+// Suma días hábiles (lunes a viernes) a una fecha AAAA-MM-DD.
+const addBusinessDays = (iso, days) => {
+  const d = new Date(`${iso}T00:00:00`);
+  for (let left = days; left > 0;) {
+    d.setDate(d.getDate() + 1);
+    if (d.getDay() !== 0 && d.getDay() !== 6) left -= 1;
+  }
+  return d.toLocaleDateString("en-CA");
+};
+const deadline = (r) => (r.fecha_recepcion ? addBusinessDays(r.fecha_recepcion, 10) : null);
+const overdue = (r) => r.status !== "distribuido" && deadline(r) && deadline(r) < today();
 
-const summaryCards = [
-  { title: "Flujos activos", value: "4", helper: "Comunicaciones, destinatarios, adjuntos, plantillas", icon: FiActivity },
-  { title: "RBAC", value: "Privado", helper: "Rutas protegidas", icon: FiCheckCircle },
-  { title: "Trazabilidad", value: "GXP", helper: "Workflow y SLAs listos", icon: FiActivity },
-  { title: "Integración", value: "Comunicaciones", helper: "Gestión de comunicaciones", icon: FiMail },
-];
+const presentation = {
+  eyebrow: "CA-01-13 · Calidad",
+  title: "Comunicación interna y externa",
+  subtitle: "Los comunicados de proveedores, autoridades y gerencia: a quién se envían, por qué medio y la evidencia de que llegaron.",
+  icon: FiMail,
+  accents: [FiInbox, FiSend, FiUsers],
+  chips: (d) => {
+    const late = (d.comunicado || []).filter(overdue).length;
+    return [late ? { icon: FiAlertTriangle, label: late === 1 ? "1 comunicado pasó los 10 días hábiles" : `${late} comunicados pasaron los 10 días hábiles` } : null];
+  },
+  indicators: (d) => {
+    const list = d.comunicado || [];
+    const yr = today().slice(0, 4);
+    return [
+      { label: "Por revisar", value: list.filter((r) => r.status === "recibido").length, hint: "Recién recibidos", icon: FiInbox, tone: "bg-amber-50 text-amber-600", lane: "comunicado" },
+      { label: "En distribución", value: list.filter((r) => r.status === "distribucion").length, hint: "Falta la evidencia", icon: FiSend, tone: "bg-sky-50 text-sky-600", lane: "comunicado" },
+      { label: "Fuera de plazo", value: list.filter(overdue).length, hint: "Más de 10 días hábiles", icon: FiAlertTriangle, tone: "bg-rose-50 text-rose-600", lane: "comunicado" },
+      { label: "Distribuidos en el año", value: list.filter((r) => r.status === "distribuido" && String(r.fecha_recepcion).startsWith(yr)).length, hint: "Se archivan 6 años", icon: FiCheckCircle, tone: "bg-emerald-50 text-emerald-600", lane: "comunicado" },
+    ];
+  },
+  kinds: {
+    comunicado: {
+      icon: FiMail,
+      description: "Distribución de comunicados (F.CA-16)",
+      empty: "No hay comunicados registrados",
+      formIntro: "Los de Roche se envían en 2 copias a cada cliente que recibió el producto o lote: una queda con el cliente y la otra vuelve firmada con fecha y hora. Si no se puede entregar en físico, va por correo y se archivan los correos.",
+      row: (r) => ({
+        title: r.asunto,
+        detail: [r.origen, `recibido el ${dateLabel(r.fecha_recepcion)}`, AREA[r.area]].filter(Boolean).join(" · "),
+        note: [r.productos, r.destinatarios].filter(Boolean).join(" — "),
+        link: r.evidencia_url,
+        tags: [
+          r.clase ? { label: CLASS[r.clase] || r.clase, tone: "bg-indigo-50 text-indigo-700" } : null,
+          { label: r.tipo === "interna" ? "Interna" : "Externa", tone: "bg-slate-100 text-slate-700" },
+          MEDIUM[r.medio] ? { label: MEDIUM[r.medio], tone: "bg-sky-50 text-sky-700" } : null,
+          r.status !== "distribuido" && deadline(r) ? { label: overdue(r) ? `Venció el ${dateLabel(deadline(r))}` : `Hasta el ${dateLabel(deadline(r))}`, tone: overdue(r) ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-700", alert: overdue(r) } : null,
+        ],
+      }),
+    },
+  },
+};
 
 export default function CA0113Workspace() {
-  const { user } = useAuth();
-  const [selectedLane, setSelectedLane] = useState(null);
-  const [expandedRecord, setExpandedRecord] = useState(null);
-
-  const userRoles = useMemo(() => user?.roles || [], [user]);
-  const canWrite = useMemo(() => userRoles.includes("calidad") || userRoles.includes("gerencia"), [userRoles]);
-
-  const handleLaneClick = (lane) => setSelectedLane(lane.key === selectedLane ? null : lane.key);
-  const handleExpandRecord = (record) => setExpandedRecord(record?.id === expandedRecord?.id ? null : record);
-
-  return (
-    <div className={WORKSPACE_PAGE_CLASS}>
-      <header className="bg-white border-b border-gray-200 px-6 py-4">
-        <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2"><FiMail className="text-blue-600" />Comunicación Interna/terna</h1>
-        <p className="text-sm text-gray-600 mt-1">Sistema de gestión de comunicaciones GXP.</p>
-      </header>
-      <div className="flex-1 p-6">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-          {summaryCards.map((card, i) => (<div key={i} className="bg-white rounded-lg border border-gray-200 p-4 shadow-sm"><div className="flex items-center justify-between"><span className="text-sm font-medium text-gray-600">{card.title}</span><card.icon className="w-5 h-5 text-gray-400" /></div><p className="text-2xl font-bold text-gray-900 mt-2">{card.value}</p><p className="text-xs text-gray-500 mt-1">{card.helper}</p></div>))}
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-          {laneCards.map((lane) => (<button key={lane.key} onClick={() => handleLaneClick(lane)} className={`relative overflow-hidden rounded-lg border p-5 text-left transition-all ${selectedLane === lane.key ? "border-blue-500 ring-2 ring-blue-500/20" : "border-gray-200 hover:border-gray-300 hover:shadow-md"}`}><div className={`absolute inset-0 bg-gradient-to-br opacity-10 ${lane.accent}`} /><div className="relative"><div className="flex items-center justify-between mb-3"><lane.icon className="w-6 h-6 text-gray-700" />{canWrite && <span className="text-xs text-green-600 font-medium">Editable</span>}</div><h3 className="font-semibold text-gray-900">{lane.title}</h3><p className="text-sm text-gray-600 mt-1 line-clamp-2">{lane.description}</p></div></button>))}
-        </div>
-        {selectedLane && (<div className="bg-white rounded-lg border border-gray-200 shadow-sm overflow-hidden"><div className="border-b border-gray-200 px-4 py-3 bg-gray-50 flex items-center justify-between"><h3 className="font-semibold text-gray-900 capitalize">{laneCards.find(l => l.key === selectedLane)?.title || selectedLane}</h3>{canWrite && <button className="px-3 py-1.5 text-sm bg-blue-600 text-white rounded-md hover:bg-blue-700">+ Nuevo</button>}</div><div className="p-4"><div className="text-center py-8 text-gray-500"><FiActivity className="w-12 h-12 mx-auto mb-3 text-gray-300" /><p className="text-sm">Conecta los hooks/queries del endpoint REST.</p></div></div></div>)}
-        <Modal open={Boolean(expandedRecord)} onClose={() => handleExpandRecord(null)} maxWidth="max-w-2xl">
-          {expandedRecord && <CA0113Stepper record={expandedRecord} onClose={() => handleExpandRecord(null)} />}
-        </Modal>
-      </div>
-    </div>
-  );
+  return <QualityRecordsModule module="CA0113" presentation={presentation} />;
 }

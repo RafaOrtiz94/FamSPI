@@ -86,6 +86,7 @@ router.post("/sections/:sectionId/import-business-case", verifyToken, requireRol
 router.post("/sections/:sectionId/lines", verifyToken, requireRole(editRoles), ctrl.addLine);
 router.patch("/lines/:lineId/price", verifyToken, requireRole(reviewRoles), ctrl.setLinePrice);
 router.post("/:id/prices/from-business-case", verifyToken, requireRole(reviewRoles), ctrl.applyBusinessCasePrices);
+router.post("/:id/prices/from-file", verifyToken, requireRole(reviewRoles), ctrl.importPriceList);
 router.patch("/lines/:lineId", verifyToken, requireRole(editRoles), ctrl.updateLine);
 router.delete("/lines/:lineId", verifyToken, requireRole(editRoles), ctrl.deleteLine);
 router.post("/sections/:sectionId/import-equipment", verifyToken, requireRole(editRoles), ctrl.importEquipment);
@@ -100,6 +101,8 @@ router.post("/:id/swaps", verifyToken, requireRole(editRoles), ctrl.createSwap);
 router.post("/swaps/:swapId/review", verifyToken, requireRole(reviewRoles), ctrl.reviewSwap);
 router.get("/orders/:orderId/egreso-check", verifyToken, requireRole(egresoRoles), ctrl.getEgresoInventoryCheck);
 router.post("/orders/:orderId/dispatch", verifyToken, requireRole(egresoRoles), ctrl.dispatchOrder);
+router.post("/orders/:orderId/cancel-request", verifyToken, requireRole(editRoles), ctrl.requestOrderCancellation);
+router.post("/orders/:orderId/review-cancellation", verifyToken, requireRole(reviewRoles), ctrl.reviewOrderCancellation);
 router.post("/orders/:orderId/cancel", verifyToken, requireRole(viewerRoles), ctrl.cancelOrder);
 
 module.exports = router;

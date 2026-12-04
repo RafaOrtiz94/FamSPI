@@ -143,7 +143,12 @@ Módulo de control de asistencia. Permite a colaboradores marcar entrada/salida,
   - Service: `attendanceOvertimeJustification.service.js`
   - Body opcional: `{ year, month }` (por defecto, mes calendario anterior en hora Ecuador)
   - Genera el PDF de justificación de horas extras de un colaborador. Total neto = horas "por sistema" (hora extra de marcaciones en jornada normal) + horas "declaradas" (días con salida operacional/teletrabajo; se cuentan aunque no haya otra evidencia) − atrasos no justificados (misma regla del sistema: L-V, >6 min, sin justificación aprobada, sin salida operacional ese día). Jornada L-V 09:00–18:00; sábados y domingos completos. PDF horizontal para RH: resumen (horas y decimal), una fila por día con sustento y justificación técnica (tickets resueltos/cerrados + módulos de `auditoria.logs` con actividad fuera de jornada; sin commits, Cloud Run no tiene el repo) y solo las observaciones que afectan el cálculo. Lo sube a Drive (`Informes Horas Extras`) y lo envía por correo.
-  - Env requeridas: `OVERTIME_REPORT_USER_EMAIL`, `OVERTIME_REPORT_RECIPIENTS`; opcional `OVERTIME_REPORT_DRIVE_ROOT_FOLDER_ID`.
+  - Env requeridas: `OVERTIME_REPORT_USER_EMAIL`, `OVERTIME_REPORT_RECIPIENTS`; opcional `OVERTIME_REPORT_DRIVE_ROOT_FOLDER_ID` y `OVERTIME_REPORT_MONTHLY_SALARY` (sueldo bruto; sin él no hay valor USD).
+  - Teletrabajo ≠ salida operacional: total y sección propios (`isTelework` de attendanceMonthlyReport: categoría `teletrabajo` o, en registros antiguos, "teletrabajo" en destino/descripción). `declaredSeconds` sigue siendo la suma de ambos.
+  - Tipo de día (Código del Trabajo art. 55, valor hora = sueldo/240): S50 L-V hasta 24:00 ×1,5; S100 L-V 00:00-06:00 ×2; E100 sáb/dom ×2; F100 feriado (`config/holidays.ec.json`) ×2. Atraso se descuenta a hora ordinaria.
+  - Salida operacional a otra ciudad (`operational_destination_city` ≠ `OVERTIME_REPORT_BASE_CITY`, default Quito): sus horas extras se registran (KPI, `netSeconds`) pero no se pagan (`kpiOnlySeconds`; `payableSeconds` y `byRate` las excluyen).
+  - Atrasos: un permiso/vacación aprobado (`permisos_vacaciones`) que cubre la entrada la corre hasta su fin; día completo = sin atraso.
+  - Si asistencia ya calculó hora extra, la parte de una salida/teletrabajo fuera de la marcación sí se suma (antes se perdía).
 
 - **POST /internal/jobs/attendance/overtime** (job periódico, `x-jobs-key`)
   - Job: `jobs/attendanceOvertimeScheduler.js → runOnce`.

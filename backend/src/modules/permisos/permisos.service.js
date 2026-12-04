@@ -7,6 +7,7 @@ const notificationManager = require("../notifications/notificationManager");
 const logger = require("../../config/logger");
 const { createTimeOffEvent, cancelTimeOffEvent } = require("../../utils/calendar");
 const { sendMail } = require("../../utils/mailer");
+const diasCompensatorios = require("./diasCompensatorios.service");
 const { uploadStudyEnrollmentDocument, uploadJustificante } = require("./permisos.drive");
 
 const ANNUAL_ALLOWANCE = 15;
@@ -131,7 +132,7 @@ const SPECIAL_JEFE_APPROVERS = {
 const APPROVAL_ESCALATION_REMINDER_AFTER_HOURS = 2;
 const APPROVAL_ESCALATION_ASSIGN_AFTER_REMINDER_HOURS = 2;
 const APPROVAL_ESCALATION_TARGET_ROLE = "talento_humano";
-const AUTO_FINAL_PERMISO_TYPES = new Set(["estudios", "personal"]);
+const AUTO_FINAL_PERMISO_TYPES = new Set(["estudios", "personal", "compensatorio"]);
 const GENERAL_UNAVAILABILITY_EMAILS = String(
   process.env.TIMEOFF_GENERAL_NOTIFY_EMAILS || "general@fam-project.com"
 )
@@ -2001,7 +2002,7 @@ async function ensureTable() {
       created_at TIMESTAMPTZ DEFAULT now(),
       updated_at TIMESTAMPTZ DEFAULT now(),
       CHECK (tipo_solicitud IN ('permiso','vacaciones')),
-      CHECK ((tipo_solicitud = 'permiso' AND tipo_permiso IN ('estudios','personal','salud','calamidad')) OR tipo_solicitud = 'vacaciones'),
+      CHECK ((tipo_solicitud = 'permiso' AND tipo_permiso IN ('estudios','personal','salud','calamidad','compensatorio')) OR tipo_solicitud = 'vacaciones'),
       CHECK (status IN ('pending','partially_approved','pending_final','approved','rejected','cancelled'))
     );
   `);
@@ -2942,6 +2943,22 @@ async function createSolicitud({ body, user, files = [], meta }) {
     } else {
       payload.subtipo_salud = null;
     }
+    if (payload.tipo_permiso === "compensatorio") {
+      const fechaCanje = normalizeDateOnly(payload.fecha_inicio);
+      if (!fechaCanje) {
+        const err = new Error("Indica la fecha en que tomarás el día compensatorio.");
+        err.status = 400;
+        throw err;
+      }
+      await diasCompensatorios.assertDisponible({
+        compensatorioId: payload.compensatorio_id,
+        userEmail: payload.user_email,
+      });
+      payload.fecha_inicio = fechaCanje;
+      payload.fecha_fin = fechaCanje;
+      payload.duracion_dias = 1;
+      payload.duracion_horas = "";
+    }
     let validation = null;
     if (isEstudios && !externalCoordinationFlow) {
       const enrollmentId = Number(payload.study_enrollment_id || 0);
@@ -3223,6 +3240,21 @@ async function createSolicitud({ body, user, files = [], meta }) {
     ]
   );
   rows = result.rows;
+  if (payload.tipo_permiso === "compensatorio") {
+    const reservado = await diasCompensatorios.reservar({
+      compensatorioId: Number(payload.compensatorio_id),
+      solicitudId: rows[0].id,
+      userEmail: payload.user_email,
+    });
+    if (!reservado) {
+      await db.query("UPDATE permisos_vacaciones SET status = 'cancelled' WHERE id = $1", [rows[0].id]);
+      const err = new Error("El día compensatorio ya fue usado en otra solicitud.");
+      err.status = 409;
+      throw err;
+    }
+    await db.query("UPDATE permisos_vacaciones SET compensatorio_id = $2 WHERE id = $1", [rows[0].id, Number(payload.compensatorio_id)]);
+    rows[0].compensatorio_id = Number(payload.compensatorio_id);
+  }
   } finally {
     if (vacLockAcquired) {
       await db.query("SELECT pg_advisory_unlock($1)", [Number(payload.user_id)]).catch(() => {});

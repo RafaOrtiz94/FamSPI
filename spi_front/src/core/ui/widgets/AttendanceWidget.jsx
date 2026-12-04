@@ -7,6 +7,7 @@ import Button, { actionBtnClass, actionBtnNeutralClass } from "../components/But
 import Modal from "../components/Modal";
 import CameraCaptureField from "../components/CameraCaptureField";
 import VehicleFuelFields from "../components/VehicleFuelFields";
+import WeeklyFuelCard from "./WeeklyFuelCard";
 import { useUI } from "../useUI";
 import { getAttendanceErrorInfo } from "../attendanceErrorUtils";
 import {
@@ -3796,6 +3797,7 @@ const AttendanceWidget = () => {
             )}
           </div>
           {renderFieldOperationsControls()}
+          <WeeklyFuelCard refreshKey={`${activeException?.id || "none"}-${activeException?.status || ""}`} />
         </div>
 
         {/* PRESENCIA OPERATIVA */}

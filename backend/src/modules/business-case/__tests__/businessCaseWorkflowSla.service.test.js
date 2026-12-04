@@ -7,6 +7,7 @@ const {
   getReminderCode,
   buildPersonalPendingTasks,
   isParticipantStageComplete,
+  filterParticipantsByPurchaseType,
 } = require("../businessCaseWorkflowSla.service");
 
 describe("business case workflow SLA", () => {
@@ -75,6 +76,7 @@ describe("business case workflow SLA", () => {
   test("keeps the required participant roles explicit", () => {
     expect(PARTICIPANT_ROLES).toEqual([
       "acp_comercial",
+      "backoffice_comercial",
       "jefe_comercial",
       "jefe_servicio",
       "jefe_operaciones",
@@ -82,6 +84,20 @@ describe("business case workflow SLA", () => {
       "jefe_ti",
       "contador",
     ]);
+  });
+
+  test("reactivos: ACP en compra publica, backoffice comercial en privada", () => {
+    const users = [{ role: "acp_comercial" }, { role: "backoffice_comercial" }, { role: "jefe_comercial" }];
+    const roles = (type) => filterParticipantsByPurchaseType(users, type).map((u) => u.role);
+    expect(roles("public")).toEqual(["acp_comercial", "jefe_comercial"]);
+    expect(roles("comodato_publico")).toEqual(["acp_comercial", "jefe_comercial"]);
+    expect(roles("private_comodato")).toEqual(["backoffice_comercial", "jefe_comercial"]);
+    expect(roles("private_sale")).toEqual(["backoffice_comercial", "jefe_comercial"]);
+
+    const metadata = { determinations_gate: { section_locks: { reactivos: false } } };
+    const tasks = buildPersonalPendingTasks({ role: "backoffice_comercial", metadata });
+    expect(tasks.map((t) => t.key)).toContain("determinations_reactivos");
+    expect(isParticipantStageComplete({ role: "backoffice_comercial", metadata })).toBe(false);
   });
 
   test("identifies the personal pending steps for jefe de servicio", () => {

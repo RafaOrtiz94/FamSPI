@@ -2,9 +2,10 @@ import React from "react";
 import {
  FiCheckCircle, FiClock, FiLock, FiAlertTriangle, FiUser, FiChevronDown, FiEye,
  FiActivity, FiClipboard, FiHardDrive, FiLink2, FiBarChart2, FiDollarSign, FiCreditCard, FiFlag,
- FiSend, FiTruck, FiFileText, FiCpu,
+ FiSend, FiTruck, FiFileText, FiCpu, FiZap,
 } from "react-icons/fi";
 import { useAuth } from "../../../../core/auth/AuthContext";
+import { ownerToLabel } from "../../../../core/utils/businessCaseFlowState";
 import Modal from "../../../../core/ui/components/Modal";
 import {
  canRoleEditSection,
@@ -35,14 +36,14 @@ const SectionNavigator = ({
  const allSections = [
  {
  id: "general",
- title: "Datos Generales",
- description: "Cliente, contrato y requerimientos basicos",
+ title: "Datos generales",
+ description: "Cliente, contrato y requerimientos básicos",
  icon: FiUser
  },
  {
  id: "lab",
- title: "Entorno Laboratorio",
- description: "Configuracion y operacion del laboratorio",
+ title: "Entorno del laboratorio",
+ description: "Configuración y operación del laboratorio",
  icon: FiActivity
  },
  {
@@ -54,19 +55,19 @@ const SectionNavigator = ({
  {
  id: "equipment",
  title: "Equipamiento",
- description: "Seleccion y configuracion de equipos",
+ description: "Selección y configuración de equipos",
  icon: FiHardDrive
  },
  {
  id: "lis",
- title: "Integracion LIS",
- description: "Sistema de informacion laboratorio",
+ title: "Integración LIS",
+ description: "Sistema de información del laboratorio",
  icon: FiLink2
  },
  {
  id: "determinations",
  title: "Determinaciones",
- description: "Analisis y cuantificaciones",
+ description: "Pruebas, controles, calibradores y materiales",
  icon: FiBarChart2
  },
  {
@@ -83,7 +84,7 @@ const SectionNavigator = ({
  id: "investment_values",
  title: "Precios de inversiones",
  label: "Precios de inversiones",
- description: "Cotizacion, precio unitario de la inversion y depreciacion en una sola vista",
+ description: "Cotización, precio unitario y depreciación en una sola vista",
  icon: FiCreditCard
  },
  {
@@ -96,25 +97,25 @@ const SectionNavigator = ({
  {
  id: "feasibility",
  title: "Factibilidad",
- description: "Decision final del BC para cierre y continuidad en compras",
+ description: "Decisión final del caso y paso a compras",
  icon: FiFlag
  },
  {
  id: "pricing_lab",
  title: "Cálculo automático (beta)",
- description: "Vista TI paralela para precios calculados desde el Sheet",
+ description: "Vista de TI con precios calculados desde la hoja",
  icon: FiCpu
  },
  {
  id: "offer_workspace",
- title: "Oferta Comercial",
- description: "Hoja editable, PDF visible y decision final del comercial creador",
+ title: "Oferta comercial",
+ description: "Hoja editable, PDF y decisión del comercial que creó el caso",
  icon: FiSend
  },
  {
  id: "dispatch_workspace",
- title: "Cantidades Maximas",
- description: "Sincronizacion desde Sheet y control operativo posterior a factibilidad",
+ title: "Cantidades máximas",
+ description: "Topes de entrega desde la hoja, después de la factibilidad",
  icon: FiTruck
  },
  // Va al final: es solo lectura (resumen de todo lo demas), no un
@@ -124,7 +125,7 @@ const SectionNavigator = ({
  {
  id: "consumption_export",
  title: "Resumen",
- description: "Resumen de todo lo registrado en el Business Case hasta este punto",
+ description: "Todo lo registrado en el caso hasta ahora",
  icon: FiFileText
  },
  ];
@@ -137,9 +138,17 @@ const SectionNavigator = ({
  section.id !== "pricing_lab" || ["jefe_ti", "jefe_de_ti"].includes(userRole)
  )
  ));
- const roleVisibleSections = roleConfig.visible === "all"
- ? availableSections
- : availableSections.filter(s => roleConfig.visible.includes(s.id));
+ // actingRole: backoffice_comercial por rol adicional en BC privado suma sus secciones; la oferta
+ // se lista si el backend deja verla (se filtra abajo por canViewOfferWorkspace).
+ const actingConfig = uiGuidance?.permissions?.actingRole
+ ? resolveRoleSectionConfig(uiGuidance.permissions.actingRole)
+ : null;
+ const isRoleVisible = (config, id) => config?.visible === "all" || (Array.isArray(config?.visible) && config.visible.includes(id));
+ const roleVisibleSections = availableSections.filter((s) => (
+ isRoleVisible(roleConfig, s.id)
+ || isRoleVisible(actingConfig, s.id)
+ || (s.id === "offer_workspace" && uiGuidance?.permissions?.canViewOfferWorkspace === true)
+ ));
  // BC cerrado no factible: solo el Resumen queda navegable, sin importar el rol.
  const isClosedNoFactible = uiGuidance?.workflowState?.currentStage === "cerrado_no_factible";
  const visibleSectionsBase = isClosedNoFactible
@@ -275,200 +284,164 @@ const SectionNavigator = ({
   };
 
   const getStatusLabel = (status) => ({
-  locked: "Bloqueado",
-  completed: "Completado",
+  locked: "Bloqueada",
+  completed: "Completada",
   "in-progress": "En curso",
   pending: "Pendiente",
   info: "Solo lectura",
   }[status] || "Pendiente");
 
+  // Tono por estado (paleta clara): completada emerald, en curso amber, te toca blue, resto slate.
+  const STATUS_TONE = {
+  completed: { chip: "bg-emerald-50 text-emerald-600", pill: "bg-emerald-50 text-emerald-700" },
+  "in-progress": { chip: "bg-amber-50 text-amber-600", pill: "bg-amber-50 text-amber-700" },
+  locked: { chip: "bg-slate-100 text-slate-500", pill: "bg-slate-100 text-slate-600" },
+  info: { chip: "bg-sky-50 text-sky-600", pill: "bg-sky-50 text-sky-700" },
+  pending: { chip: "bg-slate-100 text-slate-500", pill: "bg-slate-100 text-slate-600" },
+  };
+  const isYourTurn = (sectionId, status) => !status.isLocked && status.status !== "completed" && status.status !== "info" && canEditSection(sectionId);
+
   const selectedSectionData = visibleSections.find((section) => section.id === selectedSection);
-  const selectedSectionStatus = selectedSectionData
-  ? getSectionStatus(selectedSectionData.id)
-  : null;
+  const selectedSectionStatus = selectedSectionData ? getSectionStatus(selectedSectionData.id) : null;
+  const completedCount = visibleSections.filter((s) => getSectionStatus(s.id).status === "completed").length;
+
+  const renderSectionButton = (section, index, { onPick, compact = false } = {}) => {
+  const status = getSectionStatus(section.id);
+  const isSelected = selectedSection === section.id;
+  const isReadOnly = !canEditSection(section.id);
+  const yourTurn = isYourTurn(section.id, status);
+  const tone = STATUS_TONE[status.status] || STATUS_TONE.pending;
+  const isDeterminations = section.id === "determinations";
+  const countdown = isDeterminations ? getDeterminationsCountdown() : null;
+  const needsStatDoc = isDeterminations && determinationsGate?.requiresDocument;
+  const statDocReady = isDeterminations && determinationsGate?.documentUploaded;
+  const isExpired = isDeterminations && determinationsGate?.isExpired;
+  const completeness = sectionCompleteness[section.id];
+
+  return (
+  <button
+  key={section.id}
+  type="button"
+  onClick={() => onPick(section.id)}
+  aria-current={isSelected ? "step" : undefined}
+  title={status.isLocked ? "Sección bloqueada: se abre cuando termine la etapa anterior" : isReadOnly && status.status !== "info" ? "Puedes verla, pero tu rol no la edita" : undefined}
+  className={`flex w-full min-w-0 items-start gap-3 rounded-2xl border p-3 text-left transition ${
+  isSelected
+  ? "border-blue-200 bg-blue-50/70 ring-1 ring-blue-100"
+  : status.isLocked
+  ? "border-slate-100 bg-slate-50/60"
+  : "border-transparent hover:border-slate-200 hover:bg-slate-50"
+  }`}
+  >
+  <span className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${yourTurn ? "bg-blue-50 text-blue-600" : tone.chip}`}>
+  {status.status === "completed" ? <FiCheckCircle size={18} aria-hidden="true" /> : status.isLocked ? <FiLock size={16} aria-hidden="true" /> : <section.icon size={18} aria-hidden="true" />}
+  <span className="absolute -left-1 -top-1 flex h-5 min-w-[20px] items-center justify-center rounded-full border border-white bg-white px-1 text-[11px] font-semibold text-slate-600 shadow-sm">{index + 1}</span>
+  </span>
+  <span className="min-w-0 flex-1">
+  <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+  <span className={`min-w-0 break-words text-sm font-semibold ${isSelected ? "text-blue-800" : status.isLocked ? "text-slate-500" : "text-slate-900"}`}>
+  {section.label || section.title}
+  </span>
+  {yourTurn ? (
+  <span className="inline-flex items-center gap-1 rounded-full bg-blue-600 px-2 py-0.5 text-xs font-semibold text-white">
+  <FiZap size={12} aria-hidden="true" /> Te toca
+  </span>
+  ) : (
+  <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${tone.pill}`}>{getStatusLabel(status.status)}</span>
+  )}
+  </span>
+  {!compact && <span className="mt-0.5 block break-words text-xs leading-5 text-slate-600 line-clamp-2">{section.description}</span>}
+
+  {completeness != null && (
+  <span className="mt-2 flex items-center gap-2">
+  <span className="h-1.5 flex-1 rounded-full bg-slate-100">
+  <span
+  className={`block h-1.5 rounded-full ${completeness.percent === 100 ? "bg-emerald-500" : completeness.percent >= 50 ? "bg-amber-400" : "bg-rose-400"}`}
+  style={{ width: `${completeness.percent}%` }}
+  />
+  </span>
+  <span className="text-xs font-semibold text-slate-600">{completeness.percent}%</span>
+  </span>
+  )}
+
+  {(preflowRequired.has(section.id) || needsStatDoc || countdown || status.completedBy || status.currentOwner || status.subsectionProgress || (isReadOnly && status.status !== "info" && !status.isLocked)) && (
+  <span className="mt-2 flex flex-wrap gap-1.5">
+  {preflowRequired.has(section.id) && (
+  <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${preflow?.isExpired ? "bg-rose-50 text-rose-700" : "bg-indigo-50 text-indigo-700"}`} title="Necesaria para iniciar el flujo de compras">
+  Requerida para compras
+  </span>
+  )}
+  {needsStatDoc && (
+  <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${statDocReady ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>
+  {statDocReady ? "Documento cargado" : "Falta el documento"}
+  </span>
+  )}
+  {countdown && (
+  <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${isExpired ? "bg-rose-50 text-rose-700" : "bg-sky-50 text-sky-700"}`}>
+  {isExpired ? "Plazo vencido" : `Quedan ${countdown}`}
+  </span>
+  )}
+  {status.completedBy && (
+  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
+  <FiUser size={12} aria-hidden="true" /> <span className="break-all">{status.completedBy}</span>
+  </span>
+  )}
+  {status.currentOwner && (
+  <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700">
+  <FiUser size={12} aria-hidden="true" /> <span className="break-all">Editando: {ownerToLabel(status.currentOwner)}</span>
+  </span>
+  )}
+  {status.subsectionProgress && (
+  <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700">
+  <FiLock size={12} aria-hidden="true" /> {status.subsectionProgress} cerradas
+  </span>
+  )}
+  {isReadOnly && status.status !== "info" && !status.isLocked && (
+  <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
+  <FiEye size={12} aria-hidden="true" /> Solo lectura
+  </span>
+  )}
+  </span>
+  )}
+  </span>
+  </button>
+  );
+  };
 
   return (
   <>
-  <div className="hidden min-w-0 rounded-2xl border border-gray-100 bg-white p-4 shadow-sm sm:p-5 lg:sticky lg:top-6 lg:block lg:p-6">
-  <div className="space-y-2">
-  <div className="mb-4 flex min-w-0 items-center justify-between gap-3 lg:mb-6">
-  <h3 className="min-w-0 text-lg font-bold tracking-tight text-gray-900">Secciones</h3>
- </div>
-
-  <div className="grid min-w-0 grid-cols-1 gap-2">
- {visibleSections.map((section) => {
- const status = getSectionStatus(section.id);
- const isSelected = selectedSection === section.id;
- const isReadOnly = !canEditSection(section.id);
- const isDeterminations = section.id === "determinations";
- const countdown = isDeterminations ? getDeterminationsCountdown() : null;
- const needsStatDoc = isDeterminations && determinationsGate?.requiresDocument;
- const statDocReady = isDeterminations && determinationsGate?.documentUploaded;
- const isExpired = isDeterminations && determinationsGate?.isExpired;
-
- return (
- <button
- key={section.id}
- onClick={() => onSectionSelect(section.id)}
-  className={`w-full min-w-0 rounded-xl p-3 text-left transition-all duration-200 ${status.isLocked
- ? "opacity-60 cursor-not-allowed bg-gray-50 border border-gray-100"
- : isSelected
- ? "bg-blue-50 border border-blue-200 shadow-sm ring-1 ring-blue-200"
- : "hover:bg-gray-50 border border-transparent hover:shadow-sm"
- }`}
- >
-  <div className="flex min-w-0 items-start gap-3">
- {/* Status icon */}
- <div className={`flex-shrink-0 mt-0.5 ${status.color}`}>
- <status.icon size={18} />
- </div>
-
- {/* Section content */}
-  <div className="min-w-0 flex-1">
-  <div className="mb-1 flex min-w-0 flex-wrap items-center gap-2">
- <section.icon size={14} className="shrink-0 text-gray-400" />
-  <h4 className={`min-w-0 flex-1 break-words text-sm font-semibold ${status.isLocked ? "text-gray-500" : isSelected ? "text-blue-900" : "text-gray-900"
- }`}>
- {section.label || section.title}
- </h4>
- {(status.isLocked || (isReadOnly && status.status !== "info")) && (
-  <FiLock
-  size={12}
-  className="shrink-0 text-gray-400"
-  title={status.isLocked ? "Bloqueado" : "Solo lectura"}
-  aria-label={status.isLocked ? "Bloqueado" : "Solo lectura"}
-  />
- )}
- {preflowRequired.has(section.id) && (
- <span
- className={`text-[10px] uppercase font-semibold px-1.5 py-0.5 rounded-full ${
- preflow?.isExpired
- ? "bg-rose-100 text-rose-700"
- : "bg-indigo-100 text-indigo-700"
- }`}
- title="Seccion requerida para iniciar flujo de compras"
- >
- Preflow
- </span>
- )}
- </div>
-
-  <p className="mb-2 break-words text-xs leading-relaxed text-gray-500 line-clamp-2">
- {section.description}
- </p>
-
- {sectionCompleteness[section.id] != null && (
- <div className="mb-2">
- <div className="flex items-center justify-between mb-0.5">
- <span className="text-[10px] text-gray-400 font-medium">Completitud</span>
- <span className={`text-[10px] font-semibold ${
-   sectionCompleteness[section.id].percent === 100 ? 'text-emerald-600'
-   : sectionCompleteness[section.id].percent >= 50 ? 'text-amber-600'
-   : 'text-red-500'
- }`}>
- {sectionCompleteness[section.id].percent}%
- </span>
- </div>
- <div className="h-1 w-full rounded-full bg-gray-100">
- <div
- className={`h-1 rounded-full transition-all ${
-   sectionCompleteness[section.id].percent === 100 ? 'bg-emerald-500'
-   : sectionCompleteness[section.id].percent >= 50 ? 'bg-amber-400'
-   : 'bg-red-400'
- }`}
- style={{ width: `${sectionCompleteness[section.id].percent}%` }}
- />
- </div>
- </div>
- )}
-
- {isDeterminations && (
- <div className="mt-2 flex flex-wrap gap-1.5">
- {needsStatDoc && (
- <span
- className={`text-[10px] uppercase font-semibold px-1.5 py-0.5 rounded-full ${
- statDocReady ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"
- }`}
- >
- {statDocReady ? "Documento cargado" : "Documento pendiente"}
- </span>
- )}
- {countdown && (
- <span
- className={`text-[10px] uppercase font-semibold px-1.5 py-0.5 rounded-full ${
- isExpired ? "bg-rose-100 text-rose-700" : "bg-sky-100 text-sky-700"
- }`}
- >
- {isExpired ? "Ventana vencida" : `Tiempo ${countdown}`}
- </span>
- )}
- </div>
- )}
-
- {/* Ownership info */}
- {status.completedBy && (
- <div className="flex items-center gap-1.5 text-xs text-green-600 font-medium bg-green-50 px-2 py-0.5 rounded-full w-fit">
- <FiUser size={10} />
-  <span className="break-words">{status.completedBy}</span>
- </div>
- )}
-
- {status.currentOwner && (
- <div className="flex items-center gap-1.5 text-xs text-yellow-700 font-medium bg-yellow-50 px-2 py-0.5 rounded-full w-fit">
- <FiUser size={10} />
-  <span className="break-words">Edit: {status.currentOwner}</span>
- </div>
- )}
-
- {status.subsectionProgress && (
- <div className="flex items-center gap-1.5 text-xs text-indigo-700 font-medium bg-indigo-50 px-2 py-0.5 rounded-full w-fit">
- <FiLock size={10} />
-  <span className="break-words">{status.subsectionProgress} bloqueadas</span>
- </div>
- )}
- </div>
- </div>
- </button>
- );
- })}
- </div>
+  <nav aria-label="Secciones del Business Case" className="hidden min-w-0 rounded-3xl border border-slate-200 bg-white lg:sticky lg:top-6 lg:block">
+  <header className="border-b border-slate-100 px-5 py-4">
+  <h2 className="text-base font-semibold text-slate-900">Secciones</h2>
+  <p className="text-xs text-slate-600">{completedCount} de {visibleSections.length} completadas</p>
+  </header>
+  <div className="grid min-w-0 grid-cols-1 gap-1.5 p-3">
+  {visibleSections.map((section, index) => renderSectionButton(section, index, { onPick: onSectionSelect }))}
   </div>
-  </div>
+  </nav>
 
   <div className="sticky top-2 z-20 min-w-0 lg:hidden">
-  <div className="rounded-2xl border border-gray-200 bg-white p-3 shadow-sm">
-  <div className="mb-2 flex items-center justify-between gap-3">
-  <div className="min-w-0">
-  <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-gray-400">Seccion activa</p>
-  <p className="mt-1 truncate text-xs text-gray-500">{visibleSections.length} secciones disponibles</p>
-  </div>
-  {selectedSectionStatus && (
-  <span className={`flex shrink-0 items-center gap-1.5 text-xs font-semibold ${selectedSectionStatus.color}`}>
-  <selectedSectionStatus.icon size={14} />
-  {getStatusLabel(selectedSectionStatus.status)}
-  </span>
-  )}
-  </div>
   <button
   type="button"
   onClick={() => setMobileOpen(true)}
-  className="flex w-full min-w-0 items-center gap-3 rounded-xl border border-blue-100 bg-blue-50 px-3 py-3 text-left transition-colors hover:bg-blue-100"
-  aria-label="Abrir secciones del Business Case"
+  className="flex min-h-[56px] w-full min-w-0 items-center gap-3 rounded-2xl border border-slate-200 bg-white px-3 py-2.5 text-left shadow-sm transition hover:bg-slate-50"
+  aria-label="Cambiar de sección del Business Case"
   >
-  <span className="shrink-0 rounded-lg bg-white p-2 text-blue-700 shadow-sm">
-  {React.createElement(selectedSectionData?.icon || FiClipboard, { size: 16 })}
+  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
+  {React.createElement(selectedSectionData?.icon || FiClipboard, { size: 18, "aria-hidden": true })}
   </span>
   <span className="min-w-0 flex-1">
-  <span className="block truncate text-sm font-semibold text-blue-950">
-  {selectedSectionData?.label || selectedSectionData?.title || "Selecciona una seccion"}
+  <span className="block text-xs text-slate-600">
+  Sección {Math.max(1, visibleSections.findIndex((s) => s.id === selectedSection) + 1)} de {visibleSections.length}
+  {selectedSectionStatus ? ` · ${getStatusLabel(selectedSectionStatus.status)}` : ""}
   </span>
-  <span className="mt-0.5 block truncate text-xs text-blue-700">
-  {selectedSectionData?.description || "Navega por los apartados del caso"}
+  <span className="block truncate text-sm font-semibold text-slate-900">
+  {selectedSectionData?.label || selectedSectionData?.title || "Elige una sección"}
   </span>
   </span>
-  <FiChevronDown className="shrink-0 text-blue-700" size={18} />
+  <span className="shrink-0 text-xs font-semibold text-blue-700">Cambiar</span>
+  <FiChevronDown className="shrink-0 text-blue-700" size={16} aria-hidden="true" />
   </button>
-  </div>
   </div>
 
   <Modal
@@ -478,41 +451,12 @@ const SectionNavigator = ({
   title="Secciones del Business Case"
   maxWidth="max-w-xl"
   >
-  <div className="grid gap-2">
-  {visibleSections.map((section) => {
-  const status = getSectionStatus(section.id);
-  const isSelected = selectedSection === section.id;
-  const isReadOnly = !canEditSection(section.id);
-  const StatusIcon = status.icon;
-  return (
-  <button
-  key={section.id}
-  type="button"
-  onClick={() => {
-  onSectionSelect(section.id);
-  setMobileOpen(false);
-  }}
-  className={`flex min-w-0 items-center gap-3 rounded-xl border p-3 text-left transition-colors ${isSelected
-  ? "border-blue-200 bg-blue-50"
-  : "border-gray-100 bg-white hover:border-blue-100 hover:bg-gray-50"
-  }`}
-  >
-  <StatusIcon className={`shrink-0 ${status.color}`} size={18} />
-  <span className="min-w-0 flex-1">
-  <span className={`block break-words text-sm font-semibold ${isSelected ? "text-blue-900" : "text-gray-900"}`}>
-  {section.label || section.title}
-  </span>
-  <span className="mt-0.5 block break-words text-xs text-gray-500">{section.description}</span>
-  </span>
-  <span className="flex shrink-0 flex-col items-end gap-1">
-  <span className={`text-[10px] font-semibold uppercase ${status.color}`}>
-  {getStatusLabel(status.status)}
-  </span>
-  {isReadOnly && status.status !== "info" && <FiLock size={10} className="text-gray-400" aria-label="Solo lectura" />}
-  </span>
-  </button>
-  );
-  })}
+  <p className="mb-3 text-xs text-slate-600">{completedCount} de {visibleSections.length} completadas</p>
+  <div className="grid gap-1.5">
+  {visibleSections.map((section, index) => renderSectionButton(section, index, {
+  compact: true,
+  onPick: (id) => { onSectionSelect(id); setMobileOpen(false); },
+  }))}
   </div>
   </Modal>
   </>

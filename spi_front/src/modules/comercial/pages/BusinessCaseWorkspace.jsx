@@ -1,7 +1,8 @@
 import React, { useCallback, useState, useEffect, useMemo, useRef } from "react";
 import api from "../../../core/api";
-import { Link, useParams, useSearchParams } from "react-router-dom";
-import { FiAlertTriangle } from "react-icons/fi";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { FiAlertTriangle, FiArrowLeft, FiBriefcase, FiRefreshCw } from "react-icons/fi";
+import { EmptyIllustrated, HeroButton } from "../../../core/ui/components/PageKit";
 import {
  getBusinessCase,
  getUIGuidance,
@@ -98,10 +99,17 @@ const resolveProcessNotesScope = (businessCase, businessCaseId) => {
 };
 
 // BC-21: Usa la función exportada del config para obtener secciones visibles por rol
-const getVisibleSectionsByRole = (role = "", hasAssignedInvestmentQuotation = false) => {
+// permissions (ui-guidance): actingRole suma las secciones de backoffice_comercial cuando la persona
+// lo tiene como rol adicional en un BC privado; la oferta se muestra si el backend deja verla.
+const getVisibleSectionsByRole = (role = "", hasAssignedInvestmentQuotation = false, permissions = null) => {
  if (hasAssignedInvestmentQuotation) return ["investment_values"];
  const normalizedRole = String(role || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
- const visible = getVisibleSections(role, WORKSPACE_SECTION_ORDER);
+ const extraSections = new Set([
+  ...(permissions?.actingRole ? getVisibleSections(permissions.actingRole, WORKSPACE_SECTION_ORDER) : []),
+  ...(permissions?.canViewOfferWorkspace ? ["offer_workspace"] : []),
+ ]);
+ const ownSections = new Set(getVisibleSections(role, WORKSPACE_SECTION_ORDER));
+ const visible = WORKSPACE_SECTION_ORDER.filter((section) => ownSections.has(section) || extraSections.has(section));
  return ["jefe_ti", "jefe_de_ti"].includes(normalizedRole)
   ? visible
   : visible.filter((section) => section !== "pricing_lab");
@@ -135,6 +143,7 @@ const ROLE_FORCE_INVESTMENTS_AFTER_DETERMINATIONS = new Set([
 
 const BusinessCaseWorkspace = () => {
  const { id: bcId } = useParams();
+ const navigate = useNavigate();
  const { showToast } = useUI();
  // ?section=<id> (enlaces de notificaciones) abre el workspace en esa seccion; si el rol no la
  // ve, la carga del workspace cae a la primera seccion visible.
@@ -167,8 +176,9 @@ const BusinessCaseWorkspace = () => {
  sections: [],
  submitting: false,
  });
- const workspaceShellClass = "px-4 py-4 sm:px-6 sm:py-5 lg:px-8 lg:py-6";
- const workspaceContainerClass = "mx-auto w-full max-w-[1440px] space-y-5 lg:space-y-6";
+ // El layout general ya da el margen lateral: aqui solo ancho y separacion (skill diseno-ui-spi).
+ const workspaceShellClass = "pb-24";
+ const workspaceContainerClass = "mx-auto flex w-full max-w-[1440px] flex-col gap-4";
 
  // Autosave manager ref
  const autosaveManagerRef = useRef(null);
@@ -240,7 +250,7 @@ const BusinessCaseWorkspace = () => {
  if (sectionCompleted && options?.section) {
  const userRole = normalizedUIGuidance?.permissions?.userRole || "comercial";
  const hasAssignedInvestmentQuotation = Boolean(normalizedUIGuidance?.permissions?.canEditAssignedInvestmentValues);
- const visible = getVisibleSectionsByRole(userRole, hasAssignedInvestmentQuotation);
+ const visible = getVisibleSectionsByRole(userRole, hasAssignedInvestmentQuotation, normalizedUIGuidance?.permissions);
  let nextSection = getNextSectionId(options.section, userRole);
  if (
  options.section === "determinations" &&
@@ -310,7 +320,7 @@ const BusinessCaseWorkspace = () => {
  // seccion (edicion no tiene sentido sobre un caso ya descartado).
  const isClosedNoFactible = normalizedUIGuidance?.workflowState?.currentStage === "cerrado_no_factible";
  const hasAssignedInvestmentQuotation = Boolean(normalizedUIGuidance?.permissions?.canEditAssignedInvestmentValues);
- const visibleSections = isClosedNoFactible ? ["consumption_export"] : getVisibleSectionsByRole(userRole, hasAssignedInvestmentQuotation);
+ const visibleSections = isClosedNoFactible ? ["consumption_export"] : getVisibleSectionsByRole(userRole, hasAssignedInvestmentQuotation, normalizedUIGuidance?.permissions);
  const normalizedSelectedSection = normalizeWorkspaceSection(selectedSection);
  if (normalizedSelectedSection !== selectedSection && visibleSections.includes(normalizedSelectedSection)) {
  setSelectedSection(normalizedSelectedSection);
@@ -414,6 +424,7 @@ const BusinessCaseWorkspace = () => {
  const visibleSections = getVisibleSectionsByRole(
   uiGuidance?.permissions?.userRole || "comercial",
   Boolean(uiGuidance?.permissions?.canEditAssignedInvestmentValues),
+  uiGuidance?.permissions,
  );
  const pendingReopenRequest = uiGuidance?.preflow?.extensionRequest || null;
  const isTechnicalReviewExpired = Boolean(
@@ -515,88 +526,42 @@ const BusinessCaseWorkspace = () => {
  return <BusinessCasePicker />;
  }
 
- // Loading state
+ // Carga: esqueletos con la forma de la cabecera, el estado y las secciones.
  if (loading) {
  return (
- <div className={workspaceShellClass}>
+ <div className={workspaceShellClass} aria-busy="true">
  <div className={workspaceContainerClass}>
- <div className="flex items-center justify-between gap-3 flex-wrap">
- <div>
- <p className="text-sm uppercase tracking-wide text-gray-500 font-semibold">
- Business Case Workspace
- </p>
- <h1 className="text-2xl font-bold text-gray-900 tracking-tight">Workspace Moderno</h1>
- <p className="text-sm text-gray-600">
- Gestión colaborativa de casos de negocio por secciones
- </p>
- </div>
- </div>
- <div className="flex items-center justify-center py-24">
- <div className="text-center">
- <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mx-auto mb-4"></div>
- <p className="text-gray-600 font-medium">Cargando workspace...</p>
- </div>
+ <div className="h-32 animate-pulse rounded-3xl bg-slate-100" />
+ <div className="h-40 animate-pulse rounded-3xl bg-slate-100" />
+ <div className="grid gap-4 lg:grid-cols-[280px_1fr]">
+ <div className="hidden h-96 animate-pulse rounded-3xl bg-slate-100 lg:block" />
+ <div className="h-96 animate-pulse rounded-3xl bg-slate-100" />
  </div>
  </div>
  </div>
  );
  }
 
- // Error state
- if (error) {
+ if (error || !uiGuidance) {
  return (
  <div className={workspaceShellClass}>
  <div className={workspaceContainerClass}>
- <div className="flex items-center justify-between gap-3 flex-wrap">
- <div>
- <p className="text-sm uppercase tracking-wide text-gray-500 font-semibold">
- Business Case Workspace
- </p>
- <h1 className="text-2xl font-bold text-gray-900 tracking-tight">Workspace Moderno</h1>
- <p className="text-sm text-gray-600">
- Gestión colaborativa de casos de negocio por secciones
- </p>
+ <section className="rounded-3xl border border-slate-200 bg-white">
+ <EmptyIllustrated
+ icon={error ? FiAlertTriangle : FiBriefcase}
+ tone={error ? "rose" : "slate"}
+ title={error ? "No se pudo abrir este Business Case" : "No hay datos para este Business Case"}
+ description={error
+  ? "Revisa tu conexión e intenta de nuevo. Si sigue fallando, vuelve a la lista y ábrelo otra vez."
+  : "Puede que el caso ya no exista o que no tengas acceso. Vuelve a la lista para elegir otro."}
+ action={(
+ <div className="flex flex-wrap justify-center gap-2">
+ <HeroButton icon={FiArrowLeft} onClick={() => navigate("/dashboard/business-case")}>Volver a la lista</HeroButton>
+ {error && <HeroButton primary icon={FiRefreshCw} onClick={fetchWorkspaceData}>Reintentar</HeroButton>}
  </div>
- </div>
- <div className="bg-red-50 border border-red-100 rounded-2xl p-8 text-center shadow-sm">
- <div className="text-red-500 mb-4 bg-red-100 w-16 h-16 rounded-full flex items-center justify-center mx-auto">
- <svg className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
- <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.732-.833-2.5 0L4.268 16.5c-.77.833.192 2.5 1.732 2.5z" />
- </svg>
- </div>
- <h3 className="text-lg font-bold text-red-900 mb-2">Error cargando workspace</h3>
- <p className="text-red-700 mb-6">{error}</p>
- <button
- onClick={() => window.location.reload()}
- className="bg-red-600 text-white px-4 py-2 rounded-lg hover:bg-red-700"
- >
- Reintentar
- </button>
- </div>
- </div>
- </div>
- );
- }
-
- // No data state
- if (!uiGuidance) {
- return (
- <div className={workspaceShellClass}>
- <div className={workspaceContainerClass}>
- <div className="flex items-center justify-between gap-3 flex-wrap">
- <div>
- <p className="text-sm uppercase tracking-wide text-gray-500 font-semibold">
- Business Case Workspace
- </p>
- <h1 className="text-2xl font-bold text-gray-900">Workspace Moderno</h1>
- <p className="text-sm text-gray-600">
- Gestión colaborativa de casos de negocio por secciones
- </p>
- </div>
- </div>
- <div className="text-center py-12">
- <p className="text-gray-600">No se encontraron datos del workspace.</p>
- </div>
+ )}
+ />
+ </section>
  </div>
  </div>
  );
@@ -639,42 +604,24 @@ const BusinessCaseWorkspace = () => {
  >
  <div className={workspaceShellClass}>
  <div className={workspaceContainerClass}>
- {/* Header Area */}
- <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
- <div>
- <p className="text-xs uppercase tracking-wider text-gray-500 font-semibold mb-1">
- Business Case Workspace
- </p>
- <h1 className="text-3xl font-bold text-gray-900 tracking-tight">Workspace Moderno</h1>
- <p className="text-sm text-gray-500 mt-1">
- Gestión colaborativa de casos de negocio por secciones
- </p>
- {(businessCase?.modern_bc_metadata?.source_module === "equipment_purchases" ||
- businessCase?.modern_bc_metadata?.auto_created === true) && (
- <div className="mt-2 inline-flex items-center gap-2 rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-800">
- <span>Auto desde Compras Publicas</span>
- {businessCase?.modern_bc_metadata?.source_purchase_request_id && (
- <span>#{String(businessCase.modern_bc_metadata.source_purchase_request_id).slice(0, 8)}</span>
- )}
- </div>
- )}
- </div>
- {/* El BC es una herramienta del expediente de compras: retorno siempre visible si hay vinculo. */}
- {processNotesScope.entityType !== "business_case" && (
- <Link
- to={`/dashboard/purchases/workspace?tab=${processNotesScope.entityType === "private_purchase" ? "private" : "public"}&requestType=${processNotesScope.entityType === "private_purchase" ? "private" : "public"}&requestId=${processNotesScope.entityId}`}
- className="inline-flex items-center gap-2 rounded-xl border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
- >
- ← Volver al expediente de compras
- </Link>
- )}
- </div>
-
  <CaseHeader
  uiGuidance={uiGuidance}
  onRefresh={handleRefresh}
  onOpenReopenRequest={openReopenRequestModal}
  onOpenReopenDecision={openReopenDecisionModal}
+ headerActions={
+  // El BC es una herramienta del expediente de compras: retorno siempre visible si hay vinculo.
+  processNotesScope.entityType !== "business_case" ? (
+   <HeroButton
+    icon={FiArrowLeft}
+    onClick={() => navigate(`/dashboard/purchases/workspace?tab=${processNotesScope.entityType === "private_purchase" ? "private" : "public"}&requestType=${processNotesScope.entityType === "private_purchase" ? "private" : "public"}&requestId=${processNotesScope.entityId}`)}
+   >
+    Expediente de compras
+   </HeroButton>
+  ) : (
+   <HeroButton icon={FiArrowLeft} onClick={() => navigate("/dashboard/business-case")}>Volver a la lista</HeroButton>
+  )
+ }
  />
 
  <div className="space-y-6">

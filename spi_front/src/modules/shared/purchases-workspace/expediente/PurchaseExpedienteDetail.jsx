@@ -319,7 +319,7 @@ export function computeTabStates(purchase, type) {
     // entrenamiento: unlock once la entrega fue completada (mismo motivo que arriba,
     // 'installation_pending' no es un status real de compra privada).
     // Entrenamiento: se abre al cerrar la instalación (F.ST-14 fase 2) o al entregar.
-    if (!atOrPast('delivered_signed') && purchase?.installation_workflow?.visual_reception?.installation_completion?.status === 'completed' !== true) locked.add('entrenamiento');
+    if (!atOrPast('delivered_signed') && purchase?.installation_workflow?.visual_reception?.installation_completion?.status !== 'completed') locked.add('entrenamiento');
 
     // insumos: unlock from contract_available (supply control can start then)
     if (!atOrPast('contract_available')) locked.add('insumos');
@@ -388,7 +388,7 @@ export function computeTabStates(purchase, type) {
 
     // entrenamiento: unlock from installation_pending
     // Entrenamiento: se abre al cerrar la instalación (F.ST-14 fase 2) o al completar la compra.
-    if (!atOrPast('installation_pending') && purchase?.installation_workflow?.visual_reception?.installation_completion?.status === 'completed' !== true) locked.add('entrenamiento');
+    if (!atOrPast('installation_pending') && purchase?.installation_workflow?.visual_reception?.installation_completion?.status !== 'completed') locked.add('entrenamiento');
 
     // insumos: unlock from contract_available
     if (!atOrPast('contract_available')) locked.add('insumos');

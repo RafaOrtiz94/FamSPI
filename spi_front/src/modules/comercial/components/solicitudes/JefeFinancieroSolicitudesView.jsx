@@ -1,60 +1,40 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { motion } from "framer-motion";
 import { FiCheckCircle, FiClock, FiCreditCard, FiEye, FiRefreshCw, FiXCircle } from "react-icons/fi";
 import { getRequestById, getRequests } from "../../../../core/api/requestsApi";
 import { getDocumentsByRequest } from "../../../../core/api/documentsApi";
 import { getFilesByRequest } from "../../../../core/api/filesApi";
 import { useUI } from "../../../../core/ui/UIContext";
-import Button from "../../../../core/ui/components/Button";
+import { EmptyIllustrated, HeroButton, KpiTile, PageHero, SectionCard } from "../../../../core/ui/components/PageKit";
 import RequestDetailModal from "../RequestDetailModal";
-import { formatDate, getStatusColor, getStatusIcon } from "../../config/requestConfig";
+import { formatDate } from "../../config/requestConfig";
+import { creditStatus, getClientLabel, getSuggestedAmount } from "./creditUtils";
 
 const CREDIT_TYPE = "F.VE-02";
 
-const normalizeStatus = (value) => String(value || "pendiente").trim().toLowerCase();
-
-const getClientLabel = (request) => {
-  const payload = typeof request?.payload === "string"
-    ? (() => {
-      try {
-        return JSON.parse(request.payload);
-      } catch {
-        return {};
-      }
-    })()
-    : request?.payload || {};
-  return payload.razon_social || payload.nombre_cliente || payload.client_name || request?.requester_email || "Cliente sin nombre";
-};
-
-const getSuggestedAmount = (request) => {
-  const payload = typeof request?.payload === "string"
-    ? (() => {
-      try {
-        return JSON.parse(request.payload);
-      } catch {
-        return {};
-      }
-    })()
-    : request?.payload || {};
-  const value = Number(payload.cupo_credito_sugerido || 0);
-  return Number.isFinite(value) && value > 0
-    ? value.toLocaleString("es-EC", { style: "currency", currency: "USD" })
-    : "Sin cupo";
+const STATUS_META = {
+  pending: { label: "Por decidir", tone: "bg-amber-50 text-amber-700", icon: FiClock },
+  approved: { label: "Aprobada", tone: "bg-emerald-50 text-emerald-700", icon: FiCheckCircle },
+  rejected: { label: "Rechazada", tone: "bg-rose-50 text-rose-700", icon: FiXCircle },
+  cancelled: { label: "Anulada", tone: "bg-slate-100 text-slate-600", icon: FiXCircle },
 };
 
 const JefeFinancieroSolicitudesView = ({ onStatsChange }) => {
   const { showToast } = useUI();
   const [loading, setLoading] = useState(true);
   const [requests, setRequests] = useState([]);
+  const [loadError, setLoadError] = useState(false);
+  const [filter, setFilter] = useState("pending");
   const [detail, setDetail] = useState({ open: false, loading: false, data: null, error: null });
 
   const loadCreditRequests = useCallback(async () => {
     setLoading(true);
+    setLoadError(false);
     try {
       const result = await getRequests({ type: CREDIT_TYPE, pageSize: 200 });
       setRequests(result.rows || []);
     } catch (error) {
       console.error("Error cargando solicitudes de credito:", error);
+      setLoadError(true);
       showToast("No se pudieron cargar las solicitudes de credito", "error");
     } finally {
       setLoading(false);
@@ -66,11 +46,8 @@ const JefeFinancieroSolicitudesView = ({ onStatsChange }) => {
   }, [loadCreditRequests]);
 
   const stats = useMemo(() => {
-    const total = requests.length;
-    const approved = requests.filter((request) => ["aprobado", "approved"].includes(normalizeStatus(request.status))).length;
-    const rejected = requests.filter((request) => ["rechazado", "rejected"].includes(normalizeStatus(request.status))).length;
-    const pending = Math.max(0, total - approved - rejected);
-    return { total, approved, rejected, pending };
+    const count = (key) => requests.filter((r) => creditStatus(r) === key).length;
+    return { total: requests.length, approved: count("approved"), rejected: count("rejected"), pending: count("pending") };
   }, [requests]);
 
   useEffect(() => {
@@ -113,92 +90,66 @@ const JefeFinancieroSolicitudesView = ({ onStatsChange }) => {
     await loadCreditRequests();
   };
 
+  const rows = filter === "all" ? requests : requests.filter((r) => creditStatus(r) === filter);
+
   return (
-    <div className="space-y-5">
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-3">
-            <div className="rounded-2xl bg-emerald-50 p-3 text-emerald-700">
-              <FiCreditCard size={20} />
-            </div>
-            <div>
-              <h2 className="text-lg font-bold text-slate-900">Solicitudes de credito</h2>
-              <p className="text-sm text-slate-500">Vista financiera limitada a F.VE-02.</p>
-            </div>
-          </div>
-          <Button variant="secondary" size="sm" onClick={loadCreditRequests} className="gap-2">
-            <FiRefreshCw size={14} />
-            Actualizar
-          </Button>
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-5">
+      <PageHero
+        eyebrow="Finanzas · Crédito"
+        title="Solicitudes de crédito"
+        subtitle="Revisa los documentos de cada cliente y decide el cupo y el plazo."
+        icon={FiCreditCard}
+        accents={[FiCheckCircle, FiClock, FiEye]}
+        chips={[!loading && stats.pending ? { icon: FiClock, label: `${stats.pending} por decidir` } : null]}
+        actions={<HeroButton icon={FiRefreshCw} onClick={loadCreditRequests} disabled={loading}>{loading ? "Actualizando…" : "Actualizar"}</HeroButton>}
+      />
+
+      {loadError ? (
+        <div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          No se pudieron cargar las solicitudes de crédito. Intenta con Actualizar.
         </div>
+      ) : null}
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <KpiTile index={0} icon={FiClock} tone="bg-blue-50 text-blue-600" label="Te toca" value={stats.pending} hint="Por decidir" active={filter === "pending"} onClick={() => setFilter("pending")} />
+        <KpiTile index={1} icon={FiCheckCircle} tone="bg-emerald-50 text-emerald-600" label="Aprobadas" value={stats.approved} active={filter === "approved"} onClick={() => setFilter("approved")} />
+        <KpiTile index={2} icon={FiXCircle} tone="bg-rose-50 text-rose-600" label="Rechazadas" value={stats.rejected} active={filter === "rejected"} onClick={() => setFilter("rejected")} />
+        <KpiTile index={3} icon={FiCreditCard} tone="bg-sky-50 text-sky-600" label="Todas" value={stats.total} active={filter === "all"} onClick={() => setFilter("all")} />
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-4">
-        {[
-          { label: "Total credito", value: stats.total, icon: FiCreditCard, cls: "text-slate-900 bg-slate-50" },
-          { label: "Pendientes", value: stats.pending, icon: FiClock, cls: "text-amber-700 bg-amber-50" },
-          { label: "Aprobadas", value: stats.approved, icon: FiCheckCircle, cls: "text-emerald-700 bg-emerald-50" },
-          { label: "Rechazadas", value: stats.rejected, icon: FiXCircle, cls: "text-red-700 bg-red-50" },
-        ].map((item) => (
-          <div key={item.label} className="rounded-2xl border border-slate-200 bg-white p-4">
-            <div className={`mb-3 inline-flex rounded-xl p-2 ${item.cls}`}>
-              <item.icon size={16} />
-            </div>
-            <p className="font-mono text-2xl font-bold tabular-nums text-slate-950">{item.value}</p>
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{item.label}</p>
-          </div>
-        ))}
-      </div>
-
-      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="border-b border-slate-100 px-5 py-4">
-          <h3 className="text-base font-bold text-slate-900">Bandeja de credito</h3>
-          <p className="text-sm text-slate-500">Solo se muestran solicitudes F.VE-02.</p>
-        </div>
-
+      <SectionCard index={2} icon={FiCreditCard} tone="bg-sky-50 text-sky-600" title="Bandeja de crédito" subtitle="Toca una solicitud para ver el detalle y decidir">
         {loading ? (
-          <div className="flex items-center justify-center gap-3 py-12 text-sm text-slate-500">
-            <FiRefreshCw className="animate-spin" size={18} />
-            Cargando solicitudes de credito...
+          <div className="space-y-2 p-4" aria-busy="true">
+            {[0, 1, 2].map((i) => <div key={i} className="h-14 animate-pulse rounded-2xl bg-slate-100" />)}
           </div>
-        ) : requests.length === 0 ? (
-          <div className="py-12 text-center">
-            <FiCreditCard className="mx-auto mb-3 text-slate-300" size={36} />
-            <p className="text-sm font-medium text-slate-600">No hay solicitudes de credito registradas.</p>
-          </div>
+        ) : !rows.length && !loadError ? (
+          <EmptyIllustrated
+            icon={FiCreditCard}
+            tone={filter === "pending" ? "emerald" : "slate"}
+            title={filter === "pending" ? "No hay créditos por decidir" : "No hay solicitudes en este filtro"}
+            description="Cuando un asesor pida un cupo de crédito, aparecerá aquí."
+          />
         ) : (
-          <div className="divide-y divide-slate-100">
-            {requests.map((request) => (
-              <motion.button
-                key={request.id}
-                type="button"
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                onClick={() => handleViewRequest(request)}
-                className="grid w-full gap-3 px-5 py-4 text-left transition-colors hover:bg-slate-50 sm:grid-cols-[1fr_auto_auto]"
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-bold text-slate-900">{getClientLabel(request)}</p>
-                  <p className="mt-1 text-xs text-slate-500">Solicitud #{request.id} · {formatDate(request.created_at)}</p>
-                </div>
-                <div className="flex items-center gap-2 sm:justify-end">
-                  <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-700">
-                    {getSuggestedAmount(request)}
-                  </span>
-                  <span className={`inline-flex items-center gap-1 rounded-full border border-current border-opacity-20 px-2.5 py-1 text-xs font-semibold ${getStatusColor(request.status)}`}>
-                    {getStatusIcon(request.status)}
-                    {request.status || "Pendiente"}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 sm:justify-end">
-                  <FiEye size={14} />
-                  Ver detalle
-                </div>
-              </motion.button>
-            ))}
-          </div>
+          <ul className="divide-y divide-slate-100">
+            {rows.map((request) => {
+              const meta = STATUS_META[creditStatus(request)];
+              return (
+                <li key={request.id}>
+                  <button type="button" onClick={() => handleViewRequest(request)} className="flex w-full flex-col gap-2 px-4 py-3 text-left transition hover:bg-slate-50 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+                    <span className="min-w-0">
+                      <span className="block truncate text-sm font-semibold text-slate-800">{getClientLabel(request)}</span>
+                      <span className="block text-xs text-slate-600">Solicitud #{request.id} · {formatDate(request.created_at)} · cupo sugerido {getSuggestedAmount(request)}</span>
+                    </span>
+                    <span className={`inline-flex shrink-0 items-center gap-1 self-start rounded-full px-2.5 py-1 text-xs font-semibold sm:self-center ${meta.tone}`}>
+                      <meta.icon size={12} aria-hidden="true" /> {meta.label}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
         )}
-      </div>
+      </SectionCard>
 
       <RequestDetailModal
         detail={detail}

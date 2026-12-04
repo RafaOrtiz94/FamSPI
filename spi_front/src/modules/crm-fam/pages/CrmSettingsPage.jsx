@@ -38,7 +38,7 @@ const CATALOGS = {
       { key: "order_index", header: "Orden", align: "right", render: (r) => r.order_index ?? "—" },
       { key: "name", header: "Fase", render: (r) => <span className="font-medium">{r.name}</span> },
       { key: "probability_default", header: "Probabilidad", align: "right", render: (r) => `${Number(r.probability_default || 0)}%` },
-      { key: "requires_blue_sheet", header: "Blue Sheet", hideBelow: "sm", render: (r) => (r.requires_blue_sheet ? <Badge tone="info">Requerido</Badge> : <span className="text-fam-muted">Opcional</span>) },
+      { key: "requires_blue_sheet", header: "Blue Sheet", hideBelow: "sm", render: (r) => (r.requires_blue_sheet ? <Badge tone="info">Requerido</Badge> : <span className="text-slate-600">Opcional</span>) },
     ],
     fields: (f, set, editing) => (
       <>
@@ -50,7 +50,7 @@ const CATALOGS = {
           <Field label="Orden en el tablero">{(p) => <TextInput {...p} type="number" min="0" value={f.order_index} onChange={set("order_index")} className="fam-numeric" />}</Field>
           <Field label="Probabilidad (%)">{(p) => <TextInput {...p} type="number" min="0" max="100" value={f.probability_default} onChange={set("probability_default")} className="fam-numeric" />}</Field>
         </div>
-        <label className="flex items-center gap-2 text-sm text-fam-text"><input type="checkbox" checked={f.requires_blue_sheet} onChange={set("requires_blue_sheet")} /> Requiere Blue Sheet aprobado para entrar a esta fase</label>
+        <label className="flex items-center gap-2 text-sm text-slate-900"><input type="checkbox" checked={f.requires_blue_sheet} onChange={set("requires_blue_sheet")} /> Requiere Blue Sheet aprobado para entrar a esta fase</label>
       </>
     ),
   },
@@ -68,7 +68,7 @@ const CATALOGS = {
     validate: (f) => (!f.criterion_name.trim() ? "Escribe el nombre del criterio." : num(f.weight, 1) <= 0 ? "El peso debe ser mayor que 0." : ""),
     columns: [
       { key: "display_order", header: "Orden", align: "right", render: (r) => r.display_order ?? "—" },
-      { key: "criterion_name", header: "Criterio", render: (r) => <div><span className="font-medium">{r.criterion_name}</span>{r.criterion_description && <div className="text-[13px] text-fam-muted">{r.criterion_description}</div>}</div> },
+      { key: "criterion_name", header: "Criterio", render: (r) => <div><span className="font-medium">{r.criterion_name}</span>{r.criterion_description && <div className="text-[13px] text-slate-600">{r.criterion_description}</div>}</div> },
       { key: "weight", header: "Peso", align: "right", render: (r) => Number(r.weight || 0) },
     ],
     fields: (f, set) => (
@@ -96,7 +96,7 @@ const CATALOGS = {
     validate: (f) => (!f.reason_name.trim() ? "Escribe el motivo." : ""),
     columns: [
       { key: "display_order", header: "Orden", align: "right", render: (r) => r.display_order ?? "—" },
-      { key: "reason_name", header: "Motivo", render: (r) => <div><span className="font-medium">{r.reason_name}</span>{r.reason_description && <div className="text-[13px] text-fam-muted">{r.reason_description}</div>}</div> },
+      { key: "reason_name", header: "Motivo", render: (r) => <div><span className="font-medium">{r.reason_name}</span>{r.reason_description && <div className="text-[13px] text-slate-600">{r.reason_description}</div>}</div> },
     ],
     fields: (f, set) => (
       <>
@@ -173,7 +173,7 @@ function Catalog({ catalog }) {
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <p className="max-w-2xl text-sm text-fam-muted">{catalog.intro}</p>
+        <p className="max-w-2xl text-sm text-slate-600">{catalog.intro}</p>
         <Btn variant="primary" icon={FiPlus} onClick={() => setEditing({})}>Agregar {catalog.singular}</Btn>
       </div>
       <ErrorNote message={error} onRetry={reload} />
@@ -185,9 +185,9 @@ function Catalog({ catalog }) {
               : <DataTable caption={catalog.tab} columns={[...catalog.columns, actions]} rows={active} />}
           </Panel>
           {inactive.length > 0 && (
-            <details className="rounded-xl border border-fam-border bg-fam-surface">
-              <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-fam-text sm:px-5">Inactivos <span className="fam-numeric font-normal text-fam-muted">{inactive.length}</span></summary>
-              <div className="border-t border-fam-border"><DataTable caption={`${catalog.tab} inactivos`} columns={[...catalog.columns, actions]} rows={inactive} /></div>
+            <details className="rounded-xl border border-slate-200 bg-white">
+              <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-slate-900 sm:px-5">Inactivos <span className="fam-numeric font-normal text-slate-600">{inactive.length}</span></summary>
+              <div className="border-t border-slate-200"><DataTable caption={`${catalog.tab} inactivos`} columns={[...catalog.columns, actions]} rows={inactive} /></div>
             </details>
           )}
         </>

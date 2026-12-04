@@ -1,239 +1,91 @@
-import React, { useCallback, useEffect, useMemo, useRef } from "react";
-import {
- FiClipboard,
- FiRefreshCw,
- FiActivity,
- FiCheckCircle,
- FiTool,
-} from "react-icons/fi";
+import React, { useCallback, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { FiActivity, FiBriefcase, FiClipboard, FiLayers, FiMonitor, FiPackage, FiShoppingCart, FiTruck, FiUsers, FiCalendar } from "react-icons/fi";
 
-import { useApi } from "../../core/hooks/useApi";
-import { useDashboard } from "../../core/hooks/useDashboard";
-import { useUI } from "../../core/ui/useUI";
-import { getRequests } from "../../core/api/requestsApi";
-import { getMantenimientos } from "../../core/api/mantenimientosApi";
-import StatCard from "../../core/ui/patterns/StatCard";
-import ClientRequestWidget from "../../core/ui/widgets/ClientRequestWidget";
-import PermisosStatusWidget from "../shared/solicitudes/components/PermisosStatusWidget";
-import Card from "../../core/ui/components/Card";
-import Button from "../../core/ui/components/Button";
-import { DashboardLayout, DashboardHeader } from "../../core/ui/layouts/DashboardLayout";
-import DispatchWorkspaceWidget from "./components/DispatchWorkspaceWidget";
-import BusinessCasePendingWidget from "../../core/ui/widgets/BusinessCasePendingWidget";
+import api from "../../core/api";
+import { useAuth } from "../../core/auth/AuthContext";
+import { isPendingForUser, getFlowStateBadge } from "../../core/utils/businessCaseFlowState";
+import PurchaseAreaHome from "../shared/purchases-workspace/PurchaseAreaHome";
+import { EmptyIllustrated, SectionCard } from "../../core/ui/components/PageKit";
 
-const unwrapRows = (payload) =>
- payload?.rows || payload?.result?.rows || payload?.result || payload || [];
+const PUBLIC_TYPES = new Set(["public", "comodato_publico"]);
 
-const normalize = (value) => (value || "").toString().toLowerCase();
+// Business Case factibles listos para despacho (los publicos, solo si el proceso se gano).
+const isReadyForDispatch = (bc) => {
+  const decision = bc?.modern_bc_metadata?.feasibility?.decision;
+  if (!decision?.is_feasible || !decision?.decided_at) return false;
+  if (!PUBLIC_TYPES.has(bc?.bc_purchase_type)) return true;
+  return String(bc?.status || "").toLowerCase() === "ganado" || Boolean(bc?.modern_bc_metadata?.process_won);
+};
 
 const DashboardOperaciones = () => {
- const { showToast } = useUI();
+  const { user, role } = useAuth();
+  const isChief = ["jefe_operaciones", "jefe_de_operaciones"].includes(String(user?.role || "").toLowerCase());
+  const navigate = useNavigate();
+  const [cases, setCases] = useState([]);
+  const [ready, setReady] = useState([]);
 
- const {
- data: requestsData,
- loading: loadingRequests,
- execute: loadRequests,
- } = useApi(() => getRequests({ pageSize: 60 }), {
- errorMsg: "No se pudieron obtener las órdenes.",
- });
+  const loadCases = useCallback(async () => {
+    try {
+      const { data } = await api.get("/business-case", { params: { pageSize: 500 } });
+      const items = Array.isArray(data?.items) ? data.items : [];
+      setCases(items.filter((bc) => isPendingForUser(bc, role)));
+      setReady(items.filter(isReadyForDispatch));
+    } catch {
+      setCases([]); // sin acceso a Business Case: los bloques quedan vacios
+      setReady([]);
+    }
+  }, [role]);
 
- const {
- data: mantenimientosData,
- loading: loadingMaints,
- execute: loadMantenimientos,
- } = useApi(getMantenimientos, { errorMsg: "No se pudieron cargar los mantenimientos." });
+  const links = [
+    { label: "Workspace de compras", description: "Disponibilidad, llegada y despacho", icon: FiShoppingCart, path: "/dashboard/purchases/workspace", tone: "bg-blue-50 text-blue-600" },
+    { label: "Control de consumibles", description: "Pedidos, excedentes y canjes", icon: FiPackage, path: "/dashboard/purchases/workspace/consumibles", tone: "bg-amber-50 text-amber-600" },
+    { label: "Inventario de producto", description: "Existencias por lote", icon: FiLayers, path: "/dashboard/inventario-producto", tone: "bg-sky-50 text-sky-600" },
+    { label: "Equipos", description: "Parque y disponibilidad", icon: FiMonitor, path: "/dashboard/equipos", tone: "bg-indigo-50 text-indigo-600" },
+    { label: "Business Case", description: "Factibilidad y valores", icon: FiBriefcase, path: "/dashboard/business-case", tone: "bg-indigo-50 text-indigo-600" },
+    isChief && { label: "Clientes", description: "Cartera, sedes y asesores", icon: FiUsers, path: "/dashboard/operaciones/clientes", tone: "bg-emerald-50 text-emerald-600" },
+    { label: "Permisos y vacaciones", description: "Solicitudes del equipo", icon: FiCalendar, path: "/dashboard/talento-humano/permisos", tone: "bg-sky-50 text-sky-600" },
+    { label: "Gestión de trabajo", description: "Tareas y seguimiento", icon: FiClipboard, path: "/dashboard/work-management", tone: "bg-sky-50 text-sky-600" },
+  ].filter(Boolean);
 
- const requestsRef = useRef(loadRequests);
- useEffect(() => {
- requestsRef.current = loadRequests;
- }, [loadRequests]);
-
- const refresh = useCallback(async () => {
- try {
- await Promise.all([requestsRef.current(), loadMantenimientos()]);
- } catch (err) {
- console.error("DashboardOperaciones refresh error:", err);
- showToast("No se pudo actualizar el panel operativo.", "error");
- }
- }, [loadMantenimientos, showToast]);
-
- useEffect(() => {
- refresh();
- }, [refresh]);
-
- const requests = useMemo(() => unwrapRows(requestsData), [requestsData]);
- const mantenimientos = useMemo(
- () => unwrapRows(mantenimientosData),
- [mantenimientosData]
- );
-
- const { stats } = useDashboard(requests);
-
- const normalizeStatus = (status) => {
- const s = String(status || "").toLowerCase();
- if (["aprobado", "approved"].includes(s)) return "approved";
- if (["rechazado", "rejected"].includes(s)) return "rejected";
- if (["acta_generada", "acta_generated"].includes(s)) return "acta_generated";
- if (["modificada", "modified"].includes(s)) return "modified";
- if (["en_revision", "in_review"].includes(s)) return "in_review";
- return "pending";
- };
-
- const statusBuckets = useMemo(() => {
- const buckets = {
- pending: 0,
- in_review: 0,
- acta_generated: 0,
- approved: 0,
- rejected: 0,
- cancelled: 0,
- modified: 0,
- };
- requests.forEach((req) => {
- const status = normalizeStatus(req.status);
- if (buckets[status] === undefined) {
- buckets[status] = 0;
- }
- buckets[status] += 1;
- });
- return buckets;
- }, [requests]);
-
- const activeOrders =
- (statusBuckets.pending || 0) +
- (statusBuckets.in_review || 0) +
- (statusBuckets.acta_generated || 0) +
- (statusBuckets.acta_generada || 0);
- const completedOrders = statusBuckets.approved || 0;
-
- const pendingMaints = mantenimientos.filter(
- (m) => ["pendiente", "pending"].includes(normalize(m.estado || m.status))
- );
- const loading = loadingRequests || loadingMaints;
-
- return (
- <DashboardLayout includeWidgets={false}>
- <DashboardHeader
- title="Operaciones"
- subtitle="Control de órdenes de trabajo y mantenimientos en curso"
- actions={
- <Button variant="secondary" icon={FiRefreshCw} onClick={refresh}>
- Actualizar
- </Button>
- }
- />
-
- <div className="mb-6">
- <BusinessCasePendingWidget />
- </div>
-
- <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
- <StatCard
- icon={FiClipboard}
- label="Órdenes activas"
- value={activeOrders}
- color="blue"
- />
- <StatCard
- icon={FiCheckCircle}
- label="Órdenes completadas"
- value={completedOrders}
- color="emerald"
- />
- <StatCard
- icon={FiActivity}
- label="Pendientes de revisión"
- value={statusBuckets.in_review || 0}
- color="amber"
- />
- <StatCard
- icon={FiTool}
- label="Mantenimientos activos"
- value={pendingMaints.length}
- color="indigo"
- />
- </div>
-
- <div className="grid grid-cols-1 gap-4">
- <ClientRequestWidget />
- </div>
-
- <DispatchWorkspaceWidget />
-
- <PermisosStatusWidget />
-
- <section className="grid grid-cols-1 lg:grid-cols-3 gap-4">
- <Card className="p-5 lg:col-span-2 space-y-4">
- <div className="flex items-center justify-between">
- <h2 className="text-lg font-semibold text-gray-900">
- Estado de órdenes de trabajo
- </h2>
- <span className="text-sm text-gray-500">{stats.total} órdenes</span>
- </div>
- {loading ? (
- <p className="text-sm text-gray-500">Cargando...</p>
- ) : requests.length ? (
- <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
- {Object.entries(statusBuckets).map(([key, value]) => (
- <div
- key={key}
- className="rounded-xl border border-gray-100 p-4 bg-white shadow-sm flex flex-col gap-1"
- >
- <p className="text-xs text-gray-500 uppercase tracking-widest">
- {key.replace("_", " ")}
- </p>
- <p className="text-2xl font-bold text-gray-900">{value}</p>
- </div>
- ))}
- </div>
- ) : (
- <p className="text-sm text-gray-500">
- No existen órdenes registradas.
- </p>
- )}
- </Card>
-
- <Card className="p-5 space-y-4">
- <div className="flex items-center justify-between">
- <h2 className="text-lg font-semibold text-gray-900">
- Estado de mantenimientos
- </h2>
- <Button
- variant="ghost"
- size="sm"
- icon={FiRefreshCw}
- onClick={loadMantenimientos}
- >
- Actualizar
- </Button>
- </div>
-
- {loading ? (
- <p className="text-sm text-gray-500">Cargando...</p>
- ) : mantenimientos.length ? (
- <div className="grid grid-cols-2 gap-3">
- {["pendiente", "aprobado", "rechazado"].map((state) => (
- <div key={state} className="rounded-xl border border-gray-100 p-3 bg-white">
- <p className="text-xs uppercase text-gray-500">{state}</p>
- <p className="text-xl font-semibold text-gray-900">
- {
- mantenimientos.filter(
- (m) => normalize(m.estado || m.status) === state
- ).length
- }
- </p>
- </div>
- ))}
- </div>
- ) : (
- <p className="text-sm text-gray-500">
- No se encontraron mantenimientos.
- </p>
- )}
- </Card>
- </section>
- </DashboardLayout>
- );
+  return (
+    <PurchaseAreaHome
+      eyebrow="Operaciones"
+      icon={FiActivity}
+      accents={[FiTruck, FiPackage, FiShoppingCart]}
+      links={links}
+      onRefreshExtra={loadCases}
+      extraTile={isChief ? { label: "Business Case", value: cases.length, hint: "Esperan tu parte", icon: FiBriefcase, tone: "bg-indigo-50 text-indigo-600", path: "/dashboard/business-case" } : null}
+      extraTasks={cases.map((bc) => ({
+        key: `bc-${bc.business_case_id || bc.id}`,
+        icon: FiBriefcase,
+        tone: "bg-indigo-50 text-indigo-600",
+        title: bc.client_name || "Cliente",
+        detail: `Business Case · ${getFlowStateBadge(bc).label}`,
+        path: `/dashboard/business-case/workspace/${bc.business_case_id || bc.id}`,
+      }))}
+    >
+      <SectionCard index={3} icon={FiTruck} tone="bg-amber-50 text-amber-600" title="Listos para despacho" subtitle="Business Case factibles; abre su espacio de despacho">
+        {!ready.length ? (
+          <EmptyIllustrated icon={FiTruck} tone="slate" title="No hay Business Case listos para despacho" description="Aparecen aquí cuando se decide que son factibles." />
+        ) : (
+          <ul className="max-h-80 divide-y divide-slate-100 overflow-y-auto">
+            {ready.map((bc) => {
+              const id = bc.business_case_id || bc.id;
+              return (
+                <li key={id}>
+                  <button type="button" onClick={() => navigate(`/dashboard/business-case/workspace/${id}?section=dispatch_workspace`)} className="flex min-h-[48px] w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-slate-50 sm:px-5">
+                    <span className="min-w-0 truncate text-sm font-semibold text-slate-800">{bc.client_name || "Cliente sin nombre"}</span>
+                    <span className="shrink-0 rounded-full bg-sky-50 px-2.5 py-1 text-xs font-semibold text-sky-700">{PUBLIC_TYPES.has(bc.bc_purchase_type) ? "Pública" : "Privada"}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </SectionCard>
+    </PurchaseAreaHome>
+  );
 };
 
 export default DashboardOperaciones;

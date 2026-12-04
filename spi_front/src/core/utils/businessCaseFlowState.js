@@ -29,6 +29,9 @@ export const FLOW_STATE_PENDING_ROLES = {
   en_evaluacion_viabilidad: ['jefe_comercial', 'acp_comercial', 'gerencia', 'gerencia_general'],
 };
 
+// N.º corto legible del BC (el backend no expone un correlativo): BC-<8 primeros del uuid>.
+export const shortBcCode = (id) => (id ? `BC-${String(id).replace(/-/g, '').slice(0, 8).toUpperCase()}` : 'BC');
+
 export const isPendingForUser = (bc, role) => {
   const pendingRoles = FLOW_STATE_PENDING_ROLES[bc?.flow_state?.code];
   return Boolean(pendingRoles && pendingRoles.includes(role));
@@ -93,13 +96,13 @@ export const resolvePurchaseOrigin = (source = {}) => {
 // (ej. "jefe_operaciones") sin pasar por ningun mapa.
 export const roleToLabel = (role) => {
   const normalized = String(role || '').toLowerCase();
-  if (normalized === 'acp_comercial') return 'Analista de Compras Publicas';
+  if (normalized === 'acp_comercial') return 'Analista de Compras Públicas';
   if (normalized === 'backoffice_comercial') return 'Backoffice Comercial';
   if (normalized === 'jefe_servicio' || normalized === 'jefe_servicio_tecnico') return 'Jefe de Servicio';
   if (normalized === 'jefe_comercial') return 'Jefe Comercial';
   if (normalized === 'jefe_financiero') return 'Jefe Financiero';
   if (normalized === 'jefe_operaciones') return 'Jefe de Operaciones';
-  if (normalized === 'jefe_tecnico') return 'Jefe Tecnico';
+  if (normalized === 'jefe_tecnico') return 'Jefe Técnico';
   if (normalized === 'comercial') return 'Comercial';
   if (normalized === 'gerencia') return 'Gerencia';
   if (normalized === 'gerencia_general') return 'Gerencia General';
@@ -111,3 +114,16 @@ export const getPurchaseOriginBadge = (origin) => {
   if (origin === 'privada') return { label: 'Compra privada', className: 'bg-indigo-100 text-indigo-800' };
   return { label: 'Origen no definido', className: 'bg-slate-100 text-slate-700' };
 };
+
+// Dueño de seccion legible: 'jefe_comercial / analista_compras_publicas' -> 'Jefe Comercial / Analista compras publicas'.
+// Solo traduce tokens con forma de codigo de rol; correos y nombres quedan igual.
+export const ownerToLabel = (value) => String(value || '')
+  .split(/\s*\/\s*/)
+  .map((part) => {
+    if (!/^[a-z]+(_[a-z]+)+$|^[a-z]+$/.test(part)) return part;
+    const known = roleToLabel(part);
+    if (known !== part) return known;
+    const words = part.replace(/_/g, ' ');
+    return words.charAt(0).toUpperCase() + words.slice(1);
+  })
+  .join(' / ');

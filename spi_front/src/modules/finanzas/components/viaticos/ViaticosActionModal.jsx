@@ -26,9 +26,9 @@ function ViaticosActionModal({
   return (
     <Modal open={open} onClose={loading ? undefined : onClose} title={title} maxWidth="max-w-lg">
       <div className="space-y-4">
-        {description ? <p className="text-sm leading-6 text-fam-muted">{description}</p> : null}
+        {description ? <p className="text-sm leading-6 text-slate-600">{description}</p> : null}
         <label className="block">
-          <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-fam-muted">{label}</span>
+          <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-600">{label}</span>
           {multiline ? (
             <textarea
               rows={4}

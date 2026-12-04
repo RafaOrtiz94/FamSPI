@@ -1,7 +1,7 @@
 // Planes de la cuenta y su proyección: una cuenta puede tener varios (por año, trimestre, vendedor).
 // El plan seleccionado alimenta los indicadores de la cabecera y el FODA.
 import { useEffect, useState } from "react";
-import { FiPlus } from "react-icons/fi";
+import { FiBarChart2, FiFlag, FiPlus } from "react-icons/fi";
 import Modal from "../../../../core/ui/components/Modal";
 import { createAccountPlan, deleteAccountPlan, updateAccountPlan } from "../../../../core/api/crmFamApi";
 import { getUsers } from "../../../../core/api/usersApi";
@@ -105,19 +105,19 @@ function PlanFormModal({ accountId, plan, canEditSeller, onClose, onSaved }) {
 // Proyección del plan seleccionado. El pipeline sale del historial del vendedor, no de esta cuenta.
 export function PlanProjection({ stats, loading }) {
   if (loading) return <SkeletonRows rows={3} />;
-  if (!stats) return <p className="text-sm text-fam-muted">No se pudo cargar la proyección.</p>;
+  if (!stats) return <p className="text-sm text-slate-600">No se pudo cargar la proyección.</p>;
   const seller = stats.seller || {};
   const hasPlan = Boolean(stats.plan);
   const closed = Number(seller.won_count || 0) + Number(seller.lost_count || 0);
   const hasHistory = Number(seller.win_rate_pct) > 0;
   return (
     <div className="space-y-5">
-      <div className={cx("rounded-lg p-4", hasPlan && hasHistory ? "bg-fam-selected" : "bg-fam-subtle")}>
-        <p className="text-[13px] text-fam-muted">Pipeline a generar para cerrar la meta</p>
-        <p className="fam-numeric text-3xl font-semibold tracking-tight text-fam-text">
+      <div className={cx("rounded-lg p-4", hasPlan && hasHistory ? "bg-sky-50" : "bg-slate-50")}>
+        <p className="text-[13px] text-slate-600">Pipeline a generar para cerrar la meta</p>
+        <p className="fam-numeric text-3xl font-semibold tracking-tight text-slate-900">
           {hasPlan && hasHistory ? money(stats.required_pipeline_amount) : "—"}
         </p>
-        <p className="mt-1 text-[13px] text-fam-muted">
+        <p className="mt-1 text-[13px] text-slate-600">
           {!hasPlan
             ? "Crea un plan para calcularlo."
             : !hasHistory
@@ -160,24 +160,24 @@ export default function AccountPlans({ accountId, plans, loading, selectedPlanId
 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-      <Panel title="Planes" hint="Selecciona uno para ver su proyección" flush actions={<Btn variant="primary" size="sm" icon={FiPlus} onClick={() => setEditing({})}>Nuevo plan</Btn>}>
+      <Panel title="Planes" icon={FiFlag} tone="bg-emerald-50 text-emerald-600" hint="Selecciona uno para ver su proyección" flush actions={<Btn variant="primary" size="sm" icon={FiPlus} onClick={() => setEditing({})}>Nuevo plan</Btn>}>
         {loading ? (
           <SkeletonRows rows={3} />
         ) : plans.length === 0 ? (
           <EmptyState title="Esta cuenta no tiene planes" hint="Un plan fija la meta de ventas de un periodo y permite proyectar cuánto pipeline hay que generar." action={<Btn variant="primary" icon={FiPlus} onClick={() => setEditing({})}>Crear el primer plan</Btn>} />
         ) : (
-          <ul className="divide-y divide-fam-border">
+          <ul className="divide-y divide-slate-200">
             {plans.map((p) => {
               const selected = activeId === p.id;
               return (
-                <li key={p.id} className={cx("flex flex-wrap items-center gap-3 px-4 py-3 sm:px-5", selected && "bg-fam-selected")}>
+                <li key={p.id} className={cx("flex flex-wrap items-center gap-3 px-4 py-3 sm:px-5", selected && "bg-sky-50")}>
                   <button type="button" onClick={() => onSelect(p.id)} aria-pressed={selected} className="min-w-0 flex-1 text-left">
                     <span className="flex flex-wrap items-center gap-2">
-                      <span className="truncate text-sm font-medium text-fam-text">{p.name}</span>
+                      <span className="truncate text-sm font-medium text-slate-900">{p.name}</span>
                       <Badge tone={p.status === "active" ? "success" : "neutral"}>{p.status === "active" ? "Activo" : "Cerrado"}</Badge>
                     </span>
-                    <span className="mt-0.5 block text-[13px] text-fam-muted">
-                      <span className="fam-numeric text-fam-text">{money(p.target_amount)}</span> · {planPeriod(p)}{p.seller_name ? ` · ${p.seller_name}` : ""}
+                    <span className="mt-0.5 block text-[13px] text-slate-600">
+                      <span className="fam-numeric text-slate-900">{money(p.target_amount)}</span> · {planPeriod(p)}{p.seller_name ? ` · ${p.seller_name}` : ""}
                     </span>
                   </button>
                   <span className="flex shrink-0 gap-1">
@@ -191,7 +191,7 @@ export default function AccountPlans({ accountId, plans, loading, selectedPlanId
         )}
       </Panel>
 
-      <Panel title="Proyección comercial" hint={stats?.plan ? `${stats.plan.name} · ${planPeriod(stats.plan)}` : undefined}>
+      <Panel title="Proyección comercial" icon={FiBarChart2} hint={stats?.plan ? `${stats.plan.name} · ${planPeriod(stats.plan)}` : undefined}>
         <PlanProjection stats={stats} loading={statsLoading} />
       </Panel>
 

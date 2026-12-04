@@ -39,16 +39,17 @@ import SignatureWorkflowVerificationPage from "../modules/signature/pages/Signat
 
 const PurchasesWorkspace = lazy(() => import("../modules/shared/purchases-workspace/PurchasesWorkspace"));
 const ConsumablesControlPage = lazy(() => import("../modules/shared/consumables/ConsumablesControlPage"));
+const EstructuraCompaniaPage = lazy(() => import("../modules/shared/pages/EstructuraCompaniaPage"));
 const ProductInventoryPage = lazy(() => import("../modules/shared/product-inventory/ProductInventoryPage"));
 const DashboardGerencia = lazy(() => import("../modules/gerencia/Dashboard"));
 const PurchasesAlbumPage = lazy(() => import("../modules/gerencia/PurchasesAlbumPage"));
 const GerenciaControlPage = lazy(() => import("../modules/gerencia/GerenciaControlPage"));
 const DashboardFinanzas = lazy(() => import("../modules/finanzas/Dashboard"));
 const ViaticosWorkspace = lazy(() => import("../modules/finanzas/pages/ViaticosWorkspace"));
+const CreditRequestsPage = lazy(() => import("../modules/comercial/components/solicitudes/JefeFinancieroSolicitudesView"));
 const DashboardComercial = lazy(() => import("../modules/comercial/pages/Dashboard"));
 const SolicitudesPage = lazy(() => import("../modules/comercial/pages/Solicitudes"));
 const ClientesPage = lazy(() => import("../modules/comercial/pages/Clientes"));
-const NewClientRequest = lazy(() => import("../modules/comercial/pages/NewClientRequest"));
 const DeliveryCeilingsPage = lazy(() => import("../modules/comercial/pages/DeliveryCeilings"));
 const BusinessCaseTemplatePage = lazy(() => import("../modules/comercial/pages/BusinessCaseTemplatePage"));
 const BusinessCaseWorkspace = lazy(() => import("../modules/comercial/pages/BusinessCaseWorkspace"));
@@ -118,8 +119,6 @@ const CA0116Workspace = lazy(() => import("../modules/calidad/pages/CA0116Worksp
 const CA0117Workspace = lazy(() => import("../modules/calidad/pages/CA0117Workspace"));
 const QualityHrDocumentsPage = lazy(() => import("../modules/calidad/pages/QualityHrDocumentsPage"));
 const DashboardLogistica = lazy(() => import("../modules/logistica/Dashboard"));
-const ClientRequests = lazy(() => import("../modules/backoffice/pages/ClientRequests"));
-const ClientRequestReview = lazy(() => import("../modules/backoffice/pages/ClientRequestReview"));
 const DeterminationsCatalog = lazy(() => import("../modules/operaciones/pages/DeterminationsCatalog"));
 const AsistenciaReportes = lazy(() => import("../modules/talento/pages/AsistenciaReportes"));
 const TeamLiveMapPage = lazy(() => import("../modules/shared/pages/TeamLiveMapPage"));
@@ -312,6 +311,10 @@ const AppRoutes = () => {
             <Route path="/dashboard/gerencia/control" element={<GerenciaControlPage />} />
           </Route>
           <Route path="/dashboard/finanzas" element={<DashboardFinanzas />} />
+          {/* Decidir credito F.VE-02: solo jefe_financiero (mismo guard que el backend). */}
+          <Route element={<ProtectedRoute allowedRoles={["jefe_financiero"]} />}>
+            <Route path="/dashboard/finanzas/creditos" element={<CreditRequestsPage />} />
+          </Route>
           <Route element={<ProtectedRoute allowedRoles={commercialDashboardRoles} />}>
             <Route path="/dashboard/comercial" element={<DashboardComercial />} />
           </Route>
@@ -341,7 +344,8 @@ const AppRoutes = () => {
               <Route path="/dashboard/comercial/clientes" element={<ClientesPage />} />
               <Route path="/dashboard/comercial/planificacion" element={<PlanificacionMensual />} />
             </Route>
-            <Route path="/dashboard/comercial/new-client-request" element={<NewClientRequest />} />
+            {/* Antes era una pagina aparte; ahora el formulario se abre dentro de Gestion de clientes. */}
+            <Route path="/dashboard/comercial/new-client-request" element={<Navigate to="/dashboard/comercial/clientes?nuevo=1" replace />} />
             <Route path="/dashboard/comercial/equipment-purchases" element={<LegacyPublicPurchaseRedirect />} />
             <Route path="/dashboard/comercial/delivery-ceilings" element={<DeliveryCeilingsPage />} />
             <Route path="/dashboard/comercial/famsheets" element={<OpportunitiesPage />} />
@@ -653,6 +657,7 @@ const AppRoutes = () => {
           </Route>
           <Route path="/dashboard/operaciones/determinaciones" element={<DeterminationsCatalog />} />
           <Route path="/dashboard/links-interes" element={<LinksInteres />} />
+          <Route path="/dashboard/estructura" element={<EstructuraCompaniaPage />} />
 
           {/* Subrutas Operaciones - Compras Privadas */}
           <Route element={<ProtectedRoute allowedRoles={["jefe_operaciones", "jefe_de_operaciones"]} />}>
@@ -838,8 +843,9 @@ const AppRoutes = () => {
               />
             )}
           >
-            <Route path="/dashboard/backoffice/client-requests" element={<ClientRequests />} />
-            <Route path="/dashboard/backoffice/client-request/:id" element={<ClientRequestReview />} />
+            {/* Las solicitudes de clientes viven ahora en la pestaña "Solicitudes" de Gestion de clientes. */}
+            <Route path="/dashboard/backoffice/client-requests" element={<Navigate to="/dashboard/backoffice/clientes?tab=solicitudes" replace />} />
+            <Route path="/dashboard/backoffice/client-request/:id" element={<Navigate to="/dashboard/backoffice/clientes?tab=solicitudes" replace />} />
             <Route path="/dashboard/backoffice/clientes" element={<ClientesPage />} />
             <Route
               element={(

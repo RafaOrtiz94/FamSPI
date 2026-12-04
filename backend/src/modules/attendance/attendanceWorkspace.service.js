@@ -300,6 +300,12 @@ const withReportOvertime = (metrics, totals) => ({
   ...metrics,
   declared_overtime_seconds: totals ? totals.declaredSeconds : 0,
   report_overtime_seconds: totals ? totals.netSeconds : 0,
+  // Desglose de la misma regla del informe: marcacion, salidas operacionales y teletrabajo nunca se mezclan.
+  system_overtime_seconds: totals ? totals.systemSeconds : 0,
+  operational_overtime_seconds: totals ? totals.operationalSeconds : 0,
+  telework_overtime_seconds: totals ? totals.teleworkSeconds : 0,
+  kpi_only_overtime_seconds: totals ? totals.kpiOnlySeconds : 0,
+  payable_overtime_seconds: totals ? totals.payableSeconds : 0,
 });
 
 const buildBaseMetrics = () => ({
@@ -509,6 +515,7 @@ const buildOverviewSummary = ({ collaborators = [], breaches = [], metricsByUser
   let operationalHours = 0;
   let unexpectedExits = 0;
   let collaboratorsWithBreaches = 0;
+  const breakdown = Object.fromEntries(["system_overtime_seconds","operational_overtime_seconds","telework_overtime_seconds","kpi_only_overtime_seconds","payable_overtime_seconds"].map((key) => [key, 0]));
 
   collaborators.forEach((collaborator) => {
     const metrics = metricsByUser.get(Number(collaborator.user_id)) || buildBaseMetrics();
@@ -516,6 +523,7 @@ const buildOverviewSummary = ({ collaborators = [], breaches = [], metricsByUser
     realOvertimeSeconds += Number(metrics.real_overtime_seconds || 0);
     declaredOvertimeSeconds += Number(metrics.declared_overtime_seconds || 0);
     reportOvertimeSeconds += Number(metrics.report_overtime_seconds || 0);
+    Object.keys(breakdown).forEach((key) => { breakdown[key] += Number(metrics[key] || 0); });
     operationalHours += Number(metrics.operational_hours || 0);
     unexpectedExits += Number(metrics.unexpected_exits || 0);
     if (Number(metrics.breaches_total || 0) > 0) collaboratorsWithBreaches += 1;
@@ -529,6 +537,7 @@ const buildOverviewSummary = ({ collaborators = [], breaches = [], metricsByUser
     real_overtime_seconds: realOvertimeSeconds,
     declared_overtime_seconds: declaredOvertimeSeconds,
     report_overtime_seconds: reportOvertimeSeconds,
+    ...breakdown,
     operational_hours: Number(operationalHours.toFixed(2)),
     unexpected_exits: unexpectedExits,
   };
@@ -676,6 +685,9 @@ const getAttendanceWorkspaceCollaborator = async (userId, filters = {}, requeste
     data: {
       collaborator,
       summary: withReportOvertime(buildMetricsFromRows(rows, justifications), reportOvertime.get(Number(userId))),
+      // Un registro por salida, teletrabajo o marcacion con horas extras; y las salidas sin regreso a tiempo.
+      overtime_records: reportOvertime.get(Number(userId))?.rows || [],
+      overtime_open_exits: reportOvertime.get(Number(userId))?.openExits || [],
       rows,
       incidents,
       permissions,

@@ -66,7 +66,7 @@ No es un redirect HTTP — es el mismo Express router montado dos veces. Ambos p
 | POST | `/:id/links` | `linkProcess` | WRITE |
 | DELETE | `/:id/links/:linkId` | `unlinkProcess` | WRITE |
 
-**Fix aplicado**: se agregó `PUT /:id/rating` (`updateRating` en controller/service) para atender la llamada que hace el frontend (`opportunitiesApi.js`, función `updateRating`, usada por `guardarCriterio` en `OpportunityWorkspace.jsx`). Los 5 criterios S/N/D (`tiene_presupuesto`, `tiene_acceso`, `entiende_proceso_compra`, `relacion_con_eb`, `tiene_coach`) se guardan como dato informativo en la nueva columna `opportunity_rating.manual_criteria` (JSONB, migración `283_opportunity_rating_manual_criteria.sql`) — **no** alteran `total_score`, que sigue siendo 100% calculado por `refreshRating()` a partir de señales reales. El endpoint guarda `manual_criteria` y dispara `refreshRating()` antes de devolver el detalle actualizado, para que el score que ve el usuario siga siendo el real.
+**Esquema real (verificado en Neon prod y staging, 2026-12-02)**: rige la migración 190, no la 189 ni la 283. `opportunity_rating` tiene 5 columnas S/N/D (`tiene_presupuesto`, `tiene_acceso`, `entiende_proceso_compra`, `relacion_con_eb`, `tiene_coach`) y `puntuacion` GENERATED (20 por cada S). No existen `has_*`, `total_score` ni `manual_criteria`. `PUT /:id/rating` escribe esas columnas directamente; `refreshRating()` solo asegura la fila. La API sigue devolviendo `total_score` como alias de `puntuacion`. Antes de este fix el servicio usaba las columnas de la 189 y FamSheets fallaba con `column r.has_coach does not exist`.
 
 ## 4. Flujo principal
 
@@ -77,7 +77,7 @@ No es un redirect HTTP — es el mismo Express router montado dos veces. Ambos p
 4. Se registran competidores con 5 scores (relationship/technical/price/service/evidence, 0-10 cada uno).
 5. Se crean acciones de mitigación (`bs_action_item`), opcionalmente ligadas a una `opportunity_flag`; si tienen `assignee_user_id` disparan notificación (`bluesheet_action_assigned`).
 6. Se dejan comentarios de coaching (`bs_comment`), con menciones (`mention_user_ids`) que disparan notificación (`bluesheet_comment_mention`).
-7. Tras **cada** mutación de influencias/flags/competidores/acciones o de `singular_objective`, se recalcula `opportunity_rating` vía `refreshRating()`: 5 criterios booleanos (has_economic_buyer, has_coach, has_competition_strategy, has_red_flag_mitigation, has_clear_objective), cada uno vale 20 puntos → `total_score` es una columna `GENERATED ALWAYS` en Postgres (no se calcula en JS, se computa en la fila).
+7. Tras cada mutación se llama `refreshRating()`, que solo asegura la fila de `opportunity_rating`; la puntuación sale de los 5 criterios S/N/D (`puntuacion` GENERATED).
 8. Toda mutación relevante (`create`, `update`, `link_process`, `unlink_process`) crea un `opportunity_snapshot` (histórico JSONB, tabla append-only, sin límite de retención visible en el service — se lee con `LIMIT 20` en el detalle).
 9. Opcionalmente se vincula (`POST /:id/links`) un expediente existente: Business Case (`bc_master`), compra privada (`private_purchase_requests`) o compra pública (`equipment_purchase_requests`), vía `process_type` polimórfico. El lookup (`lookupProcessByTypeAndId`) valida contra `PROCESS_TYPE_TO_TABLE` y trae datos resumidos (cliente, título, monto/estado) para importar campos.
 10. Sincronización CRM opcional: si `isCrmSyncEnabled()` (config `crmDb.js`) está activo, cada `create`/`update` de oportunidad encola un evento `crm.opportunity.sync` vía `enqueueIntegrationEvent` (outbox pattern, `integrationOutbox.service.js`). Falla silenciosamente (solo `logger.warn`) si el encolado falla — no bloquea la operación principal.
@@ -93,7 +93,7 @@ Migración de origen: `backend/migrations/189_bluesheet_foundation.sql` (toda la
 - `accounts` — cuentas prospecto (UUID PK), opcionalmente ligada a `clients(id)` (INTEGER)
 - `contacts` — contactos por cuenta
 - `opportunity` — tabla principal (UUID PK), `owner_id INTEGER NOT NULL REFERENCES users(id)`
-- `opportunity_rating` — 1:1 con `opportunity`, `total_score` es columna `GENERATED ALWAYS AS (...) STORED` (no editable directamente)
+- `opportunity_rating` — 1:1 con `opportunity`; 5 criterios S/N/D y `puntuacion` GENERATED ALWAYS (migración 190)
 - `buying_influence` — influencias compradoras por oportunidad
 - `red_flag_templates` / `opportunity_flag` — catálogo y banderas reales (banderas también se autogeneran, ver flujo)
 - `competitor_catalog` / `competitor` — catálogo y competidores por oportunidad
@@ -154,9 +154,9 @@ Estándar del sistema: `verifyToken` (aplicado con `router.use`) → `requireRol
 4. **No confundir con `spi_front/src/modules/crm-fam/pages/OpportunitiesPage.jsx`**: existe un archivo con el mismo nombre `OpportunitiesPage.jsx` pero en el módulo `crm-fam` (montado en `/dashboard/crm-fam/opportunities`), que es una vista de solo lectura del CRM externo sincronizado — no tiene relación de código con `comercial/pages/OpportunitiesPage.jsx` aunque comparta tablas de base de datos (ver sección 6).
 
 ## 10. Riesgos y notas técnicas
-- **Bug corregido**: `OpportunityWorkspace.jsx` (función `guardarCriterio`, línea ~408) llama `updateRating(id, nueva)` → `PUT /famsheets/:id/rating`. Antes, esa ruta no existía y la llamada fallaba con 404. Ahora existe (`updateOpportunityRating` en el service) y persiste los 5 criterios en `opportunity_rating.manual_criteria` (JSONB, migración 283) sin tocar `total_score`, que sigue viniendo 100% de `refreshRating()` (datos reales: influencias, coach, competidores, flags, objetivo). **Requiere aplicar manualmente la migración `283_opportunity_rating_manual_criteria.sql` en el ambiente** (no hay runner automático) antes de que el endpoint funcione — sin esa columna el `INSERT ... manual_criteria` fallará.
+- **Bug corregido (2026-12-02)**: ver la nota de esquema real arriba; la migración 283 no se aplicó y ya no es necesaria.
 - Tres listas de roles distintas y no sincronizadas conviven en este módulo: `OPPORTUNITY_READ_ROLES`/`OPPORTUNITY_WRITE_ROLES` (routes), `MANAGER_ROLES` (service), `managerRoles` (frontend `OpportunitiesPage.jsx`). Ninguna reutiliza `ROLE_GROUPS.comercial` de `middlewares/roles.js`. Si se agrega un rol comercial nuevo al grupo central, este módulo no lo hereda automáticamente — hay que tocar las 3 listas a mano.
-- `opportunity_rating.total_score` es una columna generada por Postgres (`GENERATED ALWAYS AS ... STORED`); no se puede hacer `UPDATE` directo sobre ella ni calcularla en JS. El endpoint `/rating` respeta esto: solo escribe `manual_criteria` y dispara `refreshRating()`.
+- `opportunity_rating.puntuacion` es columna generada; no se escribe directo.
 - El trigger de auto-generación de banderas por euforia/pánico vive en SQL (`bs_handle_euphoria_red_flag`), invisible si solo se audita `opportunities.service.js`.
 - **Bug corregido**: `deleteComment` ahora recibe `actorUser` (controller pasa `req.user`) y valida ownership — solo el autor (`author_user_id === actor.id`) o un rol de `MANAGER_ROLES` puede borrar un comentario ajeno; de lo contrario lanza error (→ 403 vía `resolveBadRequestStatus`, que ahora mapea mensajes con "permiso"/"autoriz" a 403).
 - `linkProcess` calcula un `patch.title` a partir del expediente vinculado pero nunca lo aplica (variable `patch` se construye y se descarta, no hay `UPDATE` con ella) — código muerto dentro del método.

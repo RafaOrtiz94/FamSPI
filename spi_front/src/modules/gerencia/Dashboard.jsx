@@ -6,7 +6,6 @@ import {
   FiClipboard, FiClock, FiDownload, FiFileText, FiGrid, FiLayers, FiMapPin, FiPenTool, FiRefreshCw,
   FiShield, FiShoppingCart, FiUserCheck, FiUserPlus, FiUsers, FiZap,
 } from "react-icons/fi";
-import { DashboardLayout } from "../../core/ui/layouts/DashboardLayout";
 import BusinessCasePendingWidget from "../../core/ui/widgets/BusinessCasePendingWidget";
 import Modal from "../../core/ui/components/Modal";
 import { EmptyIllustrated, HeroButton, PageHero, QuickLinks, SectionCard, StatTile, fadeUp } from "../../core/ui/components/PageKit";
@@ -218,7 +217,7 @@ export default function GerenciaDashboard() {
   }, [nonCompliance]);
 
   return (
-    <DashboardLayout includeWidgets={false}>
+    <>
       <div ref={reportRef} className="flex flex-col gap-5">
         <PageHero
           eyebrow="Gerencia General"
@@ -240,7 +239,7 @@ export default function GerenciaDashboard() {
 
         {error && <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</div>}
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <StatTile index={0} loading={loading && !home} icon={FiZap} tone="bg-blue-50 text-blue-600" label="Por decidir" value={home?.pending_total ?? 0} hint="Decisiones que solo tú tomas" onClick={() => document.getElementById("gerencia-te-toca")?.scrollIntoView({ behavior: "smooth" })} />
           <StatTile index={1} loading={loading && !home} icon={FiShoppingCart} tone="bg-sky-50 text-sky-600" label="Compras en curso" value={purchases.active ?? 0} hint={`${purchases.delivered_month ?? 0} entregadas en ${month}`} onClick={() => navigate("/dashboard/purchases/workspace")} />
           <StatTile index={2} loading={loading && !home} icon={FiMapPin} tone="bg-emerald-50 text-emerald-600" label="Cumplimiento comercial" value={`${commercial.coverage ?? 0}%`} hint={`Clientes visitados en ${month}`} onClick={() => navigate("/dashboard/comercial/aprobaciones-planificacion")} />
@@ -431,6 +430,6 @@ export default function GerenciaDashboard() {
           </div>
         </div>
       </Modal>
-    </DashboardLayout>
+    </>
   );
 }
