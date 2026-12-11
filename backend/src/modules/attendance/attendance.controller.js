@@ -39,7 +39,6 @@ const notificationManager = require("../notifications/notificationManager");
 const { createTimeOffEvent } = require("../../utils/calendar");
 const { ensureFolderPath, uploadFileToDrive } = require("../../utils/drive");
 const viaticosService = require("../viaticos/viaticos.service");
-const birthdayBenefitService = require("./attendanceBirthdayBenefit.service");
 const { getMonthlyPunctualitySummary } = require("./attendancePunctuality.service");
 const {
   getApprovedRequestForMarking,
@@ -208,6 +207,8 @@ const findActiveFieldVisitForUser = async ({ userEmail, businessDate }) => {
           cvl.id,
           cvl.client_request_id AS client_id,
           NULL::text AS prospect_name,
+          (SELECT cr.commercial_name FROM client_requests cr WHERE cr.id = cvl.client_request_id) AS client_name,
+          NULL::uuid AS lead_id,
           cvl.status,
           cvl.visit_date,
           cvl.hora_entrada AS entry_time,
@@ -224,6 +225,8 @@ const findActiveFieldVisitForUser = async ({ userEmail, businessDate }) => {
           pv.id,
           NULL::integer AS client_id,
           pv.prospect_name,
+          pv.prospect_name AS client_name,
+          pv.lead_id,
           pv.status,
           pv.visit_date,
           pv.check_in_time AS entry_time,
@@ -2137,117 +2140,6 @@ const getAttendanceWorkspaceOperationalExits = async (req, res) => {
   } catch (err) {
     logger.error({ err }, "Error obteniendo reporte de salidas operacionales");
     return res.status(err.status || 500).json({ ok: false, message: err.message || "Error obteniendo salidas operacionales" });
-  }
-};
-
-const getCollaboratorBirthdayBenefit = async (req, res) => {
-  try {
-    if (!hasHrDashboardAccess(req.user || {})) {
-      return res.status(403).json({
-        ok: false,
-        code: "ATTENDANCE_WORKSPACE_FORBIDDEN",
-        message: "No tienes permisos para consultar el beneficio de cumpleaños",
-      });
-    }
-    const userId = Number(req.params?.userId);
-    if (!Number.isInteger(userId) || userId <= 0) {
-      return res.status(400).json({ ok: false, message: "Usuario invalido" });
-    }
-    const summary = await birthdayBenefitService.getBirthdayBenefitSummaryForUser(userId);
-    return res.status(200).json({ ok: true, data: summary });
-  } catch (err) {
-    logger.error({ err }, "Error obteniendo beneficio de cumpleaños");
-    return res.status(err.status || 500).json({
-      ok: false,
-      message: err.message || "Error obteniendo beneficio de cumpleaños",
-    });
-  }
-};
-
-const generateCollaboratorBirthdayBenefitQr = async (req, res) => {
-  try {
-    if (!hasHrDashboardAccess(req.user || {})) {
-      return res.status(403).json({
-        ok: false,
-        code: "ATTENDANCE_WORKSPACE_FORBIDDEN",
-        message: "No tienes permisos para generar QR de cumpleaños",
-      });
-    }
-    const userId = Number(req.params?.userId);
-    if (!Number.isInteger(userId) || userId <= 0) {
-      return res.status(400).json({ ok: false, message: "Usuario invalido" });
-    }
-    const summary = await birthdayBenefitService.generateBirthdayBenefitQr({
-      targetUserId: userId,
-      actorUser: req.user || {},
-    });
-    return res.status(200).json({ ok: true, data: summary });
-  } catch (err) {
-    logger.error({ err }, "Error generando QR de cumpleaños");
-    return res.status(err.status || 500).json({
-      ok: false,
-      message: err.message || "Error generando QR de cumpleaños",
-    });
-  }
-};
-
-const validateBirthdayBenefitQr = async (req, res) => {
-  try {
-    const token = String(req.params?.token || "").trim();
-    if (!token) {
-      return res.status(400).json({ ok: false, message: "Token invalido" });
-    }
-    const summary = await birthdayBenefitService.getBirthdayBenefitByTokenForAccess({ token });
-    return res.status(200).json({ ok: true, data: summary });
-  } catch (err) {
-    logger.error({ err }, "Error validando QR de cumpleaños");
-    return res.status(err.status || 500).json({
-      ok: false,
-      message: err.message || "Error validando QR de cumpleaños",
-    });
-  }
-};
-
-const submitBirthdayBenefitEvidence = async (req, res) => {
-  try {
-    const token = String(req.params?.token || "").trim();
-    if (!token) {
-      return res.status(400).json({ ok: false, message: "Token invalido" });
-    }
-    const files = Array.isArray(req.files) ? req.files : [];
-    const summary = await birthdayBenefitService.submitBirthdayBenefitEvidence({
-      token,
-      actorUser: req.user || {},
-      files,
-    });
-    return res.status(200).json({ ok: true, data: summary });
-  } catch (err) {
-    logger.error({ err }, "Error subiendo evidencia de cumpleaños");
-    return res.status(err.status || 500).json({
-      ok: false,
-      message: err.message || "Error subiendo evidencia de cumpleaños",
-    });
-  }
-};
-
-const redeemBirthdayBenefit = async (req, res) => {
-  try {
-    const token = String(req.params?.token || "").trim();
-    if (!token) {
-      return res.status(400).json({ ok: false, message: "Token invalido" });
-    }
-    const summary = await birthdayBenefitService.redeemBirthdayBenefit({
-      token,
-      actorUser: req.user || {},
-      redeemDate: req.body?.redeemDate,
-    });
-    return res.status(200).json({ ok: true, data: summary });
-  } catch (err) {
-    logger.error({ err }, "Error canjeando beneficio de cumpleaños");
-    return res.status(err.status || 500).json({
-      ok: false,
-      message: err.message || "Error canjeando beneficio de cumpleaños",
-    });
   }
 };
 
@@ -5227,30 +5119,10 @@ const clockInField = async (req, res) => {
 
     if (!userId) return res.status(401).json({ ok: false, message: "No autorizado" });
 
-    const normalizedRole = String(role || "").toLowerCase();
-    const isCommercial = [
-      "comercial",
-      "acp_comercial",
-      "jefe_comercial",
-      "asesor_comercial",
-      "backoffice_comercial",
-      "backoffice",
-    ].includes(normalizedRole);
-    const isTech = [
-      "tecnico",
-      "ing_servicio",
-      "esp_app",
-      "jefe_tecnico",
-      "jefe_servicio",
-      "ti",
-      "jefe_ti",
-      "logistica",
-      "jefe_logistica",
-    ].includes(normalizedRole);
-
-    if (!isCommercial && !isTech) {
-      return res.status(403).json({ ok: false, message: "Solo personal de campo puede marcar visitas" });
-    }
+    // Toda persona puede abrir una salida operacional desde el widget, así que
+    // cualquiera puede marcar su llegada a destino, y a cualquier cliente
+    // aprobado: servicio, TI u operaciones visitan clientes sin tenerlos
+    // asignados ni en cronograma (tipo "Cliente sin cronograma").
 
     const now = resolveMarkTimestamp(req.body, new Date());
     const today = getBusinessDate(now);
@@ -5299,67 +5171,14 @@ const clockInField = async (req, res) => {
         });
       }
 
-      const normalizedEmail = String(email || "").trim().toLowerCase();
-      const isClientScopeManager = [
-        "jefe_comercial",
-        "acp_comercial",
-        "backoffice",
-        "backoffice_comercial",
-        "jefe_ti",
-        "jefe_logistica",
-        "gerencia",
-        "gerente",
-        "admin",
-        "administrador",
-        "ti",
-        "logistica",
-      ].includes(normalizedRole);
-
-      const clientAccessParams = [numericClientId];
-      let clientAccessQuery = `
-        SELECT cr.id
-        FROM client_requests cr
-        WHERE cr.id = $1
-          AND cr.status = 'approved'
-      `;
-
-      if (!isClientScopeManager) {
-        clientAccessParams.push(normalizedEmail);
-        clientAccessQuery += `
-          AND (
-            LOWER(COALESCE(cr.created_by, '')) = $2
-            OR EXISTS (
-              SELECT 1
-              FROM client_assignments ca
-              WHERE ca.client_request_id = cr.id
-                AND LOWER(COALESCE(ca.assigned_to_email, '')) = $2
-            )
-          )
-        `;
-      }
-
-      let clientAccess;
-      try {
-        clientAccess = await db.query(clientAccessQuery, clientAccessParams);
-      } catch (clientAccessErr) {
-        // Backward-compatible fallback for environments where client_assignments is not present yet.
-        if (!isClientScopeManager && clientAccessErr?.code === "42P01") {
-          clientAccess = await db.query(
-            `SELECT cr.id
-               FROM client_requests cr
-              WHERE cr.id = $1
-                AND cr.status = 'approved'
-                AND LOWER(COALESCE(cr.created_by, '')) = $2`,
-            [numericClientId, normalizedEmail]
-          );
-        } else {
-          throw clientAccessErr;
-        }
-      }
+      const clientAccess = await db.query(
+        `SELECT cr.id FROM client_requests cr WHERE cr.id = $1 AND cr.status = 'approved'`,
+        [numericClientId],
+      );
       if (!clientAccess.rows.length) {
-        return res.status(403).json({
+        return res.status(404).json({
           ok: false,
-          message: "No tienes acceso al cliente seleccionado para registrar esta visita.",
+          message: "El cliente seleccionado no existe o no está aprobado.",
         });
       }
       // ðŸ•µï¸ Cotejar con cronograma (Schedules)
@@ -5851,6 +5670,7 @@ const clockOutField = async (req, res) => {
 
     // Cumplimiento de cronograma: si la visita cerrada corresponde a un cliente/lead
     // planificado y aprobado, marcar la actividad de CRM-FAM vinculada como completada.
+    let crmOutcome = null;
     if (result?.rows?.length) {
       const closedVisitForLearning = result.rows[0];
       if (closedVisitForLearning?.client_request_id) {
@@ -5884,10 +5704,32 @@ const clockOutField = async (req, res) => {
               })
             : null;
 
+        // visit_log_id apunta a client_visit_logs: una visita de prospecto (prospect_visits) no lo lleva.
+        const visitLogId = closedVisit.client_request_id ? closedVisit.id || null : null;
         if (scheduledMatch?.crm_activity_id) {
-          await schedulesService.markCrmActivityCompleted(scheduledMatch.crm_activity_id, userId, {
-            visitLogId: closedVisit.id || null,
-          });
+          await schedulesService.markCrmActivityCompleted(scheduledMatch.crm_activity_id, userId, { visitLogId });
+        }
+
+        // "¿Cómo te fue?" al salir del cliente: resultado de la actividad CRM (la del cronograma o una
+        // visita nueva en la cuenta del cliente). Nunca bloquea la marcación.
+        const visitOutcome = req.body?.visit_outcome;
+        if (visitOutcome && typeof visitOutcome === "object" && (scheduledMatch?.crm_activity_id || closedVisit.client_request_id)) {
+          try {
+            const crmService = require("../crm-fam/crm.service");
+            const saved = await crmService.recordVisitOutcomeFromAttendance({
+              activityId: scheduledMatch?.crm_activity_id || null,
+              clientRequestId: closedVisit.client_request_id || null,
+              visitLogId,
+              visitedAt: closedVisit.hora_entrada || closedVisit.check_in_time || now,
+              outcome: visitOutcome,
+            }, req.user);
+            crmOutcome = saved
+              ? { saved: true, activity_id: saved.id, follow_up_activity_id: saved.follow_up_activity?.id || null }
+              : { saved: false };
+          } catch (outcomeError) {
+            crmOutcome = { saved: false };
+            logger.warn({ err: outcomeError?.message, userId }, "[ATTENDANCE] No se pudo registrar el resultado de la visita en CRM-FAM");
+          }
         }
       } catch (err) {
         logger.warn(
@@ -5984,6 +5826,7 @@ const clockOutField = async (req, res) => {
         : "Salida de visita registrada. La salida operacional queda abierta para continuar.",
       nextStep: returnToOffice ? "retorno_oficina_viaje" : "entrada_cliente",
       postVisitAction: resolvedPostVisitAction,
+      crmOutcome,
       data: {
         ...result.rows[0],
         operational_status: activeOperational
@@ -8381,7 +8224,31 @@ const getMyWeeklyFuel = async (req, res) => {
   }
 };
 
+/**
+ * GET /attendance/visit-clients
+ * Clientes aprobados (id, nombre, ciudad) para el tipo de visita
+ * "Cliente sin cronograma". Abierto a cualquier colaborador con sesión:
+ * solo expone nombre comercial y ciudad.
+ */
+const listVisitClients = async (_req, res) => {
+  try {
+    const { rows } = await db.query(`
+      SELECT cr.id, TRIM(cr.commercial_name) AS name, NULLIF(TRIM(cr.shipping_city), '') AS city
+        FROM client_requests cr
+       WHERE cr.status = 'approved'
+         AND LENGTH(TRIM(COALESCE(cr.commercial_name, ''))) > 1
+         AND UPPER(TRIM(cr.commercial_name)) !~ '^(CLIENTE( ID)? [0-9]{1,13}|RUC ODOO-.+)$'
+       ORDER BY LOWER(TRIM(cr.commercial_name)) ASC
+       LIMIT 5000`);
+    return res.json({ ok: true, data: rows });
+  } catch (error) {
+    logger.error({ err: error?.message }, "[ATTENDANCE] listVisitClients failed");
+    return res.status(500).json({ ok: false, message: "No se pudo cargar la lista de clientes" });
+  }
+};
+
 module.exports = {
+  listVisitClients,
   getMyWeeklyFuel,
   clockIn,
   clockOutLunch,
@@ -8432,9 +8299,4 @@ module.exports = {
   getGlobalRegularizationsPanel,
   updateLateJustification,
   applyEntryRegularization,
-  getCollaboratorBirthdayBenefit,
-  generateCollaboratorBirthdayBenefitQr,
-  validateBirthdayBenefitQr,
-  submitBirthdayBenefitEvidence,
-  redeemBirthdayBenefit,
 };

@@ -120,3 +120,6 @@ exports.getControlAssignments = async (req, res) => res.json({ ok: true, data: a
 exports.getControlBusinessCaseTimes = async (req, res) => res.json({ ok: true, data: await gerenciaControl.getBusinessCaseTimes({ months: req.query?.months }) });
 exports.getControlConsumableTimes = async (req, res) => res.json({ ok: true, data: await gerenciaControl.getConsumableTimes({ months: req.query?.months }) });
 exports.getControlCrm = async (req, res) => res.json({ ok: true, data: await gerenciaControl.getCrm(req.user) });
+const gerenciaTeam = require("./gerenciaTeam.service");
+exports.getControlTeam = async (req, res) => res.json({ ok: true, data: await gerenciaTeam.getTeamActivity({ period: req.query?.period, month: req.query?.month, department: req.query?.department }) });
+exports.getControlTeamPerson = async (req, res) => res.json({ ok: true, data: await gerenciaTeam.getPersonActivity(req.params.userId, { period: req.query?.period, month: req.query?.month }) });

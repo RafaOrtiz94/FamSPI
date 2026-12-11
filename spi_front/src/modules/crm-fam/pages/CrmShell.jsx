@@ -19,6 +19,7 @@ const PRIMARY = [
   { key: "day", label: "Mi día", path: BASE, exact: true },
   { key: "leads", label: "Leads", path: `${BASE}/leads` },
   { key: "opps", label: "Embudo", path: `${BASE}/opportunities` },
+  { key: "plans", label: "Planes", path: `${BASE}/plans` },
   { key: "accounts", label: "Cuentas", path: `${BASE}/accounts` },
   { key: "contacts", label: "Contactos", path: `${BASE}/contacts` },
   { key: "activities", label: "Actividades", path: `${BASE}/activities` },

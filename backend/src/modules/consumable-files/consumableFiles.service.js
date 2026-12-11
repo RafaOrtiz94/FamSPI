@@ -23,6 +23,15 @@ const FILE_EDIT_ROLES = new Set([
   "acp_comercial",
 ]);
 
+// jefe_comercial con clientes propios: puede pedir en los expedientes que creo o donde es el asesor.
+const isOwnFileOf = (user, file) => {
+  const uid = Number(user?.id);
+  return Number.isInteger(uid) && uid > 0
+    && (Number(file?.created_by) === uid || Number(file?.metadata?.standalone?.advisor_user_id) === uid);
+};
+const canOrderOnFile = (user, file) =>
+  hasAnyRole(user, FILE_EDIT_ROLES) || (hasAnyRole(user, new Set(["jefe_comercial"])) && isOwnFileOf(user, file));
+
 // Decision de negocio (2026-11-25): pedidos = comercial; egreso + factura = backoffice_comercial
 // (con inventario del ERP recien cargado); despacho fisico = jefe_logistica;
 // administracion (excedentes y cancelaciones) = operaciones.
@@ -884,6 +893,14 @@ async function buildFileSummary(consumableFileId, client = null) {
 
 // Comercial/asesor solo acceden a sus expedientes (creados por ellos o donde son el asesor).
 // Se aplica a todas las rutas por expediente, seccion, linea u orden (router.param).
+// Egreso traido del Sheets (fecha anterior a la importacion del libro): ya se facturo fuera de SPI.
+// No entra en "Por facturar" ni ofrece registrar factura (corte 2026-12-08).
+const FROM_SHEETS_SQL = `EXISTS (SELECT 1 FROM public.consumable_orders lo
+    JOIN public.consumable_files lf ON lf.id = lo.consumable_file_id
+   WHERE lo.id = dl.consumable_order_id AND lf.metadata ? 'legacy_import'
+     AND dl.dispatched_at <= COALESCE((lf.metadata->'legacy_import'->>'reimported_at')::timestamptz,
+                                     (lf.metadata->'legacy_import'->>'imported_at')::timestamptz))`;
+
 const OWNER_LOOKUP_SQL = {
   id: "SELECT f.created_by, f.metadata->'standalone'->>'advisor_user_id' AS advisor FROM public.consumable_files f WHERE f.id::text = $1",
   sectionId: "SELECT f.created_by, f.metadata->'standalone'->>'advisor_user_id' AS advisor FROM public.consumable_file_sections s JOIN public.consumable_files f ON f.id = s.consumable_file_id WHERE s.id::text = $1",
@@ -933,6 +950,7 @@ async function listFilesOverview({ user = null } = {}) {
          JOIN public.consumable_orders o ON o.id = dl.consumable_order_id
          LEFT JOIN public.consumable_dispatch_invoices inv ON inv.dispatch_batch_id = dl.dispatch_batch_id
         WHERE dl.sent_units > 0 AND dl.dispatch_batch_id IS NOT NULL AND inv.dispatch_batch_id IS NULL
+          AND NOT ${FROM_SHEETS_SQL}
         GROUP BY o.consumable_file_id
      ),
      ship_summary AS (
@@ -1239,9 +1257,11 @@ async function getFileDetail(fileId, client = null) {
     `SELECT
        l.*,
        s.area_code,
-       s.label AS section_label
+       s.label AS section_label,
+       cc.supplier_code AS product_code
      FROM public.consumable_file_lines l
      INNER JOIN public.consumable_file_sections s ON s.id = l.consumable_file_section_id
+     LEFT JOIN public.catalog_consumables cc ON cc.id = l.catalog_consumable_id
      WHERE s.consumable_file_id = $1
      ORDER BY s.sort_order ASC,
        CASE l.item_type
@@ -1283,16 +1303,32 @@ async function getFileDetail(fileId, client = null) {
               r.received_lines AS receipt_received_lines, r.resolution AS receipt_resolution,
               r.resolution_notes AS receipt_resolution_notes, r.resolved_at AS receipt_resolved_at,
               inv.invoice_number, inv.invoice_date, inv.invoiced_at, iu.fullname AS invoiced_by_name,
+              ${FROM_SHEETS_SQL} AS from_sheets,
               sh.status AS shipment_status, sh.shipped_at AS shipment_shipped_at, sh.ship_date AS shipment_ship_date,
               sh.ship_notes AS shipment_notes, shu.fullname AS shipment_shipped_by_name, sh.egreso_at AS shipment_egreso_at,
               sh.egreso_pdf_file_id, sh.egreso_pdf_file_name, sh.egreso_pdf_url,
               sh.egreso_pdf_uploaded_at, epu.fullname AS egreso_pdf_uploaded_by_name,
               vc.supplier_code AS version_code, vc.version AS version_label,
-              ep.presentation_kind AS erp_kind, ep.base_units_per_erp_unit::float AS erp_factor,
+              -- Sin presentacion revisada (p. ej. sueltas -FAM de Silver): la equivalencia sale de la linea del egreso de Silver.
+              COALESCE(ep.presentation_kind, CASE WHEN sx.factor IS NOT NULL THEN CASE WHEN dl.erp_product_code ~* '-FAM[0-9]*$' THEN 'unit' ELSE 'kit' END END) AS erp_kind,
+              COALESCE(ep.base_units_per_erp_unit::float, sx.factor) AS erp_factor,
+              -- Nombre de Silver de las sueltas (-FAM1/-FAM2 traen el nivel: ".L1", "NIVEL 1"); del egreso o del inventario.
+              CASE WHEN dl.erp_product_code ~* '-FAM[0-9]*$' THEN COALESCE(
+                (SELECT sl.product_name FROM public.erp_dispatch_doc_lines sl WHERE sl.product_code = dl.erp_product_code AND sl.product_name IS NOT NULL LIMIT 1),
+                (SELECT pl.product_name FROM public.product_inventory_lots pl WHERE pl.product_code = dl.erp_product_code AND pl.product_name IS NOT NULL LIMIT 1)
+              ) END AS erp_name,
               ko.kit_product_code AS conversion_kit_code, ko.kits_opened AS conversion_kits, ko.units_left::float AS conversion_units_left, ko.unit_stock_before::float AS conversion_loose_before
          FROM public.consumable_dispatch_lines dl
          LEFT JOIN public.catalog_consumables vc ON vc.id = dl.catalog_consumable_id
          LEFT JOIN public.product_inventory_presentations ep ON ep.product_code = dl.erp_product_code
+         LEFT JOIN LATERAL (
+           SELECT (sl.base_units / NULLIF(sl.quantity, 0))::float AS factor
+             FROM public.erp_dispatch_docs sd
+             JOIN public.erp_dispatch_doc_lines sl ON sl.doc_id = sd.id AND sl.product_code = dl.erp_product_code
+            WHERE ep.product_code IS NULL AND dl.dispatch_batch_id IS NOT NULL AND sl.base_units IS NOT NULL
+              AND dl.dispatch_batch_id = ANY(sd.dispatch_batch_ids || sd.dispatch_batch_id)
+            LIMIT 1
+         ) sx ON TRUE
          LEFT JOIN public.consumable_kit_openings ko ON ko.dispatch_line_id = dl.id
          LEFT JOIN public.users u ON u.id = dl.dispatched_by
          LEFT JOIN public.consumable_dispatch_receipts r ON r.dispatch_batch_id = dl.dispatch_batch_id
@@ -1327,6 +1363,7 @@ async function getFileDetail(fileId, client = null) {
       item_type: line.item_type,
       source_type: line.source_type,
       catalog_consumable_id: line.catalog_consumable_id || null,
+      product_code: line.product_code || null,
       equipment_id: line.equipment_id || null,
       presentation_unit: line.presentation_unit,
       units_per_box: Number(line.units_per_box || 0),
@@ -1340,7 +1377,7 @@ async function getFileDetail(fileId, client = null) {
       available_units: availableUnits,
       base_consumed_units: baseConsumed,
       carryover_units: carryoverUnits,
-      order_units: buildOrderUnits(line.units_per_box, unitFactorByCatalog.get(Number(line.catalog_consumable_id))),
+      order_units: buildOrderUnits(line.units_per_box, unitFactorByCatalog.get(Number(line.catalog_consumable_id)), line.item_type),
       // Solo los reactivos se cuentan en determinaciones; calibradores, controles y materiales en unidades.
       base_unit_label: unitFactorByCatalog.get(Number(line.catalog_consumable_id)) === 1 || normalizeItemType(line.item_type) !== "reactivo" ? "unidades" : "det",
     };
@@ -1374,6 +1411,28 @@ async function getFileDetail(fileId, client = null) {
     orderLinesByOrder.get(orderId).push(enrichedLine);
     dispatchedTotalsByOrderLine.set(enrichedLine.id, 0);
     carriedTotalsByOrderLine.set(enrichedLine.id, 0);
+  }
+
+  // Lineas del egreso de Silver que no se registraron en ningun pedido (producto fuera del expediente):
+  // se muestran en la tarjeta del egreso, solo como informacion.
+  const batchIds = [...new Set(dispatchLines.map((row) => row.dispatch_batch_id).filter(Boolean))];
+  const { rows: outsideRows } = batchIds.length
+    ? await queryWithClient(
+      client,
+      `SELECT DISTINCT b.batch_id::text AS batch_id, sl.id, sl.product_code, sl.product_name, sl.lot, sl.quantity::float AS quantity
+         FROM public.erp_dispatch_docs sd
+         CROSS JOIN LATERAL unnest(sd.dispatch_batch_ids || sd.dispatch_batch_id) AS b(batch_id)
+         JOIN public.erp_dispatch_doc_lines sl ON sl.doc_id = sd.id
+        WHERE b.batch_id = ANY($1::uuid[])
+          AND NOT EXISTS (SELECT 1 FROM public.consumable_dispatch_lines x
+                           WHERE x.dispatch_batch_id = ANY(sd.dispatch_batch_ids || sd.dispatch_batch_id)
+                             AND x.erp_product_code = sl.product_code)`,
+      [batchIds],
+    )
+    : { rows: [] };
+  const outsideByBatch = {};
+  for (const row of outsideRows) {
+    (outsideByBatch[row.batch_id] ||= []).push({ product_code: row.product_code, product_name: row.product_name || null, lot: row.lot || null, quantity: Number(row.quantity || 0) });
   }
 
   const dispatchByOrder = new Map();
@@ -1411,6 +1470,7 @@ async function getFileDetail(fileId, client = null) {
         invoiced_at: row.invoiced_at,
         invoiced_by_name: row.invoiced_by_name || null,
       } : null,
+      from_sheets: row.from_sheets === true,
       // Sin fila de despacho = egreso anterior al cambio de flujo (ya salio de bodega).
       shipment: {
         status: row.shipment_status || "shipped",
@@ -1438,6 +1498,7 @@ async function getFileDetail(fileId, client = null) {
       erp_product_code: row.erp_product_code || null,
       erp_kind: row.erp_kind || null,
       erp_factor: row.erp_factor || null,
+      erp_name: row.erp_name || null,
       conversion: row.conversion_kits ? { kit_code: row.conversion_kit_code, kits: Number(row.conversion_kits), units_left: Number(row.conversion_units_left || 0), loose_before: Number(row.conversion_loose_before || 0) } : null,
     });
     if (Number(row.sent_units || 0) > 0) {
@@ -1508,6 +1569,7 @@ async function getFileDetail(fileId, client = null) {
     })),
     orders: orders.map((order) => ({
       id: Number(order.id),
+      order_number: order.order_number == null ? null : Number(order.order_number),
       consumable_file_id: order.consumable_file_id,
       period: order.period,
       status: order.status,
@@ -1515,6 +1577,7 @@ async function getFileDetail(fileId, client = null) {
       dispatch_notes: order.dispatch_notes || null,
       extra_review_notes: order.extra_review_notes || null,
       cancellation_status: order.cancellation_status || "none",
+      stock_status: order.stock_status || null,
       cancellation_requested_by: order.cancellation_requested_by || null,
       cancellation_requested_at: order.cancellation_requested_at || null,
       cancellation_reason: order.cancellation_reason || null,
@@ -1529,6 +1592,7 @@ async function getFileDetail(fileId, client = null) {
       updated_at: order.updated_at,
       lines: orderLinesByOrder.get(Number(order.id)) || [],
       dispatches: dispatchByOrder.get(Number(order.id)) || [],
+      erp_outside_by_batch: outsideByBatch,
     })),
   };
 }
@@ -1563,16 +1627,21 @@ async function getUnitFactorMap(catalogIds = [], client = null) {
   return new Map(rows.map((row) => [Number(row.id), Number(row.unit_factor)]));
 }
 
-// Presentaciones en que el asesor puede pedir. El kit no se parte (como un cartucho de tinta: no se
-// entregan 4.000 de sus 5.000 paginas): se pide en kits completos. Solo si el ERP tiene un codigo de
-// unidad suelta revisado se puede pedir tambien por unidad.
-function buildOrderUnits(unitsPerBox, unitFactor) {
+// Presentaciones en que el asesor puede pedir. Reactivos: el kit no se parte (como un cartucho de tinta: no
+// se entregan 4.000 de sus 5.000 paginas), se piden en kits completos; por unidad solo si el ERP tiene un
+// codigo de unidad suelta revisado. Calibradores, controles y materiales se piden en unidades (1 = 1 frasco):
+// decision 2026-12-10, la bodega abre el kit al despachar.
+function buildOrderUnits(unitsPerBox, unitFactor, itemType = "reactivo") {
   const perKit = Number(unitsPerBox || 0);
   if (perKit <= 1) return [];
+  if (sellsByUnit(itemType)) return [{ mode: "unit", label: "Unidad", factor: 1, per_kit: round3(perKit) }];
   const kit = { mode: "kit", label: "Kit", factor: perKit };
   if (unitFactor > 0 && unitFactor < perKit) return [kit, { mode: "unit", label: "Unidad", factor: unitFactor, per_kit: round3(perKit / unitFactor) }];
   return [kit];
 }
+
+// Todo lo que no es reactivo se cuenta, se pide y se despacha por unidad (el kit se puede abrir).
+const sellsByUnit = (itemType) => normalizeItemType(itemType) !== "reactivo";
 
 const isWholeKits = (units, perKit) => {
   const kits = Number(units || 0) / Number(perKit || 1);
@@ -1688,6 +1757,10 @@ function buildControlLines(sections, orders, term = {}) {
       file_line_id: Number(line.id),
       section_label: section.label,
       catalog_consumable_id: line.catalog_consumable_id || null,
+      // Codigo Roche/ERP del catalogo: el mismo product_code del inventario de Silver.
+      product_code: line.product_code || null,
+      // Enlazado despues a mano por jefe de operaciones (se puede corregir desde Consumo y saldos).
+      linked_manually: Boolean(line.snapshot?.catalog_link),
       units_per_box: Number(line.units_per_box || 1),
       base_unit_label: line.base_unit_label || "det",
       item_name: line.item_name,
@@ -1737,6 +1810,7 @@ async function exportFileXlsx(fileId, user = null) {
   const linesById = new Map(detail.sections.flatMap((s) => s.lines).map((l) => [l.id, l]));
   const control = detail.control.map((row) => moneyOnly({
     Area: row.section_label,
+    Codigo: row.product_code || "",
     Item: row.item_name,
     Tipo: row.item_type,
     Maximo: row.max_units,
@@ -1831,6 +1905,67 @@ async function notifyExhaustedLines(detail, order = null) {
 
 // Precio contractual por linea. Los despachos ya registrados conservan su precio congelado;
 // solo los que nunca tuvieron precio toman este (primer precio cargado).
+// Enlace con el catalogo de una linea escrita a mano (sin catalog_consumable_id): sin el enlace la linea no
+// tiene codigo Roche/ERP ni stock de bodega. Solo cambia el enlace; maximo, unidades y pedidos quedan igual.
+// Se puede corregir un enlace hecho por esta accion, nunca el de una linea que vino del catalogo.
+async function linkLineToCatalog({ lineId, catalogId, user }) {
+  if (!hasAnyRole(user, PRICE_ROLES)) {
+    throw buildError("Solo jefe de operaciones puede enlazar items con el catalogo", { status: 403, code: "FORBIDDEN_CONSUMABLE_LINK" });
+  }
+  const targetId = Number(catalogId);
+  if (!Number.isInteger(targetId) || targetId <= 0) {
+    throw buildError("Elige un producto del catalogo", { status: 400, code: "INVALID_CATALOG_ID" });
+  }
+  const client = await db.getClient();
+  try {
+    await client.query("BEGIN");
+    const { rows: [line] } = await client.query(
+      `SELECT l.id, l.catalog_consumable_id, l.snapshot, s.consumable_file_id
+         FROM public.consumable_file_lines l
+         JOIN public.consumable_file_sections s ON s.id = l.consumable_file_section_id
+        WHERE l.id = $1 FOR UPDATE OF l`,
+      [lineId],
+    );
+    if (!line) throw buildError("Linea no encontrada", { status: 404, code: "CONSUMABLE_LINE_NOT_FOUND" });
+    const previousLink = line.snapshot?.catalog_link || null;
+    if (line.catalog_consumable_id && !previousLink) {
+      throw buildError("Este item ya viene enlazado al catalogo", { status: 409, code: "CONSUMABLE_LINE_ALREADY_LINKED" });
+    }
+    const { rows: [catalog] } = await client.query(
+      `SELECT id, name, supplier_code, (valid_to IS NOT NULL AND valid_to <= CURRENT_DATE) AS retired
+         FROM public.catalog_consumables WHERE id = $1`,
+      [targetId],
+    );
+    if (!catalog) throw buildError("Producto de catalogo no encontrado", { status: 404, code: "CATALOG_ITEM_NOT_FOUND" });
+    if (catalog.retired) {
+      throw buildError("Esa version del producto esta retirada; elige la vigente", { status: 400, code: "CATALOG_ITEM_RETIRED" });
+    }
+    const link = {
+      catalog_id: catalog.id,
+      name: catalog.name,
+      code: catalog.supplier_code || null,
+      by: user?.id || null,
+      at: new Date().toISOString(),
+      previous_catalog_id: line.catalog_consumable_id || null,
+    };
+    await client.query(
+      `UPDATE public.consumable_file_lines
+          SET catalog_consumable_id = $2,
+              snapshot = COALESCE(snapshot, '{}'::jsonb) || jsonb_build_object('catalog_link', $3::jsonb),
+              updated_at = NOW()
+        WHERE id = $1`,
+      [lineId, catalog.id, JSON.stringify(link)],
+    );
+    await client.query("COMMIT");
+    return getFileDetail(line.consumable_file_id);
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 async function setLinePrice({ lineId, unitPrice, user }) {
   if (!hasAnyRole(user, PRICE_ROLES)) {
     throw buildError("Tu rol no puede definir precios de consumibles", { status: 403, code: "FORBIDDEN_CONSUMABLE_PRICE" });
@@ -3342,7 +3477,7 @@ async function notifyOrderRecipients({ file, order, hasExtra, detail = null }) {
     await Promise.all(rows.map((user) => notificationManager.sendNotification({
       userId: user.id,
       customTitle: hasExtra ? "Pedido de consumibles con excedente" : "Nuevo pedido de consumibles",
-      customMessage: `Proceso: ${file.process_name}. Periodo: ${order.period}. Pedido #${order.id}. ${orderSummary}. Abrir: ${buildWorkspacePath(file)}`,
+      customMessage: `Proceso: ${file.process_name}. Periodo: ${order.period}. Pedido #${order.order_number ?? order.id}. ${orderSummary}. Abrir: ${buildWorkspacePath(file)}`,
       type: hasExtra ? "warning" : "info",
       source: "consumable_files_order",
       priority: 2,
@@ -3373,7 +3508,7 @@ async function notifyExtraReviewed({ file, order, decision, detail = null }) {
     const title = decision === "approved"
       ? "Excedente de consumibles aprobado"
       : "Excedente de consumibles rechazado";
-    const message = `Proceso: ${file.process_name}. Pedido #${order.id}. El excedente fue ${decision === "approved" ? "aprobado" : "rechazado"}. ${buildOrderLinesSummary(file, order, detail)}. Abrir: ${buildWorkspacePath(file)}`;
+    const message = `Proceso: ${file.process_name}. Pedido #${order.order_number ?? order.id}. El excedente fue ${decision === "approved" ? "aprobado" : "rechazado"}. ${buildOrderLinesSummary(file, order, detail)}. Abrir: ${buildWorkspacePath(file)}`;
     await Promise.all(Array.from(recipientIds).map((userId) => notificationManager.sendNotification({
       userId,
       customTitle: title,
@@ -3405,7 +3540,7 @@ async function notifyDispatchRegistered({ file, order, detail = null }) {
     await Promise.all(Array.from(recipientIds).map((userId) => notificationManager.sendNotification({
       userId,
       customTitle: "Despacho de consumibles registrado",
-      customMessage: `Proceso: ${file.process_name}. Pedido #${order.id}. Estado actual: ${String(order.status || "").replace(/_/g, " ")}. ${buildOrderLinesSummary(file, order, detail)}. Abrir: ${buildWorkspacePath(file)}`,
+      customMessage: `Proceso: ${file.process_name}. Pedido #${order.order_number ?? order.id}. Estado actual: ${String(order.status || "").replace(/_/g, " ")}. ${buildOrderLinesSummary(file, order, detail)}. Abrir: ${buildWorkspacePath(file)}`,
       type: order.status === "dispatched" ? "success" : "info",
       source: "consumable_files_dispatch",
       priority: 1,
@@ -3415,7 +3550,8 @@ async function notifyDispatchRegistered({ file, order, detail = null }) {
         order_status: order.status,
         workspace_path: buildWorkspacePath(file),
       },
-      email: true,
+      // Correo solo a quien pidio; operaciones y backoffice lo ven en push/SPI (evita saturar el correo).
+      email: String(userId) === String(order?.requested_by || ""),
       chat: false,
     })));
   } catch (error) {
@@ -3440,7 +3576,7 @@ async function createOrder({ fileId, period, notes = null, extraReason = null, l
       const ruc = clientId ? (await client.query("SELECT ruc_cedula FROM public.client_requests WHERE id = $1", [clientId])).rows[0]?.ruc_cedula : null;
       await erpCredit.assertClientCredit({ ruc, context: `SPI · pedido ${normalizeText(period) || ""} · expediente ${fileId}` });
     }
-    if (!hasAnyRole(user, FILE_EDIT_ROLES)) {
+    if (!canOrderOnFile(user, file)) {
       throw buildError("Tu rol no puede crear pedidos en este expediente", {
         status: 403,
         code: "FORBIDDEN_CONSUMABLE_ORDER_CREATE",
@@ -3496,7 +3632,7 @@ async function createOrder({ fileId, period, notes = null, extraReason = null, l
       const fileLine = fileLines.find((row) => Number(row.id) === requested.consumable_file_line_id);
       const perKit = Number(fileLine?.units_per_box || 0);
       if (requested.requested_new_units > 0 && perKit > 1 && !splittableInOrder.has(Number(fileLine.catalog_consumable_id))
-        && !isWholeKits(requested.requested_new_units, perKit)) {
+        && !sellsByUnit(fileLine.item_type) && !isWholeKits(requested.requested_new_units, perKit)) {
         throw buildError(`${fileLine.item_name} se pide en kits completos de ${round3(perKit)} ${normalizeItemType(fileLine.item_type) === "reactivo" ? "det" : "u"}: un kit no se puede partir`, {
           status: 400,
           code: "ORDER_PARTIAL_KIT",
@@ -3720,6 +3856,18 @@ async function reviewExtra({ orderId, decision, lines = [], notes = null, user }
         FOR UPDATE`,
       [orderId],
     );
+    // Lo nuevo del pedido (base + excedente aprobado) sale en kits completos, como al pedir:
+    // si la revision deja una fraccion de kit se redondea hacia abajo y lo sobrante vuelve al saldo.
+    const { rows: kitRows } = await client.query(
+      `SELECT ol.id, l.item_name, l.item_type, l.units_per_box, l.catalog_consumable_id
+         FROM public.consumable_order_lines ol
+         JOIN public.consumable_file_lines l ON l.id = ol.consumable_file_line_id
+        WHERE ol.consumable_order_id = $1`,
+      [orderId],
+    );
+    const kitByLine = new Map(kitRows.map((row) => [Number(row.id), row]));
+    const splittable = await getUnitFactorMap(kitRows.map((row) => row.catalog_consumable_id), client);
+    const adjustments = [];
     for (const line of orderLines) {
       const extraRequested = Number(line.extra_requested_units || 0);
       if (extraRequested <= 0) continue;
@@ -3730,16 +3878,28 @@ async function reviewExtra({ orderId, decision, lines = [], notes = null, user }
           ? Math.max(0, Math.min(extraRequested, Number(custom.approved_extra_units || 0)))
           : extraRequested;
       }
+      let baseUnits = Number(line.base_requested_units || 0);
+      const kit = kitByLine.get(Number(line.id));
+      const perKit = Number(kit?.units_per_box || 0);
+      if (perKit > 1 && !splittable.has(Number(kit.catalog_consumable_id)) && !sellsByUnit(kit.item_type) && !isWholeKits(baseUnits + approvedExtraUnits, perKit)) {
+        const wholeTotal = Math.floor((baseUnits + approvedExtraUnits) / perKit + 1e-6) * perKit;
+        const before = baseUnits + approvedExtraUnits;
+        if (wholeTotal >= baseUnits) approvedExtraUnits = round3(wholeTotal - baseUnits);
+        else { baseUnits = wholeTotal; approvedExtraUnits = 0; }
+        adjustments.push(`${kit.item_name}: ${round3(before)} -> ${round3(wholeTotal)} (kits completos de ${round3(perKit)})`);
+      }
       const nextStatus = approvedExtraUnits > 0 ? "approved" : "rejected";
       await client.query(
         `UPDATE public.consumable_order_lines
             SET approved_extra_units = $2,
                 extra_status = $3,
+                base_requested_units = $4,
                 updated_at = NOW()
           WHERE id = $1`,
-        [line.id, approvedExtraUnits, nextStatus],
+        [line.id, approvedExtraUnits, nextStatus, baseUnits],
       );
     }
+    const finalNotes = adjustments.length ? `${reviewNotes} · Ajustado a kits completos: ${adjustments.join("; ")}` : reviewNotes;
     await client.query(
       `UPDATE public.consumable_orders
           SET status = 'approved',
@@ -3750,7 +3910,7 @@ async function reviewExtra({ orderId, decision, lines = [], notes = null, user }
               extra_reviewed_at = NOW(),
               updated_at = NOW()
         WHERE id = $1`,
-      [orderId, user.id, reviewNotes],
+      [orderId, user.id, finalNotes],
     );
     await client.query("COMMIT");
     const detail = await getFileDetail(order.consumable_file_id);
@@ -3813,8 +3973,11 @@ function validateEgresoPdf({ base64, name, mimeType }) {
 }
 
 async function dispatchOrder({ orderId, lines = [], notes = null, egresoNumber = null, egresoDate = null, invoiceNumber = null, invoiceDate = null,
-  egresoPdfBase64 = null, egresoPdfName = null, egresoPdfMimeType = null, user }) {
-  if (!hasAnyRole(user, EGRESO_ROLES)) {
+  egresoPdfBase64 = null, egresoPdfName = null, egresoPdfMimeType = null, manualReason = null, erpDispatchId = null, erpAppend = false, user }) {
+  // erpDispatchId: egreso de Oracle Silver (ADR-005). La salida ya ocurrio en el ERP: sin PDF, sin comprobar el
+  // inventario contra la foto (el stock ya bajo) y los datos vienen de Silver. user.system = vinculacion automatica.
+  const fromSilver = erpDispatchId !== null && erpDispatchId !== undefined;
+  if (!(fromSilver && user?.system) && !hasAnyRole(user, EGRESO_ROLES)) {
     throw buildError("Solo backoffice comercial registra egresos", {
       status: 403,
       code: "FORBIDDEN_ORDER_EGRESO",
@@ -3857,9 +4020,27 @@ async function dispatchOrder({ orderId, lines = [], notes = null, egresoNumber =
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dispatchDay) || Number.isNaN(Date.parse(dispatchDay))) {
       throw buildError("Debes registrar la fecha del egreso", { status: 400, code: "EGRESO_DATE_REQUIRED" });
     }
-    const egresoPdf = validateEgresoPdf({ base64: egresoPdfBase64, name: egresoPdfName, mimeType: egresoPdfMimeType });
+    // El PDF ya no es obligatorio (decision 2026-12-10): si se adjunta, se valida y se guarda.
+    const egresoPdf = egresoPdfBase64 ? validateEgresoPdf({ base64: egresoPdfBase64, name: egresoPdfName, mimeType: egresoPdfMimeType }) : null;
+    let erpDoc = null;
+    if (fromSilver) {
+      const { rows: docRows } = await client.query("SELECT * FROM public.erp_dispatch_docs WHERE id = $1 FOR UPDATE", [erpDispatchId]);
+      erpDoc = docRows[0];
+      if (!erpDoc) throw buildError("Egreso de Silver no encontrado", { status: 404, code: "ERP_DISPATCH_NOT_FOUND" });
+      // erpAppend: segundo pedido de un reparto (el egreso ya quedo vinculado al primero en esta misma operacion).
+      if (erpDoc.match_status === "linked" && !erpAppend) throw buildError(`El egreso ${erpDoc.doc_type} ${erpDoc.doc_number} ya esta vinculado a otro pedido`, { status: 409, code: "ERP_DISPATCH_ALREADY_LINKED" });
+      if (erpDoc.status === "AN") throw buildError("El egreso esta anulado en Silver", { status: 409, code: "ERP_DISPATCH_ANNULLED" });
+    } else {
+      // Con Silver sincronizando, el egreso se vincula desde Silver; a mano solo con motivo (agente caido, etc.).
+      const { rows: syncRows } = await client.query(
+        "SELECT synced_at FROM public.erp_dispatch_sync_state WHERE id = 1 AND synced_at > NOW() - INTERVAL '30 minutes'",
+      ).catch(() => ({ rows: [] }));
+      if (syncRows.length && String(manualReason || "").trim().length < 10) {
+        throw buildError("Silver esta sincronizando: vincula el egreso desde Silver o explica por que lo registras a mano (minimo 10 caracteres)", { status: 400, code: "EGRESO_MANUAL_REASON_REQUIRED" });
+      }
+    }
     const inventory = await getEgresoInventoryCheck(orderId, client);
-    if (!inventory.ready) {
+    if (!fromSilver && !inventory.ready) {
       throw buildError("Sube el inventario del ERP actualizado antes de registrar el egreso: la ultima carga es anterior al pedido o al ultimo egreso.", {
         status: 409,
         code: "EGRESO_INVENTORY_OUTDATED",
@@ -3894,16 +4075,17 @@ async function dispatchOrder({ orderId, lines = [], notes = null, egresoNumber =
     }
     const batchId = uuidv4();
     const file = await getFileHeaderById(order.consumable_file_id, client);
-    const folderId = await ensureConsumableDriveFolder(file, client);
-    const storedEgresoPdf = await uploadBase64File(
-      `Egreso-${egreso.replace(/[^a-zA-Z0-9._-]/g, "-")}-${batchId}.pdf`,
-      egresoPdf.base64,
-      egresoPdf.mimeType,
-      folderId,
-    );
+    const storedEgresoPdf = egresoPdf
+      ? await uploadBase64File(
+        `Egreso-${egreso.replace(/[^a-zA-Z0-9._-]/g, "-")}-${batchId}.pdf`,
+        egresoPdf.base64,
+        egresoPdf.mimeType,
+        await ensureConsumableDriveFolder(file, client),
+      )
+      : null;
     const { rows: orderLines } = await client.query(
       `SELECT ol.*, COALESCE(l.unit_price, c.unit_price) AS current_unit_price,
-              l.catalog_consumable_id AS file_catalog_id, l.units_per_box AS file_units_per_box, l.item_name AS file_item_name
+              l.catalog_consumable_id AS file_catalog_id, l.units_per_box AS file_units_per_box, l.item_name AS file_item_name, l.item_type AS file_item_type
          FROM public.consumable_order_lines ol
          LEFT JOIN public.consumable_file_lines l ON l.id = ol.consumable_file_line_id
          LEFT JOIN public.catalog_consumables c ON c.id = l.catalog_consumable_id
@@ -3933,7 +4115,7 @@ async function dispatchOrder({ orderId, lines = [], notes = null, egresoNumber =
         if (sends && !part.lot && catalogId) missingLot.push({ catalogId: Number(catalogId), name: line.file_item_name });
       }
     }
-    if (missingLot.length) {
+    if (missingLot.length && !fromSilver) {
       const { rows: withLots } = await client.query(
         `SELECT DISTINCT l.catalog_consumable_id AS id
            FROM public.product_inventory_lots l
@@ -3950,7 +4132,39 @@ async function dispatchOrder({ orderId, lines = [], notes = null, egresoNumber =
         });
       }
     }
-    await validateErpDispatch(client, rowsByLine);
+    if (!fromSilver) await validateErpDispatch(client, rowsByLine);
+    // Sin codigo ERP revisado igual se respeta la existencia del CSV vigente por producto (como el modal):
+    // un producto que no figura en el inventario tiene 0 y no puede salir.
+    const plainNeed = new Map();
+    for (const line of orderLines) {
+      const catalogId = Number(line.file_catalog_id);
+      if (!catalogId) continue;
+      for (const part of rowsByLine.get(Number(line.id)) || []) {
+        if (part.erpProductCode || part.versionId || !(part.sentUnits > 0)) continue;
+        const entry = plainNeed.get(catalogId) || { units: 0, perBox: Number(line.file_units_per_box) > 0 ? Number(line.file_units_per_box) : 1, name: line.file_item_name };
+        entry.units += part.sentUnits;
+        plainNeed.set(catalogId, entry);
+      }
+    }
+    if (plainNeed.size && !fromSilver) {
+      const { rows: stockRows } = await client.query(
+        `SELECT catalog_id, SUM(stock)::float AS stock
+           FROM (SELECT l.catalog_consumable_id AS catalog_id, l.product_code, MAX(l.product_stock) AS stock
+                   FROM public.product_inventory_lots l
+                   JOIN public.product_inventory_imports i ON i.id = l.import_id AND i.is_current
+                  WHERE l.catalog_consumable_id = ANY($1::int[])
+                  GROUP BY 1, 2) per_code
+          GROUP BY catalog_id`,
+        [[...plainNeed.keys()]],
+      );
+      const stockBy = new Map(stockRows.map((row) => [Number(row.catalog_id), Number(row.stock || 0)]));
+      for (const [catalogId, entry] of plainNeed) {
+        const available = round3((stockBy.get(catalogId) || 0) * entry.perBox);
+        if (entry.units > available + 0.0005) {
+          throw buildError(`Supera la existencia del ERP de ${entry.name}: salen ${round3(entry.units)} y hay ${available}`, { status: 409, code: "DISPATCH_EXCEEDS_ERP_STOCK" });
+        }
+      }
+    }
     const splittableInDispatch = await getUnitFactorMap(orderLines.map((row) => row.file_catalog_id), client);
     let hasPending = false;
     let dispatchedAnyUnits = false;
@@ -3985,7 +4199,8 @@ async function dispatchOrder({ orderId, lines = [], notes = null, egresoNumber =
         });
       }
       if (remainingBeforeDispatch <= 0) continue;
-      if (sentUnits > 0 && !splittableInDispatch.has(Number(line.file_catalog_id))) {
+      // Egreso de Silver: la salida ya ocurrio en el ERP (se abrio el kit alli); no se rechaza por kit partido.
+      if (!fromSilver && sentUnits > 0 && !splittableInDispatch.has(Number(line.file_catalog_id)) && !sellsByUnit(line.file_item_type)) {
         const closesLegacy = Math.abs(sentUnits - remainingBeforeDispatch) < 0.0005;
         const broken = parts.find((p) => p.sentUnits > 0 && Number(p.upb) > 1 && !isWholeKits(p.sentUnits, p.upb));
         if (broken && !closesLegacy) {
@@ -4017,7 +4232,7 @@ async function dispatchOrder({ orderId, lines = [], notes = null, egresoNumber =
              catalog_consumable_id, units_per_box, packages, erp_product_code, dispatch_mode
            ) VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW(), $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
            RETURNING id`,
-          [orderId, line.id, part.sentUnits, isLast ? pendingUnits : 0, normalizeText(notes), user.id, dispatchDay, egreso, batchId,
+          [orderId, line.id, part.sentUnits, isLast ? pendingUnits : 0, normalizeText(notes), user.id ?? null, dispatchDay, egreso, batchId,
             line.current_unit_price !== null && line.current_unit_price !== undefined ? Number(line.current_unit_price) : null,
             part.sentUnits > 0 ? part.lot || null : null,
             part.sentUnits > 0 ? part.lotExpires || null : null,
@@ -4042,27 +4257,38 @@ async function dispatchOrder({ orderId, lines = [], notes = null, egresoNumber =
               dispatch_notes = $3,
               updated_at = NOW()
         WHERE id = $1`,
-      [orderId, hasPending ? "partially_dispatched" : "dispatched", normalizeText(notes)],
+      [orderId, hasPending ? "partially_dispatched" : "dispatched",
+        normalizeText([notes, !fromSilver && manualReason ? `Registrado a mano: ${String(manualReason).trim()}` : null].filter(Boolean).join(" · "))],
     );
     await client.query(
       `INSERT INTO public.consumable_dispatch_shipments (
          dispatch_batch_id, consumable_order_id, status, egreso_number, inventory_import_id, egreso_by,
          egreso_pdf_file_id, egreso_pdf_file_name, egreso_pdf_url, egreso_pdf_uploaded_by, egreso_pdf_uploaded_at
-       ) VALUES ($1, $2, 'pending', $3, $4, $5, $6, $7, $8, $9, NOW())`,
-      [batchId, orderId, egreso, inventory.import_id, user.id, storedEgresoPdf.id, egresoPdf.fileName,
-        storedEgresoPdf.webViewLink || storedEgresoPdf.webContentLink || null, user.id],
+       ) VALUES ($1, $2, 'pending', $3, $4, $5, $6, $7, $8, $9, CASE WHEN $6::text IS NULL THEN NULL ELSE NOW() END)`,
+      [batchId, orderId, egreso, inventory.import_id, user.id ?? null, storedEgresoPdf?.id || null, egresoPdf?.fileName || null,
+        storedEgresoPdf ? storedEgresoPdf.webViewLink || storedEgresoPdf.webContentLink || null : null, egresoPdf ? user.id ?? null : null],
     );
+    if (fromSilver) {
+      await client.query(
+        `UPDATE public.erp_dispatch_docs SET match_status = 'linked',
+                dispatch_batch_id = CASE WHEN $6 THEN COALESCE(dispatch_batch_id, $2) ELSE $2 END,
+                dispatch_batch_ids = CASE WHEN $6 THEN array_append(dispatch_batch_ids, $2) ELSE ARRAY[$2]::uuid[] END,
+                match_order_id = CASE WHEN $6 THEN COALESCE(match_order_id, $3) ELSE $3 END,
+                match_file_id = $4, linked_by = $5, linked_at = NOW() WHERE id = $1`,
+        [erpDoc.id, batchId, orderId, order.consumable_file_id, user.id ?? null, Boolean(erpAppend)],
+      );
+    }
     if (invoice) {
       await client.query(
         `INSERT INTO public.consumable_dispatch_invoices (dispatch_batch_id, consumable_order_id, invoice_number, invoice_date, invoiced_by)
          VALUES ($1, $2, $3, $4, $5)`,
-        [batchId, orderId, invoice.slice(0, 60), dispatchDay, user.id],
+        [batchId, orderId, invoice.slice(0, 60), dispatchDay, user.id ?? null],
       );
     }
     await client.query("COMMIT");
     const detail = await getFileDetail(order.consumable_file_id);
     // El egreso ya quedo registrado: un fallo de notificacion no debe reportarse como error.
-    await notifyShipmentEvent({ file: detail.file, orderId, egreso, kind: "ready" })
+    await notifyShipmentEvent({ file: detail.file, orderId: orderNumberOf(detail, orderId), egreso, kind: "ready" })
       .catch((notifyError) => logger.error({ err: notifyError }, "[consumable-files] notifyShipmentEvent"));
     return detail;
   } catch (error) {
@@ -4092,6 +4318,12 @@ async function sendReceiptLinkToClient({ batchId, file, egreso, user }) {
     text: `Estimado cliente: le enviamos consumibles del proceso ${file.process_name} (egreso ${egreso}). Confirme lo recibido o reporte una diferencia en: ${link}`,
     html: `<p>Estimado cliente:</p><p>Le enviamos consumibles del proceso <strong>${file.process_name}</strong> (egreso <strong>${egreso}</strong>).</p><p>Por favor confirme lo recibido o reporte una diferencia aqui:</p><p><a href="${link}">${link}</a></p>`,
   });
+}
+
+// Numero visible del pedido: correlativo dentro del expediente (mig 382); el id global queda de respaldo.
+function orderNumberOf(detail, orderId) {
+  const order = (detail?.orders || []).find((row) => Number(row.id) === Number(orderId));
+  return order?.order_number ?? orderId;
 }
 
 // Avisos del egreso: ready -> logistica (hay que despachar); returned -> quien registro el egreso.
@@ -4143,6 +4375,16 @@ async function shipDispatch({ batchId, shipDate, notes = null, user }) {
   try {
     await client.query("BEGIN");
     shipment = await lockPendingShipment(client, batchId);
+    // La fecha de envio va al acta del cliente: no puede ser futura ni anterior al egreso.
+    const { rows: [range] } = await client.query(
+      `SELECT MIN(dispatch_date)::text AS egreso_date, (NOW() AT TIME ZONE 'America/Guayaquil')::date::text AS today
+         FROM public.consumable_dispatch_lines WHERE dispatch_batch_id = $1`,
+      [batchId],
+    );
+    if (day > range.today) throw buildError("La fecha de envio no puede ser futura", { code: "DISPATCH_DATE_FUTURE" });
+    if (range.egreso_date && day < range.egreso_date) {
+      throw buildError(`La fecha de envio no puede ser anterior al egreso (${range.egreso_date})`, { code: "DISPATCH_DATE_BEFORE_EGRESO" });
+    }
     await client.query(
       `UPDATE public.consumable_dispatch_shipments
           SET status = 'shipped', shipped_by = $2, shipped_at = NOW(), ship_date = $3, ship_notes = $4
@@ -4230,7 +4472,7 @@ async function returnDispatch({ batchId, reason, user }) {
     client.release();
   }
   const detail = await getFileDetail(shipment.consumable_file_id);
-  await notifyShipmentEvent({ file: detail.file, orderId: shipment.consumable_order_id, egreso: shipment.egreso_number, kind: "returned", reason: why, recipientId: shipment.egreso_by })
+  await notifyShipmentEvent({ file: detail.file, orderId: orderNumberOf(detail, shipment.consumable_order_id), egreso: shipment.egreso_number, kind: "returned", reason: why, recipientId: shipment.egreso_by })
     .catch((notifyError) => logger.error({ err: notifyError }, "[consumable-files] notifyShipmentEvent"));
   return detail;
 }
@@ -4262,7 +4504,7 @@ async function notifyOrderCancellationRequested({ file, order, requester }) {
     await Promise.all(recipients.map((recipient) => notificationManager.sendNotification({
       userId: recipient.id,
       customTitle: "Cancelacion de pedido por revisar",
-      customMessage: `${requesterName} solicita cancelar el pedido #${order.id} del proceso ${file.process_name}. Motivo: ${order.cancellation_reason}. Abrir: ${buildWorkspacePath(file)}`,
+      customMessage: `${requesterName} solicita cancelar el pedido #${order.order_number ?? order.id} del proceso ${file.process_name}. Motivo: ${order.cancellation_reason}. Abrir: ${buildWorkspacePath(file)}`,
       type: "warning",
       source: "consumable_files_cancellation_request",
       priority: 2,
@@ -4284,7 +4526,7 @@ async function notifyOrderCancellationReviewed({ file, order, decision }) {
     await notificationManager.sendNotification({
       userId: order.requested_by,
       customTitle: decision === "approved" ? "Cancelacion de pedido aprobada" : "Cancelacion de pedido rechazada",
-      customMessage: `El pedido #${order.id} del proceso ${file.process_name} fue ${decision === "approved" ? "cancelado" : "mantenido activo"}. Revision: ${order.cancellation_review_notes}. Abrir: ${buildWorkspacePath(file)}`,
+      customMessage: `El pedido #${order.order_number ?? order.id} del proceso ${file.process_name} fue ${decision === "approved" ? "cancelado" : "mantenido activo"}. Revision: ${order.cancellation_review_notes}. Abrir: ${buildWorkspacePath(file)}`,
       type: decision === "approved" ? "info" : "warning",
       source: "consumable_files_cancellation_review",
       priority: 2,
@@ -4301,7 +4543,8 @@ async function notifyOrderCancellationReviewed({ file, order, decision }) {
 }
 
 async function requestOrderCancellation({ orderId, user, reason = null }) {
-  if (!hasAnyRole(user, FILE_EDIT_ROLES)) {
+  // jefe_comercial pasa aqui; mas abajo solo quien hizo el pedido o el dueno del expediente puede pedirla.
+  if (!hasAnyRole(user, FILE_EDIT_ROLES) && !hasAnyRole(user, new Set(["jefe_comercial"]))) {
     throw buildError("Tu rol no puede cancelar pedidos de consumibles", {
       status: 403,
       code: "FORBIDDEN_CONSUMABLE_ORDER_CANCEL",
@@ -4330,8 +4573,11 @@ async function requestOrderCancellation({ orderId, user, reason = null }) {
       });
     }
     const order = rows[0];
-    if (Number(order.requested_by) !== Number(user?.id)) {
-      throw buildError("Solo quien creo el pedido puede solicitar su cancelacion", {
+    // Quien hizo el pedido o el asesor dueno del expediente (un ACP puede pedir en su nombre).
+    const { rows: [owner] } = await client.query(OWNER_LOOKUP_SQL.orderId, [String(orderId)]);
+    const uid = Number(user?.id);
+    if (Number(order.requested_by) !== uid && Number(owner?.created_by) !== uid && Number(owner?.advisor) !== uid) {
+      throw buildError("Solo quien creo el pedido o el asesor del expediente puede solicitar su cancelacion", {
         status: 403,
         code: "FORBIDDEN_CONSUMABLE_ORDER_CANCELLATION_REQUEST",
       });
@@ -4418,7 +4664,7 @@ async function reviewOrderCancellation({ orderId, user, decision, notes = null }
 
 async function cancelOrder({ orderId, user, reason = null }) {
   if (!hasAnyRole(user, LIFECYCLE_ROLES)) {
-    throw buildError("Tu rol no puede cancelar pedidos de consumibles", {
+    throw buildError("Solo el jefe de operaciones cancela un pedido directamente: usa Solicitar cancelacion y el lo aprueba", {
       status: 403,
       code: "FORBIDDEN_CONSUMABLE_ORDER_CANCEL",
     });
@@ -4456,6 +4702,8 @@ async function cancelOrder({ orderId, user, reason = null }) {
 }
 
 module.exports = {
+  listUsersByRoles,
+  buildWorkspacePath,
   FILE_EDIT_ROLES,
   isOwnFilesOnly,
   assertOwnFileAccess,
@@ -4495,6 +4743,7 @@ module.exports = {
   returnDispatch,
   exportFileXlsx,
   setLinePrice,
+  linkLineToCatalog,
   applyBusinessCasePricesToFile,
   importPriceListToFile,
   _validateErpDispatch: validateErpDispatch,

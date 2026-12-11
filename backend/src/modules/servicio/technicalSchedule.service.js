@@ -138,6 +138,13 @@ const normalizeEvent = (row, overrides = {}) => {
     source_path: overrides.source_path || sourceConfig.path,
     // id en servicio.cronograma_actividades_tecnicas: solo esas filas se corrigen desde el cronograma.
     activity_id: overrides.activity_id || null,
+    // Resultado registrado por el técnico (realizada / no_realizada / reprogramada / cancelada).
+    // Sin estos campos el calendario mostraba todo como pendiente.
+    execution_status: row.execution_status || null,
+    execution_observations: row.execution_observations || null,
+    execution_recorded_at: row.execution_recorded_at || null,
+    reschedule_proposed_date: normalizeDateKey(row.reschedule_proposed_date) || null,
+    reschedule_status: row.reschedule_status || null,
   };
 };
 
@@ -182,7 +189,9 @@ const sortBacklog = (rows = []) =>
 async function listManualActivities({ from, to, scope, user }) {
   const params = [from, to];
   const where = [
-    `a.activity_date BETWEEN $1::date AND $2::date`,
+    // Tambien las que tienen una reprogramacion pendiente hacia una fecha del rango.
+    `(a.activity_date BETWEEN $1::date AND $2::date
+      OR (a.reschedule_status = 'pending' AND a.reschedule_proposed_date BETWEEN $1::date AND $2::date))`,
     `COALESCE(lower(a.status), 'programado') NOT IN ('cancelado', 'cancelada', 'completado', 'finalizado')`,
     `COALESCE(lower(a.source_type), 'manual') NOT IN ('public_purchase_inspection', 'private_purchase_inspection')`,
   ];
@@ -217,12 +226,22 @@ async function listManualActivities({ from, to, scope, user }) {
     params,
   );
 
-  return rows.map((row) =>
-    normalizeEvent(row, {
-      source_type: row.source_type === "manual" ? "manual" : row.source_type,
-      activity_id: row.id,
-    }),
-  );
+  const inRange = (date) => {
+    const key = normalizeDateKey(date);
+    return Boolean(key) && key >= from && key <= to;
+  };
+
+  return rows.flatMap((row) => {
+    const base = { source_type: row.source_type === "manual" ? "manual" : row.source_type, activity_id: row.id };
+    const events = [];
+    if (inRange(row.activity_date)) events.push(normalizeEvent(row, base));
+    // Reprogramacion pendiente de aprobacion: tambien se ve el dia propuesto (al aprobar pasa a ser su fecha).
+    if (row.reschedule_status === "pending" && inRange(row.reschedule_proposed_date)) {
+      const ghost = normalizeEvent(row, { ...base, activity_date: row.reschedule_proposed_date });
+      events.push({ ...ghost, id: `${ghost.id}:propuesta`, reschedule_target: true });
+    }
+    return events;
+  });
 }
 
 async function listMaintenances({ from, to, scope, user }) {

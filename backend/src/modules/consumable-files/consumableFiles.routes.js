@@ -45,6 +45,10 @@ const editRoles = [
 ];
 // jefe_comercial y gerencia: solo consulta (decision 2026-11-25).
 
+// jefe_comercial que atiende clientes propios: pide y solicita cancelacion solo en SUS expedientes
+// (creador o asesor); el servicio lo valida. En el resto sigue solo consultando.
+const orderRoles = [...editRoles, "jefe_comercial"];
+
 const reviewRoles = ["jefe_operaciones"];
 // Egreso + factura: backoffice_comercial. Despacho fisico: jefe_logistica.
 const egresoRoles = ["backoffice_comercial"];
@@ -52,8 +56,16 @@ const dispatchRoles = ["jefe_logistica"];
 
 router.get("/by-purchase", verifyToken, requireRole(viewerRoles), ctrl.getByPurchase);
 router.get("/overview", verifyToken, requireRole(viewerRoles), ctrl.getOverview);
+// Egresos de Silver y su cotejo con los pedidos (ADR-005, fase 1: solo consulta).
+router.get("/erp-dispatches", verifyToken, requireRole(["backoffice_comercial", "jefe_operaciones", "operaciones", "gerencia"]), ctrl.listErpDispatches);
+router.post("/erp-dispatches/:docId/link", verifyToken, requireRole(egresoRoles), ctrl.linkErpDispatch);
+router.post("/erp-dispatches/:docId/unlink", verifyToken, requireRole(egresoRoles), ctrl.unlinkErpDispatch);
+router.post("/erp-dispatches/:docId/ignore", verifyToken, requireRole(egresoRoles), ctrl.ignoreErpDispatch);
+router.post("/erp-dispatches/:docId/resolve-annulment", verifyToken, requireRole(egresoRoles), ctrl.resolveErpAnnulment);
+router.get("/erp-dispatches/reconciliation", verifyToken, requireRole(["backoffice_comercial", "jefe_operaciones", "operaciones", "gerencia"]), ctrl.getErpReconciliation);
 // Valores y precios: solo operaciones y gerencia.
 router.get("/kpis", verifyToken, requireRole(viewerRoles), ctrl.getKpis);
+router.get("/reports/lead-times", verifyToken, requireRole(["jefe_operaciones", "gerencia", "gerencia_general"]), ctrl.getLeadTimes);
 router.get("/economics", verifyToken, requireRole(["jefe_operaciones", "operaciones", "jefe_financiero", "gerencia", "gerencia_general"]), ctrl.getEconomics);
 router.get("/catalog/search", verifyToken, requireRole(viewerRoles), ctrl.searchCatalog);
 router.get("/catalog/families", verifyToken, requireRole(viewerRoles), ctrl.listFamilies);
@@ -85,6 +97,7 @@ router.post("/:id/sections", verifyToken, requireRole(editRoles), ctrl.createSec
 router.post("/sections/:sectionId/import-business-case", verifyToken, requireRole(editRoles), ctrl.importBusinessCase);
 router.post("/sections/:sectionId/lines", verifyToken, requireRole(editRoles), ctrl.addLine);
 router.patch("/lines/:lineId/price", verifyToken, requireRole(reviewRoles), ctrl.setLinePrice);
+router.patch("/lines/:lineId/catalog-link", verifyToken, requireRole(reviewRoles), ctrl.linkLineToCatalog);
 router.post("/:id/prices/from-business-case", verifyToken, requireRole(reviewRoles), ctrl.applyBusinessCasePrices);
 router.post("/:id/prices/from-file", verifyToken, requireRole(reviewRoles), ctrl.importPriceList);
 router.patch("/lines/:lineId", verifyToken, requireRole(editRoles), ctrl.updateLine);
@@ -92,7 +105,7 @@ router.delete("/lines/:lineId", verifyToken, requireRole(editRoles), ctrl.delete
 router.post("/sections/:sectionId/import-equipment", verifyToken, requireRole(editRoles), ctrl.importEquipment);
 router.post("/:id/register", verifyToken, requireRole(editRoles), ctrl.registerFile);
 router.post("/:id/cancel", verifyToken, requireRole(viewerRoles), ctrl.cancelFile);
-router.post("/:id/orders", verifyToken, requireRole(editRoles), ctrl.createOrder);
+router.post("/:id/orders", verifyToken, requireRole(orderRoles), ctrl.createOrder);
 router.post("/orders/:orderId/review-extra", verifyToken, requireRole(reviewRoles), ctrl.reviewExtra);
 // Canjes: comercial solicita, jefe_operaciones aprueba.
 router.get("/:id/swaps", verifyToken, requireRole(viewerRoles), ctrl.listSwaps);
@@ -101,7 +114,7 @@ router.post("/:id/swaps", verifyToken, requireRole(editRoles), ctrl.createSwap);
 router.post("/swaps/:swapId/review", verifyToken, requireRole(reviewRoles), ctrl.reviewSwap);
 router.get("/orders/:orderId/egreso-check", verifyToken, requireRole(egresoRoles), ctrl.getEgresoInventoryCheck);
 router.post("/orders/:orderId/dispatch", verifyToken, requireRole(egresoRoles), ctrl.dispatchOrder);
-router.post("/orders/:orderId/cancel-request", verifyToken, requireRole(editRoles), ctrl.requestOrderCancellation);
+router.post("/orders/:orderId/cancel-request", verifyToken, requireRole(orderRoles), ctrl.requestOrderCancellation);
 router.post("/orders/:orderId/review-cancellation", verifyToken, requireRole(reviewRoles), ctrl.reviewOrderCancellation);
 router.post("/orders/:orderId/cancel", verifyToken, requireRole(viewerRoles), ctrl.cancelOrder);
 

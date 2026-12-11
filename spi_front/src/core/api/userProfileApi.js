@@ -58,3 +58,10 @@ export const uploadMyProfileDocument = async (docType, file, options = {}) => {
  if (!data?.ok) throw new Error(data?.message || "No se pudo subir el documento");
  return data.data;
 };
+
+// Alarmas de documentos: faltan, vencieron, TH pidió actualizar o están por firmar.
+export const PROFILE_DOCUMENTS_CHANGED = "spi:profile-documents-changed";
+export const fetchMyPendingDocuments = async () => {
+  const { data } = await api.get("/users/me/profile/documents/pending");
+  return data?.data || { count: 0, items: [] };
+};

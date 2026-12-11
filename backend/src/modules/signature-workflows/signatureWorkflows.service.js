@@ -350,6 +350,12 @@ async function syncSourceRecord(client, workflow, currentDocument = null, signer
     .filter((item) => item.signed_at)
     .sort((a, b) => new Date(b.signed_at).getTime() - new Date(a.signed_at).getTime())[0] || null;
 
+  if (workflow.source_module === "talento_humano" && workflow.source_entity === "collaborator_document_request") {
+    // Documentos de TH firmados: el PDF sellado entra al expediente del colaborador.
+    await require("../collaborators/collaboratorDocumentRequests.service").onSignatureWorkflowSynced(client, workflow, currentDocument);
+    return;
+  }
+
   if (workflow.source_module === "collab-deliveries" && workflow.source_entity === "acta") {
     const { rowCount } = await client.query(
       `UPDATE collab_delivery_actas

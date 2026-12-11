@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import axios from "axios";
 import { useParams } from "react-router-dom";
 import { FiAlertTriangle, FiCheckCircle, FiLoader } from "react-icons/fi";
+import { fmtQty } from "./UnitEquivalence";
 
 const DEFAULT_PROD_API_ORIGIN = "https://spi-backend-983537733948.us-central1.run.app";
 const apiOrigin = () => {
@@ -11,11 +12,13 @@ const apiOrigin = () => {
 };
 const client = axios.create({ baseURL: `${apiOrigin()}/api/v1/consumable-receipts/public`, withCredentials: false, timeout: 15000 });
 
-const fmt = (value) => Number(value || 0).toLocaleString("es-EC", { maximumFractionDigits: 3 });
+const fmt = fmtQty;
 // El cliente cuenta cajas: si el item tiene determinaciones por caja, se muestra y se captura en cajas.
-const perBoxOf = (item) => (Number(item.per_box) > 1 ? Number(item.per_box) : 1);
+// Sin decimales: si lo enviado no son cajas completas, se muestra y captura en la unidad menor.
+const boxesFit = (item) => Number(item.per_box) > 0 && Number(item.per_box) !== 1 && Number.isInteger(Math.round((Number(item.units || 0) / Number(item.per_box)) * 1000) / 1000);
+const perBoxOf = (item) => (boxesFit(item) ? Number(item.per_box) : 1);
 const qtyOf = (item) => Number(item.units || 0) / perBoxOf(item);
-const unitOf = (item) => item.unit_label || (perBoxOf(item) > 1 ? "caja(s)" : "u");
+const unitOf = (item) => (boxesFit(item) ? item.unit_label || "caja(s)" : Number(item.per_box) > 0 && Number(item.per_box) !== 1 ? "determinaciones" : item.unit_label || "u");
 const fmtDay = (value) => (value ? new Date(`${String(value).slice(0, 10)}T00:00:00`).toLocaleDateString("es-EC") : "—");
 const INPUT = "min-h-12 w-full rounded-xl border border-slate-300 px-3 text-base focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-200";
 
@@ -77,12 +80,12 @@ const ConsumableReceiptPublicPage = () => {
                 <label className="mt-1 flex items-center justify-end gap-1 text-xs text-slate-500">
                   Llego
                   <input
-                    type="number" min="0" inputMode="decimal"
+                    type="number" min="0" max={qtyOf(item)} inputMode="decimal"
                     value={received[item.id] ?? ""}
                     placeholder={fmt(qtyOf(item))}
                     onChange={(e) => setReceived((p) => ({ ...p, [item.id]: e.target.value }))}
                     aria-label={`Cantidad recibida de ${item.item_name}`}
-                    className={`h-9 w-20 rounded-lg border px-2 text-right font-mono text-sm ${received[item.id] !== undefined && received[item.id] !== "" && Math.abs(Number(received[item.id]) - qtyOf(item)) > 1e-6 ? "border-red-400 text-red-700" : "border-slate-300"}`}
+                    className={`h-10 w-20 rounded-lg border px-2 text-right font-mono text-sm ${received[item.id] !== undefined && received[item.id] !== "" && Math.abs(Number(received[item.id]) - qtyOf(item)) > 1e-6 ? "border-red-400 text-red-700" : "border-slate-300"}`}
                   />
                 </label>
               )}

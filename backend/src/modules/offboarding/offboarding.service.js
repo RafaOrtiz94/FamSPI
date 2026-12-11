@@ -1,19 +1,11 @@
-const fs = require("fs");
-const path = require("path");
-
 const db = require("../../config/db");
 const logger = require("../../config/logger");
-const { drive } = require("../../config/google");
 const { logAction } = require("../../utils/audit");
-const { ensureFolder, copyTemplate, replaceTags, exportPdf } = require("../../utils/drive");
-const { resolveExternalDriveIntegrity } = require("../../utils/documentHash");
-const { computeOffboardingLiquidation } = require("../vacaciones/vacaciones.service");
 const notificationManager = require("../notifications/notificationManager");
 const { isPassiveEmploymentStatus } = require("../shared/profileSync");
 
 const OFFBOARDING_STAGES = {
   OPERATIONAL: "OPERATIONAL",
-  FINANCIAL: "FINANCIAL",
   HR: "HR",
 };
 
@@ -23,18 +15,6 @@ const OFFBOARDING_TASKS = [
     task_key: "salida_equipos",
     label: "Entrega de equipos",
     onboarding_flag: "salida_equipos",
-  },
-  {
-    stage: OFFBOARDING_STAGES.OPERATIONAL,
-    task_key: "salida_cuentas",
-    label: "Cierre de cuentas y accesos",
-    onboarding_flag: "salida_cuentas",
-  },
-  {
-    stage: OFFBOARDING_STAGES.FINANCIAL,
-    task_key: "liquidacion",
-    label: "Liquidacion y acta de finiquito",
-    onboarding_flag: "liquidacion",
   },
   {
     stage: OFFBOARDING_STAGES.HR,
@@ -49,15 +29,9 @@ const TASK_MAP = OFFBOARDING_TASKS.reduce((acc, task) => {
   return acc;
 }, {});
 
-const DRIVE_ROOT_FOLDER_ID = process.env.DRIVE_ROOT_FOLDER_ID || null;
-const OFFBOARDING_TEMPLATE_FILE_ID = process.env.OFFBOARDING_FINIQUITO_TEMPLATE_ID || null;
 const OFFBOARDING_PASSIVE_ROLE = String(process.env.OFFBOARDING_PASSIVE_ROLE || "pasivo")
   .trim()
   .toLowerCase();
-const OFFBOARDING_TEMPLATE_PATH = path.join(
-  __dirname,
-  "../../data/plantillas/Acta_Finiquito_Template.docx"
-);
 const GERENCIA_GENERAL_ROLES = new Set(["gerencia_general", "gerente_general"]);
 const IMMEDIATE_ROLE_MAP = {
   comercial: "jefe_comercial",
@@ -74,12 +48,6 @@ const IMMEDIATE_ROLE_MAP = {
   logistica: "jefe_logistica",
   operaciones: "jefe_operaciones",
   calidad: "jefe_calidad",
-};
-
-const roundToTwo = (value) => {
-  const numeric = Number(value || 0);
-  if (!Number.isFinite(numeric)) return 0;
-  return Math.round((numeric + Number.EPSILON) * 100) / 100;
 };
 
 const normalizeDateOnly = (value) => {
@@ -320,16 +288,15 @@ async function loadOffboardingTasks(client, userId) {
   const { rows } = await client.query(
     `SELECT id, user_id, stage, task_key, is_completed, completed_by, completed_at, created_at, updated_at
        FROM offboarding_tasks
-      WHERE user_id = $1
+      WHERE user_id = $1 AND task_key = ANY($2::text[])
       ORDER BY
         CASE stage
           WHEN 'OPERATIONAL' THEN 1
-          WHEN 'FINANCIAL' THEN 2
           WHEN 'HR' THEN 3
           ELSE 4
         END,
         id ASC`,
-    [userId]
+    [userId, Object.keys(TASK_MAP)]
   );
   return rows || [];
 }
@@ -370,12 +337,9 @@ async function getOnboardingFlags(client, userId) {
   // de las casillas reales del checklist.
   const flag = (key) => toBoolean(onboarding?.[key]);
   return {
-    salida_equipos:
-      flag("salida_equipos") ||
-      (flag("acta_descargo_herramientas") && flag("acta_entrega_equipos_comunicacion")),
-    salida_cuentas: flag("salida_cuentas") || flag("eliminacion_accesos_sistemas"),
+    // Actas de equipos de comunicacion y baja de CRM/accesos las gestiona TI: no son casillas de TH.
+    salida_equipos: flag("salida_equipos") || flag("acta_descargo_herramientas"),
     salida_sri: toBoolean(onboarding?.salida_sri),
-    liquidacion: toBoolean(onboarding?.liquidacion),
   };
 }
 
@@ -403,7 +367,7 @@ async function updateOnboardingFlag(client, userId, flagKey, isCompleted, actorI
 
 async function syncOperationalTasksFromProfile(client, userId) {
   const flags = await getOnboardingFlags(client, userId);
-  const operationalKeys = ["salida_equipos", "salida_cuentas"];
+  const operationalKeys = ["salida_equipos"];
   for (const key of operationalKeys) {
     const expected = Boolean(flags[key]);
     await client.query(
@@ -429,17 +393,7 @@ async function syncOperationalTasksFromProfile(client, userId) {
 function assertOperationalStageCompleted(stages) {
   if (!stages?.OPERATIONAL?.complete) {
     const err = new Error(
-      "No se puede avanzar: la etapa operativa requiere salida_equipos y salida_cuentas al 100%"
-    );
-    err.status = 409;
-    throw err;
-  }
-}
-
-function assertFinancialStageCompleted(stages) {
-  if (!stages?.FINANCIAL?.complete) {
-    const err = new Error(
-      "No se puede cerrar la desvinculacion: la etapa financiera no esta completada"
+      "No se puede avanzar: la etapa operativa requiere el acta de descargo de herramientas de trabajo"
     );
     err.status = 409;
     throw err;
@@ -524,75 +478,6 @@ async function buildWorkspace(client, userId) {
           closed_at: process.closed_at,
         }
       : null,
-  };
-}
-
-async function resolveOffboardingFolder(user) {
-  const root = await ensureFolder("Talento Humano", DRIVE_ROOT_FOLDER_ID);
-  const offboarding = await ensureFolder("Offboarding", root.id);
-  const personFolder = await ensureFolder(
-    user?.fullname || user?.name || user?.email || `Usuario-${user?.id || "NA"}`,
-    offboarding.id
-  );
-  return personFolder.id;
-}
-
-async function createFiniquitoDocument({
-  user,
-  departureDate,
-  liquidation,
-  liquidationValue,
-  netValue,
-  folderId,
-}) {
-  const safeDepartureDate = normalizeDateOnly(departureDate) || normalizeDateOnly(new Date());
-  const employeeName = user?.fullname || user?.name || user?.email || "Colaborador";
-  const baseName = `Acta Finiquito - ${employeeName} - ${safeDepartureDate}`;
-
-  let doc = null;
-  if (OFFBOARDING_TEMPLATE_FILE_ID) {
-    doc = await copyTemplate(OFFBOARDING_TEMPLATE_FILE_ID, baseName, folderId);
-  } else if (fs.existsSync(OFFBOARDING_TEMPLATE_PATH)) {
-    const media = fs.createReadStream(OFFBOARDING_TEMPLATE_PATH);
-    const { data } = await drive.files.create({
-      supportsAllDrives: true,
-      requestBody: {
-        name: baseName,
-        mimeType: "application/vnd.google-apps.document",
-        parents: folderId ? [folderId] : undefined,
-      },
-      media: {
-        mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        body: media,
-      },
-      fields: "id, name, webViewLink",
-    });
-    doc = data;
-  } else {
-    const err = new Error(
-      "No se encontro plantilla de acta de finiquito. Configura OFFBOARDING_FINIQUITO_TEMPLATE_ID o agrega Acta_Finiquito_Template.docx."
-    );
-    err.status = 500;
-    throw err;
-  }
-
-  await replaceTags(doc.id, {
-    FECHA_SALIDA: safeDepartureDate,
-    DIAS_VACACIONES: String(liquidation?.total_to_pay ?? 0),
-    VALOR_LIQUIDACION: Number(netValue || 0).toFixed(2),
-    VALOR_LIQUIDACION_BRUTA: Number(liquidationValue || 0).toFixed(2),
-    COLABORADOR: employeeName,
-  });
-
-  const pdf = await exportPdf(doc.id, folderId, `${baseName}.pdf`);
-  const integrity = await resolveExternalDriveIntegrity(pdf?.id, drive);
-
-  return {
-    doc_id: doc?.id || null,
-    doc_url: doc?.webViewLink || null,
-    pdf_id: pdf?.id || null,
-    pdf_url: pdf?.webViewLink || null,
-    integrity: integrity || null,
   };
 }
 
@@ -687,166 +572,6 @@ async function updateTask({
 
     const workspace = await buildWorkspace(db, targetUserId);
     return { task: rows[0], workspace };
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
-}
-
-async function runLiquidation({
-  userId,
-  departureDate,
-  salaryBase,
-  otherDeductions = 0,
-  actor,
-}) {
-  const targetUserId = Number(userId);
-  const departureDateOnly = normalizeDateOnly(departureDate);
-  const salary = Number(salaryBase);
-  const deductions = roundToTwo(otherDeductions);
-
-  if (!Number.isFinite(targetUserId) || targetUserId <= 0) {
-    const err = new Error("Usuario invalido");
-    err.status = 400;
-    throw err;
-  }
-  if (!departureDateOnly) {
-    const err = new Error("Fecha de salida invalida");
-    err.status = 400;
-    throw err;
-  }
-  if (!Number.isFinite(salary) || salary <= 0) {
-    const err = new Error("Salario base invalido");
-    err.status = 400;
-    throw err;
-  }
-
-  const client = await db.getClient();
-  try {
-    await client.query("BEGIN");
-    await ensureOffboardingTables(client);
-    await ensureProcessAndTasks(client, targetUserId);
-
-    const user = await loadUser(client, targetUserId);
-    if (!user) {
-      const err = new Error("Colaborador no encontrado");
-      err.status = 404;
-      throw err;
-    }
-
-    await syncOperationalTasksFromProfile(client, targetUserId);
-    const tasks = await loadOffboardingTasks(client, targetUserId);
-    const stages = buildStageProgress(tasks);
-    assertOperationalStageCompleted(stages);
-
-    const liquidation = await computeOffboardingLiquidation(
-      targetUserId,
-      departureDateOnly,
-      { client }
-    );
-
-    const liquidationValue = roundToTwo((salary / 30) * Number(liquidation.total_to_pay || 0));
-    const netValue = roundToTwo(liquidationValue - deductions);
-
-    const folderId = await resolveOffboardingFolder(user);
-    const document = await createFiniquitoDocument({
-      user,
-      departureDate: departureDateOnly,
-      liquidation,
-      liquidationValue,
-      netValue,
-      folderId,
-    });
-
-    await client.query(
-      `UPDATE offboarding_processes
-          SET departure_date = $2,
-              salary_base = $3,
-              other_deductions = $4,
-              liquidation_snapshot = $5::jsonb,
-              liquidation_total = $6,
-              finiquito_doc_drive_id = $7,
-              finiquito_doc_url = $8,
-              finiquito_pdf_drive_id = $9,
-              finiquito_pdf_url = $10,
-              finiquito_generated_at = now(),
-              generated_by = $11,
-              updated_at = now()
-        WHERE user_id = $1`,
-      [
-        targetUserId,
-        departureDateOnly,
-        roundToTwo(salary),
-        deductions,
-        JSON.stringify({
-          ...liquidation,
-          liquidation_value: liquidationValue,
-          net_liquidation_value: netValue,
-          generated_at: new Date().toISOString(),
-        }),
-        netValue,
-        document.doc_id,
-        document.doc_url,
-        document.pdf_id,
-        document.pdf_url,
-        actor?.id || null,
-      ]
-    );
-
-    await client.query(
-      `UPDATE offboarding_tasks
-          SET is_completed = true,
-              completed_by = $3,
-              completed_at = now(),
-              updated_at = now()
-        WHERE user_id = $1
-          AND task_key = $2`,
-      [targetUserId, "liquidacion", actor?.id || null]
-    );
-    await updateOnboardingFlag(client, targetUserId, "liquidacion", true, actor?.id || null);
-
-    await client.query("COMMIT");
-
-    try {
-      await logAction({
-        user_id: actor?.id || null,
-        user_email: actor?.email || "system",
-        role: actor?.role || null,
-        module: "offboarding",
-        action: "generate_liquidation",
-        details: {
-          user_id: targetUserId,
-          departure_date: departureDateOnly,
-          salary_base: roundToTwo(salary),
-          other_deductions: deductions,
-          proportional_days: liquidation.proportional_days,
-          carry_over_days: liquidation.carry_over_days,
-          taken_days: liquidation.taken_days,
-          total_to_pay: liquidation.total_to_pay,
-          liquidation_value: liquidationValue,
-          net_liquidation_value: netValue,
-          finiquito_pdf_drive_id: document.pdf_id,
-          integrity: document.integrity || null,
-        },
-      });
-    } catch (auditError) {
-      logger.warn({ auditError, userId: targetUserId }, "No se pudo registrar auditoria de liquidacion offboarding");
-    }
-
-    const workspace = await buildWorkspace(db, targetUserId);
-    return {
-      workspace,
-      liquidation: {
-        ...liquidation,
-        salary_base: roundToTwo(salary),
-        other_deductions: deductions,
-        liquidation_value: liquidationValue,
-        net_liquidation_value: netValue,
-      },
-      document,
-    };
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;
@@ -1150,7 +875,6 @@ async function closeOffboarding({
     const tasks = await loadOffboardingTasks(client, targetUserId);
     const stages = buildStageProgress(tasks);
     assertOperationalStageCompleted(stages);
-    assertFinancialStageCompleted(stages);
 
     const process = await loadProcess(client, targetUserId);
     const departureDate =
@@ -1201,7 +925,7 @@ async function closeOffboarding({
            'laboral',
            jsonb_build_object(
              'estatus_empleado', 'pasivo',
-             'fecha_salida', $2
+             'fecha_salida', $2::text
            ),
            'onboarding',
            jsonb_build_object(
@@ -1331,7 +1055,6 @@ module.exports = {
   getOnboardingFlags,
   getWorkspace,
   updateTask,
-  runLiquidation,
   startOffboarding,
   cancelOffboarding,
   closeOffboarding,

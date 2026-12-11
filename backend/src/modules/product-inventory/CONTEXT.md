@@ -15,6 +15,7 @@ Prefijo `/api/v1/product-inventory`. Roles: `jefe_logistica`, `logistica`, `jefe
 - `POST /imports` - `{ file_base64, file_name, acknowledge_warnings? }` - confirma la carga; rechaza si hay lineas no reconocidas. Si hay advertencias (archivo identico al vigente, >=20 % de productos desaparecen, falta una bodega) responde 409 `IMPORT_WARNINGS` salvo `acknowledge_warnings: true`. La vista previa devuelve `warnings`
 - `GET /alerts?days=90` - lotes por vencer (incluye vencidos con stock), sin existencia/bajo minimo, pedidos de consumable-files con pendiente > existencia, cambios contra la carga anterior
 - `GET /by-catalog?ids=1,2` - existencia vigente por `catalog_consumable_id` (suma codigos ERP enlazados al mismo item). Lo usa el modal de despacho, solo informativo
+  - 2026-12-10: tambien lo leen comercial (todo el grupo), jefe_financiero y gerencia: "Consumo y saldos" del Control de Consumibles muestra Bodega (existencia) y lo que queda tras lo pedido sin enviar. Sin costos.
 - `PATCH /settings/:code` - `{ min_stock?, ignore_alerts? }` - solo cambia los campos enviados; `min_stock: null` lo borra
 - `PATCH /links/:code` - `{ catalog_consumable_id }` - enlace manual al catalogo (prioridad sobre el automatico); `null` vuelve al automatico. Reaplica enlaces en la carga vigente
 - `PATCH /presentations/:code` - equivalencia revisada ERP -> presentacion del catalogo: `{ catalog_consumable_id, base_units_per_erp_unit, presentation_kind, notes? }`. El factor debe coincidir con `units_per_kit` de la presentacion; nunca se infiere por el sufijo del codigo.
@@ -68,3 +69,12 @@ Decisión del usuario: Gerencia General consulta existencias, alertas, planifica
 - `GET /by-catalog` devuelve `family[]`: codigos revisados de la familia con existencia del CSV vigente.
 - `GET /kit-openings`: conversiones de los ultimos 60 dias con `erp_status`: `pending` (sin CSV posterior), `reflected` (el kit bajo lo convertido), `check` (hay CSV posterior y el kit no bajo). Tarjeta "Kits convertidos a unidades" en Existencias.
 - Alertas: el codigo de unidad suelta en 0 no genera "sin existencia" (es normal hasta convertir un kit). El detalle de producto muestra "N kits + M sueltas (= X unidades base)".
+
+## Inventario en vivo desde Silver (2026-12-08, mig 383)
+Diseno y pendientes: `docs/integraciones/silver/ADR-004_inventario_en_vivo_silver_spi.md`. Agente: `ops/silver-inventory-agent/`.
+- `POST /internal/erp/v1/product-inventory/snapshot` (router `erp-bridge`, HMAC del cuerpo, apagado salvo `ERP_BRIDGE_ENABLED=true`) -> `productInventorySync.service.js`.
+- Resultados: `dry_run` (compara por producto y por lote, no guarda), `unchanged` (misma huella => solo renueva `uploaded_at`), `rejected` (>=20 % desaparece o falta bodega: se mantiene la anterior, aviso a logistica una vez por racha), `applied` (`source = 'oracle_sync'`).
+- `uploaded_at` de una foto de Silver = ultima confirmacion: egresos, recordatorio diario y kits siguen igual.
+- Depuracion: de Silver queda la ultima foto de cada dia + la vigente + las referenciadas por egresos o kits.
+- `GET /status`: con Silver, `stale` si pasan 30 min sin sincronizar; devuelve `source`, `age_minutes` y `sync`. El CSV queda como plan B.
+- `confirmImport` y la sincronizacion comparten `insertSnapshot` y se serializan con `pg_advisory_xact_lock(SNAPSHOT_LOCK)`.

@@ -64,3 +64,11 @@ Módulo de gestión de permisos laborales (ausencias justificadas). Cubre el flu
 - Registro: el colaborador declara un feriado ya ocurrido (validado con `security.holidays.ec`). Se cruza con `user_attendance_records`: salida marcada y `total_hours` >= jornada estándar (`ATTENDANCE_STANDARD_WORK_HOURS`, 8) => se verifica solo (`verificacion_origen='asistencia'`); si no, queda `registrado` y lo verifica Talento Humano con el motivo del cruce a la vista.
 - 1 feriado = 1 día, sin caducidad. Estado efectivo derivado de la solicitud ligada: disponible / reservado / usado (rechazar o cancelar libera el día).
 - Canje: `tipo_permiso='compensatorio'`, 1 día, aprobación definitiva del jefe en un paso (`AUTO_FINAL_PERMISO_TYPES`).
+
+## Día libre por cumpleaños — 2026-12-07
+- Migrado desde Asistencia (antes `attendance/attendanceBirthdayBenefit.service.js` + pestaña Cumpleaños del expediente). Ahora `permisos/cumpleanos.service.js`, rutas `/permisos/cumpleanos/*`, UI en Permisos > pestaña **Cumpleaños** (`PermisosCumpleanos.jsx`, `?tab=cumpleanos`).
+- Migración `379_permisos_dia_libre_cumpleanos.sql`: tabla `attendance_birthday_day_off_benefits` (nombre conservado por los datos existentes) + `solicitud_id`; CHECK de `tipo_permiso` ampliado con `cumpleanos`.
+- Se habilita solo si la ficha (`collaborator_profiles.profile.personal.fecha_nacimiento`) tiene fecha; vigencia = del cumpleaños a la víspera del siguiente. El QR se crea al consultar.
+- Flujo: el colaborador sube evidencia de coordinación (Drive) → elige un día laborable, desde hoy, dentro de la vigencia y sin cruce con otro permiso o vacación → se crea `permisos_vacaciones` aprobado (`tipo_permiso='cumpleanos'`, 1 día, sin descontar vacaciones) + evento de calendario + aviso general. Ya no se escriben marcaciones en `user_attendance_records`: Asistencia lo justifica como permiso aprobado.
+- Cancelar (colaborador o TH) solo antes del día: anula el permiso y el evento. TH (`ADMIN_ROLES` del servicio, gerencia incluida): lista del equipo, tarjeta imprimible y QR nuevo.
+- `/cumpleanos/canje/:token` solo valida la tarjeta (dueño o TH) y redirige a Permisos > Cumpleaños.

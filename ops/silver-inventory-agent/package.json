@@ -1,0 +1,16 @@
+{
+  "name": "silver-inventory-agent",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Envia las existencias por lote de Oracle Silver a SPI (ADR-004)",
+  "main": "agent.js",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "sync": "node agent.js",
+    "dry-run": "node agent.js --dry-run",
+    "print": "node agent.js --print"
+  },
+  "dependencies": {
+    "oracledb": "^6.6.0"
+  }
+}

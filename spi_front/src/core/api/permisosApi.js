@@ -200,6 +200,21 @@ export const getCompensatoriosHistorial = async (params = {}) =>
 export const verificarCompensatorio = async (id, aprobar, motivo) =>
   (await api.post(`/permisos/compensatorios/${id}/verificar`, { aprobar, motivo })).data;
 
+// ── Día libre por cumpleaños ──
+export const getMiCumpleanos = async () => (await api.get("/permisos/cumpleanos/mio")).data;
+export const subirEvidenciaCumpleanos = async (files = []) => {
+  const fd = new FormData();
+  files.forEach((file) => fd.append("files", file));
+  return (await api.post("/permisos/cumpleanos/mio/evidencia", fd, { headers: { "Content-Type": "multipart/form-data" } })).data;
+};
+export const canjearCumpleanos = async (fecha) => (await api.post("/permisos/cumpleanos/mio/canjear", { fecha })).data;
+export const cancelarMiCumpleanos = async () => (await api.post("/permisos/cumpleanos/mio/cancelar")).data;
+export const resolverQrCumpleanos = async (token) => (await api.get(`/permisos/cumpleanos/qr/${token}`)).data;
+export const getCumpleanosEquipo = async () => (await api.get("/permisos/cumpleanos")).data;
+export const getCumpleanosUsuario = async (userId) => (await api.get(`/permisos/cumpleanos/usuario/${userId}`)).data;
+export const cancelarCumpleanosUsuario = async (userId) => (await api.post(`/permisos/cumpleanos/usuario/${userId}/cancelar`)).data;
+export const regenerarQrCumpleanos = async (userId) => (await api.post(`/permisos/cumpleanos/usuario/${userId}/regenerar-qr`)).data;
+
 // Aliases para compatibilidad con código existente
 export const listarMisPermisos = getMisSolicitudes;
 export const listarPendientes = getPendientes;

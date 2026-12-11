@@ -835,16 +835,27 @@ const listCollaborators = async (filters = {}) => {
     paramIndex += 1;
   }
 
+  // Fecha de salida ya cumplida (perfil laboral o desvinculación abierta): la persona ya no
+  // trabaja aquí aunque el cierre (que pone users.active = false) siga pendiente.
+  const leftWithOpenOffboarding = `(
+      (cp.profile->'laboral'->>'fecha_salida' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'
+        AND LEFT(cp.profile->'laboral'->>'fecha_salida', 10)::date <= CURRENT_DATE)
+      OR EXISTS (
+        SELECT 1 FROM offboarding_processes op
+         WHERE op.user_id = u.id AND COALESCE(op.is_closed, false) = false
+           AND op.departure_date <= CURRENT_DATE))`;
+
   if (normalizedEmploymentStatus === "active") {
     where.push(`u.active = true`);
     where.push(
       `LOWER(TRIM(COALESCE(cp.profile->'laboral'->>'estatus_empleado', 'activo'))) <> ALL($${paramIndex}::text[])`
     );
+    where.push(`NOT ${leftWithOpenOffboarding}`);
     params.push(PASSIVE_EMPLOYMENT_STATUSES);
     paramIndex += 1;
   } else if (normalizedEmploymentStatus === "passive" || normalizedEmploymentStatus === "offboarded") {
     where.push(
-      `(u.active = false OR LOWER(TRIM(COALESCE(cp.profile->'laboral'->>'estatus_empleado', ''))) = ANY($${paramIndex}::text[]))`
+      `(u.active = false OR LOWER(TRIM(COALESCE(cp.profile->'laboral'->>'estatus_empleado', ''))) = ANY($${paramIndex}::text[]) OR ${leftWithOpenOffboarding})`
     );
     params.push(PASSIVE_EMPLOYMENT_STATUSES);
     paramIndex += 1;
@@ -1158,6 +1169,13 @@ const addCollaboratorDocument = async (userId, docType, file, actorId = null) =>
   ]);
 
   const newDoc = insertResult.rows[0];
+
+  // Cierra los pedidos de actualización de TH para este tipo (migración 380).
+  try {
+    await require('./collaboratorDocumentRequests.service').resolveUpdateRequests(userId, docType, newDoc?.id || null);
+  } catch (err) {
+    logger.warn({ err: err.message, userId, docType }, 'No se pudieron cerrar los pedidos de actualización del documento');
+  }
 
   // Si no hay hash pero hay file_id, intentar resolver integridad en segundo plano
   if (!contentHashSha256 && newDoc?.drive_file_id) {
@@ -1540,6 +1558,7 @@ module.exports = {
   getCollaboratorProfile,
   upsertCollaboratorProfile,
   addCollaboratorDocument,
+  resolveDocumentStorageMetadata,
   resolvePendingLegacyQualification,
   getCollaboratorStats,
   getDocumentsReport,

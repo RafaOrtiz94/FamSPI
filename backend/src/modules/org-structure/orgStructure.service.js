@@ -249,7 +249,20 @@ async function uploadProfileDocument(id, file, user) {
   return { id, profile_doc_url: data.webViewLink, profile_doc_name: file.originalname };
 }
 
+// El organigrama es la fuente de verdad: tras cada cambio se alinean departamentos, y el
+// departamento, área y cargo de cada persona (mig 381). Un fallo aquí no deshace la edición.
+const thenSync = (fn) => async (...args) => {
+  const out = await fn(...args);
+  await db.query("SELECT public.sync_departments_from_org()").catch((err) =>
+    console.warn("[org-structure] sync_departments_from_org falló:", err.message));
+  return out;
+};
+
 module.exports = {
-  getStructure, listUsers, createPosition, updatePosition, deletePosition,
-  saveArea, createLink, deleteLink, uploadProfileDocument,
+  getStructure, listUsers,
+  createPosition: thenSync(createPosition),
+  updatePosition: thenSync(updatePosition),
+  deletePosition: thenSync(deletePosition),
+  saveArea: thenSync(saveArea),
+  createLink, deleteLink, uploadProfileDocument,
 };

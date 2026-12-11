@@ -54,3 +54,12 @@ Módulo de gestión de perfiles de colaboradores. Provee vista extendida del per
 - Rol: `jefe_calidad`.
 - La respuesta reutiliza la misma proyeccion normalizada del reporte documental de Talento Humano y limita la consulta a `CONTRACT_FAM`, `HR_RESUME`, `IMAGE_USE_AUTHORIZATION` y `SENESCYT_RECORD`.
 - Para Calidad, la proyeccion incluye activos y desvinculados, excluye `pasante` y solo incorpora cualificaciones de `collaborator_qualifications` (no `user_certifications`).
+
+## 11. Alarmas de documentos y firma de documentos de TH (2026-12-07, migración 380)
+- Tabla `collaborator_document_requests` (kind `update` | `sign`, status open/resolved/cancelled/rejected). Servicio `collaboratorDocumentRequests.service.js`.
+- Pendientes del colaborador (`GET /api/v1/users/me/profile/documents/pending`; TH: `GET /collaborators/:id/documents/pending`): obligatorios de perfil que faltan, vencidos por `validityMonths` del catálogo (hoy solo `UTILITY_BILL` = 3 meses), pedidos `update` abiertos y documentos `sign` por firmar.
+- TH: `GET/POST /collaborators/:id/document-requests` (pedir actualización con motivo ≥5), `POST /collaborators/:id/document-requests/sign` (PDF + `doc_type` de área talento_humano/financiero + `th_signs`), `DELETE /collaborators/:id/document-requests/:requestId` (anula; si es firma, cancela el workflow).
+- `addCollaboratorDocument` cierra los pedidos `update` del mismo tipo al subir (perfil o TH).
+- Firma: workflow FamSign `source_module='talento_humano'`, `source_entity='collaborator_document_request'`; `signatureWorkflows.syncSourceRecord` llama `onSignatureWorkflowSynced`: al completarse inserta el PDF sellado en `collaborator_documents` (Drive FamSign si `FAMSIGN_DRIVE_ROOT`; si no, enlace al workflow) y resuelve el pedido; rechazo/anulación lo cierra.
+- FamSign es firma electrónica simple (sello, QR, auditoría con hash encadenado), no certificado acreditado (FirmaEC .p12).
+- UI: aviso global `core/ui/components/PendingDocumentsBanner.jsx` (en DashboardLayout, se oculta por sesión), "Te toca" en Mi perfil (`ProfileDocumentsBoard`), panel TH `talento/components/workspace/DocumentRequestsPanel.jsx` en "Documentos del expediente".

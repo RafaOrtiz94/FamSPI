@@ -11,7 +11,7 @@ import {
   SearchInput, SelectInput, Skeleton, SkeletonRows, sortRows, StatusBadge,
 } from "../ui/kit";
 import { errorMessage, money, number } from "../ui/format";
-import { accountClassification, accountType, ACCOUNT_TYPES } from "../ui/status";
+import { accountClassification, accountStatus, accountType, ACCOUNT_STATUSES, ACCOUNT_TYPES } from "../ui/status";
 import { useUrlSearch, useUrlState } from "../ui/useUrlState";
 
 const BASE = "/dashboard/crm-fam";
@@ -45,6 +45,7 @@ function AccountPeek({ id }) {
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap gap-2">
+        {a.status && <StatusBadge of={accountStatus} value={a.status} />}
         {a.classification && <StatusBadge of={accountClassification} value={a.classification} />}
         {a.account_type && <Badge>{accountType(a.account_type)}</Badge>}
       </div>
@@ -112,7 +113,7 @@ function AccountPeek({ id }) {
 
 export default function AccountsPage() {
   const { showToast } = useUI();
-  const [url, setUrl] = useUrlState({ q: "", type: "", cls: "", sort: "account_name", dir: "asc", sel: "", new: "" });
+  const [url, setUrl] = useUrlState({ q: "", type: "", cls: "", st: "", sort: "account_name", dir: "asc", sel: "", new: "" });
   const [search, setSearch] = useUrlSearch(url.q, (q) => setUrl({ q }));
   const [state, setState] = useState({ loading: true, rows: [], total: 0, error: "" });
   const requestRef = useRef(0);
@@ -125,6 +126,7 @@ export default function AccountsPage() {
         ...(url.q ? { q: url.q } : {}),
         ...(url.type ? { account_type: url.type } : {}),
         ...(url.cls ? { classification: url.cls } : {}),
+        ...(url.st ? { status: url.st } : {}),
         limit: LIMIT,
       });
       if (requestId !== requestRef.current) return;
@@ -133,7 +135,7 @@ export default function AccountsPage() {
       if (requestId !== requestRef.current) return;
       setState({ loading: false, rows: [], total: 0, error: errorMessage(err, "No se pudieron cargar las cuentas.") });
     }
-  }, [url.q, url.type, url.cls]);
+  }, [url.q, url.type, url.cls, url.st]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -148,8 +150,8 @@ export default function AccountsPage() {
   );
   const onSort = (key) => setUrl({ sort: key, dir: url.sort === key && url.dir === "asc" ? "desc" : "asc" });
 
-  const hasFilters = Boolean(url.q || url.type || url.cls);
-  const clearFilters = () => { setSearch(""); setUrl({ q: "", type: "", cls: "" }); };
+  const hasFilters = Boolean(url.q || url.type || url.cls || url.st);
+  const clearFilters = () => { setSearch(""); setUrl({ q: "", type: "", cls: "", st: "" }); };
   const selected = rows.find((r) => r.id === url.sel);
 
   const columns = [
@@ -164,6 +166,7 @@ export default function AccountsPage() {
         </div>
       ),
     },
+    { key: "status", header: "Estado", sortable: true, render: (r) => (r.status ? <StatusBadge of={accountStatus} value={r.status} /> : <span className="text-slate-600">—</span>) },
     { key: "classification", header: "Clasificación", sortable: true, hideBelow: "sm", render: (r) => (r.classification ? <StatusBadge of={accountClassification} value={r.classification} /> : <span className="text-slate-600">—</span>) },
     { key: "account_type", header: "Tipo", hideBelow: "lg", render: (r) => (r.account_type ? accountType(r.account_type) : <span className="text-slate-600">—</span>) },
     { key: "city", header: "Ciudad", sortable: true, hideBelow: "md" },
@@ -190,6 +193,12 @@ export default function AccountsPage() {
             {ACCOUNT_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
           </SelectInput>
         </div>
+        <div className="w-full sm:w-44">
+          <SelectInput aria-label="Filtrar por estado" value={url.st} onChange={(e) => setUrl({ st: e.target.value })}>
+            <option value="">Todos los estados</option>
+            {ACCOUNT_STATUSES.map((v) => <option key={v} value={v}>{accountStatus(v).label}</option>)}
+          </SelectInput>
+        </div>
         <div className="w-full sm:w-52">
           <SelectInput aria-label="Filtrar por clasificación" value={url.cls} onChange={(e) => setUrl({ cls: e.target.value })}>
             <option value="">Todas las clasificaciones</option>
@@ -201,6 +210,7 @@ export default function AccountsPage() {
             {url.q && <FilterChip label={`“${url.q}”`} onRemove={() => { setSearch(""); setUrl({ q: "" }); }} />}
             {url.type && <FilterChip label={accountType(url.type)} onRemove={() => setUrl({ type: "" })} />}
             {url.cls && <FilterChip label={accountClassification(url.cls).label} onRemove={() => setUrl({ cls: "" })} />}
+            {url.st && <FilterChip label={accountStatus(url.st).label} onRemove={() => setUrl({ st: "" })} />}
             <Btn variant="link" onClick={clearFilters}>Limpiar</Btn>
           </div>
         )}

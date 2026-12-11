@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
-import { FiCheck, FiCheckCircle, FiCircle, FiCpu, FiDollarSign, FiFileText, FiLock, FiLogOut, FiPackage, FiRefreshCw, FiUserX } from "react-icons/fi";
+import { FiCheck, FiCheckCircle, FiCircle, FiCpu, FiFileText, FiLock, FiLogOut, FiPackage, FiRefreshCw, FiUserX } from "react-icons/fi";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast";
 
@@ -9,7 +9,6 @@ import {
   cancelOffboardingProcess,
   closeOffboardingProcess,
   getOffboardingWorkspace,
-  runOffboardingLiquidation,
 } from "../../../../core/api/offboardingApi";
 import { listCollabDeliveriesByUser, listCollabSessionsByUser } from "../../../../core/api/collabDeliveriesApi";
 import { listTiAssetsAssignedTo } from "../../../../core/api/tiAssetsApi";
@@ -129,15 +128,6 @@ function CollabPendingPanel({ collaboratorId }) {
   );
 }
 
-const formatNumber = (value) => Number(value || 0).toFixed(2);
-const formatCurrency = (value) =>
-  new Intl.NumberFormat("es-EC", {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(Number(value || 0));
-
 const OffboardingWorkspace = ({
   collaboratorId,
   profileData,
@@ -149,10 +139,6 @@ const OffboardingWorkspace = ({
 }) => {
   const queryClient = useQueryClient();
   const reduce = useReducedMotion();
-  const [departureDate, setDepartureDate] = useState("");
-  const [salaryBase, setSalaryBase] = useState("");
-  const [otherDeductions, setOtherDeductions] = useState("0");
-
   const workspaceQuery = useQuery({
     queryKey: ["talento", "offboarding", String(collaboratorId || "")],
     enabled: Boolean(collaboratorId),
@@ -162,33 +148,11 @@ const OffboardingWorkspace = ({
   const workspace = workspaceQuery.data || null;
   const stages = workspace?.stages || {};
   const process = workspace?.process || {};
-  const liquidation = process?.liquidation_snapshot || null;
   const operationalReady = Boolean(stages?.OPERATIONAL?.complete);
-  const financialReady = Boolean(stages?.FINANCIAL?.complete);
   const closed = Boolean(process?.is_closed);
   const offboardingRequested = Boolean(
     profileData?.onboarding?.offboarding_requested === true
   );
-
-  useEffect(() => {
-    if (!workspace) return;
-    setDepartureDate((current) => current || process?.departure_date || profileData?.laboral?.fecha_salida || "");
-    setSalaryBase((current) =>
-      current || String(process?.salary_base || profileData?.laboral?.sueldo || "")
-    );
-    setOtherDeductions((current) => (current === "0" ? String(process?.other_deductions || 0) : current));
-  }, [process?.departure_date, process?.other_deductions, process?.salary_base, profileData?.laboral?.fecha_salida, profileData?.laboral?.sueldo, workspace]);
-
-  const runLiquidationMutation = useMutation({
-    mutationFn: (payload) => runOffboardingLiquidation(collaboratorId, payload),
-    onSuccess: async () => {
-      toast.success("Liquidacion generada y acta exportada.");
-      await queryClient.invalidateQueries({ queryKey: ["talento", "offboarding", String(collaboratorId || "")] });
-    },
-    onError: (error) => {
-      toast.error(error?.response?.data?.message || "No se pudo generar la liquidacion.");
-    },
-  });
 
   const closeMutation = useMutation({
     mutationFn: () => closeOffboardingProcess(collaboratorId),
@@ -216,42 +180,6 @@ const OffboardingWorkspace = ({
     },
   });
 
-  const summaryCards = useMemo(() => {
-    if (!liquidation) return [];
-    return [
-      {
-        key: "proportional_days",
-        label: "Dias proporcionales",
-        value: formatNumber(liquidation.proportional_days),
-      },
-      {
-        key: "carry_over_days",
-        label: "Arrastre historico",
-        value: formatNumber(liquidation.carry_over_days),
-      },
-      {
-        key: "taken_days",
-        label: "Dias tomados",
-        value: formatNumber(liquidation.taken_days),
-      },
-      {
-        key: "total_to_pay",
-        label: "Dias a pagar",
-        value: formatNumber(liquidation.total_to_pay),
-      },
-      {
-        key: "liquidation_value",
-        label: "Valor bruto",
-        value: formatCurrency(liquidation.liquidation_value),
-      },
-      {
-        key: "net_liquidation_value",
-        label: "Valor neto",
-        value: formatCurrency(liquidation.net_liquidation_value),
-      },
-    ];
-  }, [liquidation]);
-
   // Mismas casillas que deriva el backend (offboarding.service getOnboardingFlags).
   const onboardingFlags = profileData?.onboarding || {};
   const flag = (key) => onboardingFlags?.[key] === true || onboardingFlags?.[key] === "true";
@@ -262,23 +190,9 @@ const OffboardingWorkspace = ({
       icon: FiPackage,
       done: operationalReady,
       blocked: false,
-      hint: "Marca estas casillas en el checklist de salida (abajo) para habilitar la liquidación.",
+      hint: "Marca esta casilla en el checklist de salida (abajo) para habilitar el cierre.",
       items: [
         { label: "Actas de descargo de herramientas de trabajo", ok: flag("acta_descargo_herramientas") || flag("salida_equipos") },
-        { label: "Actas de entrega de equipos de comunicación", ok: flag("acta_entrega_equipos_comunicacion") || flag("salida_equipos") },
-        { label: "Eliminación de usuario CRM, SPI, ERP y Google", ok: flag("eliminacion_accesos_sistemas") || flag("salida_cuentas"), who: "TI" },
-      ],
-    },
-    {
-      key: "FINANCIAL",
-      title: "Financiera",
-      icon: FiDollarSign,
-      done: financialReady,
-      blocked: !operationalReady,
-      blockedHint: "Se habilita cuando la etapa operativa esté completa.",
-      hint: "Ingresa fecha de salida y salario base, y genera el acta de finiquito.",
-      items: [
-        { label: "Liquidación calculada y acta de finiquito generada", ok: financialReady || Boolean(process?.finiquito_pdf_url) },
       ],
     },
     {
@@ -286,20 +200,12 @@ const OffboardingWorkspace = ({
       title: "Cierre",
       icon: FiUserX,
       done: closed,
-      blocked: !financialReady,
-      blockedHint: "Se habilita cuando la liquidación esté generada.",
+      blocked: !operationalReady,
+      blockedHint: "Se habilita cuando la etapa operativa esté completa.",
       hint: "Usa “Cerrar y desactivar usuario”: el colaborador pasa a pasivo y pierde el acceso.",
       items: [{ label: "Usuario desactivado y estado pasivo", ok: closed }],
     },
   ];
-
-  const handleRunLiquidation = async () => {
-    await runLiquidationMutation.mutateAsync({
-      departure_date: departureDate,
-      salary_base: Number(salaryBase || 0),
-      other_deductions: Number(otherDeductions || 0),
-    });
-  };
 
   if (!collaboratorId) {
     return (
@@ -355,7 +261,7 @@ const OffboardingWorkspace = ({
           </div>
         </div>
 
-        <ol className="mt-5 grid gap-3 lg:grid-cols-3">
+        <ol className="mt-5 grid gap-3 lg:grid-cols-2">
           {stageSteps.map((step, index) => {
             const tone = step.done
               ? "border-emerald-200 bg-emerald-50/60"
@@ -423,121 +329,25 @@ const OffboardingWorkspace = ({
       {/* Panel de entregas — activos pendientes de retiro */}
       <CollabPendingPanel collaboratorId={collaboratorId} />
 
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h4 className="text-sm font-semibold text-slate-900">Liquidacion financiera de salida</h4>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div>
+          <h4 className="text-sm font-semibold text-slate-900">Cierre de la salida</h4>
           <p className="mt-1 text-xs text-slate-600">
-            El calculo utiliza vacaciones proporcionales, arrastre historico y descuentos registrados. El acta de finiquito se genera y se almacena en Drive.
+            {operationalReady
+              ? "El colaborador pasa a pasivo y pierde el acceso a SPI."
+              : "Se habilita cuando la etapa operativa esté completa."}
           </p>
-
-          {!operationalReady && (
-            <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-              La etapa operativa aun no esta completa. Debes cerrar la entrega de equipos, accesos y cuentas antes de habilitar la liquidacion.
-            </div>
-          )}
-
-          <div className="mt-4 grid gap-3 md:grid-cols-3">
-            <label className="text-xs font-medium text-slate-700">
-              Fecha de salida
-              <input
-                type="date"
-                value={departureDate}
-                onChange={(event) => setDepartureDate(event.target.value)}
-                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-slate-500 focus:ring-2 focus:ring-slate-200"
-              />
-            </label>
-            <label className="text-xs font-medium text-slate-700">
-              Salario base
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                value={salaryBase}
-                onChange={(event) => setSalaryBase(event.target.value)}
-                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-slate-500 focus:ring-2 focus:ring-slate-200"
-              />
-            </label>
-            <label className="text-xs font-medium text-slate-700">
-              Otros descuentos
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                value={otherDeductions}
-                onChange={(event) => setOtherDeductions(event.target.value)}
-                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-slate-500 focus:ring-2 focus:ring-slate-200"
-              />
-            </label>
-          </div>
-
-          <div className="mt-4 flex flex-wrap gap-3">
-            <Button
-              type="button"
-              variant="primary"
-              onClick={handleRunLiquidation}
-              disabled={
-                !operationalReady ||
-                !departureDate ||
-                Number(salaryBase || 0) <= 0 ||
-                runLiquidationMutation.isPending
-              }
-              leftIcon={<FiFileText title="Icono de generacion de acta de finiquito" />}
-              aria-label="Generar acta de finiquito"
-            >
-              {runLiquidationMutation.isPending ? "Generando..." : "Generar Acta de Finiquito"}
-            </Button>
-
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => closeMutation.mutate()}
-              disabled={!financialReady || closed || closeMutation.isPending}
-              leftIcon={<FiLock title="Icono de cierre de offboarding" />}
-              aria-label="Cerrar proceso de offboarding y desactivar usuario"
-            >
-              {closeMutation.isPending ? "Cerrando..." : closed ? "Cerrado" : "Cerrar y desactivar usuario"}
-            </Button>
-
-            {process?.finiquito_pdf_url ? (
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => window.open(process.finiquito_pdf_url, "_blank", "noopener,noreferrer")}
-                aria-label="Abrir acta de finiquito en PDF"
-              >
-                Abrir PDF
-              </Button>
-            ) : null}
-          </div>
         </div>
-
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h4 className="text-sm font-semibold text-slate-900">Resumen del calculo de liquidacion</h4>
-          <p className="mt-1 text-xs text-slate-600">
-            Presenta el resultado calculado por backend segun fecha de ingreso, historial laboral y vacaciones registradas.
-          </p>
-
-          {workspaceQuery.isLoading ? (
-            <div className="mt-4 space-y-2">
-              <div className="h-4 w-full animate-pulse rounded bg-stone-200" />
-              <div className="h-4 w-4/5 animate-pulse rounded bg-stone-200" />
-              <div className="h-4 w-3/5 animate-pulse rounded bg-stone-200" />
-            </div>
-          ) : summaryCards.length > 0 ? (
-            <div className="mt-4 space-y-2">
-              {summaryCards.map((item) => (
-                <div key={item.key} className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
-                  <span className="text-slate-600">{item.label}</span>
-                  <span className="font-semibold text-slate-900">{item.value}</span>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
-              Aun no existe una liquidacion generada para este colaborador dentro del proceso de salida.
-            </div>
-          )}
-        </div>
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={() => closeMutation.mutate()}
+          disabled={!operationalReady || closed || closeMutation.isPending}
+          leftIcon={<FiLock title="Icono de cierre de offboarding" />}
+          aria-label="Cerrar proceso de offboarding y desactivar usuario"
+        >
+          {closeMutation.isPending ? "Cerrando..." : closed ? "Cerrado" : "Cerrar y desactivar usuario"}
+        </Button>
       </div>
     </motion.div>
   );

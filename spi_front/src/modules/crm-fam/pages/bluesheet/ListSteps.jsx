@@ -7,7 +7,7 @@ import {
   acceptRedFlag, completeActionItem, createActionItem, createBuyingInfluence, createCompetitor, createRedFlag,
   createStrength, createWinResult, deleteActionItem, deleteBuyingInfluence, deleteCompetitor, deleteRedFlag,
   deleteStrength, deleteWinResult, fetchActionItems, fetchBuyingInfluences, fetchCompetitors, fetchContacts, fetchRedFlags,
-  fetchStrengths, fetchWinResults,
+  fetchStrengths, fetchWinResults, updateBuyingInfluence,
 } from "../../../../core/api/crmFamApi";
 import { useUI } from "../../../../core/ui/UIContext";
 import { ConfirmDialog } from "../../ui/dialogs";
@@ -130,17 +130,45 @@ export function StepBuyers({ bs, editable, redFlags, onChanged }) {
     setForm((f) => ({ ...f, contact_id: c?.id || "", full_name: c ? c.full_name || "" : f.full_name, job_title: c ? c.job_title || "" : f.job_title }));
   };
   const missingRoles = ["economic_buyer", "coach"].filter((r) => !list.some((b) => b.influence_role === r));
+  const openAdd = (role = "economic_buyer") => { setForm({ ...blankForm, influence_role: role }); setAdding(true); };
+  // Cambiar el rol de alguien ya registrado (p. ej. el comprador usuario que resultó ser tu coach).
+  const [savingRole, setSavingRole] = useState(null);
+  const changeRole = async (b, role) => {
+    setSavingRole(b.id);
+    try {
+      await updateBuyingInfluence(b.id, { influence_role: role });
+      await reload(); onChanged?.(); showToast(`${b.full_name} ahora es ${ROLES[role].toLowerCase()}`, "success");
+    } catch (err) {
+      showToast(errorMessage(err, "No se pudo cambiar el rol."), "error");
+    } finally {
+      setSavingRole(null);
+    }
+  };
 
   return (
     <ListFrame
       title="Compradores"
       intro="Quiénes influyen en la decisión y qué papel juega cada uno. Hace falta al menos un comprador económico y un coach."
-      count={list.length} addLabel="Agregar comprador" onAdd={() => setAdding(true)} editable={editable}
+      count={list.length} addLabel="Agregar comprador" onAdd={() => openAdd()} editable={editable}
       loading={loading && !data} error={error} onRetry={reload}
       emptyTitle="Aún no hay compradores" emptyHint="Empieza por quien da la aprobación final (comprador económico) y por tu coach dentro de la cuenta."
     >
       {missingRoles.length > 0 && (
-        <p className="mb-3 rounded-2xl border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-700">Falta identificar: {missingRoles.map((r) => ROLES[r].toLowerCase()).join(" y ")}.</p>
+        <div className="mb-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          <p>
+            Falta identificar: {missingRoles.map((r) => ROLES[r].toLowerCase()).join(" y ")}.{" "}
+            {editable
+              ? "Agrégalo o, si ya está en la lista, cámbiale el rol."
+              : "El Blue Sheet no se puede editar en su estado actual: pide que lo reabran para completarlo."}
+          </p>
+          {editable && (
+            <div className="mt-2 flex flex-wrap gap-2">
+              {missingRoles.map((r) => (
+                <Btn key={r} size="sm" icon={FiPlus} onClick={() => openAdd(r)}>Agregar {ROLES[r].toLowerCase()}</Btn>
+              ))}
+            </div>
+          )}
+        </div>
       )}
       <ul className={ROWS}>
         {list.map((b) => (
@@ -154,8 +182,20 @@ export function StepBuyers({ bs, editable, redFlags, onChanged }) {
             )}
           >
             <p className="text-sm font-medium text-slate-900">{b.full_name}{b.job_title && <span className="font-normal text-slate-600"> · {b.job_title}</span>}</p>
-            <div className="mt-1.5 flex flex-wrap gap-1.5">
-              <Badge tone="info">{ROLES[b.influence_role] || b.influence_role}</Badge>
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              {editable ? (
+                <select
+                  aria-label={`Rol de ${b.full_name}`}
+                  value={b.influence_role || ""}
+                  disabled={savingRole === b.id}
+                  onChange={(e) => changeRole(b, e.target.value)}
+                  className="min-h-[40px] rounded-xl border border-sky-200 bg-sky-50 px-2.5 text-xs font-medium text-sky-700 focus:outline-none focus:ring-2 focus:ring-blue-100 sm:min-h-[30px]"
+                >
+                  {Object.entries(ROLES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                </select>
+              ) : (
+                <Badge tone="info">{ROLES[b.influence_role] || b.influence_role}</Badge>
+              )}
               {b.receptivity && <Badge>{RECEPTIVITY[b.receptivity] || b.receptivity}</Badge>}
               {b.access_level && <Badge tone={b.access_level === "none" ? "danger" : b.access_level === "limited" ? "warning" : "neutral"}>Acceso {(ACCESS[b.access_level] || b.access_level).toLowerCase()}</Badge>}
             </div>

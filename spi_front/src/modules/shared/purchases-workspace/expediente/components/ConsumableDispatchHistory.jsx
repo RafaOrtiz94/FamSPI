@@ -5,8 +5,9 @@ import {
   ensureConsumableDispatchReceipt, invoiceConsumableDispatch, resolveConsumableReceipt, returnConsumableDispatch, shipConsumableDispatch,
 } from "../../../../../core/api/consumableFilesApi";
 import ReasonModal from "../../../../../core/ui/components/ReasonModal";
+import { fmtQty, packText } from "../../../consumables/UnitEquivalence";
 
-const fmt = (value) => Number(value || 0).toLocaleString("es-EC", { maximumFractionDigits: 3 });
+const fmt = fmtQty;
 const money = (value) => Number(value || 0).toLocaleString("es-EC", { style: "currency", currency: "USD" });
 const fmtDate = (value) => (value ? String(value).slice(0, 10) : "—");
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Guayaquil" });
@@ -15,11 +16,33 @@ const INPUT = "min-h-9 rounded-lg border border-fog bg-white px-2 text-xs text-i
 
 // Cantidad en la presentacion del codigo ERP que salio (kit o unidad suelta); si no esta revisado, en cajas del expediente.
 const qtyLabel = (item) => {
-  if (item.erpFactor > 0 && item.erpKind === "unit") return `${fmt(item.units / item.erpFactor)} unidad(es)`;
-  if (item.erpFactor > 0 && item.erpKind === "kit") return `${fmt(item.units / item.erpFactor)} kit(s)`;
-  return item.perBox > 1 ? `${fmt(item.units / item.perBox)} caja(s)` : `${fmt(item.units)} u`;
+  // Sin decimales: si no da piezas enteras, cae a la unidad menor (det/u).
+  const base = item.baseUnit || "det";
+  // Suelta de Silver (un nivel): se cuenta en piezas del codigo ("1 u").
+  if (item.looseBase && item.pieces != null) return `${fmt(item.pieces)} u`;
+  if (item.erpFactor > 0 && item.erpKind === "unit") {
+    const pieces = Math.round((item.units / item.erpFactor) * 1000) / 1000;
+    return Number.isInteger(pieces)
+      ? `${fmt(item.units / item.erpFactor)} ${item.looseBase ? "suelta(s)" : "unidad(es)"}`
+      : `${fmt(item.units)} ${base}`;
+  }
+  if (item.erpFactor > 0 && item.erpKind === "kit") return packText(item.units, item.erpFactor, base, ["kit", "kits"]);
+  return packText(item.units, item.perBox, base);
 };
-const baseLabel = (item) => (item.erpKind === "unit" && item.erpFactor === 1 ? null : `${fmt(item.units)} ${item.baseUnit || "det"}`);
+// El nivel sale del nombre del articulo en el egreso de Silver (".L1", "NIVEL 1", "LEVEL 2");
+// si Silver no trae nombre, del numero del codigo (-FAM1 = nivel 1).
+const levelName = (suffix, name) => {
+  const fromName = /(?:\.L|\bNIVEL\s*|\bLEVEL\s*|\bNIV\.?\s*)(\d+)\b/i.exec(name || "");
+  if (fromName) return `Nivel ${fromName[1]}`;
+  const match = /FAM(\d+)/i.exec(suffix);
+  return match ? `Nivel ${match[1]}` : "Suelta";
+};
+// Nombre de la fila: en las sueltas, el producto y su nivel ("Anti-HBc G2 PC Elecsys · Nivel 1").
+// Si Silver trae el nombre (con L1/L2), ese ya dice el nivel; si no, se agrega "· Nivel N".
+const itemName = (item) => (item.looseBase && item.level && !item.erpName ? `${item.name} · ${item.level}` : item.name);
+const baseLabel = (item) => (item.looseBase
+  ? null
+  : (item.erpKind === "unit" && item.erpFactor === 1) ? null : `= ${fmt(item.units)} ${item.baseUnit || "det"}`);
 const esc = (value) => String(value ?? "").replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
 
 // Acta de entrega imprimible (el navegador la guarda como PDF). Sin precios: va al cliente.
@@ -39,7 +62,7 @@ async function printDeliveryAct({ batch, file, order }) {
     }
   }
   const client = file?.metadata?.standalone?.client_name || file?.metadata?.standalone?.contracting_entity || "";
-  const rows = batch.items.map((item, index) => `<tr><td>${index + 1}</td><td>${esc(item.name)}</td><td>${esc(item.lot || "-")}</td><td>${esc(fmtDate(item.expires))}</td><td class="n">${esc(qtyLabel(item))}</td></tr>`).join("");
+  const rows = batch.items.map((item, index) => `<tr><td>${index + 1}</td><td>${esc(itemName(item))}${item.erpCode ? `<br/><small>${esc(item.erpCode)}${item.erpName ? ` · ${esc(item.erpName)}` : ""}</small>` : ""}</td><td>${esc(item.lot || "-")}</td><td>${esc(fmtDate(item.expires))}</td><td class="n">${esc(qtyLabel(item))}</td></tr>`).join("");
   win.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Acta de entrega ${esc(batch.egreso || "")}</title>
 <style>body{font-family:Arial,sans-serif;font-size:12px;margin:32px;color:#111}h1{font-size:18px;margin:0 0 4px}table{width:100%;border-collapse:collapse;margin-top:16px}
 th,td{border:1px solid #999;padding:6px;text-align:left}th{background:#eee}.n{text-align:right}.meta td{border:none;padding:2px 8px 2px 0}.sign{display:flex;gap:48px;margin-top:72px}
@@ -47,7 +70,7 @@ th,td{border:1px solid #999;padding:6px;text-align:left}th{background:#eee}.n{te
 <h1>Acta de entrega de consumibles</h1>
 <table class="meta"><tr><td><b>Cliente:</b> ${esc(client)}</td><td><b>Proceso:</b> ${esc(file?.process_name)}</td></tr>
 <tr><td><b>Egreso:</b> ${esc(batch.egreso || "sin registro")}</td><td><b>Fecha de envio:</b> ${esc(fmtDate(batch.date))}</td></tr>
-<tr><td><b>Pedido:</b> #${esc(order?.id)} (${esc(order?.period)})</td><td><b>Despachado por:</b> ${esc(batch.shipment?.shipped_by_name || batch.by || "")}</td></tr></table>
+<tr><td><b>Pedido:</b> #${esc(order?.order_number ?? order?.id)} (${esc(order?.period)})</td><td><b>Despachado por:</b> ${esc(batch.shipment?.shipped_by_name || batch.by || "")}</td></tr></table>
 <table><thead><tr><th>#</th><th>Item</th><th>Lote</th><th>Vence</th><th class="n">Unidades</th></tr></thead><tbody>${rows}</tbody></table>
 ${batch.notes ? `<p><b>Notas:</b> ${esc(batch.notes)}</p>` : ""}
 ${receiptBlock}
@@ -148,7 +171,7 @@ const ShipForm = ({ batch, onDone, onError }) => {
   return (
     <div className="mt-2 flex flex-wrap items-end gap-2 rounded-lg border border-teal-100 bg-white px-3 py-2">
       <label className="text-xs text-warm-ash">Fecha de envio
-        <input type="date" max={today()} value={date} onChange={(e) => setDate(e.target.value)} className={`${INPUT} mt-1 block`} />
+        <input type="date" min={String(batch.date || "").slice(0, 10) || undefined} max={today()} value={date} onChange={(e) => setDate(e.target.value)} className={`${INPUT} mt-1 block`} />
       </label>
       <label className="min-w-[12rem] flex-1 text-xs text-warm-ash">Notas del envio
         <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Ej. sale con transporte propio, guia 4581" className={`${INPUT} mt-1 block w-full`} />
@@ -210,7 +233,7 @@ const ResolveForm = ({ batch, onDone, onError }) => {
           {rows.map((r) => (
             <label key={r.dispatch_line_id} className="flex items-center justify-between gap-2">
               <span className="text-ink-slate">{r.item_name} <span className="text-warm-ash">(enviado {fmt(r.sent_units)}{diffs.length ? `, llego ${fmt(r.received_units)}` : ""})</span></span>
-              <input type="number" min="0" max={r.sent_units} step="1" value={units[r.dispatch_line_id] ?? 0}
+              <input type="number" min="0" max={diffs.length ? Math.max(0, r.sent_units - r.received_units) : r.sent_units} step="1" value={units[r.dispatch_line_id] ?? 0}
                 onChange={(e) => setUnits((prev) => ({ ...prev, [r.dispatch_line_id]: e.target.value }))} className={`${INPUT} w-20 text-right font-mono`} aria-label={`Unidades a reponer de ${r.item_name}`} />
             </label>
           ))}
@@ -251,6 +274,7 @@ const ConsumableDispatchHistory = ({
             batchId: row.dispatch_batch_id || null,
             receipt: row.receipt || null,
             invoice: row.invoice || null,
+            fromSheets: row.from_sheets === true,
             shipment: row.shipment || { status: "shipped" },
             date: row.dispatch_date || row.dispatched_at,
             egreso: row.egreso_number,
@@ -273,13 +297,27 @@ const ConsumableDispatchHistory = ({
           erpCode: row.erp_product_code || null,
           erpKind: row.erp_kind || null,
           erpFactor: Number(row.erp_factor) || 0,
+          erpName: row.erp_name || null,
           conversion: row.conversion || null,
           lot: row.lot,
           expires: row.lot_expires_at,
         });
       });
+    const LOOSE = /-FAM\d*$/i;
+    // Sueltas de Silver (-FAM1, -FAM2): una fila por codigo, con su nivel y su nombre de Silver.
+    const mergeLoose = (items) => {
+      const sorted = [...items].sort((a, b) => a.order - b.order || String(a.erpCode || "").localeCompare(String(b.erpCode || ""), undefined, { numeric: true }));
+      const out = sorted.map((item) => {
+        const base = item.erpCode && LOOSE.test(item.erpCode) ? item.erpCode.replace(LOOSE, "") : null;
+        if (!base) return item;
+        const suffix = item.erpCode.slice(base.length + 1);
+        const pieces = item.erpFactor > 0 ? Math.round((Number(item.units) / item.erpFactor) * 1000) / 1000 : Number(item.units);
+        return { ...item, looseBase: base, pieces, level: levelName(suffix, item.erpName) };
+      });
+      return out;
+    };
     // El acta y la lista siguen el orden del pedido (antes salian invertidas).
-    return Array.from(groups.values()).map((group) => ({ ...group, items: group.items.sort((a, b) => a.order - b.order) }));
+    return Array.from(groups.values()).map((group) => ({ ...group, items: mergeLoose(group.items.sort((a, b) => a.order - b.order)) }));
   }, [dispatches, orderLines, linesById]);
 
   if (!batches.length) return null;
@@ -314,7 +352,9 @@ const ConsumableDispatchHistory = ({
                   <FiFileText size={11} aria-hidden="true" /> PDF egreso
                 </a>
               )}
-              {batch.batchId && <InvoiceChip invoice={batch.invoice} />}
+              {batch.batchId && (batch.fromSheets && !batch.invoice
+                ? <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600" title="Egreso traido del Sheets: se facturo fuera de SPI">Del Sheets</span>
+                : <InvoiceChip invoice={batch.invoice} />)}
               {batch.shipment.status !== "pending" && <ReceiptChip receipt={batch.receipt} />}
               {batch.shipment.notes && <span className="italic">Envio: “{batch.shipment.notes}”</span>}
               <span className="ml-auto inline-flex items-center gap-3">
@@ -331,7 +371,10 @@ const ConsumableDispatchHistory = ({
             <ul className="mt-2 divide-y divide-slate-100 rounded-lg border border-slate-100 bg-white">
               {batch.items.map((item, i) => (
                 <li key={item.dispatchLineId || i} className="flex flex-wrap items-baseline gap-x-3 px-3 py-1.5 text-ink-slate">
-                  <span className="min-w-0 flex-1 font-medium">{item.name}</span>
+                  <span className="min-w-0 flex-1 font-medium">
+                    {itemName(item)}
+                    {item.looseBase && item.erpName && <span className="block text-xs font-normal text-warm-ash">{item.erpName}</span>}
+                  </span>
                   {item.lot && <span className="text-warm-ash">Lote {item.lot}</span>}
                   {item.erpCode && <span className="font-mono text-xs text-warm-ash">{item.erpCode}</span>}
                   <span className="whitespace-nowrap font-semibold">{qtyLabel(item)}</span>
@@ -344,8 +387,23 @@ const ConsumableDispatchHistory = ({
                 </li>
               ))}
             </ul>
+            {batch.batchId && (order?.erp_outside_by_batch?.[batch.batchId] || []).length > 0 && (
+              <div className="mt-2 rounded-lg border border-dashed border-slate-300 bg-white px-3 py-2 text-sm">
+                <p className="text-xs font-semibold text-warm-ash">También salió en este egreso (no está en el expediente; no se descuenta de ningún pedido)</p>
+                <ul className="mt-1 divide-y divide-slate-100">
+                  {order.erp_outside_by_batch[batch.batchId].map((line) => (
+                    <li key={`${line.product_code}|${line.lot}`} className="flex flex-wrap items-baseline gap-x-3 py-1 text-ink-slate">
+                      <span className="min-w-0 flex-1">{line.product_name || line.product_code}</span>
+                      {line.lot && <span className="text-warm-ash">Lote {line.lot}</span>}
+                      <span className="font-mono text-xs text-warm-ash">{line.product_code}</span>
+                      <span className="whitespace-nowrap font-semibold">{fmt(line.quantity)} u</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             {canShip && batch.batchId && batch.shipment.status === "pending" && <ShipForm batch={batch} onDone={(detail) => detail && onDetail?.(detail)} onError={onError} />}
-            {canInvoice && batch.batchId && !batch.invoice && <InvoiceForm batch={batch} onDone={(detail) => detail && onDetail?.(detail)} onError={onError} />}
+            {canInvoice && batch.batchId && !batch.invoice && !batch.fromSheets && <InvoiceForm batch={batch} onDone={(detail) => detail && onDetail?.(detail)} onError={onError} />}
             {canResolve && batch.receipt?.status === "discrepancy" && !batch.receipt.resolution && (
               <ResolveForm batch={batch} onDone={(detail) => detail && onDetail?.(detail)} onError={onError} />
             )}

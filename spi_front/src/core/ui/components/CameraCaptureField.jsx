@@ -195,13 +195,13 @@ export default function CameraCaptureField({
       ) : null}
 
       {cameraOpen ? (
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-950">
+        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-100">
           <video ref={videoRef} autoPlay playsInline muted className="aspect-[4/3] w-full object-cover" />
-          <div className="flex flex-wrap gap-2 border-t border-slate-800 bg-slate-900 p-3">
+          <div className="grid grid-cols-2 gap-2 border-t border-slate-200 bg-white p-3">
             <button
               type="button"
               onClick={capturePhoto}
-              className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-2xl bg-[#2563EB] px-4 py-2 text-sm font-semibold text-white transition active:scale-[0.97]"
+              className="flex min-h-[48px] cursor-pointer items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-700 active:scale-[0.97]"
             >
               <FiCamera className="h-4 w-4" />
               Capturar
@@ -209,7 +209,7 @@ export default function CameraCaptureField({
             <button
               type="button"
               onClick={stopCamera}
-              className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-2xl border border-slate-700 bg-slate-900 px-4 py-2 text-sm font-semibold text-slate-200 transition active:scale-[0.97]"
+              className="flex min-h-[48px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 active:scale-[0.97]"
             >
               Cancelar
             </button>
@@ -222,16 +222,16 @@ export default function CameraCaptureField({
           <div className="relative">
             <img src={previewUrl} alt={label} className="aspect-[4/3] w-full object-cover" />
             {capturedAt ? (
-              <span className="absolute bottom-2 right-2 rounded bg-black/55 px-2 py-0.5 font-mono text-[11px] font-semibold text-white">
+              <span className="absolute bottom-2 right-2 rounded bg-black/55 px-2 py-0.5 font-mono text-xs font-semibold text-white">
                 {capturedAt}
               </span>
             ) : null}
           </div>
-          <div className="flex flex-wrap gap-2 border-t border-slate-100 p-3">
+          <div className="grid grid-cols-2 gap-2 border-t border-slate-100 p-3">
             <button
               type="button"
               onClick={handleCameraButton}
-              className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-2xl bg-[#2563EB] px-4 py-2 text-sm font-semibold text-white transition active:scale-[0.97]"
+              className="flex min-h-[48px] cursor-pointer items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-700 active:scale-[0.97]"
             >
               <FiRefreshCw className="h-4 w-4" />
               Repetir foto
@@ -243,7 +243,7 @@ export default function CameraCaptureField({
                 setCapturedAt("");
                 if (fallbackInputRef.current) fallbackInputRef.current.value = "";
               }}
-              className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition active:scale-[0.97]"
+              className="flex min-h-[48px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition active:scale-[0.97]"
             >
               <FiTrash2 className="h-4 w-4" />
               Quitar

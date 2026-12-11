@@ -1128,7 +1128,7 @@ export default function CapacitacionDetailPage() {
   // ─────────────────────────────────────────────────────────────────────────────
 
   return (
-    <div className="flex min-w-0 flex-col bg-[#F1F5F9] p-4 pb-28 sm:p-6">
+    <div className="flex min-w-0 flex-col">
 
       {/* Overlay bloqueante para operaciones pesadas (DESIGN.md §11) */}
       {heavyOp !== null && (

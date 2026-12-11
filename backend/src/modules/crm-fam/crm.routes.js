@@ -77,8 +77,11 @@ router.get("/accounts/:id/timeline", requireRole(allCrm), controller.getAccountT
 router.get("/accounts/:id/sales-stats", requireRole(allCrm), controller.getAccountSalesStats);
 // Planes activos de todas las cuentas visibles, para la franja de planes del embudo.
 router.get("/account-plans/active", requireRole(allCrm), controller.listActivePlansBoard);
+// Todos los planes visibles (?status=active|closed|all) para la pantalla "Planes de cuenta".
+router.get("/account-plans", requireRole(allCrm), controller.listPlansBoard);
 router.get("/accounts/:id/installed-base", requireRole(allCrm), controller.getAccountInstalledBase);
 router.get("/accounts/:id/plans", requireRole(allCrm), controller.listAccountPlans);
+router.get("/accounts/:id/plans/:planId/opportunities", requireRole(allCrm), controller.listAccountPlanOpportunities);
 router.post("/accounts/:id/plans", requireRole(crmAll), controller.createAccountPlan);
 router.put("/accounts/:id/plans/:planId", requireRole(crmAll), controller.updateAccountPlan);
 router.delete("/accounts/:id/plans/:planId", requireRole(crmAll), controller.softDeleteAccountPlan);

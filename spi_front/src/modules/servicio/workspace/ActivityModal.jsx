@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { FiArrowUpRight, FiCalendar, FiUser, FiFileText, FiClipboard, FiChevronLeft, FiEdit2, FiTrash2 } from "react-icons/fi";
@@ -49,6 +49,8 @@ export const activityFromEvent = (event) => {
     executionObservations: event.execution_observations || "",
     rescheduleDate: event.reschedule_proposed_date || "",
     rescheduleStatus: event.reschedule_status || "none",
+    // true = abierta desde el día nuevo de una reprogramación pendiente (solo ahí se registra el resultado).
+    rescheduleTarget: Boolean(event.reschedule_target),
   };
 };
 
@@ -179,6 +181,8 @@ const EditActivityForm = ({ activity, team = [], onSaved, onBack, saving, setSav
  * Modal de una actividad del área. canAct: quien puede ejecutar la acción
  * (el técnico asignado o la jefatura); el resto solo consulta.
  */
+const EXECUTION_LABEL = { realizada: "Realizada", no_realizada: "No realizada", reprogramada: "Reprogramada", cancelada: "Cancelada" };
+
 const ActivityModal = ({ activity, open, onClose, onDone, canAct = false, canEdit = false, team = [] }) => {
   const navigate = useNavigate();
   const { showToast } = useUI();
@@ -187,6 +191,17 @@ const ActivityModal = ({ activity, open, onClose, onDone, canAct = false, canEdi
   const [executionStatus, setExecutionStatus] = useState(activity?.executionStatus || "pendiente");
   const [executionObservations, setExecutionObservations] = useState(activity?.executionObservations || "");
   const [rescheduleDate, setRescheduleDate] = useState(activity?.rescheduleDate || "");
+
+  // El modal queda montado entre actividades: al cambiar de actividad se recargan sus propios datos
+  // (antes la observación y el estado de la anterior seguían en pantalla).
+  useEffect(() => {
+    setStep("detail");
+    // Reprogramada: el formulario arranca vacío para registrar el resultado final.
+    const rescheduled = activity?.executionStatus === "reprogramada";
+    setExecutionStatus(rescheduled ? "pendiente" : activity?.executionStatus || "pendiente");
+    setExecutionObservations(rescheduled ? "" : activity?.executionObservations || "");
+    setRescheduleDate(activity?.rescheduleDate || "");
+  }, [activity?.key, open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!activity) return null;
   const { meta } = activity;
@@ -227,6 +242,12 @@ const ActivityModal = ({ activity, open, onClose, onDone, canAct = false, canEdi
     } catch (err) { showToast(err?.response?.data?.error || err?.response?.data?.message || "No se pudo registrar el resultado", "error"); }
     finally { setSaving(false); }
   };
+
+  // Realizada, no realizada o cancelada: solo lectura. Reprogramada sigue abierta para registrar el resultado final.
+  // En la fecha original de una reprogramada pendiente también es solo lectura: el resultado va en el día nuevo.
+  const isRescheduled = activity.executionStatus === "reprogramada";
+  const onOriginalOfPending = isRescheduled && activity.rescheduleStatus === "pending" && !activity.rescheduleTarget;
+  const resultRegistered = onOriginalOfPending || !["pendiente", "reprogramada", "", null, undefined].includes(activity.executionStatus);
 
   const formKey = step.startsWith("form:") ? step.slice(5) : null;
   const form = formKey ? SERVICE_FORMS[formKey] : null;
@@ -285,12 +306,28 @@ const ActivityModal = ({ activity, open, onClose, onDone, canAct = false, canEdi
             {activity.activityId && canAct ? (
               <div className="space-y-2 rounded-[var(--st-radius-md)] border p-3" style={{ borderColor: "var(--st-border)", background: "var(--st-surface-sunken)" }}>
                 <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--st-text-muted)" }}>Resultado de la actividad</p>
+                {resultRegistered ? (
+                  <div className="space-y-1 text-sm" style={{ color: "var(--st-text)" }}>
+                    <p className="font-semibold">{EXECUTION_LABEL[activity.executionStatus] || activity.executionStatus}</p>
+                    {activity.executionStatus === "reprogramada" && activity.rescheduleDate ? (
+                      <p style={{ color: "var(--st-text-muted)" }}>Nueva fecha propuesta: {formatDayLong(String(activity.rescheduleDate).slice(0, 10))}{activity.rescheduleStatus === "pending" ? " · pendiente de aprobación" : ""}</p>
+                    ) : null}
+                    {activity.executionObservations ? <p style={{ color: "var(--st-text-muted)" }}>{activity.executionObservations}</p> : null}
+                  </div>
+                ) : (<>
+                {isRescheduled ? (
+                  <p className="text-xs" style={{ color: "var(--st-text-muted)" }}>
+                    Reprogramada{activity.rescheduleDate ? ` para ${formatDayLong(String(activity.rescheduleDate).slice(0, 10))}` : ""}{activity.rescheduleStatus === "pending" ? " · pendiente de aprobación" : ""}.
+                    {activity.executionObservations ? ` ${activity.executionObservations}` : ""} Registra aquí el resultado final.
+                  </p>
+                ) : null}
                 <select value={executionStatus} onChange={(e) => setExecutionStatus(e.target.value)} className={inputClass} style={inputStyle}>
                   <option value="pendiente">Pendiente</option><option value="realizada">Realizada</option><option value="no_realizada">No realizada</option><option value="reprogramada">Reprogramada</option><option value="cancelada">Cancelada</option>
                 </select>
                 {executionStatus === "reprogramada" ? <input type="date" value={rescheduleDate} onChange={(e) => setRescheduleDate(e.target.value)} className={inputClass} style={inputStyle} /> : null}
                 <textarea rows={2} value={executionObservations} onChange={(e) => setExecutionObservations(e.target.value)} placeholder="Observaciones" className={inputClass} style={inputStyle} />
                 <Button onClick={saveExecution} loading={saving} disabled={executionStatus === "pendiente"}>Guardar resultado</Button>
+                </>)}
                 {activity.rescheduleStatus === "pending" && canEdit ? <div className="flex gap-2"><Button variant="primary" onClick={async () => { await reviewTechnicalActivityReschedule(activity.activityId, "approved"); onDone?.(); onClose?.(); }}>Aprobar fecha</Button><Button variant="secondary" onClick={async () => { await reviewTechnicalActivityReschedule(activity.activityId, "rejected"); onDone?.(); onClose?.(); }}>Rechazar</Button></div> : null}
               </div>
             ) : null}

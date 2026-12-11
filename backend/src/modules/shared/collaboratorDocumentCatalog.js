@@ -25,6 +25,8 @@ const COLLABORATOR_DOCUMENT_CATALOG = [
   },
   {
     code: "UTILITY_BILL",
+    // Vigencia: pasada, Mi perfil la pide de nuevo (planilla reciente).
+    validityMonths: 3,
     label: "Servicio basico domicilio",
     ownerArea: "profile",
     sourceChannel: "profile",

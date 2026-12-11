@@ -1,12 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
-import { FiClock, FiCoffee, FiSun, FiMoon, FiHome, FiTrendingUp, FiCheckCircle, FiMapPin, FiChevronLeft, FiChevronRight, FiUsers, FiLogIn, FiLogOut } from "react-icons/fi";
+import { FiClock, FiCoffee, FiSun, FiMoon, FiHome, FiTrendingUp, FiCheckCircle, FiMapPin, FiChevronLeft, FiChevronRight, FiUsers, FiLogIn, FiLogOut, FiBriefcase, FiCalendar, FiUserPlus, FiTruck, FiUser, FiAlertCircle, FiNavigation, FiCornerDownLeft, FiZap, FiArrowDown, FiChevronDown, FiFlag, FiStar, FiSearch } from "react-icons/fi";
 import confetti from "canvas-confetti";
 
 import Button, { actionBtnClass, actionBtnNeutralClass } from "../components/Button";
 import Modal from "../components/Modal";
 import CameraCaptureField from "../components/CameraCaptureField";
 import VehicleFuelFields from "../components/VehicleFuelFields";
+import SearchableSelect, { normalizeSearchText } from "../components/SearchableSelect";
+import IconIllustration from "../components/IconIllustration";
+import WorkdayScene from "./WorkdayScene";
+import UnplannedClientPicker, { findVisitClientByName } from "./UnplannedClientPicker";
+import ChoiceCard from "../components/ChoiceCard";
+
+import VisitOutcomeFields, { emptyOutcome, outcomeError, outcomePayload } from "../components/VisitOutcomeFields";
 import WeeklyFuelCard from "./WeeklyFuelCard";
 import { useUI } from "../useUI";
 import { getAttendanceErrorInfo } from "../attendanceErrorUtils";
@@ -22,6 +29,9 @@ import {
   isOperationalExitCategory,
   isTeleworkCategory,
   validateOperationalDestinationStep,
+  recentEntryOptions,
+  buildCityOptions,
+  rememberRecentEntry,
 } from "../attendanceFlowUtils";
 
 import {
@@ -58,7 +68,7 @@ import {
 import { useAutoUpdate } from "../../api/index";
 import { fetchClients } from "../../api/clientsApi";
 import ECUADOR_LOCATIONS from "../../../data/ecuadorGeography";
-import { formatDateSafe, formatTimeSafe, toDate } from "../../../shared/utils/dateUtils";
+import { formatTimeSafe, toDate } from "../../../shared/utils/dateUtils";
 import { useAuth } from "../../auth/useAuth";
 import {
   getLocationForAction as getSharedLocation,
@@ -66,11 +76,11 @@ import {
   stopLocationPrewarm,
 } from "../../../shared/utils/attendanceLocationCache";
 
-const RECENT_HISTORY_DAYS = 5;
-const LIVE_PRESENCE_CITY_PAGE_SIZE = 4;
+const CATEGORY_ICONS = { operacional: FiBriefcase, teletrabajo: FiHome };
+const VISIT_TYPE_ICONS = { cronograma: FiCalendar, cliente: FiBriefcase, prospecto: FiUserPlus, otra: FiMapPin };
+
 const LIVE_PRESENCE_CARD_PAGE_SIZE = 4;
 const PUNCTUALITY_BASE_MINUTES = 9 * 60;
-const PUNCTUALITY_TOLERANCE_MINUTES = 6;
 const ENTRY_MARK_CUTOFF_MINUTES = 9 * 60 + 20; // 09:20 — after this, entry is blocked
 const LUNCH_MAX_DURATION_MINUTES = 60;
 const LUNCH_REMINDER_REMAINING_MINUTES = 10;
@@ -87,14 +97,25 @@ const EXCEPTION_LOCATION_FIELDS = Object.freeze({
   return: "return_location",
 });
 
+const EXCEPTION_TYPE_LABELS = {
+  operacion_campo: "Operación de campo",
+  teletrabajo: "Teletrabajo",
+  personal: "Salida personal",
+  permiso: "Permiso aprobado",
+  medico: "Permiso de salud",
+};
+const exceptionTypeText = (type, fallback) =>
+  EXCEPTION_TYPE_LABELS[String(type || "").toLowerCase()] || fallback;
+
 const FIELD_VISIT_TYPE_OPTIONS = Object.freeze([
-  { value: "cronograma", label: "Cliente de cronograma", helper: "Visita planificada del dia" },
-  { value: "prospecto", label: "Prospecto", helper: "Gestion comercial nueva" },
-  { value: "otra", label: "Otra gestion", helper: "Banco, ministerio, proveedor u otro destino" },
+  { value: "cronograma", label: "Cliente de cronograma", helper: "Visita planificada del día" },
+  { value: "cliente", label: "Cliente sin cronograma", helper: "Cliente que ya trabaja con FAM" },
+  { value: "prospecto", label: "Prospecto", helper: "Posible cliente nuevo" },
+  { value: "otra", label: "Otra gestión", helper: "Banco, ministerio, proveedor u otro destino" },
 ]);
 const OPERATIONAL_CATEGORY_OPTIONS = Object.freeze([
-  { value: "operacional", label: "Salida operacional", helper: "Gestion laboral fuera de la oficina" },
-  { value: "teletrabajo", label: "Teletrabajo", helper: "Jornada laboral desde ubicacion remota" },
+  { value: "operacional", label: "Salida operacional", helper: "Gestión laboral fuera de la oficina" },
+  { value: "teletrabajo", label: "Teletrabajo", helper: "Jornada laboral desde ubicación remota" },
 ]);
 const COMMERCIAL_SCHEDULE_ROLES = new Set([
   "comercial",
@@ -122,16 +143,14 @@ const hasExactTalentHumanRole = (user = {}) => [
   ...(Array.isArray(user.scopes) ? user.scopes : []),
 ].map((value) => String(value || "").trim().toLowerCase().replace(/[\s-]+/g, "_")).includes("talento_humano");
 const CONTROL_INPUT_CLASS =
-  "h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 shadow-sm transition placeholder:text-slate-400 focus-visible:border-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-200";
-const CONTROL_INPUT_SUBTLE_CLASS =
-  "h-11 w-full rounded-lg border border-blue-200 bg-slate-50 px-3 py-2 text-sm text-slate-800 transition placeholder:text-slate-400 focus-visible:border-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-200";
+  "min-h-[48px] w-full rounded-2xl border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm text-slate-800 shadow-sm transition placeholder:text-slate-400 focus-visible:border-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-200";
 const CONTROL_TEXTAREA_CLASS = `${CONTROL_INPUT_CLASS} resize-none`;
 const ACTION_BTN_BASE_CLASS = actionBtnClass;
 const ACTION_BTN_NEUTRAL_CLASS = actionBtnNeutralClass;
 const ACTION_BTN_MODAL_PRIMARY_CLASS =
   "w-full sm:w-auto min-h-[44px] rounded-xl px-6 py-2 font-semibold text-white transition-colors disabled:cursor-not-allowed disabled:opacity-70";
 const ACTION_BTN_MODAL_SECONDARY_CLASS =
-  "w-full sm:w-auto min-h-[44px] rounded-lg px-4 py-2 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-50 hover:text-gray-800 disabled:cursor-not-allowed disabled:opacity-70";
+  "w-full sm:w-auto min-h-[44px] rounded-lg px-4 py-2 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-800 disabled:cursor-not-allowed disabled:opacity-70";
 
 const getLocalDateKey = (date = new Date()) => {
   const year = date.getFullYear();
@@ -191,30 +210,6 @@ const normalizeClientSearchValue = (value) =>
     .trim()
     .toLowerCase();
 
-const resolveClientIdFromInput = (inputValue, clients = []) => {
-  const raw = String(inputValue || "").trim();
-  const normalizedRaw = normalizeClientSearchValue(raw);
-  if (!raw) return null;
-
-  const exact = clients.find((client) => getClientDisplayLabel(client).toLowerCase() === raw.toLowerCase());
-  if (exact?.id != null) return Number(exact.id);
-
-  const byName = clients.filter((client) => String(client?.name || "").trim().toLowerCase() === raw.toLowerCase());
-  if (byName.length === 1 && byName[0]?.id != null) return Number(byName[0].id);
-
-  const contains = clients.filter((client) => {
-    const haystack = [
-      String(client?.name || ""),
-      String(client?.city || ""),
-      getClientDisplayLabel(client),
-    ].join(" ");
-    return normalizeClientSearchValue(haystack).includes(normalizedRaw);
-  });
-  if (contains.length === 1 && contains[0]?.id != null) return Number(contains[0].id);
-
-  return null;
-};
-
 const resolveLeadIdFromInput = (inputValue, leads = []) => {
   const raw = String(inputValue || "").trim();
   if (!raw) return null;
@@ -228,16 +223,24 @@ const resolveLeadIdFromInput = (inputValue, leads = []) => {
   return null;
 };
 
-const normalizeDateKey = (value) => {
-  if (!value) return null;
-  if (typeof value === "string") {
-    const match = value.match(/^(\d{4}-\d{2}-\d{2})/);
-    if (match) return match[1];
-  }
+const InlineEmpty = ({ icon, accents = [], tone = "slate", title, description }) => (
+  <div className="flex items-center gap-3 rounded-2xl border border-dashed border-slate-200 bg-white px-3 py-3">
+    <IconIllustration icon={icon} accents={accents} tone={tone} size="xs" still />
+    <div className="min-w-0">
+      <p className="text-sm font-semibold text-slate-800">{title}</p>
+      {description ? <p className="mt-0.5 text-xs text-slate-600">{description}</p> : null}
+    </div>
+  </div>
+);
 
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return null;
-  return getLocalDateKey(parsed);
+const formatElapsedHours = (hours) => {
+  const totalMinutes = Math.max(0, Math.round(Number(hours || 0) * 60));
+  const days = Math.floor(totalMinutes / 1440);
+  const h = Math.floor((totalMinutes % 1440) / 60);
+  const m = totalMinutes % 60;
+  if (days > 0) return `${days} d ${h} h`;
+  if (h > 0) return m ? `${h} h ${m} min` : `${h} h`;
+  return `${m} min`;
 };
 
 const getElapsedMinutes = (value, now = new Date()) => {
@@ -247,35 +250,6 @@ const getElapsedMinutes = (value, now = new Date()) => {
 };
 
 const ECUADOR_TZ = "America/Guayaquil";
-
-const getPunctualityState = (entryTime) => {
-  const parsed = toDate(entryTime);
-  if (!parsed) {
-    return { state: "no_entry", minutesLate: null, points: 0 };
-  }
-
-  // hourCycle explicito: hour12:false por si solo no garantiza 0-23 en todas
-  // las versiones de ICU (puede devolver "24" para la medianoche).
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: ECUADOR_TZ,
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-    hourCycle: "h23",
-  }).formatToParts(parsed);
-  const partMap = parts.reduce((acc, p) => { if (p.type !== "literal") acc[p.type] = Number(p.value); return acc; }, {});
-  const minutes = (partMap.hour || 0) * 60 + (partMap.minute || 0);
-  const delta = minutes - PUNCTUALITY_BASE_MINUTES;
-  if (delta <= PUNCTUALITY_TOLERANCE_MINUTES) {
-    return { state: "on_time", minutesLate: 0, points: 3 };
-  }
-
-  if (delta <= 15) {
-    return { state: "slight_late", minutesLate: delta, points: 2 };
-  }
-
-  return { state: "late", minutesLate: delta, points: 1 };
-};
 
 const getEcuadorEntryMinutes = (entryTime) => {
   const parsed = toDate(entryTime);
@@ -412,8 +386,11 @@ const AttendanceWidget = () => {
   const [, setLocationTimestamp] = useState(null);
   const [widgetModalOpen, setWidgetModalOpen] = useState(false);
   const [livePresence, setLivePresence] = useState([]);
-  const [presenceCityPage, setPresenceCityPage] = useState(0);
   const [selectedPresenceCity, setSelectedPresenceCity] = useState("");
+  const [presenceOpen, setPresenceOpen] = useState(false);
+  const [agendaExpanded, setAgendaExpanded] = useState(false);
+  const [agendaQuery, setAgendaQuery] = useState("");
+  const fieldOpsSectionRef = useRef(null);
   const [selectedPresencePage, setSelectedPresencePage] = useState(0);
   const [lateJustificationModalOpen, setLateJustificationModalOpen] = useState(false);
   const [lateJustificationReason, setLateJustificationReason] = useState("");
@@ -426,24 +403,24 @@ const AttendanceWidget = () => {
   const [exitRegularizationLoading, setExitRegularizationLoading] = useState(false);
   const [exitRegularizationSentDates, setExitRegularizationSentDates] = useState([]);
   const [fieldVisitType, setFieldVisitType] = useState("cronograma");
+  const [fieldUnplannedClient, setFieldUnplannedClient] = useState(null);
   const [selectedFieldAction, setSelectedFieldAction] = useState("office_exit");
   const [fieldClientId, setFieldClientId] = useState("");
   const [fieldProspectName, setFieldProspectName] = useState("");
   const [fieldLeadId, setFieldLeadId] = useState("");
-  const [fieldEmergencyReason, setFieldEmergencyReason] = useState("");
   const [fieldVisitNotes, setFieldVisitNotes] = useState("");
   const [tripClosureReason, setTripClosureReason] = useState("");
   const [fieldVisitSubmitting, setFieldVisitSubmitting] = useState(false);
+  // "¿Cómo te fue?" al salir del cliente: se envía con la salida y queda en el CRM.
+  const [visitOutcomeOpen, setVisitOutcomeOpen] = useState(false);
+  const [visitOutcome, setVisitOutcome] = useState(emptyOutcome);
+  const [visitOutcomeError, setVisitOutcomeError] = useState("");
   const [destinationExitMode, setDestinationExitMode] = useState("continue_operation");
   const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
   const doClockOutRef = useRef(null);
   const [scheduledLeadsToday, setScheduledLeadsToday] = useState([]);
   const [scheduledClientsLoading, setScheduledClientsLoading] = useState(false);
   const [plannedVisitAgenda, setPlannedVisitAgenda] = useState([]);
-  const [emergencyClients, setEmergencyClients] = useState([]);
-  const [emergencyClientsLoading, setEmergencyClientsLoading] = useState(false);
-  const [fieldEmergencyClientId, setFieldEmergencyClientId] = useState("");
-  const [fieldEmergencyClientSearch, setFieldEmergencyClientSearch] = useState("");
   const [operationalModalOpen, setOperationalModalOpen] = useState(false);
   const [operationalModalPhase, setOperationalModalPhase] = useState("start");
   const [operationalModalError, setOperationalModalError] = useState("");
@@ -679,34 +656,12 @@ const AttendanceWidget = () => {
     }
   };
 
-  const loadAccessibleClientsForEmergency = async () => {
-    setEmergencyClientsLoading(true);
-    try {
-      const result = await fetchClients();
-      const clients = Array.isArray(result?.clients) ? result.clients : [];
-      const available = clients
-        .filter((client) => !client?.is_prospect)
-        .map((client) => ({
-          id: Number(client.id),
-          name: client.commercial_name || client.nombre || `Cliente #${client.id}`,
-          city: client.shipping_city || "Sin ciudad",
-        }));
-
-      setEmergencyClients(available);
-    } catch (_error) {
-      setEmergencyClients([]);
-    } finally {
-      setEmergencyClientsLoading(false);
-    }
-  };
-
   const refreshAll = async () => {
     await Promise.allSettled([
       loadAttendance(),
       fetchException(),
       loadLivePresence(),
       loadScheduledClientsForToday(),
-      loadAccessibleClientsForEmergency(),
       loadTeleworkRequests(),
     ]);
   };
@@ -848,7 +803,7 @@ const AttendanceWidget = () => {
       if (status !== 422 && (status === 400 || status === 409) && options?.syncTarget) {
         const recovered = await resolveAttendanceConflict(options.syncTarget, actionLocation || cachedLocation || null);
         if (recovered) {
-          showToast("La marca ya existia. Se actualizo el estado de asistencia.", "warning");
+          showToast("La marca ya existia. Se actualizó el estado de asistencia.", "warning");
           await refreshAll();
           return;
         }
@@ -900,7 +855,7 @@ const AttendanceWidget = () => {
       if ((httpStatus === 400 || httpStatus === 404 || httpStatus === 409) && syncTarget) {
         const recovered = await resolveExceptionConflict(syncTarget, actionLocation || cachedLocation || null);
         if (recovered) {
-          showToast("La marcacion ya existia. Se actualizo el estado operativo.", "warning");
+          showToast("La marcación ya existia. Se actualizó el estado operativo.", "warning");
           await refreshAll();
           return;
         }
@@ -998,33 +953,6 @@ const AttendanceWidget = () => {
     if (!exists) setFieldClientId("");
   }, [fieldClientId, fieldVisitType, plannedVisitAgenda]);
 
-  useEffect(() => {
-    if (fieldVisitType !== "emergencia") return;
-    if (!emergencyClients.length) {
-      setFieldEmergencyClientId("");
-      return;
-    }
-    if (!fieldEmergencyClientSearch) {
-      setFieldEmergencyClientId("");
-      return;
-    }
-    const exists = emergencyClients.some((client) => String(client.id) === String(fieldEmergencyClientId));
-    if (!exists) setFieldEmergencyClientId("");
-  }, [emergencyClients, fieldEmergencyClientId, fieldEmergencyClientSearch, fieldVisitType]);
-
-  const filteredEmergencyClients = useMemo(() => {
-    const term = normalizeClientSearchValue(fieldEmergencyClientSearch);
-    if (!term) return emergencyClients;
-    return emergencyClients.filter((client) => {
-      const haystack = [
-        String(client?.name || ""),
-        String(client?.city || ""),
-        getClientDisplayLabel(client),
-      ].join(" ");
-      return normalizeClientSearchValue(haystack).includes(term);
-    });
-  }, [emergencyClients, fieldEmergencyClientSearch]);
-
   const selectedAgendaClient = useMemo(
     () => plannedVisitAgenda.find((client) => String(client.id) === String(fieldClientId)) || null,
     [fieldClientId, plannedVisitAgenda],
@@ -1034,24 +962,26 @@ const AttendanceWidget = () => {
     [fieldLeadId, scheduledLeadsToday],
   );
   const operationalCityOptions = useMemo(() => {
-    const cities = [
-      ...ECUADOR_LOCATIONS.map((location) => location?.canton),
-      ...plannedVisitAgenda.map((item) => item?.city),
-      ...scheduledLeadsToday.map((lead) => lead?.city),
-      ...emergencyClients.map((client) => client?.city),
-    ]
-      .map((city) => String(city || "").trim())
-      .filter((city) => city && normalizeClientSearchValue(city) !== "sin ciudad");
-
-    return [...new Map(cities.map((city) => [normalizeClientSearchValue(city), city])).values()]
-      .sort((a, b) => a.localeCompare(b, "es", { sensitivity: "base" }));
-  }, [emergencyClients, plannedVisitAgenda, scheduledLeadsToday]);
+    return buildCityOptions(
+      ECUADOR_LOCATIONS.map((location) => location?.canton),
+      [
+        ...plannedVisitAgenda.map((item) => item?.city),
+        ...scheduledLeadsToday.map((lead) => lead?.city),
+      ],
+    );
+  }, [plannedVisitAgenda, scheduledLeadsToday]);
   const resolvedOperationalDestination = useMemo(() => {
     if (isOperationalExitCategory(operationalCategory)) {
       if (fieldVisitType === "cronograma" && selectedAgendaClient) {
         return {
           label: String(selectedAgendaClient.name || "").trim(),
           city: String(operationalDestinationCity || activeException?.operational_destination_city || selectedAgendaClient.city || "").trim(),
+        };
+      }
+      if (fieldVisitType === "cliente") {
+        return {
+          label: String(fieldUnplannedClient?.name || "").trim(),
+          city: String(operationalDestinationCity || activeException?.operational_destination_city || fieldUnplannedClient?.city || "").trim(),
         };
       }
       if (fieldVisitType === "prospecto") {
@@ -1082,6 +1012,7 @@ const AttendanceWidget = () => {
     };
   }, [
     fieldProspectName,
+    fieldUnplannedClient,
     fieldVisitType,
     operationalCategory,
     operationalDestination,
@@ -1097,21 +1028,24 @@ const AttendanceWidget = () => {
     ) || "";
 
     return (
-      <label className="flex flex-col gap-2">
-        <span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Ciudad</span>
-        <select value={selectedCity} onChange={(event) => onChange(event.target.value)} className={CONTROL_INPUT_SUBTLE_CLASS} aria-label="Ciudad de la salida">
-          <option value="">Selecciona una ciudad</option>
-          {operationalCityOptions.map((city) => <option key={city} value={city}>{city}</option>)}
-        </select>
-        <span className="text-[11px] text-slate-500">Selecciona una ciudad estandarizada del listado.</span>
-      </label>
+      <SearchableSelect
+        label="Ciudad"
+        ariaLabel="Ciudad de la salida"
+        options={operationalCityOptions.map((city) => ({ value: city, label: city }))}
+        value={selectedCity}
+        onChange={(city) => onChange(city)}
+        placeholder="Escribe la ciudad, por ejemplo Ambato"
+        emptyText="No encontramos esa ciudad. Revisa cómo la escribiste."
+        hint={selectedCity ? null : "Escribe las primeras letras y toca la ciudad."}
+      />
     );
   };
 
-  const renderRegisteredVisitSummary = ({ title = "Destino y visita a cliente", stepLabel = "Registrado" } = {}) => {
+  const renderRegisteredVisitSummary = ({ title = "Destino y visita a cliente", stepLabel = "Registrado", allowCityFix = false } = {}) => {
     const destinationLabel = String(
       activeException?.operational_destination_label
       || selectedAgendaClient?.name
+      || fieldUnplannedClient?.name
       || fieldProspectName
       || operationalDestination
       || "Destino registrado"
@@ -1119,35 +1053,44 @@ const AttendanceWidget = () => {
     const destinationCity = String(
       activeException?.operational_destination_city
       || selectedAgendaClient?.city
+      || fieldUnplannedClient?.city
       || operationalDestinationCity
-      || "Sin ciudad"
+      || ""
     ).trim();
-    const visitTypeLabel = fieldVisitType === "cronograma"
-      ? "Cliente de cronograma"
-      : fieldVisitType === "prospecto"
-        ? "Prospecto"
-        : "Otra gestion";
+    const visitTypeLabel = FIELD_VISIT_TYPE_OPTIONS.find((option) => option.value === fieldVisitType)?.label || "Otra gestión";
+
+    const rows = [
+      ["Tipo de visita", visitTypeLabel],
+      ["Destino", destinationLabel],
+      ["Ciudad", destinationCity || "Sin ciudad"],
+    ];
 
     return (
       <div className="space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <p className="text-xs font-semibold uppercase tracking-wide text-slate-700">{title}</p>
-          <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-700">{stepLabel}</span>
+          <p className="text-sm font-semibold text-slate-900">{title}</p>
+          <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">{stepLabel}</span>
         </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-3">
-          <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500">Tipo de visita</p>
-          <p className="mt-1 text-sm font-semibold text-slate-800">{visitTypeLabel}</p>
-          <p className="mt-3 text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500">Destino registrado</p>
-          <p className="mt-1 text-sm font-semibold text-slate-800">{destinationLabel}</p>
-          <p className="mt-3 text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500">Ciudad registrada</p>
-          <p className="mt-1 text-sm font-semibold text-slate-800">{destinationCity}</p>
-        </div>
+        <dl className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
+          {rows.map(([label, value]) => (
+            <div key={label} className="flex flex-col gap-0.5 px-3 py-2.5">
+              <dt className="text-xs text-slate-600">{label}</dt>
+              <dd className={`text-sm font-semibold ${value === "Sin ciudad" ? "text-amber-700" : "text-slate-800"}`}>{value}</dd>
+            </div>
+          ))}
+        </dl>
+        {!destinationCity && allowCityFix ? (
+          <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3">
+            <p className="text-sm text-amber-800">Falta la ciudad del destino. Elígela para poder registrar la llegada.</p>
+            {renderOperationalCityPicker({ value: operationalDestinationCity, onChange: setOperationalDestinationCity })}
+          </div>
+        ) : null}
       </div>
     );
   };
 
   const renderClientPickerSection = ({
-    title = "Tipo de gestion",
+    title = "Tipo de gestión",
     stepLabel = "Paso 1",
     allowCitySelection = true,
     allowDestinationEditing = true,
@@ -1156,30 +1099,20 @@ const AttendanceWidget = () => {
   } = {}) => (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-xs font-semibold uppercase tracking-wide text-slate-700">{title}</p>
-        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-semibold text-slate-500">{stepLabel}</span>
+        <p className="text-sm font-semibold text-slate-900">{title}</p>
+        {stepLabel ? <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600">{stepLabel}</span> : null}
       </div>
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-        {FIELD_VISIT_TYPE_OPTIONS.map((option) => {
-          const active = fieldVisitType === option.value;
-          return (
-            <button
-              key={option.value}
-              type="button"
-              onClick={() => setFieldVisitType(option.value)}
-              className={`rounded-xl border px-3 py-2.5 text-left transition ${
-                active
-                  ? "border-sky-500 bg-sky-50 text-sky-900 shadow-sm"
-                  : "border-slate-200 bg-slate-50 text-slate-700 hover:border-sky-300 hover:bg-sky-50/40"
-              }`}
-              aria-pressed={active}
-              style={{ touchAction: "manipulation" }}
-            >
-              <p className="text-xs font-semibold">{option.label}</p>
-              <p className={`text-[10px] ${active ? "text-sky-700" : "text-slate-500"}`}>{option.helper}</p>
-            </button>
-          );
-        })}
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        {FIELD_VISIT_TYPE_OPTIONS.map((option) => (
+          <ChoiceCard
+            key={option.value}
+            icon={VISIT_TYPE_ICONS[option.value] || FiMapPin}
+            active={fieldVisitType === option.value}
+            title={option.label}
+            helper={option.helper}
+            onClick={() => setFieldVisitType(option.value)}
+          />
+        ))}
       </div>
 
       {fieldVisitType === "cronograma" ? (
@@ -1191,89 +1124,112 @@ const AttendanceWidget = () => {
           // permite escribir un nombre libre. Tarjetas tocables en vez de un
           // <select> nativo para que sea mas visual/interactivo en movil.
           <>
-          <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
-            {plannedVisitAgenda.map((item) => {
-              const active = String(fieldClientId) === String(item.id);
-              const visitMeta = getPlannedVisitTypeMeta({
-                isCommercial: item?.isCommercial,
-                isTechnical: item?.isTechnical,
-              });
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setFieldClientId(String(item.id));
-                    setOperationalDestinationCity(String(item.city || "").trim());
-                  }}
-                  aria-pressed={active}
-                  className={`min-h-[104px] rounded-xl border px-3 py-3 text-left transition sm:min-h-[112px] ${
-                    active
-                      ? "border-sky-500 bg-sky-50 shadow-sm"
-                      : item.isVisitedToday
-                        ? "border-slate-200 bg-slate-50/70 opacity-70 hover:opacity-100"
-                        : "border-slate-200 bg-white hover:border-sky-300 hover:bg-sky-50/40"
-                  }`}
-                  style={{ touchAction: "manipulation" }}
-                >
-                  <div className="flex flex-col gap-2">
-                    <div className="flex flex-wrap items-center justify-end gap-1">
-                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${visitMeta.badgeClass}`}>
-                        {visitMeta.label}
-                      </span>
-                      {item.isVisitedToday ? (
-                        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
-                          Visitado
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="min-w-0">
-                      <p
-                        className="text-sm font-semibold leading-5 text-slate-800 sm:text-[15px]"
-                        title={item.name}
-                        style={{
-                          display: "-webkit-box",
-                          WebkitBoxOrient: "vertical",
-                          WebkitLineClamp: 3,
-                          overflow: "hidden",
+          {(() => {
+            const AGENDA_PREVIEW = 4;
+            const query = normalizeSearchText(agendaQuery);
+            const ordered = [...plannedVisitAgenda]
+              .filter((item) => !query || normalizeSearchText(`${item.name} ${item.city || ""}`).includes(query))
+              .sort((x, y) => Number(Boolean(x.isVisitedToday)) - Number(Boolean(y.isVisitedToday)));
+            const visible = agendaExpanded || query
+              ? ordered
+              : ordered.filter((item, index) => index < AGENDA_PREVIEW || String(fieldClientId) === String(item.id));
+            const hiddenCount = ordered.length - visible.length;
+            return (
+              <>
+                {plannedVisitAgenda.length > AGENDA_PREVIEW ? (
+                  <input
+                    type="search"
+                    value={agendaQuery}
+                    onChange={(e) => setAgendaQuery(e.target.value)}
+                    placeholder={`Buscar entre tus ${plannedVisitAgenda.length} clientes de hoy`}
+                    aria-label="Buscar cliente del cronograma"
+                    enterKeyHint="search"
+                    className={CONTROL_INPUT_CLASS}
+                  />
+                ) : null}
+                {query && !ordered.length ? (
+                  <InlineEmpty icon={FiSearch} accents={[FiUsers]} tone="slate" title="Ningún cliente de hoy coincide" description="Revisa el nombre o usa “Otra gestión”." />
+                ) : null}
+                <div className="grid grid-cols-1 gap-2 md:grid-cols-2" aria-label="Clientes del cronograma de hoy">
+                  {visible.map((item) => {
+                    const active = String(fieldClientId) === String(item.id);
+                    const visitMeta = getPlannedVisitTypeMeta({
+                      isCommercial: item?.isCommercial,
+                      isTechnical: item?.isTechnical,
+                    });
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setFieldClientId(String(item.id));
+                          setOperationalDestinationCity(String(item.city || "").trim());
                         }}
+                        aria-pressed={active}
+                        className={`flex min-h-[64px] items-start gap-3 rounded-xl border px-3 py-2.5 text-left transition ${
+                          active
+                            ? "border-blue-500 bg-blue-50 ring-1 ring-blue-500"
+                            : item.isVisitedToday
+                              ? "border-slate-200 bg-slate-50 hover:border-sky-300"
+                              : "border-slate-200 bg-white hover:border-sky-300 hover:bg-sky-50/40"
+                        }`}
+                        style={{ touchAction: "manipulation" }}
                       >
-                        {item.name}
-                      </p>
-                      <p className="mt-1 text-xs text-slate-500">{item.city}</p>
-                    </div>
-                  </div>
-                  {item.notes ? (
-                    <p className="mt-1.5 text-xs leading-4 text-slate-500">{item.notes}</p>
-                  ) : null}
-                  {item.isVisitedToday ? (
-                    <p className="mt-1.5 text-xs font-medium text-emerald-600">Ya visitado hoy. Selecciona si necesitas una re-visita.</p>
-                  ) : null}
-                </button>
-              );
-            })}
-          </div>
+                        <span className="min-w-0 flex-1">
+                          <span className="line-clamp-2 block text-sm font-semibold leading-5 text-slate-800" title={item.name}>{item.name}</span>
+                          <span className="mt-0.5 block text-xs text-slate-600">
+                            {[item.city && item.city !== "Sin ciudad" ? item.city : null, visitMeta.label].filter(Boolean).join(" · ")}
+                          </span>
+                        </span>
+                        {active ? (
+                          <FiCheckCircle size={18} className="mt-0.5 shrink-0 text-blue-600" aria-hidden="true" />
+                        ) : item.isVisitedToday ? (
+                          <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">Visitado</span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+                {!query && (hiddenCount > 0 || agendaExpanded) ? (
+                  <button
+                    type="button"
+                    onClick={() => setAgendaExpanded((open) => !open)}
+                    className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <FiChevronDown size={16} className={agendaExpanded ? "rotate-180" : ""} aria-hidden="true" />
+                    {agendaExpanded ? "Ver menos" : `Ver ${hiddenCount} ${hiddenCount === 1 ? "cliente más" : "clientes más"}`}
+                  </button>
+                ) : null}
+              </>
+            );
+          })()}
           {allowCronogramCitySelection ? (
-            <div className="mt-3 space-y-3 rounded-xl border border-slate-200 bg-white p-3">
-              <p className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Ciudad de la nueva visita</p>
+            <div className="space-y-2 pt-1">
+              <p className="text-sm font-semibold text-slate-900">Ciudad de la visita</p>
+              {activeException?.operational_destination_city || selectedAgendaClient?.city ? (
               <div className="grid gap-2 sm:grid-cols-2">
+                {activeException?.operational_destination_city ? (
                 <button
                   type="button"
                   onClick={() => setOperationalDestinationCity(String(activeException?.operational_destination_city || "").trim())}
-                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:border-sky-300 hover:bg-sky-50"
+                  className="min-h-[48px] rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-left text-sm font-semibold text-slate-700 hover:border-sky-300 hover:bg-sky-50"
                 >
                   Continuar en la ciudad actual
-                  <span className="mt-1 block font-normal text-slate-500">{activeException?.operational_destination_city || "Sin ciudad registrada"}</span>
+                  <span className="mt-1 block font-normal text-slate-600">{activeException?.operational_destination_city}</span>
                 </button>
+                ) : null}
+                {selectedAgendaClient?.city && selectedAgendaClient.city !== "Sin ciudad" ? (
                 <button
                   type="button"
                   onClick={() => setOperationalDestinationCity(String(selectedAgendaClient?.city || "").trim())}
-                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:border-sky-300 hover:bg-sky-50"
+                  className="min-h-[48px] rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-left text-sm font-semibold text-slate-700 hover:border-sky-300 hover:bg-sky-50"
                 >
                   Usar ciudad del cliente
-                  <span className="mt-1 block font-normal text-slate-500">{selectedAgendaClient?.city || "Sin ciudad registrada"}</span>
+                  <span className="mt-1 block font-normal text-slate-600">{selectedAgendaClient?.city}</span>
                 </button>
+                ) : null}
               </div>
+              ) : null}
               {renderOperationalCityPicker({
                 value: operationalDestinationCity || activeException?.operational_destination_city || selectedAgendaClient?.city || "",
                 onChange: setOperationalDestinationCity,
@@ -1282,38 +1238,66 @@ const AttendanceWidget = () => {
           ) : null}
           </>
         ) : (
-          <p className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-xs text-amber-700">
-            No tienes clientes disponibles en tu cronograma aprobado. Si la visita no estaba planificada, usa "Prospecto" u "Otra gestion".
-          </p>
+          <InlineEmpty
+            icon={FiCalendar}
+            accents={[FiUserPlus, FiMapPin]}
+            tone="amber"
+            title="Sin clientes en tu cronograma de hoy"
+            description="Si la visita no estaba planificada, usa “Prospecto” u “Otra gestión”."
+          />
         )
+      ) : null}
+
+      {fieldVisitType === "cliente" ? (
+        <div className="grid gap-3">
+          {allowDestinationEditing ? (
+            <UnplannedClientPicker
+              value={fieldUnplannedClient}
+              onChange={(client) => {
+                setFieldUnplannedClient(client);
+                if (client?.city && !operationalDestinationCity) setOperationalDestinationCity(client.city);
+              }}
+            />
+          ) : (
+            <p className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-sm font-medium text-slate-700">
+              Cliente registrado: {fieldUnplannedClient?.name || activeException?.operational_destination_label || "Sin cliente"}
+            </p>
+          )}
+          {allowCitySelection ? renderOperationalCityPicker({ value: operationalDestinationCity || activeException?.operational_destination_city || fieldUnplannedClient?.city || "", onChange: setOperationalDestinationCity }) : null}
+        </div>
       ) : null}
 
       {fieldVisitType === "prospecto" ? (
         <>
           {allowDestinationEditing ? (
-            <input
-              type="text"
-              value={fieldProspectName}
-              list="attendance-scheduled-leads-list"
-              onChange={(e) => {
-                const value = e.target.value;
+            <SearchableSelect
+              label="Prospecto"
+              ariaLabel="Nombre del prospecto"
+              options={[
+                ...scheduledLeadsToday.map((lead) => ({
+                  value: `lead:${lead.id}`,
+                  label: getClientDisplayLabel(lead),
+                  description: [lead?.city, "Lead del cronograma"].filter(Boolean).join(" · "),
+                  leadId: lead.id,
+                })),
+                ...recentEntryOptions("prospect"),
+              ]}
+              inputValue={fieldProspectName}
+              onInputChange={(value) => {
                 setFieldProspectName(value);
                 setFieldLeadId(resolveLeadIdFromInput(value, scheduledLeadsToday) || "");
               }}
+              onSelect={(option) => {
+                setFieldProspectName(option.label);
+                setFieldLeadId(option.leadId ? String(option.leadId) : (resolveLeadIdFromInput(option.label, scheduledLeadsToday) || ""));
+              }}
               placeholder="Nombre del prospecto o lead del cronograma"
-              className={CONTROL_INPUT_SUBTLE_CLASS}
-              aria-label="Nombre del prospecto"
             />
           ) : (
             <p className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-sm font-medium text-slate-700">
               Prospecto registrado: {activeException?.operational_destination_label || fieldProspectName || "Sin nombre"}
             </p>
           )}
-          <datalist id="attendance-scheduled-leads-list">
-            {scheduledLeadsToday.map((lead) => (
-              <option key={lead.id} value={getClientDisplayLabel(lead)}>{getClientDisplayLabel(lead)}</option>
-            ))}
-          </datalist>
           {fieldLeadId ? (
             <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-2 text-xs font-medium text-emerald-700">
               Lead del cronograma: {getClientDisplayLabel(scheduledLeadsToday.find((l) => String(l.id) === String(fieldLeadId)))}
@@ -1333,17 +1317,16 @@ const AttendanceWidget = () => {
       {fieldVisitType === "otra" ? (
         <div className="grid gap-3 rounded-xl border border-slate-200 bg-white p-3">
           {allowDestinationEditing ? (
-            <label className="flex flex-col gap-2">
-              <span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Destino</span>
-              <input
-                type="text"
-                value={operationalDestination}
-                onChange={(event) => setOperationalDestination(event.target.value)}
-                placeholder="Banco Pichincha matriz, Ministerio de Trabajo o Proveedor ABC"
-                className={CONTROL_INPUT_CLASS}
-                aria-label="Destino de la salida operacional"
-              />
-            </label>
+            <SearchableSelect
+              label="Destino"
+              ariaLabel="Destino de la salida operacional"
+              options={recentEntryOptions("destination")}
+              inputValue={operationalDestination}
+              onInputChange={setOperationalDestination}
+              onSelect={(option) => setOperationalDestination(option.value)}
+              placeholder="Banco Pichincha matriz, Ministerio de Trabajo o Proveedor ABC"
+              hint="Te sugerimos los destinos que ya usaste en este teléfono."
+            />
           ) : (
             <p className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-sm font-medium text-slate-700">
               Destino registrado: {activeException?.operational_destination_label || operationalDestination || "Sin destino"}
@@ -1357,46 +1340,6 @@ const AttendanceWidget = () => {
         </div>
       ) : null}
 
-      {fieldVisitType === "emergencia" ? (
-        <>
-          <input
-            type="text"
-            value={fieldEmergencyClientSearch}
-            list="attendance-emergency-clients-list"
-            onChange={(e) => {
-              const value = e.target.value;
-              setFieldEmergencyClientSearch(value);
-              const resolvedId = resolveClientIdFromInput(value, emergencyClients);
-              setFieldEmergencyClientId(resolvedId ? String(resolvedId) : "");
-            }}
-            placeholder="Buscar cliente para emergencia"
-            className={CONTROL_INPUT_SUBTLE_CLASS}
-            aria-label="Buscar cliente para emergencia"
-          />
-          <datalist id="attendance-emergency-clients-list">
-            {filteredEmergencyClients.map((client) => (
-              <option key={client.id} value={getClientDisplayLabel(client)}>{getClientDisplayLabel(client)}</option>
-            ))}
-          </datalist>
-          {!emergencyClientsLoading && filteredEmergencyClients.length === 0 && fieldEmergencyClientSearch ? (
-            <p className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-xs text-amber-700">Sin coincidencias.</p>
-          ) : null}
-          {fieldEmergencyClientId ? (
-            <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-2 text-xs font-medium text-emerald-700">
-              {getClientDisplayLabel(emergencyClients.find((c) => String(c.id) === String(fieldEmergencyClientId)))}
-            </p>
-          ) : null}
-          <input
-            type="text"
-            value={fieldEmergencyReason}
-            onChange={(e) => setFieldEmergencyReason(e.target.value)}
-            placeholder="Motivo de emergencia"
-            className={CONTROL_INPUT_SUBTLE_CLASS}
-            aria-label="Motivo de emergencia"
-          />
-        </>
-      ) : null}
-
       {showObservations ? (
         <textarea
           rows={2}
@@ -1404,7 +1347,7 @@ const AttendanceWidget = () => {
           onChange={(e) => setFieldVisitNotes(e.target.value)}
           placeholder="Observaciones (opcional)"
           className={CONTROL_TEXTAREA_CLASS}
-          aria-label="Observaciones opcionales de la gestion"
+          aria-label="Observaciones opcionales de la gestión"
         />
       ) : null}
     </div>
@@ -1437,7 +1380,13 @@ const AttendanceWidget = () => {
     if (!payload.client_id && !payload.prospect_name && fieldVisitType === "cronograma") {
       const numericClientId = Number(fieldClientId);
       if (!Number.isInteger(numericClientId) || numericClientId <= 0) {
-        throw new Error("Debes seleccionar un cliente planificado del cronograma del dia.");
+        throw new Error("Debes seleccionar un cliente planificado del cronograma del día.");
+      }
+      payload.client_id = numericClientId;
+    } else if (!payload.client_id && !payload.prospect_name && fieldVisitType === "cliente") {
+      const numericClientId = Number(fieldUnplannedClient?.id);
+      if (!Number.isInteger(numericClientId) || numericClientId <= 0) {
+        throw new Error("Busca y elige el cliente que vas a visitar.");
       }
       payload.client_id = numericClientId;
     } else if (!payload.client_id && !payload.prospect_name && fieldVisitType === "prospecto") {
@@ -1446,20 +1395,21 @@ const AttendanceWidget = () => {
         throw new Error("Para prospecto debes ingresar un nombre.");
       }
       payload.prospect_name = normalizedName;
+      if (!fieldLeadId) rememberRecentEntry("prospect", normalizedName);
       if (fieldLeadId) {
         payload.lead_id = fieldLeadId;
       }
+    } else if (!payload.client_id && !payload.prospect_name && fieldVisitType === "otra") {
+      // Otra gestion (banco, ministerio, proveedor) no tiene cliente: se registra
+      // con el destino escrito, igual que la primera llegada de la salida.
+      const destination = String(operationalDestination || "").trim();
+      if (!destination) {
+        throw new Error("Ingresa el destino de la salida operacional.");
+      }
+      payload.prospect_name = destination;
+      rememberRecentEntry("destination", destination);
     } else if (!payload.client_id && !payload.prospect_name) {
-      const numericEmergencyClientId = Number(fieldEmergencyClientId || resolveClientIdFromInput(fieldEmergencyClientSearch, emergencyClients));
-      if (!Number.isInteger(numericEmergencyClientId) || numericEmergencyClientId <= 0) {
-        throw new Error("Para emergencia debes seleccionar un cliente registrado o asignado.");
-      }
-      const normalizedReason = String(fieldEmergencyReason || "").trim();
-      if (!normalizedReason) {
-        throw new Error("Para emergencia debes ingresar el motivo.");
-      }
-      payload.client_id = numericEmergencyClientId;
-      payload.observations = normalizedReason;
+      throw new Error("Elige el tipo de gestión de la salida.");
     }
 
     if (includeObservations) {
@@ -1475,6 +1425,7 @@ const AttendanceWidget = () => {
       operationalDestinationCity
       || activeException?.operational_destination_city
       || selectedAgendaClient?.city
+      || fieldUnplannedClient?.city
       || selectedLeadDestination?.city
       || "",
     ).trim();
@@ -1483,10 +1434,10 @@ const AttendanceWidget = () => {
     return payload;
   };
 
-  const handleFieldVisitMark = async (kind) => {
+  const handleFieldVisitMark = async (kind, extra = {}) => {
     setFieldVisitSubmitting(true);
     try {
-      const payload = await buildFieldVisitPayload({ includeObservations: kind === "exit", mode: kind });
+      const payload = { ...(await buildFieldVisitPayload({ includeObservations: kind === "exit", mode: kind })), ...extra };
       if (kind === "exit") {
         // "Salir del cliente" es neutral: no decide si la operacion termina
         // aqui. Esa decision se toma despues, con el selector "despues de
@@ -1501,16 +1452,20 @@ const AttendanceWidget = () => {
 
       if (res?.ok) {
         if (res.queued) {
+          if (kind === "exit") setVisitOutcomeOpen(false);
           // Sin conexion: no avanzamos el estado local (selectedFieldAction)
           // porque el servidor todavia no confirmo esta visita -- eso podria
           // adelantar pasos que dependen de un estado que aun no es real.
           showToast(res.message || "Sin conexión: se guardó y se enviará automáticamente.", "warning");
           return;
         }
+        if (kind === "exit") setVisitOutcomeOpen(false);
         showToast(
           kind === "entry"
             ? "Entrada de cliente registrada correctamente."
-            : "Salida de cliente registrada correctamente.",
+            : res.crmOutcome?.saved
+              ? "Salida registrada y resultado guardado en el CRM."
+              : "Salida de cliente registrada correctamente.",
           "success",
         );
         setSelectedFieldAction(kind === "entry" ? "client_exit" : "client_entry");
@@ -1562,12 +1517,10 @@ const AttendanceWidget = () => {
 
   const resetFieldVisitDraft = useCallback(() => {
     setFieldVisitType("cronograma");
+    setFieldUnplannedClient(null);
     setFieldClientId("");
     setFieldProspectName("");
     setFieldLeadId("");
-    setFieldEmergencyClientId("");
-    setFieldEmergencyClientSearch("");
-    setFieldEmergencyReason("");
     setFieldVisitNotes("");
     setDestinationExitMode("continue_operation");
   }, []);
@@ -1602,6 +1555,10 @@ const AttendanceWidget = () => {
     if (operationalModalPhase === "start" && isClientVisitDraft) {
       if (fieldVisitType === "cronograma" && !fieldClientId) {
         setOperationalModalError("Selecciona el cliente del cronograma que vas a visitar.");
+        return;
+      }
+      if (fieldVisitType === "cliente" && !fieldUnplannedClient?.id) {
+        setOperationalModalError("Busca y elige el cliente que vas a visitar.");
         return;
       }
       if (fieldVisitType === "prospecto" && !String(fieldProspectName || "").trim()) {
@@ -1679,7 +1636,7 @@ const AttendanceWidget = () => {
               request?.status === "REJECTED"
                 ? "La solicitud anterior fue rechazada. Puedes enviar una nueva solicitud."
                 : requestIsForToday
-                  ? "Solicitud enviada a Talento Humano. Podras marcar cuando sea aprobada."
+                  ? "Solicitud enviada a Talento Humano. Podrás marcar cuando sea aprobada."
                   : `Solicitud registrada para el ${request?.request_date}. Marca teletrabajo ese dia cuando este aprobada.`,
               request?.status === "REJECTED" ? "warning" : "info",
             );
@@ -1687,6 +1644,7 @@ const AttendanceWidget = () => {
           }
           teleworkRequestId = request?.id || null;
         }
+        if (isClientVisitDraft && fieldVisitType === "otra") rememberRecentEntry("destination", operationalDestination);
         const res = await marcarSalidaOficina(actionLocation, buildOperationalStartPayload({
           description: operationalDetail,
           category: operationalCategory,
@@ -1720,7 +1678,7 @@ const AttendanceWidget = () => {
           const persistedEndKm = res?.data?.odometer_end_km;
           const persistedEndPhoto = res?.data?.odometer_end_photo_drive_url || res?.data?.odometer_end_photo_drive_file_id;
           if (requiresVehicleClosure && (persistedEndKm === null || persistedEndKm === undefined || !persistedEndPhoto)) {
-            showToast("La salida fue cerrada, pero no se confirmo el kilometraje o la fotografia final. Contacta a Talento Humano.", "error");
+            showToast("La salida fue cerrada, pero no se confirmó el kilometraje o la fotografía final. Contacta a Talento Humano.", "error");
             await refreshAll();
             return;
           }
@@ -1751,7 +1709,7 @@ const AttendanceWidget = () => {
         const persistedEndKm = res?.data?.odometer_end_km;
         const persistedEndPhoto = res?.data?.odometer_end_photo_drive_url || res?.data?.odometer_end_photo_drive_file_id;
         if (requiresVehicleClosure && (persistedEndKm === null || persistedEndKm === undefined || !persistedEndPhoto)) {
-          showToast("El cierre no confirmo el kilometraje o la fotografia final. Intenta nuevamente.", "error");
+          showToast("El cierre no confirmó el kilometraje o la fotografía final. Intenta nuevamente.", "error");
           await refreshAll();
           return;
         }
@@ -1805,7 +1763,7 @@ const AttendanceWidget = () => {
   const handleOfficeDepartureQuick = async () => {
     if (hasActiveException) {
       if (isFieldOperationFlow) {
-        showToast("Ya tienes una operacion de campo activa.", "info");
+        showToast("Ya tienes una operación de campo activa.", "info");
       } else {
         showToast("Tienes una salida inesperada activa. Debes cerrarla antes de iniciar una salida operacional.", "warning");
       }
@@ -1828,7 +1786,7 @@ const AttendanceWidget = () => {
     // (CLIENT_VISIT_MUST_CLOSE_FIRST); este chequeo es solo para dar el
     // aviso de inmediato sin abrir el modal de cierre.
     if (hasOpenFieldVisit) {
-      showToast("Tienes una visita a cliente en curso. Marca la salida del cliente antes de cerrar la operacion.", "warning");
+      showToast("Tienes una visita a cliente en curso. Marca la salida del cliente antes de cerrar la operación.", "warning");
       return;
     }
 
@@ -1917,7 +1875,7 @@ const AttendanceWidget = () => {
           return;
         }
         await ensureSyncExceptionTargetLocation("departure", actionLocation);
-        showToast("Salida del destino registrada. Puedes continuar con otra gestion.", "success");
+        showToast("Salida del destino registrada. Puedes continuar con otra gestión.", "success");
         await refreshAll();
       } else {
         showToast("No se pudo registrar la salida del destino.", "error");
@@ -1964,7 +1922,7 @@ const AttendanceWidget = () => {
         return;
       }
 
-      showToast("No se pudo registrar la marcacion operacional de almuerzo.", "error");
+      showToast("No se pudo registrar la marcación operacional de almuerzo.", "error");
     } catch (err) {
       const info = getAttendanceErrorInfo(
         err,
@@ -2162,78 +2120,6 @@ const AttendanceWidget = () => {
   const progress = calculateProgress();
   const latePolicy = attendance?.late_policy || null;
   const shouldPromptLateJustification = Boolean(latePolicy?.justification?.canJustify);
-  const recentHistory = useMemo(() => [], []);
-  const punctualityInsights = useMemo(() => {
-    const historyRows = Array.isArray(recentHistory) ? recentHistory : [];
-    const todayKey = attendance?.date || getLocalDateKey(new Date());
-    const historyByDate = new Map(historyRows.map((row) => [normalizeDateKey(row?.date), row]));
-
-    if (!historyByDate.has(todayKey)) {
-      historyByDate.set(todayKey, {
-        date: todayKey,
-        entry_time: attendance?.entry_time || null,
-        total_hours: attendance?.total_hours || null,
-      });
-    }
-
-    const rows = [...historyByDate.values()]
-      .filter((row) => normalizeDateKey(row?.date))
-      .sort((a, b) => String(b.date).localeCompare(String(a.date)));
-
-    const streak = rows.reduce((acc, row) => {
-      if (acc.broken) return acc;
-      const metrics = getPunctualityState(row?.entry_time);
-      if (metrics.state === "on_time") {
-        acc.value += 1;
-        return acc;
-      }
-      acc.broken = true;
-      return acc;
-    }, { value: 0, broken: false }).value;
-
-    const ranked = rows
-      .map((row) => {
-        const punctuality = getPunctualityState(row?.entry_time);
-        return {
-          ...row,
-          punctuality,
-          dateKey: normalizeDateKey(row?.date),
-          entryMinutes: getEcuadorEntryMinutes(row?.entry_time),
-          totalHoursNumeric: Number(row?.total_hours || 0),
-        };
-      })
-      .sort((a, b) => (
-        b.punctuality.points - a.punctuality.points
-        || a.entryMinutes - b.entryMinutes
-        || b.totalHoursNumeric - a.totalHoursNumeric
-        || String(b.dateKey || "").localeCompare(String(a.dateKey || ""))
-      ));
-
-    const myIndex = ranked.findIndex((row) => row.dateKey === todayKey);
-    const position = myIndex >= 0 ? myIndex + 1 : null;
-    const total = ranked.length || 1;
-
-    let league = "Liga Enfocada";
-    let vibe = "Sigues en carrera.";
-    if (position === 1) {
-      league = "Liga Leyenda";
-      vibe = "Vas liderando con puntualidad de alto nivel.";
-    } else if (position && position <= 3) {
-      league = "Liga Pro";
-      vibe = "Top de puntualidad. Mantén la racha.";
-    } else if (streak >= 3) {
-      league = "Modo Constancia";
-      vibe = "Racha sólida, estás escalando el ranking.";
-    }
-
-    return {
-      streak,
-      position,
-      total,
-      league,
-      vibe,
-    };
-  }, [attendance?.date, attendance?.entry_time, attendance?.total_hours, recentHistory]);
 
   const livePresenceGroups = useMemo(() => {
     const grouped = new Map();
@@ -2252,10 +2138,6 @@ const AttendanceWidget = () => {
       }))
       .sort((a, b) => b.count - a.count || a.city.localeCompare(b.city, "es", { sensitivity: "base" }));
   }, [livePresence]);
-  const visiblePresenceCities = useMemo(() => {
-    const start = presenceCityPage * LIVE_PRESENCE_CITY_PAGE_SIZE;
-    return livePresenceGroups.slice(start, start + LIVE_PRESENCE_CITY_PAGE_SIZE);
-  }, [livePresenceGroups, presenceCityPage]);
   const selectedPresenceGroup = useMemo(
     () => livePresenceGroups.find((group) => group.city === selectedPresenceCity) || livePresenceGroups[0] || null,
     [livePresenceGroups, selectedPresenceCity],
@@ -2265,13 +2147,11 @@ const AttendanceWidget = () => {
     const start = selectedPresencePage * LIVE_PRESENCE_CARD_PAGE_SIZE;
     return selectedPresenceGroup.entries.slice(start, start + LIVE_PRESENCE_CARD_PAGE_SIZE);
   }, [selectedPresenceGroup, selectedPresencePage]);
-  const totalPresenceCityPages = Math.max(1, Math.ceil(livePresenceGroups.length / LIVE_PRESENCE_CITY_PAGE_SIZE));
   const totalSelectedPresencePages = Math.max(1, Math.ceil((selectedPresenceGroup?.entries?.length || 0) / LIVE_PRESENCE_CARD_PAGE_SIZE));
 
   useEffect(() => {
     if (!livePresenceGroups.length) {
       setSelectedPresenceCity("");
-      setPresenceCityPage(0);
       setSelectedPresencePage(0);
       return;
     }
@@ -2279,10 +2159,7 @@ const AttendanceWidget = () => {
       setSelectedPresenceCity(livePresenceGroups[0].city);
       setSelectedPresencePage(0);
     }
-    if (presenceCityPage > totalPresenceCityPages - 1) {
-      setPresenceCityPage(Math.max(0, totalPresenceCityPages - 1));
-    }
-  }, [livePresenceGroups, presenceCityPage, selectedPresenceCity, totalPresenceCityPages]);
+  }, [livePresenceGroups, selectedPresenceCity]);
 
   useEffect(() => {
     if (selectedPresencePage > totalSelectedPresencePages - 1) {
@@ -2358,8 +2235,23 @@ const AttendanceWidget = () => {
       return;
     }
 
-    if (fieldVisitType !== "prospecto") setFieldVisitType("prospecto");
-    if (String(fieldProspectName || "").trim() !== registeredDestination) setFieldProspectName(registeredDestination);
+    if (fieldVisitType === "cliente" && fieldUnplannedClient?.id) return;
+    // Antes de caer en "Prospecto", ver si el destino es un cliente existente:
+    // así una salida a "Cliente sin cronograma" no vuelve como prospecto al recargar.
+    let cancelled = false;
+    findVisitClientByName(registeredDestination).then((client) => {
+      if (cancelled) return;
+      if (client) {
+        setFieldVisitType("cliente");
+        setFieldUnplannedClient(client);
+        return;
+      }
+      setFieldVisitType("prospecto");
+      setFieldProspectName(registeredDestination);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [
     activeException?.arrival_time,
     activeException?.departure_time,
@@ -2367,6 +2259,7 @@ const AttendanceWidget = () => {
     activeOperationRequiresClientVisitFlow,
     fieldClientId,
     fieldProspectName,
+    fieldUnplannedClient?.id,
     fieldVisitType,
     plannedVisitAgenda,
   ]);
@@ -2397,14 +2290,6 @@ const AttendanceWidget = () => {
     }
   }, [activeOperationRequiresClientVisitFlow, exceptionStatus, hasOpenFieldVisit, isFieldOperationFlow, selectedFieldAction]);
 
-
-  const dayStatusBadge = hasActiveException
-    ? "bg-amber-100 text-amber-900 border-amber-200"
-    : attendance?.exit_time
-      ? "bg-indigo-100 text-indigo-900 border-indigo-200"
-      : attendance?.entry_time
-        ? "bg-blue-100 text-blue-900 border-blue-200"
-        : "bg-emerald-100 text-emerald-900 border-emerald-200";
 
   const tripSteps = useMemo(() => ([
     {
@@ -2480,11 +2365,11 @@ const AttendanceWidget = () => {
       <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-xs font-semibold uppercase tracking-wide text-amber-900">Almuerzo operacional opcional</p>
+            <p className="text-sm font-semibold text-amber-900">Almuerzo operacional opcional</p>
             <p className="mt-1 text-sm text-amber-800">
-              Estas marcaciones solo dejan trazabilidad real. El acta sigue regularizada a las 14:00 y 15:00.
+              Estás marcaciones solo dejan trazabilidad real. El acta sigue regularizada a las 14:00 y 15:00.
             </p>
-            <div className="mt-2 flex flex-wrap gap-2 text-[11px] text-amber-900">
+            <div className="mt-2 flex flex-wrap gap-2 text-xs text-amber-900">
               <span className="rounded-full bg-white/80 px-2 py-1">
                 Salida: {attendance?.real_lunch_start_time ? formatTimeSafe(attendance.real_lunch_start_time) : "--"}
               </span>
@@ -2494,11 +2379,11 @@ const AttendanceWidget = () => {
             </div>
           </div>
           {operationalLunchState.completed ? (
-            <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-[10px] font-semibold text-emerald-700">
+            <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-700">
               Completo
             </span>
           ) : (
-            <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[10px] font-semibold text-amber-700">
+            <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-700">
               Opcional
             </span>
           )}
@@ -2543,7 +2428,7 @@ const AttendanceWidget = () => {
           : "Teletrabajo: jornada activa",
         actionLabel: teleworkRequiresLunch ? teleworkLunchAction : "Finalizar teletrabajo",
         actionDetail: teleworkRequiresLunch
-          ? "Por iniciar en horario laboral, completa la marcacion de almuerzo antes del cierre."
+          ? "Por iniciar en horario laboral, completa la marcación de almuerzo antes del cierre."
           : "Fuera de horario laboral solo se registra el inicio y el cierre.",
       };
     }
@@ -2564,7 +2449,7 @@ const AttendanceWidget = () => {
           badgeText: "Salida operacional",
           statusText: "Salida operacional: en el destino",
           actionLabel: "Salida del destino",
-          actionDetail: "Registra la salida cuando termines la gestion en el destino.",
+          actionDetail: "Registra la salida cuando termines la gestión en el destino.",
         };
       }
       return {
@@ -2583,7 +2468,7 @@ const AttendanceWidget = () => {
         statusText: permissionNeedsExitClose ? "Permiso cierra la jornada" : "Permiso en curso",
         actionLabel: permissionNeedsExitClose ? "Salida del permiso y jornada" : "Entrada de permiso",
         actionDetail: permissionNeedsExitClose
-          ? "Este permiso coincide con el cierre de jornada. Esta accion registra ambas marcaciones."
+          ? "Este permiso coincide con el cierre de jornada. Esta acción registra ambas marcaciones."
           : "Registra el regreso cuando termine el permiso aprobado.",
       };
     }
@@ -2594,7 +2479,7 @@ const AttendanceWidget = () => {
         badgeText: "Permiso activo al iniciar jornada",
         statusText: "Permiso activo al iniciar jornada",
         actionLabel: "Entrada + salida a permiso",
-        actionDetail: "Tu permiso coincide con el inicio de jornada. Esta accion registra ambas marcaciones.",
+        actionDetail: "Tu permiso coincide con el inicio de jornada. Esta acción registra ambas marcaciones.",
       };
     }
 
@@ -2622,7 +2507,7 @@ const AttendanceWidget = () => {
 
     if (!attendance?.entry_time) {
       return {
-        icon: <FiSun className="text-yellow-500" />,
+        icon: <FiSun className="text-amber-500" />,
         badgeText: "Marca tu entrada",
         statusText: "Marca tu entrada",
         actionLabel: "Marcar entrada",
@@ -2642,7 +2527,7 @@ const AttendanceWidget = () => {
 
     if (attendance?.lunch_start_time && !attendance?.lunch_end_time) {
       return {
-        icon: <FiCoffee className="text-orange-500" />,
+        icon: <FiCoffee className="text-amber-500" />,
         badgeText: "En almuerzo",
         statusText: "En almuerzo",
         actionLabel: "Regresar de almuerzo",
@@ -2735,26 +2620,52 @@ const AttendanceWidget = () => {
         />
         <div className="min-w-0">
           <p
-            className={`text-[11px] font-semibold ${
+            className={`text-xs font-semibold ${
               isDone
                 ? "text-emerald-800"
                 : isCurrent
                   ? "text-blue-800"
-                  : "text-slate-400"
+                  : "text-slate-600"
             }`}
           >
             {label}
           </p>
-          {time ? <p className="text-[10px] text-slate-500">{formatTimeSafe(time)}</p> : null}
+          {time ? <p className="text-xs text-slate-500">{formatTimeSafe(time)}</p> : null}
         </div>
       </div>
     );
   };
 
   const renderFieldOperationsControls = () => {
-    const tripTypeLabel = String(activeException?.type || "operacion_campo").replace(/_/g, " ").trim();
+    const tripTypeLabel = exceptionTypeText(activeException?.type || "operacion_campo", "Salida operacional");
     const elapsedHours = Number(activeException?.operational_elapsed_hours || 0);
     const canUseAdvancedFieldFlow = true;
+
+    // Encabezado plano de la etapa: sin banda de color ni tarjeta alrededor.
+    const renderStageHeading = ({ icon, illustrationTone = "sky", accents = [], title, subtitle, meta }) => (
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <IconIllustration icon={icon} accents={accents} tone={illustrationTone} size="xs" still />
+          <div className="min-w-0">
+            <p className="text-base font-semibold text-slate-900">{title}</p>
+            {subtitle ? <p className="text-sm text-slate-600">{subtitle}</p> : null}
+          </div>
+        </div>
+        {meta ? <span className="shrink-0 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">{meta}</span> : null}
+      </div>
+    );
+    const renderTripSteps = (steps) => (
+      <div className="border-l-2 border-slate-100 pl-3">
+        {steps.map((step) => (
+          <TripStep key={step.key} label={step.label} time={step.time} state={step.state} />
+        ))}
+      </div>
+    );
+    const renderStickyAction = (children) => (
+      <div className="sticky -bottom-5 z-10 -mx-4 space-y-1.5 bg-gradient-to-t from-white from-80% to-white/0 px-4 pb-8 pt-5 sm:-bottom-6 sm:-mx-5 sm:px-5 sm:pb-7">
+        {children}
+      </div>
+    );
 
     const renderTeleworkRequestsPanel = () => {
       if (hasExactTalentHumanRole(user)) return null;
@@ -2788,7 +2699,7 @@ const AttendanceWidget = () => {
             <div key={request.id} className="rounded-xl border border-emerald-200 bg-white p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-sm font-semibold text-slate-800">{request.request_date} · {request.city}</p>
-                <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-emerald-800">
+                <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-800">
                   {statusLabel[String(request.status || "").toUpperCase()] || request.status}
                 </span>
               </div>
@@ -2806,10 +2717,10 @@ const AttendanceWidget = () => {
       return (
         <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
           <div className="mb-2 flex items-center justify-between gap-2">
-            <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-500">
-              Cronograma del dia
+            <span className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">
+              Cronograma del día
             </span>
-            <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-500">
+            <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-slate-500">
               {plannedVisitAgenda.length} actividad{plannedVisitAgenda.length === 1 ? "" : "es"}
             </span>
           </div>
@@ -2826,7 +2737,7 @@ const AttendanceWidget = () => {
                       <p className="truncate text-sm font-semibold text-slate-800">{item.name}</p>
                       <p className="mt-0.5 text-xs text-slate-500">{item.city}</p>
                     </div>
-                    <span className={`flex-shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${visitMeta.badgeClass}`}>
+                    <span className={`flex-shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${visitMeta.badgeClass}`}>
                       {visitMeta.label}
                     </span>
                   </div>
@@ -2865,12 +2776,12 @@ const AttendanceWidget = () => {
                   <FiHome size={20} />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-emerald-700">Jornada remota</p>
-                  <h3 className="mt-1 text-lg font-black text-slate-900">Teletrabajo activo</h3>
-                  <p className="mt-1 text-sm leading-5 text-slate-600">Tu jornada se registra desde una ubicacion remota.</p>
+                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-700">Jornada remota</p>
+                  <h3 className="mt-1 text-lg font-semibold text-slate-900">Teletrabajo activo</h3>
+                  <p className="mt-1 text-sm leading-5 text-slate-600">Tu jornada se registra desde una ubicación remota.</p>
                 </div>
               </div>
-              <span className="flex-shrink-0 rounded-full border border-emerald-200 bg-white px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-emerald-700">
+              <span className="flex-shrink-0 rounded-full border border-emerald-200 bg-white px-2.5 py-1 text-xs font-semibold text-emerald-700">
                 En curso
               </span>
             </div>
@@ -2878,21 +2789,21 @@ const AttendanceWidget = () => {
           <div className="space-y-4 p-5">
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-3">
-                <p className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Ciudad registrada</p>
+                <p className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-600">Ciudad registrada</p>
                 <p className="mt-1 flex items-center gap-1.5 text-sm font-bold text-slate-800">
                   <FiMapPin size={14} className="text-emerald-600" />
                   <span className="truncate">{city}</span>
                 </p>
               </div>
               <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-3">
-                <p className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Inicio</p>
+                <p className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-600">Inicio</p>
                 <p className="mt-1 text-sm font-bold text-slate-800">{formatTimeSafe(activeException?.start_time, "HH:mm")}</p>
               </div>
             </div>
             <div className="rounded-2xl border border-sky-100 bg-sky-50/70 px-4 py-3 text-sm leading-5 text-sky-800">
-              No requiere destino, visita a cliente, llegada intermedia ni vehiculo personal.
+              No requiere destino, visita a cliente, llegada intermedia ni vehículo personal.
               {teleworkRequiresLunch
-                ? " Como inicio en horario laboral, tambien debe registrar el almuerzo."
+                ? " Como inicio en horario laboral, también debe registrar el almuerzo."
                 : " Fuera de horario laboral solo requiere inicio y cierre."}
             </div>
             {teleworkRequiresLunch && teleworkLunchAction ? (
@@ -2906,7 +2817,7 @@ const AttendanceWidget = () => {
               </Button>
             ) : (
               <Button
-                variant="success"
+                variant="primary"
                 onClick={handleTeleworkClose}
                 disabled={fieldVisitSubmitting || loading}
                 className={ACTION_BTN_BASE_CLASS}
@@ -2927,7 +2838,7 @@ const AttendanceWidget = () => {
           ? "Permiso de salud"
           : activeException?.type === "permiso"
             ? "Permiso aprobado"
-            : String(activeException?.type || "salida").replace(/_/g, " ");
+            : exceptionTypeText(activeException?.type, "Salida");
 
       const genericUnexpectedAction =
         normalizedUnexpectedStatus === "ACTIVE"
@@ -2948,14 +2859,14 @@ const AttendanceWidget = () => {
       return (
         <div className="space-y-4">
           <div className="overflow-hidden rounded-2xl border border-sky-200 bg-white shadow-sm">
-            <div className="flex items-center justify-between bg-sky-700 px-4 py-3">
+            <div className="flex items-center justify-between border-b border-sky-100 bg-sky-50 px-4 py-3">
               <div className="flex items-center gap-2">
-                <FiTrendingUp size={14} className="text-white" />
-                <span className="text-sm font-bold uppercase tracking-wide text-white">
+                <FiTrendingUp size={15} className="text-sky-600" />
+                <span className="text-sm font-semibold text-slate-900">
                   {isPermissionFlowActive ? "Permiso en curso" : "Salida en curso"}
                 </span>
               </div>
-              <span className="rounded-full bg-sky-500 px-2 py-0.5 text-[10px] font-semibold text-white capitalize">
+              <span className="rounded-full border border-sky-200 bg-white px-2.5 py-0.5 text-xs font-semibold text-sky-700">
                 {exceptionTypeLabel}
               </span>
             </div>
@@ -3012,30 +2923,28 @@ const AttendanceWidget = () => {
       return (
         <div className="space-y-4">
           {renderTeleworkRequestsPanel()}
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="flex items-center gap-2">
-              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-sky-100 text-sky-700">
-                <FiTrendingUp size={14} />
-              </div>
-              <div>
-                <p className="text-sm font-bold text-slate-800">Salida operacional</p>
-                <p className="text-xs text-slate-500">
+          <div className="flex items-center gap-3">
+            <IconIllustration icon={FiNavigation} accents={[FiMapPin, FiBriefcase]} tone="sky" size="xs" still />
+            <div className="min-w-0">
+                <p className="text-base font-semibold text-slate-900">¿Sales a ver un cliente?</p>
+                <p className="text-sm text-slate-600">
                   {canUseAdvancedFieldFlow
                     ? "Vincula la salida con una visita a cliente, un prospecto o el cronograma."
                     : "Inicia el flujo general: salida operacional, llegada a destino, salida del destino y cierre de la operación."}
                 </p>
-              </div>
             </div>
           </div>
           {renderAgendaPanel()}
-          <Button
-            variant="primary"
+          <button
+            type="button"
             onClick={handleOfficeDepartureQuick}
             disabled={fieldVisitSubmitting}
-            className={ACTION_BTN_BASE_CLASS}
+            className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 active:scale-[0.98] disabled:opacity-60"
+            style={{ touchAction: "manipulation" }}
           >
-            {fieldVisitSubmitting ? "Registrando..." : "Salida operacional"}
-          </Button>
+            <FiNavigation size={15} aria-hidden="true" />
+            {fieldVisitSubmitting ? "Registrando..." : "Iniciar salida operacional"}
+          </button>
         </div>
       );
     }
@@ -3045,45 +2954,35 @@ const AttendanceWidget = () => {
         operationalDestinationCity
         || activeException?.operational_destination_city
         || selectedAgendaClient?.city
+        || fieldUnplannedClient?.city
         || selectedLeadDestination?.city
         || ""
       ).trim();
       const clientEntryDisabled =
         fieldVisitSubmitting ||
         (fieldVisitType === "cronograma" && !fieldClientId) ||
+        (fieldVisitType === "cliente" && !fieldUnplannedClient?.id) ||
         (fieldVisitType === "prospecto" && !fieldProspectName.trim()) ||
-        !currentVisitCity ||
-        (fieldVisitType === "emergencia" && (!fieldEmergencyClientId || !String(fieldEmergencyReason || "").trim()));
+        !currentVisitCity;
 
       return (
-        <div className="overflow-hidden rounded-2xl border border-sky-200 bg-white shadow-sm">
-          <div className="flex items-center justify-between bg-sky-700 px-4 py-3">
-            <div className="flex items-center gap-2">
-              <FiTrendingUp size={14} className="text-white" />
-              <span className="text-sm font-bold uppercase tracking-wide text-white">Salida operacional en curso</span>
-            </div>
-            <span className="rounded-full bg-sky-500 px-2 py-0.5 text-[10px] font-semibold text-white capitalize">
-              {tripTypeLabel}
-            </span>
-          </div>
-          <div className="space-y-4 p-4">
-            <div className="rounded-xl bg-sky-50/70 p-3">
-              {tripSteps.slice(0, 2).map((step) => (
-                <TripStep key={step.key} label={step.label} time={step.time} state={step.state} />
-              ))}
-            </div>
+        <div className="space-y-5">
+          {renderStageHeading({
+            icon: FiNavigation,
+            illustrationTone: "sky",
+            accents: [FiMapPin, FiTruck],
+            title: "En camino al destino",
+            subtitle: activeOperationRequiresClientVisitFlow
+              ? "Al llegar, registra en una sola acción la llegada y la entrada al cliente."
+              : "Registra la llegada cuando completes el traslado.",
+            meta: tripTypeLabel,
+          })}
+          {renderTripSteps(tripSteps.slice(0, 2))}
             {activeOperationRequiresClientVisitFlow ? (
               <>
-                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
-                  <p className="text-sm text-amber-800">
-                    Estas en camino al destino. Al llegar, registra en una sola accion la llegada y la entrada al cliente.
-                  </p>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
-                  {renderRegisteredVisitSummary({ title: "Destino y visita a cliente", stepLabel: "Registrado" })}
-                </div>
+                {renderRegisteredVisitSummary({ title: "Destino y visita a cliente", stepLabel: "Registrado", allowCityFix: true })}
                 <Button
-                  variant="success"
+                  variant="primary"
                   onClick={handleLlegadaDestinoConVisita}
                   disabled={clientEntryDisabled}
                   className={ACTION_BTN_BASE_CLASS}
@@ -3093,11 +2992,8 @@ const AttendanceWidget = () => {
               </>
             ) : (
               <>
-                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
-                  <p className="text-sm text-amber-800">Estas en camino al destino. Registra la llegada cuando completes el traslado.</p>
-                </div>
                 <Button
-                  variant="success"
+                  variant="primary"
                   onClick={handleLlegadaDestino}
                   disabled={fieldVisitSubmitting}
                   className={ACTION_BTN_BASE_CLASS}
@@ -3107,7 +3003,6 @@ const AttendanceWidget = () => {
               </>
             )}
             {renderOperationalLunchCard()}
-          </div>
         </div>
       );
     }
@@ -3117,49 +3012,65 @@ const AttendanceWidget = () => {
         operationalDestinationCity
         || activeException?.operational_destination_city
         || selectedAgendaClient?.city
+        || fieldUnplannedClient?.city
         || selectedLeadDestination?.city
         || ""
       ).trim();
       const clientEntryDisabled =
         fieldVisitSubmitting ||
         (fieldVisitType === "cronograma" && !fieldClientId) ||
+        (fieldVisitType === "cliente" && !fieldUnplannedClient?.id) ||
         (fieldVisitType === "prospecto" && !fieldProspectName.trim()) ||
-        !currentVisitCity ||
-        (fieldVisitType === "emergencia" && (!fieldEmergencyClientId || !String(fieldEmergencyReason || "").trim()));
+        (fieldVisitType === "otra" && !String(operationalDestination || "").trim()) ||
+        !currentVisitCity;
+      const clientEntryMissing = fieldVisitSubmitting
+        ? ""
+        : fieldVisitType === "cronograma" && !fieldClientId
+          ? "Elige el cliente al que vas."
+          : fieldVisitType === "cliente" && !fieldUnplannedClient?.id
+            ? "Busca el cliente al que vas."
+          : fieldVisitType === "prospecto" && !fieldProspectName.trim()
+            ? "Escribe el nombre del prospecto."
+            : fieldVisitType === "otra" && !String(operationalDestination || "").trim()
+              ? "Escribe el destino."
+              : !currentVisitCity
+                ? "Elige la ciudad de la visita."
+                : "";
 
       return (
-        <div className="overflow-hidden rounded-2xl border border-emerald-200 bg-white shadow-sm">
-          <div className="flex items-center justify-between bg-emerald-700 px-4 py-3">
-            <div className="flex items-center gap-2">
-              <FiCheckCircle size={14} className="text-white" />
-              <span className="text-sm font-bold uppercase tracking-wide text-white">Gestion en destino</span>
-            </div>
-            {elapsedHours > 0 ? (
-              <span className="rounded-full bg-emerald-500 px-2 py-0.5 text-[10px] font-semibold text-white">
-                {elapsedHours.toFixed(1)} h
-              </span>
-            ) : null}
-          </div>
-          <div className="space-y-4 p-4">
-            <div className="rounded-xl bg-emerald-50/70 p-3">
-              {tripSteps.slice(0, 3).map((step) => (
-                <TripStep key={step.key} label={step.label} time={step.time} state={step.state} />
-              ))}
-            </div>
+        <div className="space-y-5">
+          {renderStageHeading({
+            icon: FiMapPin,
+            illustrationTone: "emerald",
+            accents: [FiBriefcase, FiUsers],
+            title: "En el destino",
+            subtitle: hasOpenFieldVisit
+              ? "Tienes una visita de cliente abierta. Ciérrala antes de continuar."
+              : "Elige qué sigue cuando termines aquí.",
+            meta: elapsedHours > 0 ? `Salida hace ${formatElapsedHours(elapsedHours)}` : null,
+          })}
+          {renderTripSteps(tripSteps.slice(0, 3))}
 
             {activeOperationRequiresClientVisitFlow ? (
               hasOpenFieldVisit ? (
                 <>
-                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
-                    <p className="text-sm font-medium text-amber-800">Tienes una visita de cliente abierta. Cierrala antes de continuar.</p>
-                  </div>
                   {/* "Salir del cliente" es neutral -- no decide aqui si la operacion
                       termina. Esa decision (continuar vs terminar en este destino) se
                       toma despues, en el selector que ya aparece una vez cerrada la
                       visita (ver la rama sin hasOpenFieldVisit, mas abajo). */}
                   <Button
-                    variant="warning"
-                    onClick={() => handleFieldVisitMark("exit")}
+                    variant="primary"
+                    onClick={() => {
+                      const v = attendance?.active_field_visit;
+                      // El resultado va al CRM si es un cliente registrado o un prospecto con lead.
+                      if (v && (v.visit_scope === "client" || v.lead_id)) {
+                        setVisitOutcome(emptyOutcome());
+                        setVisitOutcomeError("");
+                        setVisitOutcomeOpen(true);
+                      } else {
+                        handleFieldVisitMark("exit");
+                      }
+                    }}
                     disabled={fieldVisitSubmitting}
                     className={ACTION_BTN_BASE_CLASS}
                   >
@@ -3171,57 +3082,50 @@ const AttendanceWidget = () => {
                   {/* Eleccion explicita como dos tarjetas, no un select secundario
                       escondido -- la salida del cliente ya no decide nada por su
                       cuenta, esta es la unica pantalla donde se elige que sigue. */}
-                  <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
-                    <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-600">Despues de salir del cliente</p>
+                  <div className="space-y-2">
+                    <p className="text-sm font-semibold text-slate-900">¿Qué sigue?</p>
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      <button
-                        type="button"
+                      <ChoiceCard
+                        icon={FiUserPlus}
+                        active={destinationExitMode === "continue_operation"}
+                        title="Entrar a otro cliente"
+                        helper="Sigues la salida con otra visita."
                         onClick={() => setDestinationExitMode("continue_operation")}
-                        aria-pressed={destinationExitMode === "continue_operation"}
-                        className={`rounded-xl border px-3 py-2.5 text-left transition ${
-                          destinationExitMode === "continue_operation"
-                            ? "border-sky-500 bg-sky-50 shadow-sm"
-                            : "border-slate-200 bg-white hover:border-sky-300 hover:bg-sky-50/40"
-                        }`}
-                        style={{ touchAction: "manipulation" }}
-                      >
-                        <p className="text-sm font-semibold text-slate-800">Entrar a otro cliente</p>
-                        <p className="text-xs text-slate-500">Sigues la salida operacional con otra visita.</p>
-                      </button>
-                      <button
-                        type="button"
+                      />
+                      <ChoiceCard
+                        icon={FiFlag}
+                        active={destinationExitMode === "end_jornada"}
+                        title="Terminar operaciones"
+                        helper="Cierras la salida desde aquí."
                         onClick={() => setDestinationExitMode("end_jornada")}
-                        aria-pressed={destinationExitMode === "end_jornada"}
-                        className={`rounded-xl border px-3 py-2.5 text-left transition ${
-                          destinationExitMode === "end_jornada"
-                            ? "border-amber-500 bg-amber-50 shadow-sm"
-                            : "border-slate-200 bg-white hover:border-amber-300 hover:bg-amber-50/40"
-                        }`}
-                        style={{ touchAction: "manipulation" }}
-                      >
-                        <p className="text-sm font-semibold text-slate-800">Terminar operaciones</p>
-                        <p className="text-xs text-slate-500">Cierra la salida operacional desde aqui.</p>
-                      </button>
+                      />
                     </div>
                   </div>
 
                   {destinationExitMode === "continue_operation" ? (
                     <>
-                      <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
-                        {renderClientPickerSection({ title: "Tipo de visita a cliente", stepLabel: "Paso 1", allowCronogramCitySelection: true, showObservations: false })}
+                      <div className="space-y-3">
+                      {renderClientPickerSection({ title: "Siguiente visita", stepLabel: null, allowCronogramCitySelection: true, showObservations: false })}
+                      {renderStickyAction(
+                        <>
+                          <Button
+                            variant="primary"
+                            onClick={() => handleFieldVisitMark("entry")}
+                            disabled={clientEntryDisabled}
+                            className={ACTION_BTN_BASE_CLASS}
+                          >
+                            {fieldVisitSubmitting ? "Registrando..." : "Entrada a cliente"}
+                          </Button>
+                          {clientEntryMissing ? (
+                            <p className="text-center text-xs text-slate-600" role="status">Para continuar: {clientEntryMissing.charAt(0).toLowerCase() + clientEntryMissing.slice(1)}</p>
+                          ) : null}
+                        </>,
+                      )}
                       </div>
-                      <Button
-                        variant="primary"
-                        onClick={() => handleFieldVisitMark("entry")}
-                        disabled={clientEntryDisabled}
-                        className={ACTION_BTN_BASE_CLASS}
-                      >
-                        {fieldVisitSubmitting ? "Registrando..." : "Entrada a cliente"}
-                      </Button>
                     </>
                   ) : (
                     <Button
-                      variant="warning"
+                      variant="primary"
                       onClick={handleSalidaDestino}
                       disabled={fieldVisitSubmitting}
                       className={ACTION_BTN_BASE_CLASS}
@@ -3233,44 +3137,27 @@ const AttendanceWidget = () => {
               )
             ) : (
               <>
-                <div className="rounded-xl border border-sky-100 bg-sky-50 p-3">
-                  <p className="text-sm text-sky-800">La gestion sigue activa en el destino. Indica si vas a continuar con otra salida operacional o si aqui termina la operacion.</p>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
-                  <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-600">Despues de salir del destino</p>
+                <div className="space-y-2">
+                  <p className="text-sm font-semibold text-slate-900">¿Qué sigue?</p>
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    <button
-                      type="button"
+                    <ChoiceCard
+                      icon={FiNavigation}
+                      active={destinationExitMode === "continue_operation"}
+                      title="Seguir a otro destino"
+                      helper="La salida continúa en otro lugar."
                       onClick={() => setDestinationExitMode("continue_operation")}
-                      aria-pressed={destinationExitMode === "continue_operation"}
-                      className={`rounded-xl border px-3 py-2.5 text-left transition ${
-                        destinationExitMode === "continue_operation"
-                          ? "border-sky-500 bg-sky-50 shadow-sm"
-                          : "border-slate-200 bg-white hover:border-sky-300 hover:bg-sky-50/40"
-                      }`}
-                      style={{ touchAction: "manipulation" }}
-                    >
-                      <p className="text-sm font-semibold text-slate-800">Seguir con otra salida</p>
-                      <p className="text-xs text-slate-500">Continua la salida operacional en otro destino.</p>
-                    </button>
-                    <button
-                      type="button"
+                    />
+                    <ChoiceCard
+                      icon={FiFlag}
+                      active={destinationExitMode === "end_jornada"}
+                      title="Terminar operaciones"
+                      helper="Cierras la salida desde aquí."
                       onClick={() => setDestinationExitMode("end_jornada")}
-                      aria-pressed={destinationExitMode === "end_jornada"}
-                      className={`rounded-xl border px-3 py-2.5 text-left transition ${
-                        destinationExitMode === "end_jornada"
-                          ? "border-amber-500 bg-amber-50 shadow-sm"
-                          : "border-slate-200 bg-white hover:border-amber-300 hover:bg-amber-50/40"
-                      }`}
-                      style={{ touchAction: "manipulation" }}
-                    >
-                      <p className="text-sm font-semibold text-slate-800">Terminar operaciones</p>
-                      <p className="text-xs text-slate-500">Cierra la salida operacional desde aqui.</p>
-                    </button>
+                    />
                   </div>
                 </div>
                 <Button
-                  variant="warning"
+                  variant="primary"
                   onClick={handleSalidaDestino}
                   disabled={fieldVisitSubmitting}
                   className={ACTION_BTN_BASE_CLASS}
@@ -3284,36 +3171,24 @@ const AttendanceWidget = () => {
               </>
             )}
             {renderOperationalLunchCard()}
-          </div>
         </div>
       );
     }
 
     if (exceptionStatus === "RETURNING") {
       return (
-        <div className="overflow-hidden rounded-2xl border border-indigo-200 bg-white shadow-sm">
-          <div className="flex items-center justify-between bg-indigo-700 px-4 py-3">
-            <div className="flex items-center gap-2">
-              <FiClock size={14} className="text-white" />
-              <span className="text-sm font-bold uppercase tracking-wide text-white">Retorno en curso</span>
-            </div>
-            {elapsedHours > 0 ? (
-              <span className="rounded-full bg-indigo-500 px-2 py-0.5 text-[10px] font-semibold text-white">
-                {elapsedHours.toFixed(1)} h total
-              </span>
-            ) : null}
-          </div>
-          <div className="space-y-4 p-4">
-            <div className="rounded-xl bg-indigo-50/60 p-3">
-              {tripSteps.map((step) => (
-                <TripStep key={step.key} label={step.label} time={step.time} state={step.state} />
-              ))}
-            </div>
-            <div className="rounded-xl border border-indigo-100 bg-indigo-50 p-3">
-              <p className="text-sm text-indigo-800">Ya saliste del destino. Cuando llegues al lugar donde terminas la gestión, marca el cierre de la operación.</p>
-            </div>
+        <div className="space-y-5">
+          {renderStageHeading({
+            icon: FiCornerDownLeft,
+            illustrationTone: "sky",
+            accents: [FiHome, FiClock],
+            title: "De regreso",
+            subtitle: "Cuando llegues al lugar donde terminas la gestión, cierra la operación.",
+            meta: elapsedHours > 0 ? `${formatElapsedHours(elapsedHours)} en total` : null,
+          })}
+          {renderTripSteps(tripSteps)}
             <Button
-              variant="success"
+              variant="primary"
               onClick={handleOfficeArrivalQuick}
               disabled={fieldVisitSubmitting}
               className={ACTION_BTN_BASE_CLASS}
@@ -3321,23 +3196,20 @@ const AttendanceWidget = () => {
               {fieldVisitSubmitting ? "Registrando..." : "Cerrar operación"}
             </Button>
             {renderOperationalLunchCard()}
-          </div>
         </div>
       );
     }
 
     return (
-      <div className="rounded-xl border border-emerald-100 bg-emerald-50 p-4">
-        <div className="mb-2 flex items-center gap-2">
-          <FiCheckCircle size={14} className="text-emerald-600" />
-          <span className="text-xs font-bold uppercase tracking-wide text-emerald-800">Salida operacional completada</span>
-        </div>
-        <div className="space-y-0.5">
-          {tripSteps.map((step) => (
-            <TripStep key={step.key} label={step.label} time={step.time} state={step.state} />
-          ))}
-        </div>
-        <p className="mt-3 text-xs text-emerald-700">La salida operacional fue cerrada correctamente.</p>
+      <div className="space-y-4">
+        {renderStageHeading({
+          icon: FiCheckCircle,
+          illustrationTone: "emerald",
+          accents: [FiStar, FiFlag],
+          title: "Salida operacional completada",
+          subtitle: "La salida fue cerrada correctamente.",
+        })}
+        {renderTripSteps(tripSteps)}
       </div>
     );
   };
@@ -3351,24 +3223,59 @@ const AttendanceWidget = () => {
         : !attendance?.entry_time
           ? "pending_entry"
           : "entry_marked";
-  const launcherColorClass = launcherMode === "lunch_marked"
-    ? "bg-amber-500 hover:bg-amber-600"
-    : launcherMode === "return_marked"
-      ? "bg-blue-600 hover:bg-blue-700"
-      : launcherMode === "exit_marked"
-        ? "bg-indigo-500 hover:bg-indigo-600"
-        : launcherMode === "entry_marked"
-          ? "bg-emerald-600 hover:bg-emerald-700"
-          : "bg-blue-600 hover:bg-blue-700";
-  const LauncherIcon = launcherMode === "lunch_marked"
-    ? FiCoffee
-    : launcherMode === "return_marked"
-      ? FiClock
-      : launcherMode === "exit_marked"
-        ? FiMoon
-        : launcherMode === "entry_marked"
-          ? FiSun
-          : FiClock;
+  // Estado visual unico (icono + tono) para el boton flotante y la cabecera del widget.
+  // Refleja lo que la persona esta haciendo ahora, incluidas salidas, teletrabajo y permisos.
+  const entryBlockedNow = !attendance?.entry_time && !attendance?.lunch_start_time && !attendance?.exit_time
+    && getEcuadorEntryMinutes(currentTime) >= ENTRY_MARK_CUTOFF_MINUTES;
+  const launcherVisual = (() => {
+    const v = (Icon, color, tone, accents, extra = {}) => ({
+      Icon,
+      tone,
+      accents,
+      button: {
+        blue: "bg-gradient-to-br from-blue-500 to-blue-700",
+        sky: "bg-gradient-to-br from-sky-500 to-blue-600",
+        emerald: "bg-gradient-to-br from-emerald-500 to-teal-600",
+        amber: "bg-gradient-to-br from-amber-400 to-orange-500",
+        indigo: "bg-gradient-to-br from-indigo-400 to-indigo-600",
+      }[color],
+      ring: { blue: "#2563eb", sky: "#0284c7", emerald: "#10b981", amber: "#f59e0b", indigo: "#6366f1" }[color],
+      ...extra,
+    });
+    if (isTeleworkFlow) return v(FiHome, "emerald", "emerald", [FiBriefcase, FiClock]);
+    if (isFieldOperationFlow) {
+      if (exceptionStatus === "ON_SITE") return v(FiMapPin, "emerald", "emerald", [FiBriefcase, FiUsers]);
+      if (exceptionStatus === "RETURNING") return v(FiCornerDownLeft, "indigo", "sky", [FiHome, FiClock]);
+      return v(FiNavigation, "sky", "sky", [FiMapPin, FiTruck]);
+    }
+    if (isPermissionFlowActive || permissionNeedsEntryStart) return v(FiCalendar, "sky", "sky", [FiClock, FiCheckCircle]);
+    if (hasActiveException) return v(FiAlertCircle, "amber", "amber", [FiClock]);
+    if (attendance?.exit_time) return v(FiCheckCircle, "indigo", "emerald", [FiMoon, FiStar]);
+    if (entryBlockedNow) return v(FiAlertCircle, "amber", "amber", [FiClock, FiLogIn], { attention: true });
+    if (!attendance?.entry_time) return v(FiLogIn, "blue", "sky", [FiSun, FiClock], { attention: true });
+    if (attendance?.lunch_start_time && !attendance?.lunch_end_time) return v(FiCoffee, "amber", "amber", [FiClock]);
+    return v(FiBriefcase, "emerald", "emerald", [FiClock, FiCheckCircle]);
+  })();
+  const LauncherIcon = launcherVisual.Icon;
+  // Avisos que de verdad piden algo (la salida abierta ya se ve en el icono).
+  const launcherWarnings = pendingActions.filter((item) => item.severity === "warning" && item.id !== "operational_open").length;
+  const launcherHasPending = Boolean(launcherVisual.attention || launcherWarnings > 0);
+  // Anillo: avance de la jornada (8 h) o del almuerzo (60 min).
+  const launcherRing = (() => {
+    if (attendance?.exit_time || hasActiveException) return null;
+    const lunchStartRaw = attendance?.real_lunch_start_time || attendance?.lunch_start_time;
+    const lunchOpen = lunchStartRaw && !(attendance?.real_lunch_end_time || attendance?.lunch_end_time);
+    if (lunchOpen) {
+      const started = toDate(lunchStartRaw);
+      if (!started) return null;
+      return Math.min(1, Math.max(0, (currentTime.getTime() - started.getTime()) / 3600000));
+    }
+    if (!attendance?.entry_time) return null;
+    return Math.min(1, Math.max(0, progress / 100));
+  })();
+  const [launcherHintDismissed, setLauncherHintDismissed] = useState("");
+  const launcherHintKey = `${launcherMode}-${getLocalDateKey(currentTime)}`;
+  const showLauncherHint = Boolean(launcherVisual.attention) && launcherHintDismissed !== launcherHintKey;
 
   const renderWidgetContent = () => {
     const isOnLunch = attendance?.lunch_start_time && !attendance?.lunch_end_time;
@@ -3386,32 +3293,41 @@ const AttendanceWidget = () => {
     const hasRecordedFlow = hasEntry || Boolean(attendance?.lunch_start_time) || Boolean(attendance?.lunch_end_time);
     const ecCurrentMins = getEcuadorEntryMinutes(currentTime);
     const isEntryCutoffPassed = !hasRecordedFlow && !isDayComplete && ecCurrentMins >= ENTRY_MARK_CUTOFF_MINUTES;
-    const elapsedMins = hasEntry && !isDayComplete
-      ? getElapsedMinutes(attendance.entry_time, currentTime)
-      : 0;
-    const elapsedDisplay = elapsedMins >= 60
-      ? `${Math.floor(elapsedMins / 60)}h ${elapsedMins % 60}m`
-      : `${elapsedMins}m`;
-
-    const statusIconBg = hasActiveException
-      ? "bg-amber-100 text-amber-700"
-      : isDayComplete
-        ? "bg-slate-200 text-slate-600"
-        : isOnLunch
-          ? "bg-amber-100 text-amber-700"
-          : hasEntry
-            ? "bg-green-100 text-green-700"
-            : "bg-slate-100 text-slate-500";
-
-    const primaryBtnClass = isEntryCutoffPassed
-      ? "bg-amber-500 hover:bg-amber-600 text-white"
+    const workedMinutes = (() => {
+      if (!hasEntry || isDayComplete) return 0;
+      let minutes = getElapsedMinutes(attendance.entry_time, currentTime);
+      const lunchStart = toDate(attendance?.real_lunch_start_time || attendance?.lunch_start_time);
+      if (lunchStart) {
+        const lunchEnd = toDate(attendance?.real_lunch_end_time || attendance?.lunch_end_time) || currentTime;
+        minutes -= Math.max(0, Math.round((lunchEnd.getTime() - lunchStart.getTime()) / 60000));
+      }
+      return Math.max(0, minutes);
+    })();
+    const showWorkday = hasEntry && !isDayComplete && !hasActiveException;
+    const usesDayScene = !hasActiveException && !isTeleworkFlow && !isPermissionFlowActive && !permissionNeedsEntryStart;
+    const dayStage = isDayComplete
+      ? "done"
       : isOnLunch
-        ? "bg-blue-600 hover:bg-blue-700 text-white"
+        ? "lunch"
         : attendance?.lunch_end_time
-          ? "bg-indigo-600 hover:bg-indigo-700 text-white"
-          : !hasEntry
-            ? "bg-green-600 hover:bg-green-700 text-white"
-            : "bg-amber-500 hover:bg-amber-600 text-white";
+          ? "afternoon"
+          : hasEntry
+            ? "morning"
+            : "entry";
+    const workdayRemaining = Math.max(0, 480 - workedMinutes);
+    const workdayLine = workdayRemaining > 0
+      ? `Llevas ${formatElapsedHours(workedMinutes / 60)} · faltan ${formatElapsedHours(workdayRemaining / 60)}`
+      : `Llevas ${formatElapsedHours(workedMinutes / 60)} · jornada de 8 h cumplida`;
+    const visiblePendingActions = pendingActions.filter((item) => !(item.id === "operational_open" && hasActiveException));
+    const goToFieldOps = () => fieldOpsSectionRef.current?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+    const goToLabel = isTeleworkFlow
+      ? "Ir al teletrabajo"
+      : isPermissionFlowActive
+        ? "Ir al permiso"
+        : "Ir a la salida operacional";
+
+
+    const primaryBtnClass = "bg-blue-600 hover:bg-blue-700 text-white";
 
     const PrimaryIcon = isEntryCutoffPassed
       ? FiCoffee
@@ -3438,7 +3354,7 @@ const AttendanceWidget = () => {
     const primaryBtnLabel = loading
       ? "Registrando..."
       : locationLoading
-        ? "Obteniendo ubicacion..."
+        ? "Obteniendo ubicación..."
         : permissionNeedsEntryStart
           ? "Entrada + salida a permiso"
         : isEntryCutoffPassed
@@ -3497,29 +3413,29 @@ const AttendanceWidget = () => {
       if (!ownRequests.length) return null;
 
       const statusLabel = {
-        PENDING: "Pendiente de aprobacion",
+        PENDING: "Pendiente de aprobación",
         APPROVED: "Aprobada: puedes marcar",
         REJECTED: "Rechazada",
-        CONSUMED: "Marcacion realizada",
+        CONSUMED: "Marcación realizada",
       };
 
       return (
         <div className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3">
           <div className="flex items-center justify-between gap-3">
             <div>
-              <div className="text-[10px] font-semibold uppercase tracking-widest text-emerald-700">Teletrabajo</div>
+              <div className="text-xs font-semibold uppercase tracking-[0.12em] text-emerald-700">Teletrabajo</div>
               <div className="mt-0.5 text-sm font-semibold text-emerald-950">Estado de tus solicitudes</div>
             </div>
-            {teleworkRequestsLoading ? <span className="text-[11px] text-emerald-700">Actualizando...</span> : null}
+            {teleworkRequestsLoading ? <span className="text-xs text-emerald-700">Actualizando...</span> : null}
           </div>
           <div className="mt-2 space-y-2">
             {ownRequests.map((request) => (
               <div key={request.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-100 bg-white px-3 py-2">
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-slate-800">{request.request_date} · {request.city}</p>
-                  {request.review_reason ? <p className="mt-0.5 text-[11px] text-rose-700">{request.review_reason}</p> : null}
+                  {request.review_reason ? <p className="mt-0.5 text-xs text-rose-700">{request.review_reason}</p> : null}
                 </div>
-                <span className="rounded-full bg-emerald-100 px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-emerald-800">
+                <span className="rounded-full bg-emerald-100 px-2 py-1 text-xs font-semibold text-emerald-800">
                   {statusLabel[String(request.status || "").toUpperCase()] || request.status}
                 </span>
               </div>
@@ -3531,68 +3447,52 @@ const AttendanceWidget = () => {
 
     return (
       <div>
-        {/* CABECERA: fecha + estado + reloj (skill diseno-ui-spi) */}
+        {/* CABECERA: quién/cuándo + estado (skill diseno-ui-spi) */}
         <div className="relative overflow-hidden border-b border-sky-100 bg-gradient-to-br from-sky-50 via-white to-indigo-50 px-4 py-4 sm:px-5">
           <span className="pointer-events-none absolute -right-10 -top-12 h-32 w-32 rounded-full bg-sky-200/50 blur-3xl" aria-hidden="true" />
           <span className="pointer-events-none absolute -bottom-14 left-6 h-28 w-28 rounded-full bg-indigo-100/60 blur-3xl" aria-hidden="true" />
-          <div className="relative flex items-center justify-between gap-3">
+          <div className="relative flex items-start justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3">
-              <motion.div
-                key={launcherMode}
-                initial={reduceMotion ? false : { scale: 0.7, rotate: -10 }}
-                animate={{ scale: 1, rotate: 0 }}
-                transition={{ type: "spring", stiffness: 320, damping: 16 }}
-                className={`flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-2xl ${statusIconBg}`}
-              >
-                {primaryStepInfo.icon}
-              </motion.div>
+              {usesDayScene ? (
+                <WorkdayScene stage={dayStage} now={currentTime} />
+              ) : (
+                <IconIllustration
+                  key={launcherMode + String(activeException?.status || "")}
+                  icon={LauncherIcon}
+                  accents={launcherVisual.accents}
+                  tone={launcherVisual.tone}
+                  size="xs"
+                />
+              )}
               <div className="min-w-0">
-                <p className="text-[11px] font-semibold uppercase leading-snug tracking-[0.18em] text-sky-700">{todayLabel}</p>
-                <span className={`mt-1 inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-semibold ${dayStatusBadge}`}>
-                  {primaryStepInfo.badgeText}
-                </span>
+                <p className="text-xs font-medium text-slate-600">{todayLabel.charAt(0).toUpperCase() + todayLabel.slice(1)}</p>
+                <p className="mt-0.5 text-lg font-semibold leading-snug text-slate-900">{primaryStepInfo.statusText}</p>
+                {showWorkday ? <p className="mt-0.5 text-sm text-slate-600">{workdayLine}</p> : null}
               </div>
             </div>
-            <div className="shrink-0 text-right">
-              <p className="font-mono text-2xl font-semibold leading-none text-slate-900 tabular-nums">{formatTimeSafe(currentTime, "HH:mm")}</p>
-              <p className="mt-1 font-mono text-[11px] text-slate-500 tabular-nums">{formatTimeSafe(currentTime, "ss")} s</p>
-            </div>
+            <p className="shrink-0 font-mono text-2xl font-semibold leading-none tabular-nums text-slate-900" aria-label={`Hora actual ${formatTimeSafe(currentTime, "HH:mm")}`}>
+              {formatTimeSafe(currentTime, "HH:mm")}
+            </p>
           </div>
         </div>
 
-        {/* ESTADO OPERACIONAL */}
-        <div className={`px-4 py-4 sm:px-5 ${hasActiveException ? "bg-amber-50" : isDayComplete ? "bg-slate-50" : isOnLunch ? "bg-amber-50" : hasEntry ? "bg-emerald-50/50" : "bg-white"}`}>
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-            <div className="min-w-0">
-              <div className="text-[10px] font-semibold uppercase tracking-widest text-slate-500">Estado actual</div>
-              <div className="mt-0.5 text-xl font-semibold text-slate-900">{primaryStepInfo.statusText}</div>
-              {hasEntry && !isDayComplete && (
-                <div className="mt-0.5 font-mono text-sm text-slate-500">{elapsedDisplay} en jornada</div>
-              )}
-              {lunchCountdown && (
-                <div className={`mt-3 inline-flex items-center gap-3 rounded-xl border px-3 py-2 ${lunchReminderWindow ? "border-amber-300 bg-amber-100/80 text-amber-950" : "border-amber-200 bg-amber-50 text-amber-900"}`} role="status" aria-live="polite">
-                  <FiCoffee className="shrink-0" aria-hidden="true" />
-                  <div>
-                    <p className="text-[10px] font-semibold uppercase tracking-widest">Tiempo restante de almuerzo</p>
-                    <p className="font-mono text-xl font-bold tabular-nums">{lunchCountdown.display}</p>
-                    {lunchReminderWindow ? <p className="text-xs">Registra tu regreso antes de completar una hora.</p> : null}
-                  </div>
-                </div>
-              )}
+        {/* HOY: línea del día + lo que te toca */}
+        <div className="space-y-4 px-4 py-4 sm:px-5">
+          {lunchCountdown && (
+            <div className={`flex items-center gap-3 rounded-xl border px-3 py-2 ${lunchReminderWindow ? "border-amber-300 bg-amber-100/80 text-amber-950" : "border-amber-200 bg-amber-50 text-amber-900"}`} role="status" aria-live="polite">
+              <FiCoffee className="shrink-0" aria-hidden="true" />
+              <div>
+                <p className="text-sm font-medium">Tiempo restante de almuerzo</p>
+                <p className="font-mono text-xl font-bold tabular-nums">{lunchCountdown.display}</p>
+                {lunchReminderWindow ? <p className="text-xs">Registra tu regreso antes de completar una hora.</p> : null}
+              </div>
             </div>
-            <div className="min-w-0 sm:text-right">
-              <div className="text-[10px] font-semibold uppercase tracking-widest text-slate-500">Siguiente acción</div>
-              <div className="mt-0.5 text-sm font-bold text-slate-800">{primaryStepInfo.actionLabel}</div>
-              {primaryStepInfo.actionDetail && (
-                <p className="mt-0.5 text-xs leading-4 text-slate-500 sm:ml-auto sm:max-w-[200px]">{primaryStepInfo.actionDetail}</p>
-              )}
-            </div>
-          </div>
+          )}
 
-          <ol className="mt-4 grid grid-cols-4 gap-1" aria-label="Marcaciones del día">
+          <ol className="grid grid-cols-4 gap-1" aria-label="Marcaciones del día">
             {daySteps.map((step, index) => {
               const done = Boolean(step.time);
-              const isNow = !isDayComplete && index === currentStepIndex;
+              const isNow = !isDayComplete && !hasActiveException && index === currentStepIndex;
               const missed = step.key === "entry" && entryMissed;
               const StepIcon = step.Icon;
               return (
@@ -3608,58 +3508,116 @@ const AttendanceWidget = () => {
                           ? "border-amber-300 bg-amber-50 text-amber-600"
                           : isNow
                           ? "border-blue-500 bg-white text-blue-600 shadow-[0_0_0_4px_rgba(59,130,246,0.15)]"
-                          : "border-slate-200 bg-white text-slate-400"
+                          : "border-slate-200 bg-white text-slate-500"
                     }`}
                   >
                     {done ? <FiCheckCircle size={15} /> : <StepIcon size={15} />}
                   </span>
-                  <span className={`mt-1 text-[11px] font-semibold ${done ? "text-slate-800" : missed ? "text-amber-700" : isNow ? "text-blue-700" : "text-slate-500"}`}>{step.label}</span>
-                  <span className={`text-[11px] tabular-nums ${missed ? "font-semibold text-amber-700" : "font-mono text-slate-500"}`}>{done ? formatTime(step.time) : missed ? "Sin marcar" : isNow ? "Ahora" : "--:--"}</span>
+                  <span className={`mt-1 text-xs font-semibold ${done ? "text-slate-800" : missed ? "text-amber-700" : isNow ? "text-blue-700" : "text-slate-600"}`}>{step.label}</span>
+                  <span className={`text-xs tabular-nums ${missed ? "font-semibold text-amber-700" : "font-mono text-slate-600"}`}>{done ? formatTime(step.time) : missed ? "Sin marcar" : isNow ? "Ahora" : "--:--"}</span>
                 </li>
               );
             })}
           </ol>
 
-          {hasEntry && !isDayComplete && (
-            <div className="mt-3">
-              <div className="mb-1 flex items-center justify-between">
-                <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-500">Progreso de jornada</span>
-                <span className="font-mono text-xs font-bold text-slate-500">{progress}%</span>
+
+          {showWorkday ? (
+            <div className="h-1.5 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-label="Avance de la jornada" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}>
+              <div
+                style={{ width: `${progress}%`, transition: "width 600ms cubic-bezier(0.23,1,0.32,1)" }}
+                className={`h-full rounded-full ${isOnLunch ? "bg-amber-400" : "bg-emerald-500"}`}
+              />
+            </div>
+          ) : null}
+
+          {isDayComplete ? (
+            <div className="flex items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-4">
+              <IconIllustration icon={FiCheckCircle} accents={[FiMoon, FiStar]} tone="emerald" size="xs" still />
+              <div>
+                <div className="text-sm font-semibold text-emerald-900">Jornada completada. ¡Buen trabajo!</div>
+                <div className="text-sm text-slate-600">Salida registrada a las {formatTime(attendance.exit_time)}</div>
               </div>
-              <div className="h-2 overflow-hidden rounded-full bg-slate-100">
-                <div
-                  style={{ width: `${progress}%`, transition: "width 600ms cubic-bezier(0.23,1,0.32,1)" }}
-                  className={`h-full rounded-full ${isOnLunch ? "bg-amber-400" : "bg-emerald-500"}`}
-                />
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-blue-100 bg-blue-50/60 p-3 sm:p-4">
+              <p className="flex items-center gap-1.5 text-xs font-semibold text-blue-700">
+                <FiZap size={12} aria-hidden="true" /> Te toca
+              </p>
+              <p className="mt-1 text-base font-semibold text-slate-900">{primaryStepInfo.actionLabel}</p>
+              {primaryStepInfo.actionDetail ? (
+                <p className="mt-0.5 text-sm text-slate-600">{primaryStepInfo.actionDetail}</p>
+              ) : null}
+              <div className="mt-3 space-y-2">
+                {hasActiveException ? (
+                  <motion.button
+                    type="button"
+                    onClick={goToFieldOps}
+                    whileTap={reduceMotion ? undefined : { scale: 0.97 }}
+                    className={`flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl px-5 py-3 text-base font-semibold shadow-sm shadow-blue-600/20 transition-colors ${primaryBtnClass}`}
+                    style={{ touchAction: "manipulation" }}
+                  >
+                    <FiArrowDown size={18} aria-hidden="true" />
+                    {goToLabel}
+                  </motion.button>
+                ) : (
+                  <motion.button
+                    type="button"
+                    onClick={handlePrimaryAction}
+                    disabled={loading || locationLoading}
+                    whileTap={reduceMotion ? undefined : { scale: 0.97 }}
+                    className={`flex min-h-[56px] w-full items-center justify-center gap-2.5 rounded-2xl px-5 py-3 text-base font-semibold shadow-sm shadow-blue-600/20 transition-colors disabled:opacity-60 ${primaryBtnClass}`}
+                    style={{ touchAction: "manipulation" }}
+                  >
+                    {loading || locationLoading ? (
+                      <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden="true" />
+                    ) : (
+                      <PrimaryIcon size={18} aria-hidden="true" />
+                    )}
+                    {primaryBtnLabel}
+                  </motion.button>
+                )}
+                {!hasActiveException && permissionFlowReady && (
+                  <button
+                    type="button"
+                    onClick={handleStartApprovedPermission}
+                    disabled={loading || locationLoading}
+                    className="min-h-[48px] w-full rounded-xl border border-slate-200 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 active:scale-[0.98] disabled:opacity-60"
+                    style={{ touchAction: "manipulation" }}
+                  >
+                    {loading ? "Registrando..." : (
+                      activeTimeOff?.is_upcoming
+                        ? `Salida al permiso · ${formatTimeSafe(activeTimeOff.fecha_inicio_hora, "HH:mm")}`
+                        : (activeTimeOffPreset?.actionLabel || "Salida al permiso")
+                    )}
+                  </button>
+                )}
               </div>
             </div>
           )}
 
-          {pendingActions.length > 0 && (
-            <div className="mt-3 flex flex-wrap gap-1.5">
-              {pendingActions.map((item) => (
-                <span
+          {visiblePendingActions.length > 0 && (
+            <ul className="space-y-1.5" aria-label="Avisos del día">
+              {visiblePendingActions.map((item) => (
+                <li
                   key={item.id}
-                  title={item.detail}
-                  className={`inline-flex items-center rounded-full px-2.5 py-1 text-[10px] font-semibold ${
-                    item.severity === "warning"
-                      ? "bg-amber-100 text-amber-800"
-                      : "bg-sky-100 text-sky-800"
+                  className={`flex items-start gap-2 rounded-xl px-3 py-2 text-sm ${
+                    item.severity === "warning" ? "bg-amber-50 text-amber-900" : "bg-sky-50 text-sky-900"
                   }`}
                 >
-                  {item.label}
-                </span>
+                  <FiAlertCircle size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    <span className="font-semibold">{item.label}</span>
+                    {item.detail ? <span className="block text-xs text-slate-600">{item.detail}</span> : null}
+                  </span>
+                </li>
               ))}
-            </div>
+            </ul>
           )}
-        </div>
 
-        {/* ACTION ZONE */}
-        <div className="px-4 py-4 sm:px-5">
           {hasActiveException ? renderVisibleTeleworkStatus() : null}
           {latePolicy?.isLate && (
-            <div className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3">
-              <div className="text-[10px] font-semibold uppercase tracking-widest text-rose-700">Atraso registrado</div>
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3">
+              <div className="text-xs font-semibold uppercase tracking-[0.12em] text-rose-700">Atraso registrado</div>
               <div className="mt-0.5 text-sm text-rose-900">
                 {latePolicy.lateMinutes} min (tolerancia {latePolicy.toleranceMinutes} min tras 09:00).
               </div>
@@ -3674,7 +3632,7 @@ const AttendanceWidget = () => {
                 <div className="mt-2">
                   <Button
                     type="button"
-                    variant="danger"
+                    variant="outline"
                     onClick={openLateJustificationFlow}
                     disabled={!attendance?.entry_time}
                     className="min-h-[44px] text-sm active:scale-[0.98] [touch-action:manipulation]"
@@ -3687,10 +3645,10 @@ const AttendanceWidget = () => {
           )}
 
           {isEntryCutoffPassed && (
-            <div className="mb-3 rounded-xl border border-orange-200 bg-orange-50 px-4 py-3">
-              <div className="text-[10px] font-semibold uppercase tracking-widest text-orange-700">Entrada bloqueada — 09:20</div>
-              <div className="mt-0.5 text-sm text-orange-900">
-                El plazo para marcar entrada ya paso. Tu siguiente accion es salir a almuerzo.
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
+              <div className="text-xs font-semibold uppercase tracking-[0.12em] text-amber-700">Entrada cerrada desde las 09:20</div>
+              <div className="mt-0.5 text-sm text-amber-900">
+                El plazo para marcar entrada ya pasó. Tu siguiente acción es salir a almuerzo.
                 Solicita a Talento Humano que regularice tu entrada de hoy.
               </div>
               {!latePolicy?.entryPendingRegularization && !entryRegularizationSent ? (
@@ -3698,13 +3656,13 @@ const AttendanceWidget = () => {
                   <button
                     type="button"
                     onClick={() => setEntryRegularizationOpen(true)}
-                    className="min-h-[44px] rounded-xl bg-orange-600 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-700 active:scale-[0.98] [touch-action:manipulation]"
+                    className="min-h-[48px] rounded-xl border border-amber-300 bg-white px-4 py-2 text-sm font-semibold text-amber-800 hover:bg-amber-50 active:scale-[0.98] [touch-action:manipulation]"
                   >
-                    Solicitar regularizacion
+                    Solicitar regularización
                   </button>
                 </div>
               ) : (
-                <div className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-orange-700">
+                <div className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-amber-700">
                   <FiCheckCircle size={12} />
                   Solicitud enviada a Talento Humano.
                 </div>
@@ -3713,10 +3671,10 @@ const AttendanceWidget = () => {
           )}
 
           {forgottenExitDays.length > 0 && (
-            <div className="mb-3 rounded-xl border border-orange-200 bg-orange-50 px-4 py-3">
-              <div className="text-[10px] font-semibold uppercase tracking-widest text-orange-700">Salida sin marcar</div>
-              <div className="mt-0.5 text-sm text-orange-900">
-                No registraste la salida en {forgottenExitDays.length === 1 ? "este dia" : "estos dias"}.
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
+              <div className="text-xs font-semibold uppercase tracking-[0.12em] text-amber-700">Salida sin marcar</div>
+              <div className="mt-0.5 text-sm text-amber-900">
+                No registraste la salida en {forgottenExitDays.length === 1 ? "este día" : "estos días"}.
                 Solicita a Talento Humano que la regularice.
               </div>
               <div className="mt-2 flex flex-wrap gap-2">
@@ -3725,7 +3683,7 @@ const AttendanceWidget = () => {
                     key={row.date}
                     type="button"
                     onClick={() => setExitRegularization({ date: row.date, exitTime: "", reason: "" })}
-                    className="min-h-[44px] rounded-xl bg-orange-600 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-700 active:scale-[0.98] [touch-action:manipulation]"
+                    className="min-h-[48px] rounded-xl border border-amber-300 bg-white px-4 py-2 text-sm font-semibold text-amber-800 hover:bg-amber-50 active:scale-[0.98] [touch-action:manipulation]"
                   >
                     Regularizar salida del {row.date.split("-").reverse().join("/")}
                   </button>
@@ -3734,300 +3692,132 @@ const AttendanceWidget = () => {
             </div>
           )}
 
-          {isDayComplete ? (
-            <div className="flex items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-4">
-              <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-white text-emerald-600 shadow-sm">
-                <FiCheckCircle size={20} />
-              </div>
-              <div>
-                <div className="text-sm font-semibold text-emerald-900">Jornada completada. ¡Buen trabajo!</div>
-                <div className="font-mono text-xs text-slate-500">Salida registrada: {formatTime(attendance.exit_time)}</div>
-              </div>
-            </div>
-          ) : !hasActiveException && (
-            <div className="space-y-2">
-              <div className="mb-2 text-[10px] font-semibold uppercase tracking-widest text-slate-500">
-                Te toca
-              </div>
-              <motion.button
-                type="button"
-                onClick={handlePrimaryAction}
-                disabled={loading || locationLoading}
-                whileTap={reduceMotion ? undefined : { scale: 0.97 }}
-                className={`flex min-h-[56px] w-full items-center justify-center gap-2.5 rounded-2xl px-5 py-3 text-base font-semibold shadow-md shadow-slate-200 transition-colors disabled:opacity-60 ${primaryBtnClass}`}
-                style={{ touchAction: "manipulation" }}
-              >
-                {loading || locationLoading ? (
-                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden="true" />
-                ) : (
-                  <PrimaryIcon size={18} aria-hidden="true" />
-                )}
-                {primaryBtnLabel}
-              </motion.button>
-              {permissionFlowReady && (
-                <button
-                  type="button"
-                  onClick={handleStartApprovedPermission}
-                  disabled={loading || locationLoading}
-                  className="min-h-[44px] w-full rounded-xl bg-sky-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-sky-700 active:scale-[0.98] disabled:opacity-60"
-                  style={{ touchAction: "manipulation" }}
-                >
-                  {loading ? "Registrando..." : (
-                    activeTimeOff?.is_upcoming
-                      ? `Salida al permiso · ${formatTimeSafe(activeTimeOff.fecha_inicio_hora, "HH:mm")}`
-                      : (activeTimeOffPreset?.actionLabel || "Salida al permiso")
-                  )}
-                </button>
-              )}
-            </div>
-          )}
         </div>
 
         {/* SALIDAS OPERACIONALES — siempre visible, no es un accordion generico */}
-        <div className="border-t border-slate-100 px-4 py-4 sm:px-5">
-          <div className="mb-3 flex items-center gap-2.5">
-            <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600">
-              <FiTrendingUp size={15} />
-            </span>
-            <span className="text-sm font-semibold text-slate-900">Salidas operacionales</span>
-            {isFieldOperationFlow && (
-              <span className="inline-flex items-center rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold text-sky-700">
-                Activo
-              </span>
-            )}
-          </div>
+        <div ref={fieldOpsSectionRef} className="scroll-mt-2 border-t border-slate-100 px-4 py-4 sm:px-5">
           {renderFieldOperationsControls()}
           <WeeklyFuelCard refreshKey={`${activeException?.id || "none"}-${activeException?.status || ""}`} />
         </div>
 
         {/* PRESENCIA OPERATIVA */}
         <div className="border-t border-slate-100 px-4 pb-6 pt-4 sm:px-5">
-          <div className="overflow-hidden rounded-3xl border border-slate-200 bg-[linear-gradient(135deg,#f8fafc_0%,#eff6ff_58%,#ffffff_100%)] p-4 shadow-[0_16px_36px_rgba(15,23,42,0.08)]">
-            <div className="flex items-start justify-between gap-4">
-              <div className="min-w-0">
-                <div className="text-[10px] font-semibold uppercase tracking-widest text-slate-500">Cobertura en ruta</div>
-                <div className="mt-1 text-sm font-black text-slate-900">Personal disponible por ciudad</div>
-                <div className="mt-1 max-w-[260px] text-xs leading-5 text-slate-600">
-                  Visualiza en tiempo real qui&eacute;n est&aacute; fuera de oficina, en qu&eacute; destino est&aacute; y desde qu&eacute; ciudad puede apoyar.
-                </div>
-              </div>
-              <div className="rounded-2xl border border-white/80 bg-white/85 px-3 py-2 text-right shadow-sm">
-                <div className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Activos</div>
-                <div className="mt-1 flex items-center justify-end gap-1.5 font-mono text-2xl font-black text-slate-900">
-                  <FiUsers size={16} className="text-slate-400" />
-                  {livePresence.length}
-                </div>
-              </div>
-            </div>
+          <div>
+            <button
+              type="button"
+              onClick={() => setPresenceOpen((open) => !open)}
+              aria-expanded={presenceOpen}
+              className="-mx-2 flex min-h-[64px] w-[calc(100%+1rem)] items-center gap-3 rounded-2xl px-2 py-1 text-left transition hover:bg-slate-50"
+            >
+              <IconIllustration icon={FiUsers} accents={[FiMapPin]} tone="sky" size="xs" still />
+              <span className="min-w-0 flex-1">
+                <span className="block text-base font-semibold text-slate-900">Compañeros en ruta</span>
+                <span className="block text-sm text-slate-600">
+                  {livePresence.length
+                    ? `${livePresence.length} fuera de la oficina en ${livePresenceGroups.length} ${livePresenceGroups.length === 1 ? "ciudad" : "ciudades"}`
+                    : "Nadie fuera de la oficina ahora"}
+                </span>
+              </span>
+              <FiChevronDown size={18} className={`shrink-0 text-slate-500 transition-transform ${presenceOpen ? "rotate-180" : ""}`} aria-hidden="true" />
+            </button>
 
-            {livePresenceGroups.length ? (
-              <div className="mt-4 space-y-3">
-                <div className="rounded-2xl border border-slate-200 bg-white/88 p-3">
-                  <div className="mb-3 flex items-center justify-between gap-3">
-                    <div>
-                      <div className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Ciudades activas</div>
-                      <div className="mt-1 text-xs text-slate-500">Cambia de ciudad sin abrir una lista larga.</div>
-                    </div>
-                    {totalPresenceCityPages > 1 ? (
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => setPresenceCityPage((current) => Math.max(0, current - 1))}
-                          disabled={presenceCityPage <= 0}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 transition hover:border-slate-300 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40"
-                        >
-                          <FiChevronLeft size={16} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setPresenceCityPage((current) => Math.min(totalPresenceCityPages - 1, current + 1))}
-                          disabled={presenceCityPage >= totalPresenceCityPages - 1}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 transition hover:border-slate-300 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40"
-                        >
-                          <FiChevronRight size={16} />
-                        </button>
-                      </div>
-                    ) : null}
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    {visiblePresenceCities.map((group) => {
-                      const isActive = group.city === selectedPresenceCity;
+            {!presenceOpen ? null : livePresenceGroups.length ? (
+              <div className="mt-3 space-y-3">
+                {/* Ciudades: una fila que se desliza de lado */}
+                <div className="-mx-4 overflow-x-auto px-4 pb-1 [scrollbar-width:none] sm:-mx-5 sm:px-5" role="group" aria-label="Ciudades con compañeros en ruta">
+                  <div className="flex w-max gap-2">
+                    {livePresenceGroups.map((group) => {
+                      const isActive = group.city === selectedPresenceGroup?.city;
                       return (
                         <button
                           key={`presence-city-${group.city}`}
                           type="button"
+                          aria-pressed={isActive}
                           onClick={() => {
                             setSelectedPresenceCity(group.city);
                             setSelectedPresencePage(0);
                           }}
-                          className={`rounded-2xl border px-3 py-2 text-left transition ${
+                          className={`inline-flex min-h-[40px] items-center gap-2 rounded-full border px-3.5 text-sm font-semibold transition active:scale-[0.97] ${
                             isActive
-                              ? "border-blue-200 bg-blue-50 text-blue-700 shadow-sm"
-                              : "border-slate-200 bg-white text-slate-700 hover:border-slate-300"
+                              ? "border-blue-600 bg-blue-600 text-white shadow-sm shadow-blue-600/20"
+                              : "border-slate-200 bg-white text-slate-700 hover:border-sky-300 hover:bg-sky-50"
                           }`}
                         >
-                          <div className="truncate text-xs font-semibold">{group.city}</div>
-                          <div className="mt-1 text-[11px] text-slate-500">{group.entries.length} colaborador{group.entries.length !== 1 ? "es" : ""}</div>
+                          {group.city}
+                          <span className={`rounded-full px-1.5 text-xs font-semibold ${isActive ? "bg-white/25 text-white" : "bg-slate-100 text-slate-600"}`}>
+                            {group.entries.length}
+                          </span>
                         </button>
                       );
                     })}
                   </div>
                 </div>
 
-                <div className="rounded-2xl border border-slate-200 bg-white/92 p-3">
-                  <div className="mb-3 flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Ciudad seleccionada</div>
-                      <div className="mt-1 flex items-center gap-1.5 truncate text-sm font-bold text-slate-900">
-                        <FiMapPin size={14} className="flex-shrink-0 text-blue-600" />
-                        <span className="truncate">{selectedPresenceGroup?.city || "Sin ciudad"}</span>
-                      </div>
-                    </div>
-                    {totalSelectedPresencePages > 1 ? (
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedPresencePage((current) => Math.max(0, current - 1))}
-                          disabled={selectedPresencePage <= 0}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 transition hover:border-slate-300 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40"
-                        >
-                          <FiChevronLeft size={16} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedPresencePage((current) => Math.min(totalSelectedPresencePages - 1, current + 1))}
-                          disabled={selectedPresencePage >= totalSelectedPresencePages - 1}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 transition hover:border-slate-300 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40"
-                        >
-                          <FiChevronRight size={16} />
-                        </button>
-                      </div>
-                    ) : null}
-                  </div>
-
-                  <div className="space-y-2">
-                    {selectedPresenceEntries.map((entry) => {
-                      const initials = String(entry?.display_name || entry?.email || "C")
-                        .trim()
-                        .split(/\s+/)
-                        .slice(0, 2)
-                        .map((part) => part.charAt(0).toUpperCase())
-                        .join("") || "C";
-                      const statusTone = entry.status_key === "client_visit" || entry.status_key === "prospect_visit"
-                        ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                        : entry.status_key === "returning" || entry.status_key === "returning_client" || entry.status_key === "returning_prospect"
-                          ? "border-indigo-200 bg-indigo-50 text-indigo-700"
+                {/* Personas de la ciudad elegida: lista simple, sin recuadros */}
+                <ul className="divide-y divide-slate-100" aria-label={`Compañeros en ${selectedPresenceGroup?.city || "la ciudad"}`}>
+                  {selectedPresenceEntries.map((entry) => {
+                    const initials = String(entry?.display_name || entry?.email || "C")
+                      .trim()
+                      .split(/\s+/)
+                      .slice(0, 2)
+                      .map((part) => part.charAt(0).toUpperCase())
+                      .join("") || "C";
+                    const statusTone = entry.status_key === "client_visit" || entry.status_key === "prospect_visit"
+                      ? "bg-emerald-50 text-emerald-700"
+                      : entry.status_key === "returning" || entry.status_key === "returning_client" || entry.status_key === "returning_prospect"
+                        ? "bg-indigo-50 text-indigo-700"
                         : entry.status_key === "operational_lunch"
-                          ? "border-amber-200 bg-amber-50 text-amber-700"
-                          : entry.status_key === "on_site"
-                            ? "border-cyan-200 bg-cyan-50 text-cyan-700"
-                            : entry.status_key === "active_client_route" || entry.status_key === "active_prospect_route"
-                              ? "border-blue-200 bg-blue-50 text-blue-700"
-                            : "border-sky-200 bg-sky-50 text-sky-700";
-
-                      return (
-                        <div
-                          key={`presence-entry-${entry.user_id}-${entry.activity_at || entry.destination_label}`}
-                          className="rounded-2xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 shadow-sm"
-                        >
-                          <div className="flex items-center gap-3">
-                            <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-white text-[11px] font-bold uppercase text-slate-700">
-                              {entry.avatar_url ? (
-                                <img src={entry.avatar_url} alt="" className="h-full w-full object-cover" />
-                              ) : (
-                                initials
-                              )}
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center justify-between gap-2">
-                                <div className="min-w-0 flex-1">
-                                  <div className="truncate text-sm font-semibold text-slate-900">{entry.display_name || entry.email}</div>
-                                  <div className="mt-0.5 truncate text-xs font-medium text-slate-600">{entry.destination_label || "Gestion externa"}</div>
-                                </div>
-                                <span className="hidden flex-shrink-0 rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-600 sm:inline-flex">
-                                  {entry.city_label || selectedPresenceGroup?.city || "Sin ciudad"}
-                                </span>
-                              </div>
-                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                                <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${statusTone}`}>
-                                  {entry.status_label || "En ruta"}
-                                </span>
-                                <span className="inline-flex items-center rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-500">
-                                  {entry.operational_category_label || "Gestion externa"}
-                                </span>
-                                <span className="inline-flex items-center rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-600 sm:hidden">
-                                  {entry.city_label || selectedPresenceGroup?.city || "Sin ciudad"}
-                                </span>
-                              </div>
-                            </div>
-                          </div>
+                          ? "bg-amber-50 text-amber-700"
+                          : "bg-sky-50 text-sky-700";
+                    const detail = [entry.destination_label || null, entry.operational_category_label || "Gestión externa"]
+                      .filter(Boolean)
+                      .join(" · ");
+                    return (
+                      <li key={`presence-entry-${entry.user_id}-${entry.activity_at || entry.destination_label}`} className="flex items-start gap-3 py-3">
+                        <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center overflow-hidden rounded-full bg-sky-50 text-xs font-semibold text-sky-700">
+                          {entry.avatar_url ? <img src={entry.avatar_url} alt="" className="h-full w-full object-cover" /> : initials}
                         </div>
-                      );
-                    })}
+                        <div className="min-w-0 flex-1">
+                          <p className="line-clamp-2 text-sm font-semibold leading-5 text-slate-900">{entry.display_name || entry.email}</p>
+                          <p className="truncate text-xs text-slate-600">{detail}</p>
+                          <span className={`mt-1 inline-flex max-w-full truncate rounded-full px-2.5 py-0.5 text-xs font-semibold ${statusTone}`}>
+                            {entry.status_label || "En ruta"}
+                          </span>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {totalSelectedPresencePages > 1 ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      aria-label="Página anterior"
+                      onClick={() => setSelectedPresencePage((current) => Math.max(0, current - 1))}
+                      disabled={selectedPresencePage <= 0}
+                      className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 disabled:opacity-40"
+                    >
+                      <FiChevronLeft size={16} />
+                    </button>
+                    <span className="text-xs text-slate-600">Página {selectedPresencePage + 1} de {totalSelectedPresencePages}</span>
+                    <button
+                      type="button"
+                      aria-label="Página siguiente"
+                      onClick={() => setSelectedPresencePage((current) => Math.min(totalSelectedPresencePages - 1, current + 1))}
+                      disabled={selectedPresencePage >= totalSelectedPresencePages - 1}
+                      className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 disabled:opacity-40"
+                    >
+                      <FiChevronRight size={16} />
+                    </button>
                   </div>
-                </div>
+                ) : null}
               </div>
             ) : (
-              <div className="mt-4 rounded-2xl border border-dashed border-slate-200 bg-white/80 px-4 py-5 text-sm text-slate-500">
-                No hay colaboradores con salidas operativas activas en este momento.
+              <div className="mt-3">
+                <InlineEmpty icon={FiUsers} accents={[FiHome]} tone="sky" title="Todos en la oficina" description="Nadie tiene una salida operacional activa en este momento." />
               </div>
             )}
           </div>
-          {false && (
-          <>
-          <div className="mb-4 flex items-center justify-between py-3">
-            <div>
-              <div className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Puntualidad</div>
-              <div className="mt-0.5 text-sm font-bold text-slate-800">{punctualityInsights.league}</div>
-              <div className="text-xs text-slate-500">{punctualityInsights.vibe}</div>
-            </div>
-            <div className="text-right">
-              <div className="font-mono text-2xl font-black text-slate-800 tabular-nums">{punctualityInsights.streak}</div>
-              <div className="text-[10px] text-slate-400">
-                día{punctualityInsights.streak !== 1 ? "s" : ""} de racha
-              </div>
-              <div className="mt-0.5 text-[10px] font-semibold text-slate-500">
-                Puesto {punctualityInsights.position || "--"}/{punctualityInsights.total}
-              </div>
-            </div>
-          </div>
-
-          <div>
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Historial reciente</span>
-              <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">
-                {recentHistory.length}/{RECENT_HISTORY_DAYS} días
-              </span>
-            </div>
-            <div>
-              {recentHistory.length ? recentHistory.map((row) => (
-                <div
-                  key={`${row.date}-${row.id}`}
-                  className="grid grid-cols-[60px_minmax(0,1fr)_52px] items-center gap-3 border-b border-slate-100 px-3 py-2.5 last:border-b-0"
-                >
-                  <div>
-                    <div className="text-[9px] font-semibold uppercase tracking-wide text-slate-400">Fecha</div>
-                    <div className="mt-0.5 font-mono text-sm font-bold text-slate-800">{formatDateSafe(row.date, "dd/MM")}</div>
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-[9px] font-semibold uppercase tracking-widest text-slate-400">Jornada</div>
-                    <div className="mt-0.5 truncate font-mono text-xs font-semibold text-slate-700">
-                      {row.entry_time ? `${formatTime(row.entry_time)} — ${formatTime(row.exit_time)}` : "Sin entrada"}
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <div className="text-[9px] font-semibold uppercase tracking-wide text-slate-400">Total</div>
-                    <div className="mt-0.5 font-mono text-sm font-bold text-slate-800">
-                      {row.total_hours ? `${Number(row.total_hours).toFixed(1)}h` : "--"}
-                    </div>
-                  </div>
-                </div>
-              )) : (
-                <div className="px-4 py-4 text-sm text-slate-400">Sin historial reciente disponible.</div>
-              )}
-            </div>
-          </div>
-          </>)}
         </div>
 
         <AnimatePresence>
@@ -4054,23 +3844,87 @@ const AttendanceWidget = () => {
   return (
     <>
       {!widgetModalOpen && (
-        <div className="fixed bottom-36 right-4 z-[49] sm:bottom-40 sm:right-6 md:bottom-24">
-          <motion.button
-            onClick={() => setWidgetModalOpen(true)}
-            className={`relative flex h-12 w-12 items-center justify-center rounded-full text-white shadow-lg shadow-blue-600/25 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 ${launcherColorClass}`}
-            aria-label={`Abrir asistencia - ${primaryStepInfo.actionLabel}`}
-            title={`Asistencia - ${primaryStepInfo.actionLabel}`}
-            whileHover={{ y: -1 }}
-            whileTap={{ scale: 0.97 }}
-            animate={showCelebration ? { scale: [1, 1.04, 1] } : { scale: 1 }}
-            transition={showCelebration ? { duration: 0.6 } : { duration: 0.7 }}
-            style={{ touchAction: "manipulation" }}
-          >
-            {launcherMode === "pending_entry" && !reduceMotion ? (
-              <span className="absolute inset-0 animate-ping rounded-full bg-blue-400/40" aria-hidden="true" />
+        <div className="fixed bottom-36 right-4 z-[49] h-12 w-12 sm:bottom-40 sm:right-6 md:bottom-[5.5rem]">
+          <AnimatePresence>
+            {showLauncherHint ? (
+              <motion.button
+                key="launcher-hint"
+                type="button"
+                onClick={() => {
+                  setLauncherHintDismissed(launcherHintKey);
+                  setWidgetModalOpen(true);
+                }}
+                initial={reduceMotion ? false : { opacity: 0, x: 12, scale: 0.95 }}
+                animate={{ opacity: 1, x: 0, scale: 1 }}
+                exit={reduceMotion ? undefined : { opacity: 0, x: 12, scale: 0.95 }}
+                transition={{ duration: 0.2 }}
+                className="absolute right-full top-1/2 mr-2 min-h-[40px] w-max max-w-[11rem] -translate-y-1/2 rounded-full border border-slate-200 bg-white px-3.5 py-2 text-left text-sm font-semibold leading-tight text-slate-800 shadow-lg shadow-slate-900/10"
+                style={{ touchAction: "manipulation" }}
+              >
+                {primaryStepInfo.actionLabel}
+              </motion.button>
             ) : null}
-            <LauncherIcon className="relative text-white" size={20} />
-          </motion.button>
+          </AnimatePresence>
+          <div className="relative h-12 w-12">
+            {launcherRing !== null ? (
+              <svg className="pointer-events-none absolute inset-0 -rotate-90" viewBox="0 0 48 48" aria-hidden="true">
+                <circle cx="24" cy="24" r="22.5" fill="white" stroke="#e2e8f0" strokeWidth="3" />
+                <circle
+                  cx="24"
+                  cy="24"
+                  r="22.5"
+                  fill="none"
+                  stroke={launcherVisual.ring}
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                  strokeDasharray={2 * Math.PI * 22.5}
+                  strokeDashoffset={2 * Math.PI * 22.5 * (1 - launcherRing)}
+                  style={{ transition: "stroke-dashoffset 600ms cubic-bezier(0.23,1,0.32,1)" }}
+                />
+              </svg>
+            ) : (
+              <span className="pointer-events-none absolute inset-0 rounded-full bg-white shadow-sm" aria-hidden="true" />
+            )}
+            <motion.button
+              type="button"
+              onClick={() => {
+                setLauncherHintDismissed(launcherHintKey);
+                setWidgetModalOpen(true);
+              }}
+              className={`absolute ${launcherRing !== null ? "inset-[4px]" : "inset-0"} flex items-center justify-center rounded-full text-white shadow-lg shadow-slate-900/20 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 focus-visible:ring-offset-2 ${launcherVisual.button}`}
+              aria-label={`Abrir asistencia: ${primaryStepInfo.statusText}. Siguiente: ${primaryStepInfo.actionLabel}${launcherWarnings ? `. ${launcherWarnings} aviso(s)` : ""}`}
+              title={`Asistencia: ${primaryStepInfo.actionLabel}`}
+              whileHover={reduceMotion ? undefined : { y: -2 }}
+              whileTap={reduceMotion ? undefined : { scale: 0.94 }}
+              animate={showCelebration && !reduceMotion ? { scale: [1, 1.08, 1] } : { scale: 1 }}
+              transition={{ duration: showCelebration ? 0.6 : 0.2 }}
+              style={{ touchAction: "manipulation" }}
+            >
+              {launcherVisual.attention && !reduceMotion ? (
+                <span className="absolute inset-0 animate-ping rounded-full bg-blue-400/30" aria-hidden="true" />
+              ) : null}
+              <span className="pointer-events-none absolute inset-x-2 top-1 h-1/3 rounded-full bg-white/25 blur-[2px]" aria-hidden="true" />
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.span
+                  key={launcherMode + String(activeException?.status || "")}
+                  initial={reduceMotion ? false : { scale: 0.5, rotate: -20, opacity: 0 }}
+                  animate={{ scale: 1, rotate: 0, opacity: 1 }}
+                  exit={reduceMotion ? undefined : { scale: 0.5, rotate: 20, opacity: 0 }}
+                  transition={{ type: "spring", stiffness: 420, damping: 20 }}
+                  className="relative flex drop-shadow-sm"
+                >
+                  <LauncherIcon size={20} aria-hidden="true" />
+                </motion.span>
+              </AnimatePresence>
+            </motion.button>
+            {launcherWarnings > 0 ? (
+              <span className="pointer-events-none absolute -right-0.5 -top-0.5 flex h-5 min-w-[20px] items-center justify-center rounded-full border-2 border-white bg-rose-500 px-1 text-[11px] font-bold text-white" aria-hidden="true">
+                {launcherWarnings}
+              </span>
+            ) : launcherHasPending ? (
+              <span className="pointer-events-none absolute right-0.5 top-0.5 h-3.5 w-3.5 rounded-full border-2 border-white bg-rose-500" aria-hidden="true" />
+            ) : null}
+          </div>
         </div>
       )}
       <Modal
@@ -4080,6 +3934,46 @@ const AttendanceWidget = () => {
         maxWidth="max-w-lg"
       >
         {renderWidgetContent()}
+      </Modal>
+      <Modal
+        isOpen={visitOutcomeOpen}
+        onClose={() => { if (!fieldVisitSubmitting) setVisitOutcomeOpen(false); }}
+        title={`¿Cómo te fue en ${attendance?.active_field_visit?.client_name || "el cliente"}?`}
+        maxWidth="max-w-lg"
+      >
+        <form
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            const msg = outcomeError(visitOutcome);
+            if (msg) { setVisitOutcomeError(msg); return; }
+            setVisitOutcomeError("");
+            handleFieldVisitMark("exit", { visit_outcome: outcomePayload(visitOutcome) });
+          }}
+        >
+          <p className="mb-4 text-sm text-slate-600">Queda registrado en el CRM, en la cuenta del cliente.</p>
+          {visitOutcomeError && (
+            <p className="mb-4 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{visitOutcomeError}</p>
+          )}
+          <VisitOutcomeFields value={visitOutcome} onChange={setVisitOutcome} showNotes={false} />
+          <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <button
+              type="button"
+              disabled={fieldVisitSubmitting}
+              onClick={() => handleFieldVisitMark("exit")}
+              className="min-h-[44px] rounded-xl border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+            >
+              Salir sin registrar ahora
+            </button>
+            <button
+              type="submit"
+              disabled={fieldVisitSubmitting}
+              className="min-h-[44px] rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 active:scale-[0.97] disabled:opacity-60"
+            >
+              {fieldVisitSubmitting ? "Registrando…" : "Guardar y salir"}
+            </button>
+          </div>
+        </form>
       </Modal>
       <Modal
         isOpen={operationalModalOpen}
@@ -4096,32 +3990,30 @@ const AttendanceWidget = () => {
           <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
             <p className="text-sm text-slate-700">
               {operationalModalPhase === "start"
-                ? "Selecciona el tipo de actividad laboral que realizaras fuera de la oficina y registra tu movilidad."
-                : "Si la salida activa usa vehiculo personal, el cierre requiere kilometraje final y foto tomada en el momento."}
+                ? "Selecciona el tipo de actividad laboral que realizarás fuera de la oficina y registra tu movilidad."
+                : "Si la salida activa usa vehículo personal, el cierre requiere kilometraje final y foto tomada en el momento."}
             </p>
           </div>
 
           {operationalModalPhase === "start" ? (
             <>
               <div>
-                <p className="mb-2 text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">
+                <p className="mb-2 text-sm font-medium text-slate-700">
                   Tipo de salida
                 </p>
                 <div className="grid gap-2 sm:grid-cols-2">
                   {OPERATIONAL_CATEGORY_OPTIONS.map((option) => (
-                    <button
+                    <ChoiceCard
                       key={option.value}
-                      type="button"
+                      icon={CATEGORY_ICONS[option.value] || FiBriefcase}
+                      active={operationalCategory === option.value}
+                      title={option.label}
+                      helper={option.helper}
                       onClick={() => {
                         setOperationalCategory(option.value);
                         if (option.value === "teletrabajo") setOperationalVehicleMode("company");
                       }}
-                      aria-pressed={operationalCategory === option.value}
-                      className={`min-h-[64px] rounded-2xl border px-3 py-2.5 text-left transition active:scale-[0.97] ${operationalCategory === option.value ? "border-[#2563EB] bg-[#DBEAFE] text-[#1D4ED8]" : "border-slate-200 bg-white text-slate-700 hover:border-slate-300"}`}
-                    >
-                      <span className="block text-sm font-semibold">{option.label}</span>
-                      <span className="mt-0.5 block text-[11px] font-normal opacity-75">{option.helper}</span>
-                    </button>
+                    />
                   ))}
                 </div>
               </div>
@@ -4140,12 +4032,12 @@ const AttendanceWidget = () => {
                       String(request?.request_date || "").slice(0, 10) === String(teleworkRequestDate || "").slice(0, 10)
                       && String(request?.status || "").toUpperCase() === "APPROVED"
                     )
-                      ? "Tu solicitud ya fue aprobada. Puedes registrar la marcacion directamente."
-                      : "Primero se enviara la solicitud a Talento Humano. Cuando sea aprobada, este mismo boton habilitara la marcacion."}
+                      ? "Tu solicitud ya fue aprobada. Puedes registrar la marcación directamente."
+                      : "Primero se enviará la solicitud a Talento Humano. Cuando sea aprobada, este mismo boton habilitara la marcación."}
                     {" "}No se registra destino, visita, kilometraje ni vehiculo personal.
                   </p>
                   <label className="mb-4 block">
-                    <span className="mb-2 block text-xs font-semibold uppercase tracking-[0.08em] text-emerald-800">Fecha del teletrabajo</span>
+                    <span className="mb-2 block text-sm font-medium text-emerald-900">Fecha del teletrabajo</span>
                     <input
                       type="date"
                       min={getLocalDateKey()}
@@ -4156,7 +4048,7 @@ const AttendanceWidget = () => {
                   </label>
                   {renderOperationalCityPicker({ value: operationalDestinationCity, onChange: setOperationalDestinationCity })}
                   <div className="mt-4">
-                    <label className="mb-2 block text-xs font-semibold uppercase tracking-[0.08em] text-emerald-800">
+                    <label className="mb-2 block text-sm font-medium text-emerald-900">
                       Motivo de la solicitud <span className="font-normal normal-case">(opcional)</span>
                     </label>
                     <textarea
@@ -4167,7 +4059,7 @@ const AttendanceWidget = () => {
                       placeholder="Indica el motivo de la jornada remota"
                     />
                     <label className="mt-4 block">
-                      <span className="mb-2 block text-xs font-semibold uppercase tracking-[0.08em] text-emerald-800">Código de acceso <span className="font-normal normal-case">(si fue emitido por Talento Humano)</span></span>
+                      <span className="mb-2 block text-sm font-medium text-emerald-900">Código de acceso <span className="font-normal normal-case">(si fue emitido por Talento Humano)</span></span>
                       <input
                         value={teleworkAccessCode}
                         onChange={(event) => setTeleworkAccessCode(event.target.value.toUpperCase().replace(/[^A-Z2-9]/g, "").slice(0, 8))}
@@ -4184,30 +4076,31 @@ const AttendanceWidget = () => {
               {operationalCategory !== "teletrabajo" ? (
                 <>
               <div className="grid gap-3 sm:grid-cols-2">
-                <button
-                  type="button"
+                <ChoiceCard
+                  icon={FiUser}
+                  active={operationalVehicleMode === "company"}
+                  title="Sin vehículo personal"
+                  helper="Transporte de la empresa, taxi o a pie."
                   onClick={() => setOperationalVehicleMode("company")}
-                  className={`min-h-[52px] rounded-2xl border px-4 py-3 text-left text-sm font-semibold transition active:scale-[0.97] ${operationalVehicleMode === "company" ? "border-[#2563EB] bg-[#DBEAFE] text-[#1D4ED8]" : "border-slate-200 bg-white text-slate-700"}`}
-                >
-                  Sin vehiculo personal
-                </button>
-                <button
-                  type="button"
+                />
+                <ChoiceCard
+                  icon={FiTruck}
+                  active={operationalVehicleMode === "personal"}
+                  title="Con vehículo personal"
+                  helper="Pide kilometraje y foto para el viático."
                   onClick={() => setOperationalVehicleMode("personal")}
-                  className={`min-h-[52px] rounded-2xl border px-4 py-3 text-left text-sm font-semibold transition active:scale-[0.97] ${operationalVehicleMode === "personal" ? "border-[#2563EB] bg-[#DBEAFE] text-[#1D4ED8]" : "border-slate-200 bg-white text-slate-700"}`}
-                >
-                  Con vehiculo personal
-                </button>
+                />
               </div>
 
               {operationalVehicleMode === "personal" ? (
                 <div className="grid gap-5">
                   <div>
-                    <label className="mb-2 block text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">
+                    <label className="mb-2 block text-sm font-medium text-slate-700">
                       Kilometraje inicial
                     </label>
                     <input
                       type="number"
+                      inputMode="decimal"
                       min="0"
                       step="0.01"
                       value={operationalStartKm}
@@ -4231,7 +4124,7 @@ const AttendanceWidget = () => {
           ) : (
             <div className="grid gap-5">
               <div>
-                <label className="mb-2 block text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">
+                <label className="mb-2 block text-sm font-medium text-slate-700">
                   {operationalModalPhase === "close" ? "Motivo del cierre fuera de oficina" : "Observacion de cierre"}
                 </label>
                 <textarea
@@ -4246,11 +4139,12 @@ const AttendanceWidget = () => {
               {activeException?.uses_personal_vehicle ? (
                 <>
                   <div>
-                    <label className="mb-2 block text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">
+                    <label className="mb-2 block text-sm font-medium text-slate-700">
                       Kilometraje final
                     </label>
                     <input
                       type="number"
+                      inputMode="decimal"
                       min="0"
                       step="0.01"
                       value={operationalEndKm}
@@ -4268,7 +4162,7 @@ const AttendanceWidget = () => {
                   />
                   <VehicleFuelFields
                     inputClassName={CONTROL_INPUT_CLASS}
-                    labelClassName="mb-2 block text-xs font-semibold uppercase tracking-[0.08em] text-slate-500"
+                    labelClassName="mb-2 block text-sm font-medium text-slate-700"
                   />
                 </>
               ) : null}
@@ -4298,8 +4192,8 @@ const AttendanceWidget = () => {
                   ? (teleworkRequests.some((request) =>
                       String(request?.request_date || "").slice(0, 10) === String(teleworkRequestDate || "").slice(0, 10)
                       && String(request?.status || "").toUpperCase() === "APPROVED"
-                    ) || String(teleworkAccessCode || "").trim() ? "Registrar marcacion" : "Solicitar teletrabajo")
-                  : "Registrar marcacion"}
+                    ) || String(teleworkAccessCode || "").trim() ? "Registrar marcación" : "Solicitar teletrabajo")
+                  : "Registrar marcación"}
             </Button>
           </div>
         </div>
@@ -4320,7 +4214,7 @@ const AttendanceWidget = () => {
             </p>
           </div>
           <div>
-            <label className="mb-2 block text-sm font-semibold text-gray-800">
+            <label className="mb-2 block text-sm font-semibold text-slate-800">
               Motivo de la justificación
             </label>
             <textarea
@@ -4342,7 +4236,7 @@ const AttendanceWidget = () => {
               Cerrar
             </button>
             <Button
-              variant="danger"
+              variant="primary"
               onClick={handleLateJustificationSubmit}
               disabled={lateJustificationSubmitting || !latePolicy?.justification?.canJustify}
               className={ACTION_BTN_MODAL_PRIMARY_CLASS}
@@ -4358,18 +4252,18 @@ const AttendanceWidget = () => {
           if (entryRegularizationLoading) return;
           setEntryRegularizationOpen(false);
         }}
-        title="Solicitar regularizacion de entrada"
+        title="Solicitar regularización de entrada"
         maxWidth="max-w-md"
       >
         <div className="space-y-4">
-          <div className="rounded-lg border border-orange-200 bg-orange-50 px-3 py-3">
-            <p className="text-sm text-orange-900">
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-3">
+            <p className="text-sm text-amber-900">
               El plazo para marcar entrada (09:20) ya paso. Talento Humano recibira tu solicitud
               y regularizara la entrada de hoy en el sistema.
             </p>
           </div>
           <div>
-            <label className="mb-2 block text-sm font-semibold text-gray-800">
+            <label className="mb-2 block text-sm font-semibold text-slate-800">
               Motivo de la solicitud
             </label>
             <textarea
@@ -4407,28 +4301,28 @@ const AttendanceWidget = () => {
           if (exitRegularizationLoading) return;
           setExitRegularization(null);
         }}
-        title="Solicitar regularizacion de salida"
+        title="Solicitar regularización de salida"
         maxWidth="max-w-md"
       >
         <div className="space-y-4">
-          <div className="rounded-lg border border-orange-200 bg-orange-50 px-3 py-3">
-            <p className="text-sm text-orange-900">
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-3">
+            <p className="text-sm text-amber-900">
               Salida del {exitRegularization?.date?.split("-").reverse().join("/")}. Talento Humano
               revisara tu solicitud y, al aprobarla, quedara registrada la hora que indiques.
             </p>
           </div>
           <div>
-            <label className="mb-2 block text-sm font-semibold text-gray-800">Hora de salida</label>
+            <label className="mb-2 block text-sm font-semibold text-slate-800">Hora de salida</label>
             <input
               type="time"
-              className="h-11 w-full rounded-xl border border-gray-300 px-3 font-mono text-sm"
+              className="h-11 w-full rounded-xl border border-slate-300 px-3 font-mono text-sm"
               value={exitRegularization?.exitTime || ""}
               onChange={(e) => setExitRegularization((prev) => ({ ...prev, exitTime: e.target.value }))}
               aria-label="Hora de salida a regularizar"
             />
           </div>
           <div>
-            <label className="mb-2 block text-sm font-semibold text-gray-800">Observaciones</label>
+            <label className="mb-2 block text-sm font-semibold text-slate-800">Observaciones</label>
             <textarea
               className={CONTROL_TEXTAREA_CLASS}
               rows="3"
@@ -4469,7 +4363,7 @@ const AttendanceWidget = () => {
         maxWidth="max-w-sm"
       >
         <div className="space-y-4">
-          <p className="text-sm text-gray-700 dark:text-gray-300">
+          <p className="text-sm text-slate-700 dark:text-slate-300">
             ¿Confirmas que deseas registrar tu <strong>salida final</strong> de hoy? Esta acción cerrará tu jornada.
           </p>
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end sm:gap-3">
@@ -4482,7 +4376,7 @@ const AttendanceWidget = () => {
               Cancelar
             </button>
             <Button
-              variant="danger"
+              variant="primary"
               onClick={() => { setExitConfirmOpen(false); doClockOutRef.current?.(); }}
               disabled={loading}
               className={ACTION_BTN_MODAL_PRIMARY_CLASS}

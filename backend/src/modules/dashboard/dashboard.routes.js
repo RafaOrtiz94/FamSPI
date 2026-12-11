@@ -56,5 +56,7 @@ router.get("/gerencia/control/assignments", verifyToken, requireRole(GERENCIA_RO
 router.get("/gerencia/control/business-case-times", verifyToken, requireRole(GERENCIA_ROLES), asyncHandler(controller.getControlBusinessCaseTimes));
 router.get("/gerencia/control/consumable-times", verifyToken, requireRole(GERENCIA_ROLES), asyncHandler(controller.getControlConsumableTimes));
 router.get("/gerencia/control/crm", verifyToken, requireRole(GERENCIA_ROLES), asyncHandler(controller.getControlCrm));
+router.get("/gerencia/control/team", verifyToken, requireRole(GERENCIA_ROLES), asyncHandler(controller.getControlTeam));
+router.get("/gerencia/control/team/:userId", verifyToken, requireRole(GERENCIA_ROLES), asyncHandler(controller.getControlTeamPerson));
 
 module.exports = router;

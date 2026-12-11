@@ -182,7 +182,7 @@ export default function Auditoria() {
   const pages = Math.max(1, Math.ceil((pagination.total || 0) / pagination.limit));
 
   return (
-    <div className="mx-auto flex w-full max-w-7xl flex-col gap-5 px-4 py-4 sm:px-6 lg:px-8">
+    <div className="mx-auto flex w-full max-w-7xl flex-col gap-5">
       <PageHero
         eyebrow="Gerencia General"
         title="Auditoría y trazabilidad"

@@ -54,6 +54,7 @@ const ADVISOR_ROLES = new Set([
 ]);
 const ASSIGNABLE_ADVISOR_ROLES = new Set([
   "comercial",
+  "jefe_comercial",
   "asesor_comercial",
   "asesor",
   "ejecutivo_comercial",

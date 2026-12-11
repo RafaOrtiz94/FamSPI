@@ -66,7 +66,7 @@ export const ATTENDANCE_FLOW_ACTIONS = Object.freeze([
     aliases: ["salida-oficina", "salida-campo"],
     actionLabel: "Salida operacional",
     shortcutLabel: "Salida operacional",
-    shortcutDetail: "Cliente, reunion, banco u otra gestion",
+    shortcutDetail: "Cliente, reunión, banco u otra gestión",
     syncTarget: "start",
     requiresParams: false,
     nextStepHint: "Continúa con llegada a destino y luego con el cierre operacional.",
@@ -209,18 +209,18 @@ export const getAttendanceNextStepHint = (rawAction) =>
 // Fase 8 (Plan Maestro Asistencia): ayuda contextual breve por accion, mostrada
 // antes de pedir GPS/confirmar, para que el usuario sepa que va a pasar.
 const ATTENDANCE_HELP_HINTS = Object.freeze({
-  entrada: "Se registrara tu hora de entrada con tu ubicacion actual.",
-  "almuerzo-salida": "Se registrara tu salida a almuerzo. Recuerda marcar el regreso despues.",
-  "almuerzo-entrada": "Se registrara tu regreso de almuerzo.",
-  salida: "Se registrara el cierre de tu jornada de hoy.",
-  "salida-oficina": "Vas a iniciar una salida operacional (visita, banco, gestion externa, etc).",
+  entrada: "Se registrará tu hora de entrada con tu ubicación actual.",
+  "almuerzo-salida": "Se registrará tu salida a almuerzo. Recuerda marcar el regreso después.",
+  "almuerzo-entrada": "Se registrará tu regreso de almuerzo.",
+  salida: "Se registrará el cierre de tu jornada de hoy.",
+  "salida-oficina": "Vas a iniciar una salida operacional (visita, banco, gestión externa, etc).",
   "entrada-oficina": "Vas a cerrar tu salida operacional activa. Recuerda marcar la salida del cliente antes, si hay una visita en curso.",
-  "llegada-destino": "Confirma que llegaste al lugar de tu gestion.",
+  "llegada-destino": "Confirma que llegaste al lugar de tu gestión.",
   "cierre-viaje": "Vas a cerrar tu salida operacional desde el lugar donde te encuentres.",
   "retorno-operacional": "Vas a iniciar el regreso de tu salida operacional.",
   "cliente-entrada": "Vas a registrar el inicio de una visita a cliente o prospecto.",
   "cliente-salida": "Vas a cerrar la visita activa y elegir tu siguiente paso.",
-  "permission-entry-start": "Se registrara la entrada y salida a tu permiso aprobado en un solo paso.",
+  "permission-entry-start": "Se registrará la entrada y salida a tu permiso aprobado en un solo paso.",
   "permission-exit-finish": "Se cerrara tu permiso y tu jornada de hoy.",
 });
 
@@ -241,7 +241,7 @@ export const ATTENDANCE_SHORTCUT_INTENTS = Object.freeze([
   {
     key: "continuar-jornada",
     title: "Continuar jornada",
-    detail: "Siguiente marcacion normal o de permiso",
+    detail: "Siguiente marcación normal o de permiso",
   },
   {
     key: "iniciar-salida-operacional",
@@ -393,7 +393,7 @@ export const resolveAttendanceShortcutIntent = ({ rawIntent, attendanceData = {}
     resolvedActionKey,
     flowStep,
     isAvailable: Boolean(resolvedActionKey),
-    reason: resolvedActionKey ? null : "No hay una accion disponible para este atajo en el estado actual.",
+    reason: resolvedActionKey ? null : "No hay una acción disponible para este atajo en el estado actual.",
   };
 };
 
@@ -450,8 +450,8 @@ export const resolveAttendancePendingActions = (attendanceData = {}, now = new D
       pending.push({
         id: "viatico_expected",
         severity: "info",
-        label: "Esta salida generara viatico",
-        detail: "Usaste vehiculo personal: al cerrar se registrara el kilometraje para viaticos.",
+        label: "Esta salida generará viático",
+        detail: "Usaste vehículo personal: al cerrar se registrará el kilometraje para viáticos.",
         actionKey: null,
         // linkTo pendiente: no hay ruta de "mis viaticos" confirmada y accesible
         // para todos los roles operativos en AppRoutes.jsx (ver backlog Fase 7).
@@ -476,7 +476,7 @@ export const resolveAttendancePendingActions = (attendanceData = {}, now = new D
       id: "field_visit_open",
       severity: "info",
       label: "Visita en curso",
-      detail: "Cierra la visita cuando termines la gestion con el cliente.",
+      detail: "Cierra la visita cuando termines la gestión con el cliente.",
       actionKey: flowStep.nextActionKey,
       linkTo: null,
     });
@@ -602,6 +602,9 @@ export const validateOperationalDestinationStep = ({
   if (visitType === "cronograma" && !label) {
     return { ok: false, error: "Selecciona el cliente del cronograma." };
   }
+  if (visitType === "cliente" && !label) {
+    return { ok: false, error: "Busca y elige el cliente que vas a visitar." };
+  }
   if (visitType === "prospecto" && !label) {
     return { ok: false, error: "Ingresa el nombre del prospecto." };
   }
@@ -650,9 +653,58 @@ export const validateOperationalVehicleClosure = ({ requiresClosure, endKm, endP
 // Consumo promedio (L/100 km) y tipo de combustible del vehiculo personal. Se pide al CERRAR la salida (junto al
 // kilometraje final). Opcional por ahora; se recuerda en el dispositivo. Viaticos lo usa para topar el combustible.
 const VEHICLE_FUEL_PROFILE_KEY = "attendance_vehicle_fuel_profile";
+// Ultimos destinos/prospectos escritos en este telefono: se ofrecen como sugerencia
+// para no volver a tipear el mismo banco, proveedor o prospecto. Solo en el dispositivo.
+const RECENT_ENTRIES_KEY = "spi_attendance_recent_entries_v1";
+const RECENT_ENTRIES_MAX = 8;
+export const readRecentEntries = (kind) => {
+  try {
+    const store = JSON.parse(window.localStorage.getItem(RECENT_ENTRIES_KEY) || "{}");
+    return Array.isArray(store?.[kind]) ? store[kind].filter((item) => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+};
+export const rememberRecentEntry = (kind, value) => {
+  const text = String(value || "").trim();
+  if (!text) return;
+  try {
+    const store = JSON.parse(window.localStorage.getItem(RECENT_ENTRIES_KEY) || "{}") || {};
+    const list = Array.isArray(store[kind]) ? store[kind] : [];
+    const key = text.toLowerCase();
+    store[kind] = [text, ...list.filter((item) => String(item).toLowerCase() !== key)].slice(0, RECENT_ENTRIES_MAX);
+    window.localStorage.setItem(RECENT_ENTRIES_KEY, JSON.stringify(store));
+  } catch {
+    // almacenamiento lleno o bloqueado: la sugerencia es opcional
+  }
+};
+export const recentEntryOptions = (kind) =>
+  readRecentEntries(kind).map((text) => ({ value: text, label: text, description: "Usado antes en este teléfono" }));
+
+// Lista de ciudades sin duplicados: gana la escritura del catalogo de cantones
+// ("Ambato") sobre la de los datos de clientes ("AMBATO"); las que solo vienen
+// de clientes y estan en mayusculas se muestran con mayuscula inicial.
+const cityKey = (value) => String(value || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+const prettifyCity = (value) => {
+  const text = String(value || "").trim().replace(/\s+/g, " ");
+  if (!text || text !== text.toUpperCase()) return text;
+  return text.toLowerCase().replace(/(^|[\s-])(\S)/g, (m, sep, ch) => sep + ch.toUpperCase());
+};
+export const buildCityOptions = (canonicalCities = [], extraCities = []) => {
+  const map = new Map();
+  [...canonicalCities, ...extraCities].forEach((city) => {
+    const key = cityKey(city);
+    if (!key || key === "sin ciudad" || map.has(key)) return;
+    map.set(key, prettifyCity(city));
+  });
+  return [...map.values()].sort((a, b) => a.localeCompare(b, "es", { sensitivity: "base" }));
+};
+
+export const QUICK_VISIT_REASONS =["Emergencia", "Visita no planificada", "Seguimiento", "Entrega o retiro", "Soporte técnico"];
+
 export const FUEL_TYPE_OPTIONS = [
   { value: "extra", label: "Extra" },
-  { value: "ecopais", label: "Ecopais" },
+  { value: "ecopais", label: "Ecopaís" },
   { value: "super", label: "Super" },
   { value: "diesel", label: "Diesel" },
 ];

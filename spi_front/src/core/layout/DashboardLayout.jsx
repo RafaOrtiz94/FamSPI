@@ -9,6 +9,7 @@ import HelpTicketFab from "../ui/components/HelpTicketFab";
 import FamSignFab from "../ui/components/FamSignFab";
 import MobileFabDock from "../ui/components/MobileFabDock";
 import PwaAvailabilityBanner from "../ui/components/PwaAvailabilityBanner";
+import PendingDocumentsBanner from "../ui/components/PendingDocumentsBanner";
 import OnboardingConsentGate from "../ui/widgets/OnboardingConsentGate";
 import { RequestModalProvider } from "../ui/components/RequestActionCards";
 import { useAuth } from "../auth/AuthContext";
@@ -57,6 +58,7 @@ export default function DashboardLayout() {
             {/* pb-40 / md:pb-24: despeja el dock inferior y los botones flotantes (reloj, campana, instalar) */}
             <div className="flex-1 overflow-y-auto px-4 py-4 pb-40 sm:px-6 sm:py-6 md:pb-24 lg:px-8 lg:py-8 2xl:px-12">
               <div className="w-full min-w-0 bg-transparent">
+                <PendingDocumentsBanner />
                 <Outlet />
               </div>
             </div>

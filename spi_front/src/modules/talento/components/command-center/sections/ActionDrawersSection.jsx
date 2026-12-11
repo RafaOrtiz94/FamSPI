@@ -5,6 +5,7 @@ import PersonnelRequestForm from "../../../../../core/ui/widgets/PersonnelReques
 
 const ActionDrawersSection = ({
   createDrawerOpen = false,
+  directVacancy = false,
   onCloseCreateDrawer,
   onRequestCreated,
   reviewModeOpen = false,
@@ -14,18 +15,15 @@ const ActionDrawersSection = ({
   onRequestReviewed,
 }) => (
   <>
-    <Modal
-      isOpen={createDrawerOpen}
-      onClose={onCloseCreateDrawer}
-      title="Solicitud de requerimiento de personal"
-      maxWidth="max-w-4xl"
-    >
+    {/* PersonnelRequestForm ya se pinta como modal propio (portal): no envolver en <Modal> */}
+    {createDrawerOpen && (
       <PersonnelRequestForm
         isModal
+        directVacancy={directVacancy}
         onClose={onCloseCreateDrawer}
         onSuccess={onRequestCreated}
       />
-    </Modal>
+    )}
 
     <Modal
       isOpen={reviewModeOpen && Boolean(reviewRequestData)}

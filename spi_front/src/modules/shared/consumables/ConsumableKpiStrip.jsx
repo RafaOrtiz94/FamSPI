@@ -10,14 +10,14 @@ const money = (value) => Number(value || 0).toLocaleString("es-EC", { style: "cu
 const BLOCKS = {
   logistics: [
     { key: "orders_to_dispatch", label: "Egresos por despachar", icon: FiTruck, warnIf: (v) => v > 0 },
-    { key: "oldest_waiting_days", label: "Dias del mas antiguo", icon: FiClock, suffix: " d", warnIf: (v) => v > 3 },
+    { key: "oldest_waiting_days", label: "Dias del egreso mas antiguo sin despachar", icon: FiClock, suffix: " d", warnIf: (v) => v > 3 },
     { key: "dispatches_month", label: "Despachos del mes", icon: FiSend },
     { key: "receipts_pending", label: "Recepciones sin confirmar", icon: FiInbox, warnIf: (v) => v > 0 },
     { key: "receipts_discrepancy", label: "Diferencias (30 d)", icon: FiAlertTriangle, warnIf: (v) => v > 0 },
   ],
   billing: [
     { key: "orders_to_egress", label: "Pedidos por egresar", icon: FiFileText, warnIf: (v) => v > 0 },
-    { key: "oldest_egress_days", label: "Dias del mas antiguo", icon: FiClock, suffix: " d", warnIf: (v) => v > 1 },
+    { key: "oldest_egress_days", label: "Dias del pedido mas antiguo sin egresar", icon: FiClock, suffix: " d", warnIf: (v) => v > 1 },
     { key: "invoiced_month", label: "Facturados del mes", icon: FiCheckSquare },
   ],
   operations: [
@@ -41,7 +41,8 @@ const ConsumableKpiStrip = ({ kpis }) => {
   const unique = tiles.filter((tile, index) => tiles.findIndex((t) => t.key === tile.key) === index);
   if (!unique.length) return null;
   return (
-    <section aria-label="Indicadores" className="grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fit,minmax(190px,1fr))]">
+    // En movil: una sola fila deslizable, para que la bandeja de trabajo quede en la primera pantalla.
+    <section aria-label="Indicadores" className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 sm:mx-0 sm:grid sm:gap-3 sm:overflow-visible sm:px-0 sm:pb-0 sm:grid-cols-[repeat(auto-fit,minmax(190px,1fr))]">
       {unique.map((tile, index) => {
         const warn = tile.warnIf?.(tile.value);
         const Icon = tile.icon;
@@ -51,17 +52,17 @@ const ConsumableKpiStrip = ({ kpis }) => {
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.25, delay: Math.min(index, 6) * 0.04, ease: "easeOut" }}
-            className={`flex items-start justify-between gap-3 rounded-2xl border px-4 py-3 shadow-ambient ${warn ? "border-amber-200 bg-amber-soft/60" : "border-soft-border bg-white"}`}
+            className={`flex min-w-[160px] flex-shrink-0 items-start justify-between gap-3 rounded-2xl border px-[12px] py-[8px] shadow-ambient sm:min-w-0 sm:px-4 sm:py-3 ${warn ? "border-amber-200 bg-amber-soft/60" : "border-soft-border bg-white"}`}
           >
             <div className="min-w-0">
-              <p className="text-[11px] uppercase tracking-[0.06em] text-warm-ash">{tile.label}</p>
+              <p className="text-xs uppercase tracking-[0.06em] text-warm-ash">{tile.label}</p>
               {/* key = valor: al actualizar, el numero entra de nuevo y se nota el cambio. */}
               <motion.p
                 key={tile.value}
                 initial={{ opacity: 0.4, scale: 0.96 }}
                 animate={{ opacity: 1, scale: 1 }}
                 transition={{ duration: 0.2 }}
-                className={`mt-1 origin-left text-2xl font-semibold tabular-nums ${warn ? "text-amber-900" : "text-ink-slate"}`}
+                className={`mt-1 origin-left text-xl font-semibold sm:text-2xl tabular-nums ${warn ? "text-amber-900" : "text-ink-slate"}`}
               >
                 {tile.format ? tile.format(tile.value) : `${tile.value.toLocaleString("es-EC")}${tile.suffix || ""}`}
               </motion.p>

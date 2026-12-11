@@ -940,6 +940,11 @@ async function upsertCrmFamActivityForScheduledVisit({ schedule, visit, ownerUse
     `Scheduled Visit ID: ${visit.id}`,
   ].filter(Boolean).join("\n");
   const scheduledAt = buildScheduledVisitTimestamp(visit.planned_date);
+  // La visita queda en la ficha de la cuenta CRM del cliente (por RUC; se crea si no existe).
+  // Require diferido: crm-fam no debe cargarse al arrancar schedules.
+  const accountId = visit.client_request_id
+    ? await require("../crm-fam/crmPurchaseSync.service").ensureAccountForClientRequest(visit.client_request_id, { ownerUserId })
+    : null;
 
   if (visit.crm_activity_id) {
     const { rows } = await db.query(
@@ -954,11 +959,12 @@ async function upsertCrmFamActivityForScheduledVisit({ schedule, visit, ownerUse
                 ELSE 'scheduled'
               END,
               source_module = COALESCE(source_module, 'schedule'),
+              account_id = COALESCE(account_id, $6),
               updated_by = $5,
               updated_at = NOW()
         WHERE id = $1
         RETURNING id`,
-      [visit.crm_activity_id, subject, description, scheduledAt, ownerUserId],
+      [visit.crm_activity_id, subject, description, scheduledAt, ownerUserId, accountId],
     );
     if (rows[0]?.id) return rows[0].id;
   }
@@ -978,9 +984,9 @@ async function upsertCrmFamActivityForScheduledVisit({ schedule, visit, ownerUse
         created_by,
         updated_by
       )
-      VALUES (NULL, NULL, NULL, 'visita', $1, $2, $3, $4, 'scheduled', 'schedule', $4, $4)
+      VALUES (NULL, $5, NULL, 'visita', $1, $2, $3, $4, 'scheduled', 'schedule', $4, $4)
       RETURNING id`,
-    [subject, description, scheduledAt, ownerUserId],
+    [subject, description, scheduledAt, ownerUserId, accountId],
   );
   return rows[0]?.id || null;
 }

@@ -109,7 +109,7 @@ function mountPublicRoutes(app) {
   // API interna para FAM LabControl: sin JWT de usuario; OIDC de cuenta de servicio + HMAC.
   // Apagada salvo LABCONTROL_BRIDGE_ENABLED=true (responde 404).
   app.use("/internal/labcontrol/v1", labcontrolBridgeRoutes);
-  // API interna de solo lectura para FAM ERP (ofertas y saldo de contratos). Apagada salvo ERP_BRIDGE_ENABLED=true (404). HMAC.
+  // API interna para FAM ERP (ofertas y saldo de contratos) + foto de inventario del agente de Silver. Apagada salvo ERP_BRIDGE_ENABLED=true (404). HMAC.
   app.use("/internal/erp/v1", erpBridgeRoutes);
   app.use("/api/v1/auth", authRoutes);
   // El Add-on no usa JWT de navegador: verifica su propio ID token Google en

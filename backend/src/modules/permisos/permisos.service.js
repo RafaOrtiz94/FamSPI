@@ -2002,7 +2002,7 @@ async function ensureTable() {
       created_at TIMESTAMPTZ DEFAULT now(),
       updated_at TIMESTAMPTZ DEFAULT now(),
       CHECK (tipo_solicitud IN ('permiso','vacaciones')),
-      CHECK ((tipo_solicitud = 'permiso' AND tipo_permiso IN ('estudios','personal','salud','calamidad','compensatorio')) OR tipo_solicitud = 'vacaciones'),
+      CHECK ((tipo_solicitud = 'permiso' AND tipo_permiso IN ('estudios','personal','salud','calamidad','compensatorio','cumpleanos')) OR tipo_solicitud = 'vacaciones'),
       CHECK (status IN ('pending','partially_approved','pending_final','approved','rejected','cancelled'))
     );
   `);

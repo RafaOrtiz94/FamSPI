@@ -131,6 +131,11 @@ export const cancelConsumableFile = async (id, payload = {}) => {
   return data.data;
 };
 
+export const linkConsumableLineToCatalog = async (lineId, catalogId) => {
+  const { data } = await api.patch(`/consumable-files/lines/${lineId}/catalog-link`, { catalog_consumable_id: catalogId });
+  return data.data;
+};
+
 export const searchConsumableCatalog = async ({ q = "", type = null, limit = 20 } = {}) => {
   const { data } = await api.get("/consumable-files/catalog/search", {
     params: { q, type, limit },
@@ -321,4 +326,42 @@ export const getConsumableStockStatus = async (fileId) => {
 export const previewConsumableSwap = async (fileId, { targetLineId, targetUnits, sources }) => {
   const { data } = await api.post(`/consumable-files/${fileId}/swaps/preview`, { target_line_id: targetLineId, target_units: targetUnits, sources });
   return data?.data || { coverage_pct: 0 };
+};
+
+// Egresos de Oracle Silver y su cotejo con los pedidos (ADR-005, fase 1: solo consulta).
+export const listErpDispatches = async (status = null, orderId = null) => {
+  const params = {};
+  if (status) params.status = status;
+  if (orderId) params.order_id = orderId;
+  const { data } = await api.get("/consumable-files/erp-dispatches", { params });
+  return data.data || { items: [] };
+};
+// Fase 2: vincular un egreso de Silver a un pedido (registra el egreso con los datos de Silver), desvincular o ignorar.
+// orderId: un pedido; arreglo de ids: reparte el egreso entre esos pedidos del mismo expediente.
+export const linkErpDispatch = async (docId, orderId) => {
+  const body = Array.isArray(orderId) ? { order_ids: orderId } : { order_id: orderId };
+  const { data } = await api.post(`/consumable-files/erp-dispatches/${docId}/link`, body);
+  return data.data;
+};
+export const unlinkErpDispatch = async (docId, reason) => {
+  const { data } = await api.post(`/consumable-files/erp-dispatches/${docId}/unlink`, { reason });
+  return data.data;
+};
+export const ignoreErpDispatch = async (docId, reason) => {
+  const { data } = await api.post(`/consumable-files/erp-dispatches/${docId}/ignore`, { reason });
+  return data.data;
+};
+// Fase 3: alerta de egreso anulado en Silver despues del despacho, y conciliacion mensual Silver vs SPI.
+export const resolveErpAnnulment = async (docId, resolution) => {
+  const { data } = await api.post(`/consumable-files/erp-dispatches/${docId}/resolve-annulment`, { resolution });
+  return data.data;
+};
+export const getErpReconciliation = async (month) => {
+  const { data } = await api.get("/consumable-files/erp-dispatches/reconciliation", { params: month ? { month } : {} });
+  return data.data || { items: [] };
+};
+// Informe de tiempos a medida: hito de inicio/fin (created, submitted, approved, egreso, dispatched, received), fechas y agrupacion.
+export const getConsumableLeadTimes = async (params) => {
+  const { data } = await api.get("/consumable-files/reports/lead-times", { params });
+  return data.data;
 };

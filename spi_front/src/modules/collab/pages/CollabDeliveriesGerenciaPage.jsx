@@ -52,7 +52,7 @@ const CollabDeliveriesGerenciaPage = () => {
     ? Math.round((actasFirmadas / (actasSinFirma + actasFirmadas)) * 100) : 100;
 
   return (
-    <div className="flex min-w-0 flex-col space-y-6 p-4 sm:p-6">
+    <div className="flex min-w-0 flex-col space-y-6">
 
       {/* Header */}
       <div className="flex items-center justify-between gap-3">

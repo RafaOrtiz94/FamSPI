@@ -87,9 +87,12 @@ Prefijo: `/api/v1/crm-fam`
 | GET | `/accounts/:id/sales-stats?plan_id=` | `getAccountSalesStats` | allCrm — KPIs del plan (vendido, faltante, pipeline a generar) |
 | GET | `/accounts/:id/duplicates` | `getAccountDuplicateCandidates` | allCrm |
 | POST | `/accounts/:id/merge` | `mergeAccounts` | managerAdmin — reasigna contactos, oportunidades, leads, actividades, notas, documentos, planes, destinatarios de campañas y proyectos de work-management |
-| GET | `/accounts/:id/plans` | `listAccountPlans` | allCrm |
+| GET | `/accounts/:id/plans` | `listAccountPlans` | allCrm — todos los planes de la cuenta con su avance (vendido, pipeline abierto) |
+| GET | `/account-plans?status=active|closed|all` | `listPlansBoard` | allCrm — pantalla "Planes de cuenta"; manager ve todo, el resto sus planes (vendedor o dueño de la cuenta) |
+| GET | `/account-plans/active` | `listActivePlansBoard` | allCrm — franja de planes del embudo (= `listPlansBoard` activo) |
 | POST | `/accounts/:id/plans` | `createAccountPlan` | crmAll (solo manager asigna un `seller_user_id` distinto al dueño de la cuenta) |
 | PUT/DELETE | `/accounts/:id/plans/:planId` | `updateAccountPlan` / `softDeleteAccountPlan` | crmAll |
+| GET | `/accounts/:id/plans/:planId/opportunities` | `listAccountPlanOpportunities` | allCrm — historia del plan: todas las oportunidades de la cuenta (fecha = cierre real o estimado), con `is_sold`, `in_period` y `counts_for_plan` (mismo criterio de vendido del avance). UI: panel "Oportunidades a través del tiempo" en la pestaña Planes (`pages/account/PlanOpportunities.jsx`), por año y con filtros |
 | GET | `/accounts/:id/swot?plan_id=` | `getSwot` | allCrm — items del FODA + sugerencias vigentes del CRM |
 | POST | `/accounts/:id/swot` | `createItem` | crmAll — item manual (cuadrante, título, impacto, plan opcional) |
 | POST | `/accounts/:id/swot/accept` · `/dismiss` | `acceptSuggestion` / `dismissSuggestion` | crmAll — la sugerencia se recalcula en el servidor por `source_key` |
@@ -98,7 +101,7 @@ Prefijo: `/api/v1/crm-fam`
 
 **FODA de la cuenta** (migración 320, `crm_account_swot_items` y `crm_account_swot_versions`; lógica en `crmAccountSwot.service.js`, reglas puras en `crmAccountSwot.rules.js`): el CRM propone y el vendedor acepta, edita o descarta. Reglas: fortalezas (historial ganado, clasificación oro/plata, fortalezas del Blue Sheet, relación activa), oportunidades (pipeline abierto, fase Contratos, brecha frente a la meta del plan), debilidades (perdidas con motivos, sin pipeline, actividades vencidas, contacto frío, sin contactos) y amenazas (competidores, red flags críticas/altas abiertas, cierres vencidos). Solo usa columnas de la migración 231: `relevance_score`, `threat_level` y `updated_by` (migración 233) NO existen en producción.
 
-**Planes de cuenta** (migración 318, tabla `crm.crm_account_plans`): una cuenta tiene varios planes (nombre, periodo opcional, meta, vendedor, estado activo/cerrado). `crm_accounts.sales_target_amount` quedó como dato histórico y ya no se escribe. KPI "pipeline a generar" = (meta − vendido) ÷ win rate del vendedor del plan; "vendido" = oportunidades `won` o abiertas en la fase *Contratos* (cambiar de etapa no cierra la oportunidad). Cálculo puro en `crm.calculators.js#calculateRequiredPipeline`.
+**Planes de cuenta** (migración 318, tabla `crm.crm_account_plans`): una cuenta tiene varios planes (nombre, periodo opcional, meta, vendedor, estado activo/cerrado). `crm_accounts.sales_target_amount` quedó como dato histórico y ya no se escribe. KPI "pipeline a generar" = (meta − vendido) ÷ win rate del vendedor del plan; "vendido" = oportunidades `won` o abiertas en la fase *Contratos* (cambiar de etapa no cierra la oportunidad). Cálculo puro en `crm.calculators.js#calculateRequiredPipeline`. Pantalla `/dashboard/crm-fam/plans` (`PlansPage.jsx`): todos los planes con avance y **ritmo** (avance esperado a hoy según los días transcurridos del periodo: En ritmo ≥ esperado−5, Atención ≥ esperado−20, Atrasado, Por iniciar, Periodo vencido, Meta cumplida); regla única en `spi_front/.../crm-fam/ui/plans.jsx#planPace`, usada también por la pestaña Planes de la cuenta y la franja del embudo. Datos de demostración: `backend/scripts/staging/seed_crm_demo.js` (solo staging local).
 
 ### Contacts
 | Método | Ruta | Handler | Roles |
@@ -187,6 +190,12 @@ Columnas puente agregadas fuera del esquema `crm` (para enlazar procesos externo
 - `crm.crm_activities.visit_log_id` → `public.client_visit_logs(id)`, `crm.crm_documents.activity_id` → `crm.crm_activities(id)` (agregadas en runtime por `crm.service.js#ensureActivityFollowupSchema`)
 - `public.scheduled_visits.crm_activity_id` (migración 239)
 
+**Resultado de una actividad (2026-12-07).** `applyActivityOutcome` es el registro único del resultado: `outcome_rating` 1-5 ("¿cómo te fue?"), `achievements[]` (textos del catálogo de `spi_front/src/core/ui/components/VisitOutcomeFields.jsx`, se guardan unidos con " · " en `outcome`), `outcome`, `outcome_notes`, `next_step` y `follow_up` ({activity_type, scheduled_at}) que agenda la siguiente actividad en la misma cuenta/oportunidad. Exige calificación o algo conseguido (400). Lo usan `completeActivity`, `createActivity` con `completed: true` ("Ya ocurrió") y la salida de visita en Asistencia: `attendance.controller#clockOutField` acepta `visit_outcome` y llama `recordVisitOutcomeFromAttendance` (cierra la actividad del cronograma o crea una visita en la cuenta del cliente vía `crmPurchaseSync#ensureAccountForClientRequest`); responde `crmOutcome` y nunca bloquea la marcación. Las visitas del cronograma ya se crean con la cuenta CRM del cliente. `visit_log_id` solo para visitas de cliente (FK a `client_visit_logs`), no de prospecto.
+
+**Fuentes de actividades (`source_module`).** `schedule` (visitas del cronograma), `work_management` (items de proyectos con cuenta/oportunidad CRM: dueño = primer responsable, cuenta desde la oportunidad si el proyecto no la tiene, `completed_at` al pasar a done), `attendance` (visita creada al salir del cliente sin cronograma) y los hitos de expedientes `business_case` / `public_purchase` / `private_purchase` / `consumables`: `crmPurchaseSync#upsertOpportunityStage` registra una actividad completada cada vez que la oportunidad avanza de fase o se gana/pierde (`logOpportunityMilestone`, idempotente por oportunidad+asunto+origen), y `syncBusinessCaseNotFeasible` registra "Business Case no factible". Las etiquetas de origen están en `CrmActivitiesPage.jsx#ORIGINS`. `NULL` = creada en el CRM.
+
+**Estado de cuenta.** `crm_accounts.status`: `prospect` / `active` / `inactive` (badge y filtro en Cuentas, mapa `accountStatus` en `ui/status.js`).
+
 ## 7. Relaciones con otros módulos
 - `business-case`, `private-purchases`, `equipment-purchases`: auto-crean/enlazan `crm.crm_opportunities` vía `crmPurchaseSync.service.js` (ver §2).
 - `work-management`: escribe (no solo lee) en `crm.crm_activities` vía `syncCrmActivityForItem` cuando un item pertenece a un proyecto con `crm_opportunity_id`/`crm_account_id` — `activity_type='tarea'`, `source_module='work_management'`. Dirección única (WM → CRM); un cambio hecho directamente en la actividad CRM no se propaga de vuelta al item. Ver `backend/src/modules/work-management/CONTEXT.md` §6.
@@ -231,3 +240,11 @@ Entrada en `NavigationBar.jsx`: link "CRM-FAM" (`FiTarget`) → `/dashboard/crm-
 - **Tres módulos "opportunity"**: ver §2. Antes de tocar cualquier ruta o tabla con la palabra "opportunity"/"oportunidad", confirmar de cuál de los tres sistemas se trata.
 - `isManager(user)` en `crm.service.js` es un set de roles **hardcodeado dentro del servicio**, distinto (aunque superpuesto) al `managerAdmin` de `crm.routes.js` — gobierna visibilidad de filas (cuentas `private`/`team`, oportunidades de otro owner), no acceso a la ruta. Si se agrega un rol manager nuevo, actualizar ambos lugares.
 - Tests: `__tests__/crm.calculators.test.js` — solo cubre las calculadoras puras (completeness, scorecard, health score); no hay tests de integración para `crm.service.js` ni para `crmPurchaseSync.service.js`.
+
+## Oportunidades automáticas y planes de cuenta (2026-12-07)
+El plan no guarda oportunidades: suma las de su cuenta cuya fecha (cierre real o estimado) cae en su periodo. Por eso una oportunidad creada por BC/compras necesita **cuenta, monto y fecha**:
+- `enrichOpportunity` (en cada sync de `crmPurchaseSync.service.js`) = `linkOpportunityAccount` (cuenta por RUC del cliente) + `fillOpportunityDefaults`.
+- `fillOpportunityDefaults`: compra pública → monto = precio final de puja (manda) o presupuesto referencial (solo si falta); fecha = adjudicación/puja (manda). Sin dato real: creación + 90 días. Privada/BC: el monto lo pone el comercial (la oferta solo tiene precios unitarios).
+- Al entrar a una fase de vendido (`SOLD_STAGE_NAMES`) se fija `estimated_close_date = hoy`; al ganar ya se fija `actual_close_date`.
+- Embudo: la etiqueta de plan prefiere el plan cuyo periodo cubre la fecha de cierre. Aviso "N oportunidades abiertas no tienen cuenta" + filtro `?noacc=1` (BC sin cliente con RUC).
+- Backfill: `node scripts/backfill_crm_opportunity_accounts.js --dry-run | --apply` (cuentas + monto/fecha).

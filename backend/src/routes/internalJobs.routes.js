@@ -666,7 +666,7 @@ router.post('/schedules/visit-completion-reminder', async (_req, res) => {
 // Job: recordatorios del control de consumibles (inventario, despachos, recepciones, pedidos del mes)
 router.post('/consumables/reminders', async (_req, res) => {
     try {
-        res.json({ success: true, data: await runConsumableReminders() });
+        res.json({ success: true, data: await runConsumableReminders({ force: _req.query?.force ? String(_req.query.force) : null }) });
     } catch (error) {
         res.status(500).json({ error: 'Fallo el job de recordatorios de consumibles', details: error.message });
     }

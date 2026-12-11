@@ -245,6 +245,112 @@ async function getConsumableTimes({ months = 6 } = {}) {
 }
 
 
+// ── Informe de tiempos a medida (jefe_operaciones y gerencia) ─────────
+// El usuario elige el hito de inicio y el de fin (p. ej. pedido → entrega, egreso → despacho) y como agrupar.
+// Egreso: fecha real de Silver si el egreso vino de Silver; si no, cuando se registro en SPI.
+const LEAD_MILESTONES = [
+  { key: "created", label: "Pedido creado", sql: "o.created_at" },
+  { key: "submitted", label: "Pedido enviado", sql: "o.submitted_at" },
+  { key: "approved", label: "Pedido aprobado", sql: "o.approved_at" },
+  { key: "egreso", label: "Egreso", sql: "COALESCE(ed.doc_date, sh.egreso_at)" },
+  { key: "dispatched", label: "Despachado por logistica", sql: DISPATCHED },
+  { key: "received", label: "Entregado al cliente", sql: "rc.responded_at" },
+];
+const LEAD_GROUPS = {
+  client: "client_name",
+  file: "process_name",
+  requester: "requester_name",
+  month: "start_month",
+};
+const LEAD_ROLES = new Set(["jefe_operaciones", "gerencia", "gerencia_general", "gerente_general", "admin", "administrador"]);
+
+const stat = (values) => {
+  if (!values.length) return { avg_days: null, median_days: null, p90_days: null, max_days: null };
+  const v = [...values].sort((a, b) => a - b);
+  const q = (p) => v[Math.min(v.length - 1, Math.ceil(p * v.length) - 1)];
+  const r = (x) => Math.round(x * 10) / 10;
+  return { avg_days: r(v.reduce((a, b) => a + b, 0) / v.length), median_days: r(q(0.5)), p90_days: r(q(0.9)), max_days: r(v[v.length - 1]) };
+};
+
+async function getConsumableLeadTimes({ from = "created", to = "received", dateFrom = null, dateTo = null, groupBy = "client", fileId = null, user } = {}) {
+  const roles = [user?.role, ...(user?.roles || []), ...(user?.extra_roles || [])].filter(Boolean).map((r) => String(r).toLowerCase());
+  if (!roles.some((r) => LEAD_ROLES.has(r))) {
+    throw Object.assign(new Error("Sin acceso al informe de tiempos"), { status: 403, code: "FORBIDDEN_LEAD_TIMES" });
+  }
+  const iFrom = LEAD_MILESTONES.findIndex((m) => m.key === from);
+  const iTo = LEAD_MILESTONES.findIndex((m) => m.key === to);
+  if (iFrom < 0 || iTo < 0 || iFrom >= iTo) {
+    throw Object.assign(new Error("El hito de inicio debe ser anterior al de fin"), { status: 400, code: "LEAD_TIMES_INVALID_RANGE" });
+  }
+  const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ""));
+  const today = new Date(Date.now() - 5 * 3600 * 1000).toISOString().slice(0, 10);
+  const end = isDay(dateTo) ? dateTo : today;
+  const start = isDay(dateFrom) ? dateFrom : new Date(new Date(`${end}T00:00:00Z`).getTime() - 90 * 86400000).toISOString().slice(0, 10);
+  const A = LEAD_MILESTONES[iFrom].sql;
+  const B = LEAD_MILESTONES[iTo].sql;
+  const { rows } = await db.query(
+    `SELECT o.id, o.order_number, f.id AS file_id, f.process_name,
+            COALESCE(cr.legal_person_business_name, cr.commercial_name, 'Sin cliente') AS client_name,
+            COALESCE(u.fullname, 'Sin solicitante') AS requester_name,
+            ${A} AS start_at, ${B} AS end_at,
+            to_char(${A} AT TIME ZONE 'America/Guayaquil', 'YYYY-MM') AS start_month,
+            EXTRACT(EPOCH FROM GREATEST(COALESCE(${B}, NOW()) - ${A}, INTERVAL '0')) / 86400 AS days
+       FROM public.consumable_orders o
+       JOIN public.consumable_files f ON f.id = o.consumable_file_id
+       LEFT JOIN public.client_requests cr ON cr.id = f.client_id
+       LEFT JOIN public.users u ON u.id = o.requested_by
+       LEFT JOIN LATERAL (
+         SELECT s.egreso_at, s.shipped_at, s.ship_date, s.dispatch_batch_id
+           FROM public.consumable_dispatch_shipments s
+          WHERE s.consumable_order_id = o.id
+          ORDER BY s.egreso_at ASC NULLS LAST LIMIT 1
+       ) sh ON TRUE
+       LEFT JOIN LATERAL (
+         SELECT MIN(d.doc_date) AS doc_date FROM public.erp_dispatch_docs d
+          WHERE sh.dispatch_batch_id IS NOT NULL AND sh.dispatch_batch_id = ANY(d.dispatch_batch_ids || d.dispatch_batch_id)
+       ) ed ON TRUE
+       LEFT JOIN LATERAL (
+         SELECT MIN(COALESCE(l.dispatch_date::timestamptz, l.dispatched_at)) AS first_dispatched_at
+           FROM public.consumable_dispatch_lines l
+          WHERE l.consumable_order_id = o.id AND l.sent_units > 0
+       ) dl ON TRUE
+       LEFT JOIN LATERAL (
+         SELECT r.responded_at FROM public.consumable_dispatch_receipts r
+          WHERE r.consumable_order_id = o.id
+          ORDER BY r.responded_at ASC NULLS LAST LIMIT 1
+       ) rc ON TRUE
+      WHERE o.status <> 'cancelled' AND ${A} IS NOT NULL
+        AND (${A} AT TIME ZONE 'America/Guayaquil')::date BETWEEN $1::date AND $2::date
+        AND ($3::uuid IS NULL OR f.id = $3::uuid)
+      ORDER BY ${A} DESC
+      LIMIT 2000`,
+    [start, end, fileId || null],
+  );
+  const items = rows.map((r) => ({
+    order_id: Number(r.id), order_number: r.order_number, file_id: r.file_id, process_name: r.process_name,
+    client_name: r.client_name, requester_name: r.requester_name, start_month: r.start_month,
+    start_at: r.start_at, end_at: r.end_at, done: Boolean(r.end_at), days: Math.round(Number(r.days) * 10) / 10,
+  }));
+  const done = items.filter((i) => i.done);
+  const open = items.filter((i) => !i.done);
+  const key = LEAD_GROUPS[groupBy] || null;
+  const groups = key
+    ? [...items.reduce((m, i) => m.set(i[key], [...(m.get(i[key]) || []), i]), new Map())].map(([label, list]) => {
+      const fin = list.filter((i) => i.done);
+      return { label, orders: list.length, completed: fin.length, open: list.length - fin.length, ...stat(fin.map((i) => i.days)),
+        oldest_open_days: list.filter((i) => !i.done).reduce((m, i) => Math.max(m, i.days), 0) || null };
+    }).sort((a, b) => (b.avg_days ?? -1) - (a.avg_days ?? -1))
+    : [];
+  return {
+    from: LEAD_MILESTONES[iFrom], to: LEAD_MILESTONES[iTo], date_from: start, date_to: end, group_by: key ? groupBy : "none",
+    milestones: LEAD_MILESTONES.map(({ key: k, label }) => ({ key: k, label })),
+    summary: { orders: items.length, completed: done.length, open: open.length, ...stat(done.map((i) => i.days)),
+      oldest_open_days: open.reduce((m, i) => Math.max(m, i.days), 0) || null },
+    groups,
+    items,
+  };
+}
+
 // ── CRM ────────────────────────────────────────────────────────────────
 // Reutiliza el tablero ejecutivo del CRM (pipeline, vendido vs meta, vendedores, pérdidas) y suma
 // leads, actividades, cuentas/contactos, planes de cuenta y Blue Sheets. Cada parte va protegida:
@@ -362,4 +468,4 @@ async function getCrm(user) {
   return { executive, leads, activities, accounts, plans, blue_sheets: blueSheets };
 }
 
-module.exports = { getTiAssets, getAssignments, getBusinessCaseTimes, getConsumableTimes, getCrm, CATEGORY_LABELS };
+module.exports = { getTiAssets, getAssignments, getBusinessCaseTimes, getConsumableTimes, getConsumableLeadTimes, getCrm, CATEGORY_LABELS, LEAD_MILESTONES };

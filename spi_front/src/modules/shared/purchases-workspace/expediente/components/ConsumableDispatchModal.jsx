@@ -5,7 +5,8 @@ import { getStockByCatalog } from "../../../../../core/api/productInventoryApi";
 import { getCatalogFamilies, getConsumableEgresoCheck } from "../../../../../core/api/consumableFilesApi";
 import { InventoryUploadCard } from "../../../product-inventory/ProductInventoryPage";
 import ScanButton from "./ScanButton";
-import { UnitEq } from "../../../consumables/UnitEquivalence";
+import SilverDispatchPicker from "./SilverDispatchPicker";
+import { UnitEq, fmtQty, packText, isWholePacks } from "../../../consumables/UnitEquivalence";
 import { parseGs1 } from "./gs1";
 
 const today = () => {
@@ -44,7 +45,7 @@ const StockHint = ({ catalogId, stockByCatalog, remaining, unitsPerBox }) => {
   );
 };
 
-const fmt = (value) => Number(value || 0).toLocaleString("es-EC", { maximumFractionDigits: 3 });
+const fmt = fmtQty;
 
 const INPUT = "min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-ink-slate focus:border-action-blue focus:outline-none focus:ring-2 focus:ring-sky-signal/20";
 const fileToBase64 = (file) => new Promise((resolve, reject) => {
@@ -58,7 +59,41 @@ const fileToBase64 = (file) => new Promise((resolve, reject) => {
  * Egreso (backoffice_comercial); la factura es opcional y, si falta, se registra despues en "Por facturar". Antes hay que cargar el inventario del ERP: el egreso solo se habilita
  * si la carga vigente es posterior al pedido y al ultimo egreso. Logistica despacha despues el egreso registrado.
  */
-const ConsumableDispatchModal = ({ order, linesById, submitting, onClose, onSubmit }) => {
+// Pedido en unidades (calibradores, controles, materiales): como armar el egreso con la presentacion del ERP.
+// Ej. kit de 2 y piden 3 => 1 kit completo + 1 unidad (se abre 1 kit y queda 1 suelta en bodega).
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+export function packingPlan(units, perKit) {
+  const total = Number(units || 0);
+  const size = Number(perKit || 0);
+  if (!(total > 0) || !(size > 1)) return null;
+  const kits = Math.floor(total / size + 1e-9);
+  const loose = Math.round((total - kits * size) * 1000) / 1000;
+  return { kits, loose, leftover: loose > 0 ? Math.round((size - loose) * 1000) / 1000 : 0 };
+}
+const PackingHint = ({ units, perKit, itemType }) => {
+  if (String(itemType || "").toLowerCase() === "reactivo") return null;
+  const plan = packingPlan(units, perKit);
+  if (!plan) return null;
+  const parts = [plan.kits > 0 && plural(plan.kits, "kit completo", "kits completos"), plan.loose > 0 && plural(plan.loose, "unidad suelta", "unidades sueltas")].filter(Boolean);
+  return (
+    <div className={`mt-1 max-w-xs rounded-lg border px-2 py-1 text-xs ${plan.loose > 0 ? "border-amber-200 bg-amber-50 text-amber-900" : "border-sky-100 bg-sky-50 text-sky-900"}`}>
+      <span className="font-semibold">Sugerido: {parts.join(" + ")}</span>
+      <span className="block">
+        {plan.loose > 0
+          ? `Kit de ${perKit} u. Si no hay unidades sueltas en bodega, abre 1 kit: quedan ${plural(plan.leftover, "unidad suelta", "unidades sueltas")}.`
+          : `Kit de ${perKit} u.: salen kits cerrados, no hace falta abrir ninguno.`}
+      </span>
+    </div>
+  );
+};
+
+const ConsumableDispatchModal = ({ order, linesById, submitting, onClose, onSubmit, onLinkSilver }) => {
+  // Fase 2 ADR-005: con Silver sincronizando, el egreso se vincula desde Silver; a mano solo con motivo.
+  const [silverFresh, setSilverFresh] = useState(null);
+  const [manualOpen, setManualOpen] = useState(false);
+  const [manualReason, setManualReason] = useState("");
+  useEffect(() => { setManualOpen(false); setManualReason(""); setSilverFresh(null); }, [order?.id]);
+  const showManual = manualOpen || silverFresh === false;
   const [dispatchDate, setDispatchDate] = useState(today);
   const [egresoNumber, setEgresoNumber] = useState("");
   const [invoiceNumber, setInvoiceNumber] = useState("");
@@ -183,8 +218,11 @@ const ConsumableDispatchModal = ({ order, linesById, submitting, onClose, onSubm
   // Con codigo de unidad en la familia: del codigo kit solo salen kits completos y del de unidad, unidades.
   const kitOnly = (line) => {
     if (hasUnitCode(line)) return false;
-    const perKit = Number(linesById.get(line.consumable_file_line_id)?.units_per_box || 0);
+    const fileLine = linesById.get(line.consumable_file_line_id);
+    const perKit = Number(fileLine?.units_per_box || 0);
     if (!(perKit > 1)) return false;
+    // Calibradores, controles y materiales salen por unidad: la bodega abre el kit (decision 2026-12-10).
+    if (!isVersioned(line) && String(fileLine?.item_type || "").toLowerCase() !== "reactivo") return false;
     // Un pendiente antiguo que no completa kits se cierra tal cual (no se puede expresar en kits).
     const kits = Number(line.remaining_dispatch_units || 0) / perKit;
     return isVersioned(line) || Math.abs(kits - Math.round(kits)) < 1e-6;
@@ -260,7 +298,8 @@ const ConsumableDispatchModal = ({ order, linesById, submitting, onClose, onSubm
       && p.units / Number(erp.units_per_presentation) > Number(erp.stock || 0) + 1e-6);
   const missingTrackedLot = parsed.filter((row) => row.parts.some((p) => p.value > 0 && !lots[p.key]?.lot?.trim() && lotsFor(row.line, p.key).length > 0));
   const canSubmit = !submitting && ready && confirmed && !hasInvalid && !missingTrackedLot.length && !conversionIssues.length && !erpOver.length && totalUnits > 0
-    && egresoNumber.trim() && egresoPdf && !egresoPdfError && (!invoiceNumber.trim() || invoiceNumber.trim().length >= 3) && dispatchDate;
+    && egresoNumber.trim() && !egresoPdfError && (!invoiceNumber.trim() || invoiceNumber.trim().length >= 3) && dispatchDate
+    && (!silverFresh || manualReason.trim().length >= 10);
 
   // Existencia del ERP expresada en unidades del expediente (null = sin inventario cargado).
   const stockUnitsOf = (line) => {
@@ -290,7 +329,7 @@ const ConsumableDispatchModal = ({ order, linesById, submitting, onClose, onSubm
     const selected = event.target.files?.[0] || null;
     if (!selected) {
       setEgresoPdf(null);
-      setEgresoPdfError("El PDF del egreso es obligatorio.");
+      setEgresoPdfError("");
       return;
     }
     if (selected.type !== "application/pdf" || !/\.pdf$/i.test(selected.name)) {
@@ -306,14 +345,15 @@ const ConsumableDispatchModal = ({ order, linesById, submitting, onClose, onSubm
   const submit = async () => {
     if (!canSubmit) return;
     try {
-      const egresoPdfBase64 = await fileToBase64(egresoPdf);
+      const egresoPdfBase64 = egresoPdf ? await fileToBase64(egresoPdf) : null;
       onSubmit({
         egreso_number: egresoNumber.trim(),
         egreso_date: dispatchDate,
         invoice_number: invoiceNumber.trim() || null,
         egreso_pdf_base64: egresoPdfBase64,
-        egreso_pdf_name: egresoPdf.name,
-        egreso_pdf_mime_type: egresoPdf.type,
+        egreso_pdf_name: egresoPdf?.name || null,
+        egreso_pdf_mime_type: egresoPdf?.type || null,
+        manual_reason: silverFresh ? manualReason.trim() : null,
         notes,
         lines: parsed.flatMap(({ line, versioned, parts }) => parts.filter((p) => p.value > 0).map((p) => ({
           order_line_id: line.id,
@@ -332,9 +372,18 @@ const ConsumableDispatchModal = ({ order, linesById, submitting, onClose, onSubm
   };
 
   return (
-    <Modal open={!!order} onClose={onClose} title={order ? `Registrar egreso · Pedido #${order.id} (${order.period})` : ""} maxWidth="max-w-4xl">
+    <Modal open={!!order} onClose={onClose} title={order ? `Registrar egreso · Pedido #${order.order_number ?? order.id} (${order.period})` : ""} maxWidth="max-w-4xl">
       {order && (
         <div className="space-y-4">
+          <SilverDispatchPicker orderId={order.id} busy={submitting} onLink={(doc) => onLinkSilver?.(doc)} onSync={setSilverFresh} />
+          {!showManual ? (
+            <div className="flex flex-col gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-sm text-slate-600">¿El egreso no aparece en Silver? Puedes registrarlo a mano explicando el motivo.</p>
+              <button type="button" onClick={() => setManualOpen(true)} className="inline-flex min-h-10 items-center gap-2 self-start rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+                <FiFileText size={14} /> Registrar a mano
+              </button>
+            </div>
+          ) : (<>
           <ol className="flex flex-wrap gap-2 text-xs font-semibold">
             <li className={`inline-flex items-center gap-1 rounded-full px-3 py-1 ${ready ? "bg-emerald-100 text-emerald-800" : "bg-action-blue text-white"}`}>
               {ready ? <FiCheckCircle size={12} aria-hidden="true" /> : <FiUpload size={12} aria-hidden="true" />} 1. Inventario del ERP actualizado
@@ -378,12 +427,19 @@ const ConsumableDispatchModal = ({ order, linesById, submitting, onClose, onSubm
               <input type="date" max={today()} value={dispatchDate} onChange={(e) => setDispatchDate(e.target.value)} className={INPUT} />
             </label>
             <label className="space-y-2 sm:col-span-2">
-              <span className="text-xs font-medium text-ink-slate">PDF del egreso *</span>
+              <span className="text-xs font-medium text-ink-slate">PDF del egreso (opcional)</span>
               <input type="file" accept="application/pdf,.pdf" onChange={selectEgresoPdf} className={`${INPUT} py-2 file:mr-3 file:rounded-lg file:border-0 file:bg-sky-50 file:px-2 file:py-1 file:text-xs file:font-semibold file:text-action-blue`} />
               {egresoPdfError
                 ? <span className="block text-xs font-medium text-red-700">{egresoPdfError}</span>
-                : <span className="block text-xs text-warm-ash">Obligatorio. Se guarda como respaldo del egreso.</span>}
+                : <span className="block text-xs text-warm-ash">Opcional. Si lo adjuntas se guarda como respaldo.</span>}
             </label>
+            {silverFresh && (
+              <label className="space-y-2 sm:col-span-2 lg:col-span-4">
+                <span className="text-xs font-medium text-ink-slate">Por qué lo registras a mano *</span>
+                <input value={manualReason} onChange={(e) => setManualReason(e.target.value)} placeholder="Ej. el egreso no aparece en Silver tras 30 minutos" className={INPUT} />
+                <span className={`block text-xs ${manualReason.trim().length >= 10 ? "text-warm-ash" : "text-amber-700"}`}>Silver está sincronizando: lo normal es vincular el egreso arriba. Mínimo 10 caracteres.</span>
+              </label>
+            )}
             <label className="space-y-2">
               <span className="text-xs font-medium text-ink-slate">Notas para logistica</span>
               <input value={notes} onChange={(e) => setNotes(e.target.value)} className={INPUT} />
@@ -403,8 +459,8 @@ const ConsumableDispatchModal = ({ order, linesById, submitting, onClose, onSubm
                 <tr>
                   <th className="px-4 py-3 text-left font-semibold">Item</th>
                   <th className="px-4 py-3 text-left font-semibold">Lote / vence</th>
-                  <th className="px-4 py-3 text-right font-semibold">Restante</th>
-                  <th className="px-4 py-3 text-right font-semibold">Enviar</th>
+                  <th className="px-4 py-3 text-right font-semibold" title="Lo que aun falta enviar de este pedido">Por enviar del pedido</th>
+                  <th className="px-4 py-3 text-right font-semibold">Enviar ahora</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-soft-border">
@@ -420,6 +476,7 @@ const ConsumableDispatchModal = ({ order, linesById, submitting, onClose, onSubm
                             <>
                               <div className="font-medium text-ink-slate">{source?.item_name || `Linea ${line.consumable_file_line_id}`}</div>
                               <div className="text-xs text-warm-ash">{source?.item_type || ""}{source?.section_label ? ` · ${source.section_label}` : ""}</div>
+                              <PackingHint units={line.remaining_dispatch_units} perKit={source?.units_per_box} itemType={source?.item_type} />
                             </>
                           )}
                           {versioned && (
@@ -533,14 +590,14 @@ const ConsumableDispatchModal = ({ order, linesById, submitting, onClose, onSubm
                             className={`min-h-11 w-28 rounded-xl border px-3 text-right font-mono text-sm focus:outline-none focus:ring-2 ${invalid ? "border-red-400 focus:ring-red-200" : "border-slate-300 focus:border-action-blue focus:ring-sky-signal/20"}`}
                           />
                           {!versioned && part.perBox > 1 && part.value > 0 && (
-                            <div className="mt-1 text-xs text-warm-ash">{fmt(part.value)} kit(s) = {fmt(part.units)} {source?.base_unit_label === "unidades" ? "u" : "det"}{Number.isInteger(part.value) ? "" : " · el kit no se parte"}</div>
+                            <div className="mt-1 text-xs text-warm-ash">{packText(part.units, part.perBox, source?.base_unit_label, ["kit", "kits"])}{Number.isInteger(part.value) ? ` = ${fmt(part.units)} ${source?.base_unit_label === "unidades" ? "u" : "det"}` : " · el kit no se parte"}</div>
                           )}
                           {!versioned && part.perBox === 1 && Number(linesById.get(line.consumable_file_line_id)?.units_per_box) > 1 && part.value > 0 && (() => {
                             const upb = Number(linesById.get(line.consumable_file_line_id).units_per_box);
-                            const boxes = part.value / upb;
+                            const whole = isWholePacks(part.value, upb);
                             return (
-                              <div className={`mt-1 text-[11px] ${Number.isInteger(Number(boxes.toFixed(3))) ? "text-warm-ash" : "font-semibold text-caution-amber"}`}>
-                                = {fmt(boxes)} caja(s) de {fmt(upb)} det.{Number.isInteger(Number(boxes.toFixed(3))) ? "" : " No es una caja completa."}
+                              <div className={`mt-1 text-xs ${whole ? "text-warm-ash" : "font-semibold text-caution-amber"}`}>
+                                = {packText(part.value, upb, "det")} (caja de {fmt(upb)} det).{whole ? "" : " No es una caja completa."}
                               </div>
                             );
                           })()}
@@ -602,6 +659,7 @@ const ConsumableDispatchModal = ({ order, linesById, submitting, onClose, onSubm
               Registrar egreso
             </button>
           </div>
+          </>)}
           </>)}
         </div>
       )}

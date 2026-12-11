@@ -90,7 +90,14 @@ async function loadBatch(batchId) {
       GROUP BY dl.consumable_order_id, o.consumable_file_id, f.process_name`,
     [batchId],
   );
-  if (!rows.length) throw buildError("Despacho no encontrado", { status: 404, code: "BATCH_NOT_FOUND" });
+  if (!rows.length) {
+    const { rows: [returned] } = await db.query(
+      "SELECT egreso_number FROM public.consumable_dispatch_shipments WHERE dispatch_batch_id = $1 AND status = 'returned'",
+      [batchId],
+    );
+    if (returned) throw buildError(`El egreso ${returned.egreso_number || ""} fue devuelto por logistica: no se factura ni se despacha`, { status: 409, code: "BATCH_RETURNED" });
+    throw buildError("Despacho no encontrado", { status: 404, code: "BATCH_NOT_FOUND" });
+  }
   return rows[0];
 }
 
@@ -127,7 +134,7 @@ async function resolveReceipt({ batchId, resolution, notes, lines = [], user }) 
   try {
     await client.query("BEGIN");
     const { rows: [receipt] } = await client.query(
-      "SELECT id, status, resolution FROM public.consumable_dispatch_receipts WHERE dispatch_batch_id = $1 FOR UPDATE",
+      "SELECT id, status, resolution, received_lines FROM public.consumable_dispatch_receipts WHERE dispatch_batch_id = $1 FOR UPDATE",
       [batchId],
     );
     if (!receipt || receipt.status !== "discrepancy") throw buildError("Este despacho no tiene una diferencia reportada", { status: 409, code: "RECEIPT_NOT_DISCREPANCY" });
@@ -142,11 +149,24 @@ async function resolveReceipt({ batchId, resolution, notes, lines = [], user }) 
         [batchId],
       );
       const byId = new Map(sent.map((row) => [Number(row.id), row]));
+      // Si el cliente dijo cuanto recibio por item, solo se repone ese faltante (sin cantidades: tope = lo enviado).
+      const reported = Array.isArray(receipt.received_lines) ? receipt.received_lines : null;
+      const shortageOf = (line) => {
+        if (!reported) return line.sent_units;
+        const row = reported.find((item) => Number(item.dispatch_line_id) === Number(line.id));
+        return row ? Math.max(0, round3(Number(row.sent_units) - Number(row.received_units))) : 0;
+      };
       for (const entry of Array.isArray(lines) ? lines : []) {
         const line = byId.get(Number(entry?.dispatch_line_id));
         const units = round3(entry?.units);
         if (!line || !(units > 0)) continue;
         if (units > line.sent_units) throw buildError(`No puedes reponer mas de lo enviado en ${line.item_name}`, { code: "REPLENISH_EXCEEDS_SENT" });
+        const shortage = shortageOf(line);
+        if (units > shortage + 0.0005) {
+          throw buildError(shortage > 0
+            ? `En ${line.item_name} el cliente reporto que faltan ${shortage}: no puedes reponer mas`
+            : `El cliente no reporto faltante en ${line.item_name}`, { code: "REPLENISH_EXCEEDS_SHORTAGE" });
+        }
         await client.query(
           "INSERT INTO public.consumable_replenishments (consumable_file_line_id, receipt_id, units, created_by) VALUES ($1, $2, $3, $4)",
           [line.consumable_file_line_id, receipt.id, units, user.id],

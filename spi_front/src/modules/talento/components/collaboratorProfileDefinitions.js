@@ -1103,11 +1103,6 @@ export const checklistSections = [
         flagKey: "acta_descargo_herramientas",
       },
       {
-        label: "Firmar actas de entrega de equipos de comunicacion",
-        type: "flag",
-        flagKey: "acta_entrega_equipos_comunicacion",
-      },
-      {
         label: "Realizar y firmar aviso de salida de IESS",
         type: "flag",
         flagKey: "aviso_salida_iess",
@@ -1116,12 +1111,6 @@ export const checklistSections = [
         label: "Calcular liquidacion en MDT y firmar acta de finiquito",
         type: "flag",
         flagKey: "liquidacion_mdt_finiquito",
-      },
-      {
-        label:
-          "Gestionar eliminacion de usuario CRM, SPI, ERP (si aplica) y Workspace de Google",
-        type: "flag",
-        flagKey: "eliminacion_accesos_sistemas",
       },
       {
         label: "Gestionar revision medica de salida",

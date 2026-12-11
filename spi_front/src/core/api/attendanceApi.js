@@ -936,35 +936,6 @@ export const transitionAttendanceRegularization = async (id, { status, comment }
   return data;
 };
 
-export const getCollaboratorBirthdayBenefit = async (userId) => {
-  const { data } = await api.get(`/attendance/admin/collaborator/${userId}/birthday-benefit`);
-  return data;
-};
-
-export const generateCollaboratorBirthdayBenefitQr = async (userId) => {
-  const { data } = await api.post(`/attendance/admin/collaborator/${userId}/birthday-benefit/qr`);
-  return data;
-};
-
-export const validateBirthdayBenefitQr = async (token) => {
-  const { data } = await api.get(`/attendance/birthday-benefit/qr/${token}`);
-  return data;
-};
-
-export const uploadBirthdayBenefitEvidence = async (token, files = []) => {
-  const formData = new FormData();
-  files.forEach((file) => formData.append("files", file));
-  const { data } = await api.post(`/attendance/birthday-benefit/${token}/evidence`, formData, {
-    headers: { "Content-Type": "multipart/form-data" },
-  });
-  return data;
-};
-
-export const redeemBirthdayBenefit = async (token, redeemDate) => {
-  const { data } = await api.post(`/attendance/birthday-benefit/${token}/redeem`, { redeemDate });
-  return data;
-};
-
 /**
  * Download Attendance PDF
  */
@@ -1132,4 +1103,10 @@ export const getOvertimeRecords = async (startDate, endDate) => {
  const { data } = await api.get(`/attendance/overtime?start=${startDate}&end=${endDate}`);
 
  return data;
+};
+
+// Clientes aprobados (id, name, city) para "Cliente sin cronograma".
+export const getVisitClients = async () => {
+ const { data } = await api.get("/attendance/visit-clients");
+ return Array.isArray(data?.data) ? data.data : [];
 };

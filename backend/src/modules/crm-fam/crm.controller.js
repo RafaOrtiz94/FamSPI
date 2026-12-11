@@ -16,6 +16,8 @@ const softDeleteAccount = (req, res) => respond(res, service.softDeleteAccount(r
 const getAccountTimeline = (req, res) => respond(res, service.getAccountTimeline(req.params.id, req.user));
 const getAccountSalesStats = (req, res) => respond(res, service.getAccountSalesStats(req.params.id, req.user, req.query.plan_id));
 const listActivePlansBoard = (req, res) => respond(res, service.listActivePlansBoard(req.user));
+const listPlansBoard = (req, res) => respond(res, service.listPlansBoard(req.user, { status: req.query.status }));
+const listAccountPlanOpportunities = (req, res) => respond(res, service.listAccountPlanOpportunities(req.params.id, req.params.planId, req.user));
 const listAccountPlans = (req, res) => respond(res, service.listAccountPlans(req.params.id, req.user));
 const createAccountPlan = (req, res) => respond(res, service.createAccountPlan(req.params.id, req.body, req.user));
 const updateAccountPlan = (req, res) => respond(res, service.updateAccountPlan(req.params.id, req.params.planId, req.body, req.user));
@@ -226,7 +228,7 @@ const downloadBlueSheetPdf = async (req, res) => {
 module.exports = {
   listAccounts, getAccountById, createAccount, updateAccount, softDeleteAccount, getAccountTimeline,
   getAccountSalesStats, mergeAccounts, getAccountDuplicateCandidates,
-  listAccountPlans, listActivePlansBoard, createAccountPlan, updateAccountPlan, softDeleteAccountPlan,
+  listAccountPlans, listAccountPlanOpportunities, listActivePlansBoard, listPlansBoard, createAccountPlan, updateAccountPlan, softDeleteAccountPlan,
   listContacts, getContactById, createContact, updateContact, softDeleteContact,
   listEmailCampaigns, getEmailCampaignById, createEmailCampaign, updateEmailCampaign, softDeleteEmailCampaign,
   getAccountSwot, createSwotItem, acceptSwotSuggestion, dismissSwotSuggestion, updateSwotItem, deleteSwotItem,

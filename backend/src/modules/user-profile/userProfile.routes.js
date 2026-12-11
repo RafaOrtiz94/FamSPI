@@ -32,6 +32,7 @@ router.get("/", ctrl.getMine);
 router.post("/", upload.single("avatar"), ctrl.createMine);
 router.put("/", upload.single("avatar"), ctrl.updateMine);
 router.get("/documents", ctrl.getMyDocuments);
+router.get("/documents/pending", ctrl.getMyPendingDocuments);
 router.post("/documents", documentUpload.single("file"), ctrl.uploadMyDocument);
 
 // Manejo explícito de errores de carga (tamaño/MIME)

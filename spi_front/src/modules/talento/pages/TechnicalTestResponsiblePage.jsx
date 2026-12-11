@@ -367,7 +367,7 @@ export default function TechnicalTestResponsiblePage() {
   const rows = tab === "pendientes" ? pending : completed;
 
   return (
-    <div className="mx-auto max-w-3xl space-y-5 px-4 py-6">
+    <div className="mx-auto max-w-3xl space-y-5">
       <PageHero
         eyebrow="Selección de personal"
         title="Pruebas técnicas asignadas"

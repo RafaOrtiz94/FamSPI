@@ -56,7 +56,9 @@ export const fetchLeadDuplicates = (params) => api.get("/crm-fam/leads/duplicate
 export const fetchAccountInstalledBase = (id) => api.get(`/crm-fam/accounts/${id}/installed-base`).then(r => r.data?.data);
 export const fetchNextActions = (params) => api.get("/crm-fam/dashboard/next-actions", { params }).then(r => r.data?.data);
 export const fetchActiveAccountPlans = () => api.get("/crm-fam/account-plans/active").then(r => r.data?.data);
+export const fetchPlansBoard = (status = "active") => api.get("/crm-fam/account-plans", { params: { status } }).then(r => r.data?.data);
 export const fetchAccountPlans = (id) => api.get(`/crm-fam/accounts/${id}/plans`).then(r => r.data?.data);
+export const fetchAccountPlanOpportunities = (id, planId) => api.get(`/crm-fam/accounts/${id}/plans/${planId}/opportunities`).then(r => r.data?.data);
 export const createAccountPlan = (id, data) => api.post(`/crm-fam/accounts/${id}/plans`, data).then(r => r.data?.data);
 export const updateAccountPlan = (id, planId, data) => api.put(`/crm-fam/accounts/${id}/plans/${planId}`, data).then(r => r.data?.data);
 export const deleteAccountPlan = (id, planId) => api.delete(`/crm-fam/accounts/${id}/plans/${planId}`).then(r => r.data?.data);
@@ -245,6 +247,7 @@ const crmFamApi = {
   fetchAccountTimeline,
   fetchAccountSalesStats,
   fetchAccountPlans,
+  fetchAccountPlanOpportunities,
   createAccountPlan,
   updateAccountPlan,
   deleteAccountPlan,

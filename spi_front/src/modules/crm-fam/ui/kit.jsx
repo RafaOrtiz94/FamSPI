@@ -5,7 +5,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { motion, useReducedMotion } from "framer-motion";
 import {
-  FiAlertCircle, FiArrowDown, FiArrowUp, FiBarChart2, FiBriefcase, FiCalendar, FiChevronDown, FiFileText, FiInbox, FiMail,
+  FiAlertCircle, FiArrowDown, FiArrowUp, FiBarChart2, FiBriefcase, FiCalendar, FiChevronDown, FiFileText, FiFlag, FiInbox, FiMail,
   FiSearch, FiSettings, FiSun, FiTarget, FiTrendingUp, FiUserPlus, FiUsers, FiX,
 } from "react-icons/fi";
 import IconIllustration from "../../../core/ui/components/IconIllustration";
@@ -91,7 +91,7 @@ export function StatusBadge({ of: resolve, value }) {
 // Cabecera clara del sistema (diseno-ui-spi): ilustración según la sección del CRM, contexto como
 // miga, título con contador y acciones; las vistas (children) van debajo, fuera de la tarjeta.
 const SECTION_ICON = {
-  "": FiSun, leads: FiUserPlus, opportunities: FiTrendingUp, accounts: FiBriefcase, contacts: FiUsers,
+  "": FiSun, leads: FiUserPlus, opportunities: FiTrendingUp, plans: FiFlag, accounts: FiBriefcase, contacts: FiUsers,
   activities: FiCalendar, campaigns: FiMail, reports: FiBarChart2, settings: FiSettings,
 };
 

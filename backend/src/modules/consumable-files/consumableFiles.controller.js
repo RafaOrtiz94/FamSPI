@@ -315,6 +315,7 @@ exports.dispatchOrder = async (req, res, next) => {
       egresoPdfBase64: req.body?.egreso_pdf_base64,
       egresoPdfName: req.body?.egreso_pdf_name,
       egresoPdfMimeType: req.body?.egreso_pdf_mime_type,
+      manualReason: req.body?.manual_reason,
       user: req.user,
     });
     res.json({ ok: true, data: detail });
@@ -387,6 +388,19 @@ exports.setLinePrice = async (req, res, next) => {
     const detail = await service.setLinePrice({
       lineId: req.params.lineId,
       unitPrice: req.body?.unit_price,
+      user: req.user,
+    });
+    res.json({ ok: true, data: detail });
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.linkLineToCatalog = async (req, res, next) => {
+  try {
+    const detail = await service.linkLineToCatalog({
+      lineId: req.params.lineId,
+      catalogId: req.body?.catalog_consumable_id,
       user: req.user,
     });
     res.json({ ok: true, data: detail });
@@ -484,3 +498,50 @@ exports.createVersion = wrap((req) => versions().createVersion({
 }));
 exports.retireVersion = wrap((req) => versions().retireVersion({ catalogId: req.params.catalogId, versionId: req.params.versionId, user: req.user }));
 exports.listFamilies = wrap((req) => versions().listFamilies(req.query?.ids));
+
+exports.listErpDispatches = async (req, res, next) => {
+  try {
+    const { listErpDispatches } = require("./erpDispatches.service");
+    const orderId = req.query.order_id ? Number(req.query.order_id) : null;
+    const data = await listErpDispatches({ status: req.query.status ? String(req.query.status) : null, orderId: Number.isInteger(orderId) ? orderId : null, user: req.user });
+    res.json({ ok: true, data });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const erpDispatchAction = (fn) => async (req, res, next) => {
+  try {
+    const erp = require("./erpDispatches.service");
+    const docId = Number(req.params.docId);
+    if (!Number.isInteger(docId)) return res.status(400).json({ ok: false, message: "Egreso invalido" });
+    res.json({ ok: true, data: await fn(erp, docId, req) });
+  } catch (error) {
+    next(error);
+  }
+};
+exports.linkErpDispatch = erpDispatchAction((erp, docId, req) => erp.linkDoc({ docId, orderId: Number(req.body?.order_id), orderIds: Array.isArray(req.body?.order_ids) ? req.body.order_ids : null, user: req.user }));
+exports.unlinkErpDispatch = erpDispatchAction((erp, docId, req) => erp.unlinkDoc({ docId, reason: req.body?.reason, user: req.user }));
+exports.ignoreErpDispatch = erpDispatchAction((erp, docId, req) => erp.ignoreDoc({ docId, reason: req.body?.reason, user: req.user }));
+exports.resolveErpAnnulment = erpDispatchAction((erp, docId, req) => erp.resolveAnnulAlert({ docId, resolution: req.body?.resolution, user: req.user }));
+exports.getErpReconciliation = async (req, res, next) => {
+  try {
+    const { getReconciliation } = require("./erpDispatches.service");
+    res.json({ ok: true, data: await getReconciliation({ month: req.query.month ? String(req.query.month) : null, user: req.user }) });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Informe de tiempos a medida: hito de inicio/fin, rango de fechas y agrupacion (jefe_operaciones y gerencia).
+exports.getLeadTimes = async (req, res, next) => {
+  try {
+    const { getConsumableLeadTimes } = require("../dashboard/gerenciaControl.service");
+    const q = req.query || {};
+    res.json({ ok: true, data: await getConsumableLeadTimes({
+      from: q.from, to: q.to, dateFrom: q.date_from, dateTo: q.date_to, groupBy: q.group_by, fileId: q.file_id || null, user: req.user,
+    }) });
+  } catch (error) {
+    next(error);
+  }
+};

@@ -47,6 +47,14 @@ export const accountClassification = map({
   normal: { label: "Normal", tone: "neutral" },
 });
 
+// Estado comercial de la cuenta (crm_accounts.status).
+export const accountStatus = map({
+  prospect: { label: "Prospecto", tone: "info" },
+  active: { label: "Cliente activo", tone: "success" },
+  inactive: { label: "Inactiva", tone: "neutral" },
+});
+export const ACCOUNT_STATUSES = ["prospect", "active", "inactive"];
+
 export const health = map({
   green: { label: "Saludable", tone: "success" },
   yellow: { label: "En riesgo", tone: "warning" },

@@ -34,7 +34,7 @@ const RouteStop = ({ event, index, isLast, onOpen }) => {
         {index + 1}
       </motion.span>
       <div className="min-w-0 flex-1">
-        <ActivityCard meta={meta} title={event.title} subtitle={meta.short} badge={event.status} onOpen={onOpen} index={index} />
+        <ActivityCard meta={meta} title={event.title} subtitle={meta.short} badge={event.execution_status && event.execution_status !== "pendiente" ? event.execution_status.replace("_", " ") : event.status} onOpen={onOpen} index={index} />
       </div>
     </li>
   );

@@ -803,7 +803,7 @@ const EquipmentWorkspace = () => {
   };
 
   return (
-    <main className="WORKSPACE_PAGE_CLASS flex min-w-0 flex-col gap-5 bg-slate-50 p-4 md:p-6">
+    <main className="flex min-w-0 flex-col gap-5">
       <header className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
         <div className="min-w-0">
           <p className="text-sm font-medium text-slate-500">Gestion integral</p>

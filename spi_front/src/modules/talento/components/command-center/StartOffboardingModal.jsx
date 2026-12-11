@@ -26,7 +26,7 @@ export default function StartOffboardingModal({ collaborator, starting = false, 
         <IconIllustration icon={FiLogOut} accents={[FiAlertTriangle]} tone="amber" size="sm" />
         <p className="text-sm text-slate-600">
           Se abrirá el proceso de salida de <span className="font-semibold text-slate-900">{name}</span>: etapa operativa
-          (equipos y accesos), financiera (liquidación) y cierre del usuario. Sigue activo hasta el cierre.
+          (descargo de herramientas de trabajo) y cierre del usuario. Sigue activo hasta el cierre.
         </p>
       </div>
       <fieldset className="mt-5">

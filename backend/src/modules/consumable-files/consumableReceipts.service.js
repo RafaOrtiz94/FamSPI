@@ -38,7 +38,7 @@ async function loadByToken(token) {
   if (!/^[A-Za-z0-9_-]{20,64}$/.test(String(token || ""))) throw buildError("Enlace invalido", { status: 404, code: "RECEIPT_NOT_FOUND" });
   const { rows } = await db.query(
     `SELECT r.id, r.dispatch_batch_id, r.status, r.receiver_name, r.notes, r.responded_at,
-            o.id AS order_id, o.period, o.requested_by, f.id AS file_id, f.process_name,
+            o.id AS order_id, o.order_number, o.period, o.requested_by, f.id AS file_id, f.process_name,
             COALESCE(f.metadata->'standalone'->>'client_name', f.metadata->'standalone'->>'contracting_entity') AS client_name
        FROM public.consumable_dispatch_receipts r
        JOIN public.consumable_orders o ON o.id = r.consumable_order_id
@@ -69,7 +69,7 @@ async function getPublicReceipt(token) {
     status: receipt.status,
     client_name: receipt.client_name,
     process_name: receipt.process_name,
-    order: `#${receipt.order_id} (${receipt.period})`,
+    order: `#${receipt.order_number ?? receipt.order_id} (${receipt.period})`,
     egreso_number: items[0]?.egreso_number || null,
     dispatch_date: items[0]?.dispatch_date || null,
     receiver_name: receipt.receiver_name,
@@ -93,6 +93,13 @@ async function describeReceivedDifferences(batchId, receivedLines) {
     [batchId],
   );
   const byId = new Map(rows.map((row) => [Number(row.id), row]));
+  // Lo recibido nunca supera lo enviado: si llego de mas, el cliente lo describe en las notas.
+  const over = receivedLines
+    .map((entry) => ({ line: byId.get(Number(entry?.id)), received: Number(entry?.received_units) }))
+    .find(({ line, received }) => line && Number.isFinite(received) && received > Number(line.units) + 0.0005);
+  if (over) {
+    throw buildError(`${over.line.item_name}: no puede llegar mas de lo enviado (${over.line.units}). Si llego de mas, describelo en las notas.`, { code: "RECEIVED_OVER_SENT" });
+  }
   const diffs = receivedLines
     .map((entry) => ({ line: byId.get(Number(entry?.id)), received: Number(entry?.received_units) }))
     .filter(({ line, received }) => line && Number.isFinite(received) && received >= 0 && received !== Number(line.units));
@@ -133,7 +140,7 @@ async function respondPublicReceipt({ token, decision, receiverName, receiverIdD
   await Promise.all(users.map((user) => notificationManager.sendNotification({
     userId: user.id,
     customTitle: discrepancy ? "Cliente reporta diferencia en entrega" : "Cliente confirmo la recepcion",
-    customMessage: `${receipt.client_name || receipt.process_name} · pedido #${receipt.order_id}: ${discrepancy ? cleanNotes : `recibido por ${name}`}`,
+    customMessage: `${receipt.client_name || receipt.process_name} · pedido #${receipt.order_number ?? receipt.order_id}: ${discrepancy ? cleanNotes : `recibido por ${name}`}`,
     type: discrepancy ? "warning" : "success",
     source: "consumable_files_receipt",
     priority: discrepancy ? 3 : 1,

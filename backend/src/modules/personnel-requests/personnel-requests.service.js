@@ -920,9 +920,20 @@ const provisionRequestDriveFolderAsync = async (requestId, positionTitle) => {
   }
 };
 
-async function createPersonnelRequest(data, userId) {
+// Roles que pueden abrir una vacante directa (sin solicitud de un jefe ni aprobacion previa).
+const DIRECT_VACANCY_ROLES = ['talento_humano', 'jefe_talento_humano', 'gerencia', 'gerencia_general', 'admin', 'administrador'];
+
+async function createPersonnelRequest(data, userId, userRole = null) {
     await ensurePersonnelProfileTables();
     await ensureCollaboratorTables();
+
+    const isDirectVacancy = Boolean(data?.direct_vacancy);
+    if (isDirectVacancy && !DIRECT_VACANCY_ROLES.includes(String(userRole || '').toLowerCase())) {
+        const error = new Error('Solo Talento Humano puede abrir una vacante directa');
+        error.statusCode = 403;
+        throw error;
+    }
+    const initialStatus = isDirectVacancy ? 'aprobada' : 'pendiente';
 
     const {
         position_title,
@@ -1034,7 +1045,7 @@ async function createPersonnelRequest(data, userId) {
     ) VALUES (
       $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
       $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
-      $21, $22, $23, $24, $25, $26, $27, 'pendiente'
+      $21, $22, $23, $24, $25, $26, $27, $28
     ) RETURNING *
   `;
 
@@ -1066,10 +1077,21 @@ async function createPersonnelRequest(data, userId) {
         normalizedUrgency,
         normalizedPriority,
         driveFolderId,
+        initialStatus,
     ];
 
     const result = await db.query(insertQuery, values);
     const request = result.rows[0];
+
+    if (isDirectVacancy) {
+        await recordPersonnelRequestHistory(request.id, {
+            previousStatus: 'pendiente',
+            newStatus: 'aprobada',
+            changedBy: userId,
+            notes: 'Vacante abierta directamente por Talento Humano (sin solicitud previa)',
+            metadata: { direct_vacancy: true },
+        });
+    }
 
     // Registrar en auditoría
     await logAction({
@@ -1084,11 +1106,12 @@ async function createPersonnelRequest(data, userId) {
             urgency_level: normalizedUrgency,
             quantity: normalizedQuantity,
             async_drive_provision: true,
+            direct_vacancy: isDirectVacancy,
         }
     });
 
-    // Notificar a Talento Humano + Gerencia (usuarios especificos)
-    await notifyHRNewRequest(request, user);
+    // Notificar a Talento Humano + Gerencia (usuarios especificos). La vacante directa la abre TH: no hay nada que revisar.
+    if (!isDirectVacancy) await notifyHRNewRequest(request, user);
 
     // Fire-and-forget para evitar bloqueo de la solicitud.
     void provisionRequestDriveFolderAsync(request.id, position_title);

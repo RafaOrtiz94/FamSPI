@@ -43,3 +43,25 @@ test("el CRM sigue respondiendo aunque falte una parte (p. ej. planes de cuenta 
   expect(r.leads).toMatchObject({ total: 4, conversion_pct: 25 });
   expect(r.leads.by_status[0].label).toBe("Nuevos");
 });
+
+describe("getConsumableLeadTimes (informe de tiempos a medida)", () => {
+  const OPS = { role: "jefe_operaciones" };
+  const row = (id, client, days, end = true) => ({ id, order_number: id, file_id: "f", process_name: "P", client_name: client,
+    requester_name: "Ana", start_at: "2026-11-01T10:00:00Z", end_at: end ? "2026-11-03T10:00:00Z" : null, start_month: "2026-11", days });
+
+  test("agrupa por cliente con promedio, mediana y abiertos", async () => {
+    db.query.mockResolvedValueOnce({ rows: [row(1, "HGP", 2), row(2, "HGP", 4), row(3, "HGP", 9, false), row(4, "SOLCA", 1)] });
+    const r = await svc.getConsumableLeadTimes({ from: "egreso", to: "dispatched", groupBy: "client", dateFrom: "2026-11-01", dateTo: "2026-11-30", user: OPS });
+    expect(r.summary).toMatchObject({ orders: 4, completed: 3, open: 1, max_days: 4, oldest_open_days: 9 });
+    expect(r.groups.find((g) => g.label === "HGP")).toMatchObject({ orders: 3, completed: 2, avg_days: 3, open: 1 });
+    expect(db.query.mock.calls[0][0]).toMatch(/COALESCE\(ed\.doc_date, sh\.egreso_at\)/);
+    expect(db.query.mock.calls[0][1]).toEqual(["2026-11-01", "2026-11-30", null]);
+  });
+
+  test("rechaza hitos al reves y roles sin permiso", async () => {
+    await expect(svc.getConsumableLeadTimes({ from: "received", to: "created", user: OPS })).rejects.toMatchObject({ status: 400 });
+    await expect(svc.getConsumableLeadTimes({ user: { role: "comercial" } })).rejects.toMatchObject({ status: 403 });
+    db.query.mockResolvedValueOnce({ rows: [] });
+    await expect(svc.getConsumableLeadTimes({ user: { role: "gerencia_general" } })).resolves.toBeDefined();
+  });
+});

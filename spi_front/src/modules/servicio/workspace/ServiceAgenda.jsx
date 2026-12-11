@@ -38,6 +38,18 @@ const inputClass = "mt-1 w-full rounded-xl border px-3 py-2 text-sm outline-none
 const inputStyle = { borderColor: "var(--st-border)", color: "var(--st-text)", background: "var(--st-surface)" };
 
 /** Modal para bloquear un día o agendar una actividad manual (servicio.cronograma_actividades_tecnicas). */
+// Resultado registrado por el técnico: marca visible en el calendario.
+const EXECUTION_MARK = {
+  realizada: { symbol: "✓", label: "Realizada" },
+  no_realizada: { symbol: "!", label: "No realizada" },
+  reprogramada: { symbol: "↻", label: "Reprogramada" },
+  cancelada: { symbol: "✕", label: "Cancelada" },
+};
+const executionMark = (event) =>
+  event?.reschedule_target
+    ? { symbol: "↻", label: "Reprogramada para este día · pendiente de aprobación" }
+    : EXECUTION_MARK[String(event?.execution_status || "").toLowerCase()] || null;
+
 const NewActivityModal = ({ open, onClose, onCreated, team, isLead, defaultDate, userId }) => {
   const { showToast } = useUI();
   const [form, setForm] = useState({ activity_date: defaultDate, title: "", notes: "", user_id: "" });
@@ -262,11 +274,12 @@ const ServiceAgenda = () => {
                         const meta = categoryOf(event);
                         const tone = scope === "team" ? teamColor(event) : TONE_STYLE[meta.tone];
                         const Icon = meta.Icon;
+                        const mark = executionMark(event);
                         return (
                           <button
                             key={event.id}
                             type="button"
-                            title={`${event.title}${event.user_name ? ` · ${event.user_name}` : ""}`}
+                            title={`${event.title}${event.user_name ? ` · ${event.user_name}` : ""}${mark ? ` · ${mark.label}` : ""}`}
                             onClick={(e) => {
                               e.stopPropagation();
                               setSelected(activityFromEvent(event));
@@ -275,7 +288,8 @@ const ServiceAgenda = () => {
                             style={{ background: tone.soft, color: tone.color }}
                           >
                             <Icon size={10} className="shrink-0" />
-                            <span className="truncate">{scope === "team" && event.user_name ? event.user_name.split(" ")[0] : meta.short}</span>
+                            <span className={`truncate ${mark?.symbol === "✕" ? "line-through opacity-70" : ""}`}>{scope === "team" && event.user_name ? event.user_name.split(" ")[0] : meta.short}</span>
+                            {mark ? <span className="ml-auto shrink-0 font-bold" aria-label={mark.label}>{mark.symbol}</span> : null}
                           </button>
                         );
                       })}
@@ -296,7 +310,7 @@ const ServiceAgenda = () => {
                 <p className="mb-1.5 text-xs font-semibold first-letter:uppercase" style={{ color: key === today ? "var(--st-accent)" : "var(--st-text-muted)" }}>{formatDayLong(key)}</p>
                 <div className="space-y-2">
                   {list.map((event, i) => (
-                    <ActivityCard key={event.id} meta={categoryOf(event)} accent={scope === "team" ? teamColor(event) : null} title={event.title} subtitle={event.user_name} index={i} compact onOpen={() => setSelected(activityFromEvent(event))} />
+                    <ActivityCard key={event.id} meta={categoryOf(event)} accent={scope === "team" ? teamColor(event) : null} title={event.title} subtitle={[event.user_name, executionMark(event)?.label].filter(Boolean).join(" · ")} index={i} compact onOpen={() => setSelected(activityFromEvent(event))} />
                   ))}
                 </div>
               </div>
@@ -310,7 +324,7 @@ const ServiceAgenda = () => {
           {dayEvents.length ? (
             <div className="space-y-2">
                 {dayEvents.map((event, i) => (
-                <ActivityCard key={event.id} meta={categoryOf(event)} accent={scope === "team" ? teamColor(event) : null} title={event.title} subtitle={event.user_name || categoryOf(event).short} index={i} onOpen={() => setSelected(activityFromEvent(event))} />
+                <ActivityCard key={event.id} meta={categoryOf(event)} accent={scope === "team" ? teamColor(event) : null} title={event.title} subtitle={[event.user_name || categoryOf(event).short, executionMark(event)?.label].filter(Boolean).join(" · ")} index={i} onOpen={() => setSelected(activityFromEvent(event))} />
               ))}
             </div>
           ) : (

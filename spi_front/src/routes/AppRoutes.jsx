@@ -144,6 +144,7 @@ const CrmReportsPage       = lazy(() => import("../modules/crm-fam/pages/CrmRepo
 const CrmSettingsPage      = lazy(() => import("../modules/crm-fam/pages/CrmSettingsPage"));
 const CrmCampaignsPage     = lazy(() => import("../modules/crm-fam/pages/CrmCampaignsPage"));
 const CrmShell             = lazy(() => import("../modules/crm-fam/pages/CrmShell"));
+const CrmPlansPage         = lazy(() => import("../modules/crm-fam/pages/PlansPage"));
 const WorkManagementPage   = lazy(() => import("../modules/work-management/pages/WorkManagementPage"));
 
 const AllNotificationsPage    = lazy(() => import("../modules/notifications/pages/AllNotificationsPage"));
@@ -886,6 +887,7 @@ const AppRoutes = () => {
               <Route path="/dashboard/crm-fam/contacts"                     element={<ContactsPage />} />
               <Route path="/dashboard/crm-fam/leads"                        element={<LeadsPage />} />
               <Route path="/dashboard/crm-fam/opportunities"                element={<CrmOpportunitiesPage />} />
+              <Route path="/dashboard/crm-fam/plans"                        element={<CrmPlansPage />} />
               <Route path="/dashboard/crm-fam/opportunities/:id"            element={<OpportunityDetailPage />} />
               <Route path="/dashboard/crm-fam/opportunities/:opportunityId/blue-sheet" element={<BlueSheetPage />} />
               <Route path="/dashboard/crm-fam/activities"                   element={<CrmActivitiesPage />} />

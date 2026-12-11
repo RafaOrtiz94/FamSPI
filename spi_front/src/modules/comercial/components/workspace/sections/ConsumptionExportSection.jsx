@@ -40,7 +40,7 @@ const toNumber = (value) => {
 };
 
 const formatNumber = (value) =>
- toNumber(value).toLocaleString("es-EC", { maximumFractionDigits: 2 });
+ toNumber(value).toLocaleString("es-EC", { maximumFractionDigits: 0 });
 
 const hasPositive = (value) => toNumber(value) > 0;
 

@@ -3,7 +3,7 @@ const calculators = require("./crm.calculators");
 const notificationsService = require("../notifications/notifications.service");
 const { ensureFolderPath, uploadFileToDrive } = require("../../utils/drive");
 const { MANAGER_OR_ADMIN_ROLES, SOLD_STAGES_SQL } = require("./crm.constants");
-const { ensureLinkColumns } = require("./crmPurchaseSync.service");
+const { ensureLinkColumns, ensureAccountForClientRequest } = require("./crmPurchaseSync.service");
 const fieldFlags = require("./crmBlueSheetFieldFlags");
 
 const notImplemented = (name) => Promise.reject(Object.assign(new Error(`${name}: Not implemented`), { status: 501 }));
@@ -607,15 +607,10 @@ const PLAN_SELECT = `
     FROM crm.crm_account_plans p
     LEFT JOIN public.users u ON u.id = p.seller_user_id`;
 
+// Quien ve la cuenta ve todos sus planes, cada uno con su avance (vendido vs. meta).
 const listAccountPlans = async (accountId, user) => {
   await getAccountById(accountId, user); // 404/403
-  const { rows } = await db.query(
-    `${PLAN_SELECT}
-      WHERE p.account_id = $1 AND p.deleted_at IS NULL
-      ORDER BY (p.status = 'active') DESC, p.period_start DESC NULLS LAST, p.created_at DESC`,
-    [accountId]
-  );
-  return rows;
+  return listPlansBoard(user, { status: 'all', accountId, scoped: false });
 };
 
 const getAccountPlan = async (accountId, planId) => {
@@ -695,21 +690,57 @@ const softDeleteAccountPlan = async (accountId, planId, user) => {
 const SOLD_CONDITION = `(o.status = 'won' OR (o.status = 'open' AND st.name IN ${SOLD_STAGES_SQL}))`;
 const SOLD_AMOUNT = `COALESCE(o.won_amount, o.estimated_amount, 0)`;
 
-// Planes de cuenta activos para el embudo: un plan vive años, asi que no pasa por las fases; se
-// muestra como una franja fija con su avance (vendido vs. meta) y el pipeline abierto de la cuenta.
+// Historia del plan: todas las oportunidades de la cuenta a lo largo del tiempo, marcando cuáles
+// cuentan para la meta (vendidas dentro del periodo, mismo criterio que listPlansBoard) y cuáles son
+// pipeline abierto. Fecha de referencia: cierre real, o estimado mientras siga abierta.
+const listAccountPlanOpportunities = async (accountId, planId, user) => {
+  await getAccountById(accountId, user); // 404/403
+  const plan = await getAccountPlan(accountId, planId); // 404
+  const IN_PLAN_PERIOD = `(($2::date IS NULL OR COALESCE(o.actual_close_date, o.estimated_close_date) >= $2::date)
+                     AND ($3::date IS NULL OR COALESCE(o.actual_close_date, o.estimated_close_date) <= $3::date))`;
+  const { rows } = await db.query(
+    `SELECT o.id, o.opportunity_code, o.name, o.status, o.estimated_amount, o.won_amount,
+            o.estimated_close_date, o.actual_close_date, o.created_at,
+            COALESCE(o.actual_close_date, o.estimated_close_date, o.created_at::date) AS event_date,
+            st.name AS stage_name, u.fullname AS owner_name, lr.reason_name AS lost_reason,
+            ${SOLD_AMOUNT}::numeric AS sold_value,
+            (${SOLD_CONDITION}) AS is_sold,
+            ${IN_PLAN_PERIOD} AS in_period,
+            (${SOLD_CONDITION} AND ${IN_PLAN_PERIOD}) AS counts_for_plan
+       FROM crm.crm_opportunities o
+       LEFT JOIN crm.crm_pipeline_stages st ON st.id = o.stage_id
+       LEFT JOIN public.users u ON u.id = o.owner_user_id
+       LEFT JOIN crm.crm_lost_reasons lr ON lr.id = o.lost_reason_id
+      WHERE o.account_id = $1 AND o.deleted_at IS NULL
+      ORDER BY COALESCE(o.actual_close_date, o.estimated_close_date, o.created_at::date) DESC, o.created_at DESC
+      LIMIT 300`,
+    [accountId, plan.period_start || null, plan.period_end || null]
+  );
+  return rows;
+};
+
+// Planes de cuenta con su avance (vendido vs. meta) y el pipeline abierto de la cuenta. Un plan vive
+// años, asi que no pasa por las fases: el embudo los muestra en una franja y "Planes" los reúne todos.
 // Manager ve todos; el resto, los planes donde es vendedor o propietario de la cuenta.
-const listActivePlansBoard = async (user) => {
+// status: 'active' | 'closed' | 'all'. accountId + scoped=false: planes de una cuenta ya autorizada.
+const PLAN_BOARD_STATUSES = new Set(['active', 'closed', 'all']);
+const listPlansBoard = async (user, { status = 'active', accountId = null, scoped = true } = {}) => {
   const params = [];
-  let scope = '';
-  if (!isManager(user)) {
+  const where = ['p.deleted_at IS NULL'];
+  const planStatus = PLAN_BOARD_STATUSES.has(status) ? status : 'active';
+  if (planStatus !== 'all') { params.push(planStatus); where.push(`p.status = $${params.length}`); }
+  if (accountId) { params.push(accountId); where.push(`p.account_id = $${params.length}`); }
+  if (scoped && !isManager(user)) {
     params.push(user.id);
-    scope = `AND (p.seller_user_id = $1 OR a.owner_user_id = $1)`;
+    where.push(`(p.seller_user_id = $${params.length} OR a.owner_user_id = $${params.length})`);
   }
+  const scope = `AND ${where.join(' AND ')}`;
   const IN_PERIOD = `(p.period_start IS NULL OR COALESCE(o.actual_close_date, o.estimated_close_date) >= p.period_start)
                  AND (p.period_end IS NULL OR COALESCE(o.actual_close_date, o.estimated_close_date) <= p.period_end)`;
   const { rows } = await db.query(
-    `SELECT p.id, p.account_id, p.name, p.period_start, p.period_end, p.target_amount, p.seller_user_id, p.created_at,
-            u.fullname AS seller_name, a.account_name, a.classification AS account_classification,
+    `SELECT p.id, p.account_id, p.name, p.period_start, p.period_end, p.target_amount, p.seller_user_id, p.status, p.notes,
+            p.created_at, p.updated_at, u.fullname AS seller_name, a.account_name, a.classification AS account_classification,
+            a.city AS account_city, a.owner_user_id AS account_owner_user_id,
             COALESCE(s.sold_amount, 0)::numeric AS sold_amount, COALESCE(s.sold_count, 0)::int AS sold_count,
             COALESCE(s.open_amount, 0)::numeric AS open_amount, COALESCE(s.open_count, 0)::int AS open_count
        FROM crm.crm_account_plans p
@@ -724,9 +755,9 @@ const listActivePlansBoard = async (user) => {
            LEFT JOIN crm.crm_pipeline_stages st ON st.id = o.stage_id
           WHERE o.account_id = p.account_id AND o.deleted_at IS NULL
        ) s ON true
-      WHERE p.deleted_at IS NULL AND p.status = 'active' ${scope}
-      ORDER BY p.period_end ASC NULLS LAST, a.account_name ASC
-      LIMIT 200`,
+      WHERE true ${scope}
+      ORDER BY ${accountId ? "(p.status = 'active') DESC, p.period_start DESC NULLS LAST, p.created_at DESC" : 'p.period_end ASC NULLS LAST, a.account_name ASC'}
+      LIMIT 500`,
     params
   );
   return rows.map((r) => {
@@ -739,9 +770,12 @@ const listActivePlansBoard = async (user) => {
       open_amount: Number(r.open_amount || 0),
       remaining_amount: Math.max(target - sold, 0),
       progress_pct: target > 0 ? Math.min(100, Math.round((sold / target) * 100)) : null,
+      // Sin tope: un plan puede superar su meta (120 %).
+      achieved_pct: target > 0 ? Math.round((sold / target) * 100) : null,
     };
   });
 };
+const listActivePlansBoard = (user) => listPlansBoard(user, { status: 'active' });
 
 const getAccountSalesStats = async (id, user, planId) => {
   const account = await getAccountById(id, user); // throws 404/403
@@ -1665,8 +1699,8 @@ const convertLead = async (id, { create_account, account_data = {}, create_conta
     let contact_id = null;
     if (create_contact) {
       const conRes = await client.query(
-        `INSERT INTO crm.crm_contacts (account_id, first_name, last_name, job_title, email, phone, owner_user_id, created_by, updated_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8) RETURNING id`,
+        `INSERT INTO crm.crm_contacts (account_id, first_name, last_name, job_title, email, phone, created_by, updated_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$7) RETURNING id`,
         [
           account_id,
           contact_data.first_name || lead.first_name || null,
@@ -1674,7 +1708,6 @@ const convertLead = async (id, { create_account, account_data = {}, create_conta
           contact_data.job_title || lead.job_title || null,
           contact_data.email || lead.email || null,
           contact_data.phone || lead.phone || null,
-          contact_data.owner_user_id || lead.owner_user_id || user.id,
           user.id,
         ]
       );
@@ -1688,17 +1721,20 @@ const convertLead = async (id, { create_account, account_data = {}, create_conta
     if (create_opportunity) {
       const opp_code = await _genCode(client, 'crm.crm_opportunities', 'opportunity_code', 'CRM-OPP');
       const oppRes = await client.query(
-        `INSERT INTO crm.crm_opportunities (opportunity_code, account_id, contact_id, name, estimated_value, source, owner_user_id, created_by, updated_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8) RETURNING id`,
+        `INSERT INTO crm.crm_opportunities (opportunity_code, account_id, primary_contact_id, name, estimated_amount, source, owner_user_id, created_by, updated_by, stage_id, lead_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,
+                 COALESCE($9::uuid, (SELECT id FROM crm.crm_pipeline_stages WHERE is_active ORDER BY order_index LIMIT 1)), $10) RETURNING id`,
         [
           opp_code,
           account_id,
           contact_id,
           opportunity_data.name || lead.company_name || null,
-          opportunity_data.estimated_value || lead.estimated_value || null,
+          opportunity_data.estimated_amount || opportunity_data.estimated_value || lead.estimated_value || null,
           opportunity_data.source || lead.source || null,
           opportunity_data.owner_user_id || lead.owner_user_id || user.id,
           user.id,
+          opportunity_data.stage_id || null,
+          id,
         ]
       );
       opportunity_id = oppRes.rows[0].id;
@@ -1823,10 +1859,13 @@ const listOpportunities = async ({ status, stage_id, owner_user_id, account_id, 
     LEFT JOIN crm.crm_blue_sheets bs ON bs.account_id = o.account_id AND bs.deleted_at IS NULL
     LEFT JOIN crm.crm_lost_reasons lr ON lr.id = o.lost_reason_id
     LEFT JOIN LATERAL (
-      -- Plan de cuenta activo al que aporta la oportunidad (prefiere el del mismo vendedor).
+      -- Plan de cuenta activo al que aporta la oportunidad: primero el que cubre su fecha de cierre
+      -- (mismo criterio que el avance del plan), luego el del mismo vendedor.
       SELECT p.id, p.name FROM crm.crm_account_plans p
        WHERE p.account_id = o.account_id AND p.deleted_at IS NULL AND p.status = 'active'
-       ORDER BY (p.seller_user_id = o.owner_user_id) DESC NULLS LAST, p.period_start DESC NULLS LAST, p.created_at DESC
+       ORDER BY ((p.period_start IS NULL OR COALESCE(o.actual_close_date, o.estimated_close_date) >= p.period_start)
+                 AND (p.period_end IS NULL OR COALESCE(o.actual_close_date, o.estimated_close_date) <= p.period_end)) DESC NULLS LAST,
+                (p.seller_user_id = o.owner_user_id) DESC NULLS LAST, p.period_start DESC NULLS LAST, p.created_at DESC
        LIMIT 1
     ) pl ON true
     WHERE ${where}
@@ -1916,7 +1955,7 @@ const promoteLeadToOpportunity = async (leadId, data, user) => {
       lead_id: leadId,
       owner_user_id: lead.owner_user_id,
       stage_id: stageRows[0]?.id || null,
-      account_id: data?.account_id || null,
+      account_id: data?.account_id || lead.converted_account_id || null,
       estimated_amount: data?.estimated_amount || null,
       probability_override: data?.probability_override || null,
       estimated_close_date: data?.estimated_close_date || null,
@@ -3061,6 +3100,8 @@ const createActivity = async (data, user) => {
      data.owner_user_id||user.id, data.visit_log_id || null, user.id]
   );
   const activity = rows[0];
+  // "Ya ocurrió": se guarda directamente como completada con su resultado (sin evento de calendario).
+  if (data.completed) return applyActivityOutcome(activity, data, user);
   if (activity.scheduled_at) {
     const calendarSync = await syncActivityToCalendar(activity.id);
     if (calendarSync) Object.assign(activity, calendarSync);
@@ -3121,7 +3162,7 @@ const updateActivity = async (id, data, user) => {
   return activity;
 };
 
-const completeActivity = async (id, { outcome_notes, outcome_rating, outcome, next_step } = {}, user) => {
+const completeActivity = async (id, data = {}, user) => {
   await ensureActivityFollowupSchema();
   const { rows: cur } = await db.query(
     `SELECT
@@ -3147,21 +3188,98 @@ const completeActivity = async (id, { outcome_notes, outcome_rating, outcome, ne
   ) {
     throw mkErr('Las visitas del cronograma solo se marcan como realizadas desde Asistencia', 400);
   }
+  return applyActivityOutcome({ id, ...cur[0] }, data, user);
+};
+
+// ─── Resultado de una actividad ──────────────────────────────────────────────
+// Lo comparten el cierre en el CRM, "registrar algo que ya ocurrió" y la salida de una visita en
+// Asistencia. Campos: outcome_rating (1-5, "cómo te fue"), achievements (lo que se consiguió, textos
+// del catálogo del front), outcome (texto libre), outcome_notes (detalle), next_step y follow_up
+// ({ activity_type, scheduled_at, subject }) que agenda la siguiente actividad de la misma cuenta.
+const FOLLOW_UP_TYPES = new Set(['llamada', 'reunion', 'email', 'visita', 'demo', 'propuesta', 'seguimiento', 'tarea']);
+const normalizeActivityOutcome = (data = {}) => {
+  const raw = data.outcome_rating;
+  const rating = raw === undefined || raw === null || raw === '' ? null : Number(raw);
+  if (rating !== null && (!Number.isInteger(rating) || rating < 1 || rating > 5)) {
+    throw mkErr('La calificación de la visita va de 1 a 5', 400);
+  }
+  const achievements = (Array.isArray(data.achievements) ? data.achievements : [])
+    .map((a) => String(a || '').trim().slice(0, 120)).filter(Boolean).slice(0, 12);
+  const text = String(data.outcome || '').trim();
+  const outcome = [achievements.join(' · '), text].filter(Boolean).join('\n').slice(0, 4000) || null;
+  const notes = String(data.outcome_notes || '').trim().slice(0, 4000) || null;
+  const next = String(data.next_step || '').trim().slice(0, 1000) || null;
+  return { rating, outcome, notes, next_step: next };
+};
+
+const applyActivityOutcome = async (activity, data = {}, user) => {
+  const o = normalizeActivityOutcome(data);
+  if (!o.outcome && o.rating === null) throw mkErr('Registra qué se consiguió o cómo te fue', 400);
   const { rows } = await db.query(
     `UPDATE crm.crm_activities
         SET status='completed',
             completed_at=COALESCE(completed_at, now()),
-            outcome_notes=$2,
-            outcome_rating=$3,
-            outcome=$4,
+            outcome_rating=$2,
+            outcome=$3,
+            outcome_notes=$4,
             next_step=$5,
             updated_by=$6,
             updated_at=now()
       WHERE id=$1
       RETURNING *`,
-    [id, outcome_notes||null, outcome_rating||null, outcome||null, next_step||null, user.id]
+    [activity.id, o.rating, o.outcome, o.notes, o.next_step, user.id]
   );
-  return rows[0];
+  const saved = rows[0];
+  const fu = data.follow_up;
+  if (!fu || !fu.scheduled_at) return saved;
+  const type = FOLLOW_UP_TYPES.has(fu.activity_type) ? fu.activity_type : 'seguimiento';
+  const followUp = await createActivity({
+    activity_type: type,
+    subject: String(fu.subject || '').trim().slice(0, 255) || `Seguimiento: ${String(saved.subject || '').slice(0, 230)}`,
+    description: o.next_step,
+    scheduled_at: fu.scheduled_at,
+    account_id: saved.account_id,
+    opportunity_id: saved.opportunity_id,
+    contact_id: saved.contact_id,
+    owner_user_id: saved.owner_user_id || user.id,
+  }, user);
+  return { ...saved, follow_up_activity: followUp };
+};
+
+// Salida de una visita en Asistencia con "¿cómo te fue?". Si la visita es del cronograma cierra
+// su actividad; si no (visita de emergencia o sin cronograma), crea la visita en la cuenta CRM del
+// cliente. Nunca bloquea la marcación: quien llama captura los errores.
+const recordVisitOutcomeFromAttendance = async ({ activityId = null, clientRequestId = null, visitLogId = null, visitedAt = null, outcome = {} }, user) => {
+  await ensureActivityFollowupSchema();
+  let activity = null;
+  if (activityId) {
+    const { rows } = await db.query(
+      `SELECT id, subject, owner_user_id, account_id, opportunity_id, contact_id FROM crm.crm_activities WHERE id=$1 AND deleted_at IS NULL`,
+      [activityId],
+    );
+    activity = rows[0] || null;
+    if (activity && !activity.account_id && clientRequestId) {
+      const accountId = await ensureAccountForClientRequest(clientRequestId, { ownerUserId: user.id, actorUserId: user.id });
+      if (accountId) {
+        await db.query(`UPDATE crm.crm_activities SET account_id=$2 WHERE id=$1 AND account_id IS NULL`, [activity.id, accountId]);
+        activity.account_id = accountId;
+      }
+    }
+  }
+  if (!activity) {
+    const accountId = clientRequestId ? await ensureAccountForClientRequest(clientRequestId, { ownerUserId: user.id, actorUserId: user.id }) : null;
+    if (!accountId) return null;
+    const { rows: acc } = await db.query(`SELECT account_name FROM crm.crm_accounts WHERE id=$1`, [accountId]);
+    const { rows } = await db.query(
+      `INSERT INTO crm.crm_activities (account_id, activity_type, subject, description, scheduled_at, owner_user_id, status, visit_log_id, source_module, created_by, updated_by)
+       VALUES ($1,'visita',$2,'Registrada desde Asistencia al salir del cliente.',$3,$4,'scheduled',$5,'attendance',$4,$4) RETURNING *`,
+      [accountId, `Visita a ${acc[0]?.account_name || 'cliente'}`.slice(0, 255), visitedAt || new Date(), user.id, visitLogId || null],
+    );
+    activity = rows[0];
+  } else if (visitLogId) {
+    await db.query(`UPDATE crm.crm_activities SET visit_log_id=COALESCE(visit_log_id,$2) WHERE id=$1`, [activity.id, visitLogId]);
+  }
+  return applyActivityOutcome(activity, outcome, user);
 };
 
 const softDeleteActivity = async (id, user) => {
@@ -3511,7 +3629,7 @@ module.exports = {
   // Accounts
   listAccounts, getAccountById, createAccount, updateAccount, softDeleteAccount, getAccountTimeline,
   getAccountSalesStats, mergeAccounts, getAccountDuplicateCandidates,
-  listAccountPlans, listActivePlansBoard, createAccountPlan, updateAccountPlan, softDeleteAccountPlan,
+  listAccountPlans, listAccountPlanOpportunities, listActivePlansBoard, listPlansBoard, createAccountPlan, updateAccountPlan, softDeleteAccountPlan,
   // Contacts
   listContacts, getContactById, createContact, updateContact, softDeleteContact,
   // Email campaigns
@@ -3554,7 +3672,7 @@ module.exports = {
   // Action Items
   listActionItems, createActionItem, updateActionItem, completeActionItem, softDeleteActionItem,
   // Activities
-  listActivities, createActivity, updateActivity, completeActivity, softDeleteActivity,
+  listActivities, createActivity, updateActivity, completeActivity, softDeleteActivity, recordVisitOutcomeFromAttendance,
   syncActivityCalendar,
   // Documents
   listDocuments, createDocument, uploadDocumentFile, softDeleteDocument,

@@ -164,7 +164,19 @@ const uploadMyDocument = async (req, res) => {
   }
 };
 
+// Documentos que faltan, vencieron, pidió TH o están por firmar (alarmas de Mi perfil e inicio).
+const getMyPendingDocuments = async (req, res) => {
+  try {
+    res.set("Cache-Control", "no-store");
+    const data = await require("../collaborators/collaboratorDocumentRequests.service").getPendingDocuments(req.user.id);
+    return res.json({ ok: true, data });
+  } catch (err) {
+    return res.status(500).json({ ok: false, message: "No se pudieron revisar tus documentos pendientes" });
+  }
+};
+
 module.exports = {
+  getMyPendingDocuments,
   getMine,
   createMine,
   getMyDocuments,

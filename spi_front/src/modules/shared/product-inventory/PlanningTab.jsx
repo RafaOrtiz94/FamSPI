@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { FiLoader } from "react-icons/fi";
 import { getProductInventoryPlanning } from "../../../core/api/productInventoryApi";
+import { fmtQty } from "../consumables/UnitEquivalence";
 
-const fmt = (value) => Number(value || 0).toLocaleString("es-EC", { maximumFractionDigits: 2 });
+const fmt = fmtQty;
 const fmtDay = (value) => (value ? new Date(`${String(value).slice(0, 10)}T00:00:00`).toLocaleDateString("es-EC") : "—");
 
 const COVERAGE = {

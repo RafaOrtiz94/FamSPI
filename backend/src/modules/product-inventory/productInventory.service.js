@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const db = require("../../config/db");
 const { parseInventoryCsv } = require("./productInventory.parser");
 
@@ -117,6 +118,34 @@ async function applyCatalogLinks(client, importId) {
   );
 }
 
+// Serializa cargas CSV y sincronizaciones de Silver (una sola foto vigente).
+const SNAPSHOT_LOCK = 3830001;
+
+// Huella de la foto: mismas filas en cualquier orden => mismo hash. Sirve para no duplicar cargas identicas.
+function snapshotHash(rows) {
+  const lines = rows.map((row) => JSON.stringify(LOT_COLUMNS.map((col) => row[col] ?? null))).sort();
+  return crypto.createHash("sha256").update(lines.join("\n")).digest("hex");
+}
+
+// Guarda una foto completa como la vigente (CSV o sincronizacion). Requiere una transaccion abierta.
+async function insertSnapshot(client, rows, { fileName = null, userId = null, source }) {
+  await client.query("UPDATE public.product_inventory_imports SET is_current = FALSE WHERE is_current");
+  const { rows: [header] } = await client.query(
+    `INSERT INTO public.product_inventory_imports (file_name, uploaded_by, row_count, product_count, is_current, source, content_hash)
+     VALUES ($1, $2, $3, $4, TRUE, $5, $6)
+     RETURNING id, file_name, uploaded_by, uploaded_at, row_count, product_count, source`,
+    [fileName, userId, rows.length, summarizeProducts(rows).size, source, snapshotHash(rows)],
+  );
+  const arrays = LOT_COLUMNS.map((col) => rows.map((row) => row[col]));
+  await client.query(
+    `INSERT INTO public.product_inventory_lots (import_id, ${LOT_COLUMNS.join(", ")})
+     SELECT $1, * FROM UNNEST(${LOT_TYPES.map((t, i) => `$${i + 2}::${t}[]`).join(", ")})`,
+    [header.id, ...arrays],
+  );
+  await applyCatalogLinks(client, header.id);
+  return header;
+}
+
 async function previewImport({ fileBase64 }) {
   const { rows, errors } = parseUpload(fileBase64);
   const after = summarizeProducts(rows);
@@ -145,6 +174,7 @@ async function confirmImport({ fileBase64, fileName, acknowledgeWarnings = false
   const client = await db.getClient();
   try {
     await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock($1)", [SNAPSHOT_LOCK]);
     const currentRows = await getCurrentRows(client);
     const before = summarizeProducts(currentRows);
     const warnings = importWarnings({
@@ -153,20 +183,7 @@ async function confirmImport({ fileBase64, fileName, acknowledgeWarnings = false
     if (warnings.length && !acknowledgeWarnings) {
       throw buildError("El archivo tiene advertencias: revisalas y confirma de forma explicita", { status: 409, code: "IMPORT_WARNINGS", details: { warnings } });
     }
-    await client.query("UPDATE public.product_inventory_imports SET is_current = FALSE WHERE is_current");
-    const { rows: [header] } = await client.query(
-      `INSERT INTO public.product_inventory_imports (file_name, uploaded_by, row_count, product_count, is_current)
-       VALUES ($1, $2, $3, $4, TRUE)
-       RETURNING id, file_name, uploaded_by, uploaded_at, row_count, product_count`,
-      [fileName || null, user.id, rows.length, after.size],
-    );
-    const arrays = LOT_COLUMNS.map((col) => rows.map((row) => row[col]));
-    await client.query(
-      `INSERT INTO public.product_inventory_lots (import_id, ${LOT_COLUMNS.join(", ")})
-       SELECT $1, * FROM UNNEST(${LOT_TYPES.map((t, i) => `$${i + 2}::${t}[]`).join(", ")})`,
-      [header.id, ...arrays],
-    );
-    await applyCatalogLinks(client, header.id);
+    const header = await insertSnapshot(client, rows, { fileName, userId: user.id, source: "csv" });
     await client.query("COMMIT");
     return { import: header, diff: diffProducts(before, after) };
   } catch (error) {
@@ -580,23 +597,38 @@ async function setGroupExcluded({ group, excluded, user }) {
 }
 
 // Vigencia de la carga actual: desactualizada si no se cargo hoy.
+// Vigencia de la foto. CSV: vale el dia de la carga. Silver: uploaded_at se renueva en cada sincronizacion,
+// asi que se considera vieja si pasan SYNC_STALE_MINUTES sin noticias del agente.
+const SYNC_STALE_MINUTES = 30;
+const UPLOADER_NAME_SQL = "COALESCE(u.fullname, u.name, CASE WHEN i.source = 'oracle_sync' THEN 'Silver (automático)' END)";
+
 async function getStatus() {
-  const { rows } = await db.query(
-    `SELECT i.uploaded_at, i.product_count, COALESCE(u.fullname, u.name) AS uploaded_by_name,
-            ((NOW() AT TIME ZONE $1)::date - (i.uploaded_at AT TIME ZONE $1)::date)::int AS age_days
-       FROM public.product_inventory_imports i
-       LEFT JOIN public.users u ON u.id = i.uploaded_by
-      WHERE i.is_current`,
-    [TIME_ZONE],
-  );
-  if (!rows[0]) return { has_import: false, stale: true, age_days: null };
-  return { has_import: true, stale: rows[0].age_days > 0, ...rows[0] };
+  const [{ rows }, { rows: [sync] }] = await Promise.all([
+    db.query(
+      `SELECT i.uploaded_at, i.product_count, i.source, ${UPLOADER_NAME_SQL} AS uploaded_by_name,
+              ((NOW() AT TIME ZONE $1)::date - (i.uploaded_at AT TIME ZONE $1)::date)::int AS age_days,
+              FLOOR(EXTRACT(EPOCH FROM (NOW() - i.uploaded_at)) / 60)::int AS age_minutes
+         FROM public.product_inventory_imports i
+         LEFT JOIN public.users u ON u.id = i.uploaded_by
+        WHERE i.is_current`,
+      [TIME_ZONE],
+    ),
+    db.query(
+      `SELECT last_attempt_at, last_result, last_message, warnings, extracted_at
+         FROM public.product_inventory_sync_state WHERE id = 1`,
+    ),
+  ]);
+  const syncInfo = sync || null;
+  if (!rows[0]) return { has_import: false, stale: true, age_days: null, sync: syncInfo };
+  const current = rows[0];
+  const stale = current.source === "oracle_sync" ? current.age_minutes > SYNC_STALE_MINUTES : current.age_days > 0;
+  return { has_import: true, stale, ...current, sync: syncInfo };
 }
 
 async function listImports() {
   const { rows } = await db.query(
-    `SELECT i.id, i.file_name, i.uploaded_at, i.row_count, i.product_count, i.is_current,
-            COALESCE(u.fullname, u.name) AS uploaded_by_name
+    `SELECT i.id, i.file_name, i.uploaded_at, i.row_count, i.product_count, i.is_current, i.source,
+            ${UPLOADER_NAME_SQL} AS uploaded_by_name
        FROM public.product_inventory_imports i
        LEFT JOIN public.users u ON u.id = i.uploaded_by
       ORDER BY i.uploaded_at DESC
@@ -625,14 +657,49 @@ async function listKitOpenings() {
       ORDER BY o.opened_at DESC
       LIMIT 100`,
   );
+  // Aperturas registradas en Silver (transformaciones SA 002, ADR-005 fase 3): son la fuente; tambien verifican
+  // las declaradas en SPI (misma clave de kit entre 3 dias antes y 7 despues = reflejada en el ERP).
+  const { rows: silver } = await db.query(
+    `SELECT d.id AS doc_id, d.doc_type || ' ' || d.doc_number AS egreso_number, d.doc_date AS opened_at, d.transformation_ref,
+            l.product_code AS kit_product_code, SUM(l.quantity)::float AS kits_opened, c.name AS catalog_name,
+            (SELECT MAX(r.kit_loose_total)::float FROM public.erp_unit_ratios r WHERE r.kit_code = l.product_code) AS loose_per_kit,
+            (SELECT string_agg(r.product_code, ', ' ORDER BY r.product_code) FROM public.erp_unit_ratios r WHERE r.kit_code = l.product_code) AS unit_product_code
+       FROM public.erp_dispatch_docs d
+       JOIN public.erp_dispatch_doc_lines l ON l.doc_id = d.id
+       LEFT JOIN public.catalog_consumables c ON c.id = l.catalog_consumable_id
+      WHERE d.transaction_code = '002' AND d.status = 'VG' AND d.doc_date > NOW() - INTERVAL '60 days'
+      GROUP BY d.id, l.product_code, c.name
+      ORDER BY d.doc_date DESC
+      LIMIT 100`,
+  ).catch(() => ({ rows: [] })); // sin la migracion 384 no hay transformaciones
+  const reflectedInSilver = (row) => silver.some((t) => t.kit_product_code === row.kit_product_code
+    && new Date(t.opened_at) >= new Date(new Date(row.opened_at).getTime() - 3 * 86400000)
+    && new Date(t.opened_at) <= new Date(new Date(row.opened_at).getTime() + 7 * 86400000));
   // pendiente: aun no hay CSV posterior; reflejado: en el CSV posterior el kit bajo al menos lo convertido;
   // revisar: hay CSV posterior y el kit no bajo (la conversion no se hizo en el ERP o entro compra).
-  return rows.map((row) => ({
+  const spi = rows.map((row) => ({
     ...row,
-    erp_status: row.pending_erp ? "pending"
+    source: "spi",
+    erp_status: reflectedInSilver(row) ? "reflected" : row.pending_erp ? "pending"
       : row.kit_stock_before === null || row.kit_stock_before === undefined
         || Number(row.kit_stock_now || 0) <= Number(row.kit_stock_before) - Number(row.kits_opened) + 0.0005 ? "reflected" : "check",
   }));
+  const fromSilver = silver.map((t) => ({
+    id: `silver-${t.doc_id}-${t.kit_product_code}`,
+    source: "silver",
+    kit_product_code: t.kit_product_code,
+    unit_product_code: t.unit_product_code || null,
+    kits_opened: t.kits_opened,
+    units_per_kit: t.loose_per_kit,
+    units_left: t.loose_per_kit ? Math.round(t.kits_opened * t.loose_per_kit * 1000) / 1000 : null,
+    units_used: null,
+    opened_at: t.opened_at,
+    catalog_name: t.catalog_name,
+    opened_by_name: "Silver",
+    egreso_number: t.egreso_number,
+    erp_status: "reflected",
+  }));
+  return [...spi, ...fromSilver].sort((a, b) => new Date(b.opened_at) - new Date(a.opened_at));
 }
 
 // Empareja un codigo de unidad suelta con su kit: crea (o reutiliza) la version "unidad" de la familia
@@ -674,6 +741,12 @@ module.exports = {
   listKitOpenings,
   previewImport,
   confirmImport,
+  insertSnapshot,
+  snapshotHash,
+  getCurrentRows,
+  warehousesOf,
+  SNAPSHOT_LOCK,
+  LOT_COLUMNS,
   listCurrent,
   listImports,
   getStatus,

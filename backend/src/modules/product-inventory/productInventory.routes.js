@@ -14,8 +14,10 @@ const inventoryRoles = ["jefe_logistica", "logistica", "jefe_operaciones", "oper
 const readOnlyRoles = ["gerencia"]; // grupo: gerencia, gerencia_general, gerente_general...
 const readers = [...inventoryRoles, ...readOnlyRoles];
 
-// Excepcion: backoffice_comercial y jefe_financiero consultan existencias desde el Control de Consumibles.
-router.get("/by-catalog", verifyToken, requireRole([...inventoryRoles, "backoffice_comercial", "jefe_financiero"]), ctrl.getStockByCatalog);
+// Excepcion: comercial (asesores, jefe, backoffice), jefe_financiero y gerencia consultan existencias desde el
+// Control de Consumibles (decision 2026-12-10: ven el stock de bodega en "Consumo y saldos"). Solo cantidades,
+// lotes y vencimientos: este endpoint no devuelve costos.
+router.get("/by-catalog", verifyToken, requireRole([...readers, "comercial", "jefe_financiero"]), ctrl.getStockByCatalog);
 // backoffice_comercial carga el inventario del ERP antes de cada egreso (obligatorio, decision 2026-11-25).
 router.get("/status", verifyToken, requireRole([...inventoryRoles, "backoffice_comercial", ...readOnlyRoles]), ctrl.getStatus);
 router.post("/imports/preview", verifyToken, requireRole([...inventoryRoles, "backoffice_comercial"]), ctrl.previewImport);

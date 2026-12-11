@@ -111,7 +111,7 @@ async function searchDispatchesByLot({ lot }) {
   const { rows } = await db.query(
     `SELECT dl.lot, dl.lot_expires_at::text AS lot_expires_at, dl.sent_units::float AS sent_units,
             dl.dispatch_date::text AS dispatch_date, dl.egreso_number,
-            o.id AS order_id, o.period, f.id AS file_id, f.process_name,
+            o.id AS order_id, o.order_number, o.period, f.id AS file_id, f.process_name,
             COALESCE(cr.commercial_name, f.metadata->'standalone'->>'client_name', f.metadata->'standalone'->>'contracting_entity') AS client_name,
             l.item_name, u.fullname AS dispatched_by_name
        FROM public.consumable_dispatch_lines dl
@@ -140,20 +140,38 @@ async function getFileTimeline(fileId, { showMoney = false } = {}) {
        UNION ALL
        SELECT 'file_cancelled', f.updated_at, NULL, NULL, NULL FROM public.consumable_files f WHERE f.id = $1 AND f.status = 'cancelled'
        UNION ALL
-       SELECT 'order_submitted', COALESCE(o.submitted_at, o.created_at), u.fullname, 'Pedido #' || o.id || ' · ' || o.period, NULL
+       SELECT 'order_submitted', COALESCE(o.submitted_at, o.created_at), u.fullname, 'Pedido #' || COALESCE(o.order_number, o.id) || ' · ' || o.period, NULL
          FROM public.consumable_orders o LEFT JOIN public.users u ON u.id = o.requested_by WHERE o.consumable_file_id = $1
        UNION ALL
        SELECT 'order_approved', o.approved_at,
               CASE WHEN o.approved_by = o.requested_by THEN 'Automatico (sin excedente)' ELSE u.fullname END,
-              'Pedido #' || o.id || ' · ' || o.period || COALESCE(' · "' || o.extra_review_notes || '"', ''), NULL
+              'Pedido #' || COALESCE(o.order_number, o.id) || ' · ' || o.period || COALESCE(' · "' || o.extra_review_notes || '"', ''), NULL
          FROM public.consumable_orders o LEFT JOIN public.users u ON u.id = o.approved_by WHERE o.consumable_file_id = $1
        UNION ALL
-       SELECT 'order_cancelled', o.updated_at, NULL, 'Pedido #' || o.id || ' · ' || o.period, NULL
-         FROM public.consumable_orders o WHERE o.consumable_file_id = $1 AND o.status = 'cancelled'
+       SELECT 'order_cancel_requested', o.cancellation_requested_at, u.fullname,
+              'Pedido #' || COALESCE(o.order_number, o.id) || COALESCE(' · "' || o.cancellation_reason || '"', ''), NULL
+         FROM public.consumable_orders o LEFT JOIN public.users u ON u.id = o.cancellation_requested_by
+        WHERE o.consumable_file_id = $1 AND o.cancellation_requested_at IS NOT NULL
+          AND o.cancellation_requested_by IS DISTINCT FROM o.cancellation_reviewed_by
+       UNION ALL
+       SELECT CASE WHEN o.status = 'cancelled' THEN 'order_cancelled' ELSE 'order_cancel_rejected' END,
+              COALESCE(o.cancellation_reviewed_at, o.updated_at), u.fullname,
+              'Pedido #' || COALESCE(o.order_number, o.id) || ' · ' || o.period || COALESCE(' · "' || CASE WHEN o.cancellation_requested_by = o.cancellation_reviewed_by
+                THEN o.cancellation_reason ELSE o.cancellation_review_notes END || '"', ''), NULL
+         FROM public.consumable_orders o LEFT JOIN public.users u ON u.id = o.cancellation_reviewed_by
+        WHERE o.consumable_file_id = $1 AND (o.status = 'cancelled' OR o.cancellation_status = 'rejected')
+       UNION ALL
+       -- Egreso devuelto: sus lineas se anulan, pero el registro del egreso queda en el historial.
+       SELECT 'egreso', sh.egreso_at, u.fullname,
+              'Pedido #' || COALESCE(o.order_number, o.id) || ' · egreso ' || COALESCE(sh.egreso_number, '-') || ' (devuelto)', NULL
+         FROM public.consumable_dispatch_shipments sh
+         JOIN public.consumable_orders o ON o.id = sh.consumable_order_id
+         LEFT JOIN public.users u ON u.id = sh.egreso_by
+        WHERE o.consumable_file_id = $1 AND sh.status = 'returned'
        UNION ALL
        -- Con fila de despacho es un egreso de backoffice (flujo 2026-11-25); sin ella, un despacho anterior.
        SELECT CASE WHEN bool_or(sh.dispatch_batch_id IS NOT NULL) THEN 'egreso' ELSE 'dispatch' END, MIN(dl.dispatched_at), MAX(u.fullname),
-              'Pedido #' || MAX(o.id) || ' · egreso ' || COALESCE(MAX(dl.egreso_number), '-'), SUM(dl.sent_units)::float
+              'Pedido #' || MAX(COALESCE(o.order_number, o.id)) || ' · egreso ' || COALESCE(MAX(dl.egreso_number), '-'), SUM(dl.sent_units)::float
          FROM public.consumable_dispatch_lines dl
          JOIN public.consumable_orders o ON o.id = dl.consumable_order_id
          LEFT JOIN public.users u ON u.id = dl.dispatched_by
@@ -162,14 +180,14 @@ async function getFileTimeline(fileId, { showMoney = false } = {}) {
         GROUP BY COALESCE(dl.dispatch_batch_id::text, dl.id::text)
        UNION ALL
        SELECT 'shipped', sh.shipped_at, u.fullname,
-              'Pedido #' || sh.consumable_order_id || ' · egreso ' || COALESCE(sh.egreso_number, '-') || ' · envio ' || to_char(sh.ship_date, 'YYYY-MM-DD'), NULL
+              'Pedido #' || COALESCE(o.order_number, o.id) || ' · egreso ' || COALESCE(sh.egreso_number, '-') || ' · envio ' || to_char(sh.ship_date, 'YYYY-MM-DD'), NULL
          FROM public.consumable_dispatch_shipments sh
          JOIN public.consumable_orders o ON o.id = sh.consumable_order_id
          LEFT JOIN public.users u ON u.id = sh.shipped_by
         WHERE o.consumable_file_id = $1 AND sh.status = 'shipped'
        UNION ALL
        SELECT 'egreso_returned', sh.returned_at, u.fullname,
-              'Pedido #' || sh.consumable_order_id || ' · egreso ' || COALESCE(sh.egreso_number, '-') || ' · "' || sh.return_reason || '"', NULL
+              'Pedido #' || COALESCE(o.order_number, o.id) || ' · egreso ' || COALESCE(sh.egreso_number, '-') || ' · "' || sh.return_reason || '"', NULL
          FROM public.consumable_dispatch_shipments sh
          JOIN public.consumable_orders o ON o.id = sh.consumable_order_id
          LEFT JOIN public.users u ON u.id = sh.returned_by
@@ -192,16 +210,24 @@ async function getFileTimeline(fileId, { showMoney = false } = {}) {
          LEFT JOIN public.users u ON u.id = inv.invoiced_by WHERE o.consumable_file_id = $1
        UNION ALL
        SELECT 'receipt_' || r.status, r.responded_at, r.receiver_name || ' (cliente)',
-              'Pedido #' || r.consumable_order_id || COALESCE(' · ' || r.notes, ''), NULL
+              'Pedido #' || COALESCE(o.order_number, o.id) || COALESCE(' · ' || r.notes, ''), NULL
          FROM public.consumable_dispatch_receipts r
          JOIN public.consumable_orders o ON o.id = r.consumable_order_id
         WHERE o.consumable_file_id = $1 AND r.responded_at IS NOT NULL
        UNION ALL
-       SELECT 'receipt_' || r.resolution, r.resolved_at, u.fullname, 'Pedido #' || r.consumable_order_id || ' · ' || r.resolution_notes, NULL
+       SELECT 'receipt_' || r.resolution, r.resolved_at, u.fullname, 'Pedido #' || COALESCE(o.order_number, o.id) || ' · ' || r.resolution_notes, NULL
          FROM public.consumable_dispatch_receipts r
          JOIN public.consumable_orders o ON o.id = r.consumable_order_id
          LEFT JOIN public.users u ON u.id = r.resolved_by
         WHERE o.consumable_file_id = $1 AND r.resolved_at IS NOT NULL
+       UNION ALL
+       SELECT 'catalog_linked', (l.snapshot->'catalog_link'->>'at')::timestamptz, lu.fullname,
+              l.item_name || ' → ' || (l.snapshot->'catalog_link'->>'name')
+                || COALESCE(' (' || (l.snapshot->'catalog_link'->>'code') || ')', ''), NULL
+         FROM public.consumable_file_lines l
+         JOIN public.consumable_file_sections s ON s.id = l.consumable_file_section_id
+         LEFT JOIN public.users lu ON lu.id::text = l.snapshot->'catalog_link'->>'by'
+        WHERE s.consumable_file_id = $1 AND l.snapshot ? 'catalog_link'
        UNION ALL
        SELECT 'price_changed', pc.changed_at, u.fullname,
               l.item_name || ': ' || COALESCE(pc.old_price::numeric(14,2)::text, 'sin precio') || ' → ' || COALESCE(pc.new_price::numeric(14,2)::text, 'sin precio'), NULL

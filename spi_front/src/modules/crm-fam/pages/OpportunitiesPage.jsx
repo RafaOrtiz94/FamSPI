@@ -391,7 +391,7 @@ export default function OpportunitiesPage() {
   const { user } = useAuth();
   const { showToast } = useUI();
   const manager = isManager(user);
-  const [url, setUrl] = useUrlState({ view: "board", q: "", owner: "", stale: "", status: "open", sel: "", new: "", plan: "" });
+  const [url, setUrl] = useUrlState({ view: "board", q: "", owner: "", stale: "", status: "open", sel: "", new: "", plan: "", noacc: "" });
   const view = VIEWS.some((v) => v.value === url.view) ? url.view : "board";
   const [search, setSearch] = useUrlSearch(url.q, (q) => setUrl({ q }));
   const [stages, setStages] = useState([]);
@@ -436,8 +436,11 @@ export default function OpportunitiesPage() {
     && (!url.owner || String(o.owner_user_id) === url.owner)
     && (!url.stale || isStale(o))
     && (!url.plan || o.account_plan_id === url.plan)
+    && (!url.noacc || !o.account_id)
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  )), [allOpps, term, url.owner, url.stale, url.plan]);
+  )), [allOpps, term, url.owner, url.stale, url.plan, url.noacc]);
+  // Sin cuenta no suman a ningún plan de cuenta (típico de las que crean BC/compras sin RUC).
+  const noAccountCount = useMemo(() => allOpps.filter((o) => !o.account_id && o.status === "open").length, [allOpps]);
   const shownLeads = useMemo(() => leads.filter((l) => (
     (!term || matches(leadName(l)) || matches(l.company_name))
     && (!url.owner || String(l.owner_user_id) === url.owner)
@@ -467,8 +470,8 @@ export default function OpportunitiesPage() {
   const selOpp = selKind === "opp" ? allOpps.find((o) => o.id === selId) : null;
   const selLead = selKind === "lead" ? leads.find((l) => l.id === selId) : null;
   const select = (key) => setUrl({ sel: url.sel === key ? "" : key }, { replace: false });
-  const hasFilters = Boolean(url.q || url.owner || url.stale || url.plan);
-  const clearFilters = () => { setSearch(""); setUrl({ q: "", owner: "", stale: "", plan: "" }); };
+  const hasFilters = Boolean(url.q || url.owner || url.stale || url.plan || url.noacc);
+  const clearFilters = () => { setSearch(""); setUrl({ q: "", owner: "", stale: "", plan: "", noacc: "" }); };
 
   // Planes de cuenta activos: franja fija sobre el tablero (un plan dura años y no pasa por fases).
   const plansLoad = useLoad(() => fetchActiveAccountPlans(), [], { fallback: "No se pudieron cargar los planes de cuenta." });
@@ -537,11 +540,21 @@ export default function OpportunitiesPage() {
           <Btn icon={FiAlertTriangle} onClick={() => setUrl({ stale: "1" })}>{staleCount} estancada{staleCount === 1 ? "" : "s"}</Btn>
         )}
         {url.stale && <FilterChip label={`Sin movimiento ${STALE_DAYS}+ días`} onRemove={() => setUrl({ stale: "" })} />}
+        {url.noacc && <FilterChip label="Sin cuenta" onRemove={() => setUrl({ noacc: "" })} />}
         {url.plan && <FilterChip label={`Plan: ${selPlan ? `${selPlan.account_name} · ${selPlan.name}` : "seleccionado"}`} onRemove={() => setUrl({ plan: "" })} />}
         {hasFilters && <Btn variant="link" onClick={clearFilters}>Limpiar</Btn>}
       </div>
 
       <ErrorNote message={oppsLoad.error} onRetry={reloadOpps} className="mb-4" />
+      {noAccountCount > 0 && !url.noacc && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          <span className="flex min-w-0 items-start gap-2">
+            <FiAlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{noAccountCount === 1 ? "1 oportunidad abierta no tiene cuenta" : `${noAccountCount} oportunidades abiertas no tienen cuenta`} y no suma{noAccountCount === 1 ? "" : "n"} a ningún plan. Vincúlalas desde su tarjeta.</span>
+          </span>
+          <Btn size="sm" onClick={() => setUrl({ noacc: "1" })}>Ver cuáles</Btn>
+        </div>
+      )}
       {view === "board" && <ErrorNote message={leadsLoad.error} onRetry={reloadLeads} className="mb-4" />}
       {view === "board" && (
         <>

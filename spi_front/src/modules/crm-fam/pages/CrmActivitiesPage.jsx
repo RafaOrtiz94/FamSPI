@@ -8,6 +8,7 @@ import { useAuth } from "../../../core/auth/AuthContext";
 import { useUI } from "../../../core/ui/UIContext";
 import { ActivityCloseModal, ActivityFormModal } from "../components/ActivityModals";
 import { ConfirmDialog } from "../ui/dialogs";
+import { ratingLabel } from "../../../core/ui/components/VisitOutcomeFields";
 import { Badge, Btn, cx, DefList, EmptyState, ErrorNote, Inspector, PageHeader, Panel, SelectInput, SkeletonRows, StatusBadge, Tabs } from "../ui/kit";
 import { date, daysFromToday, relativeDay, time } from "../ui/format";
 import { isManager } from "../ui/roles";
@@ -27,7 +28,11 @@ const STATUS_BY_VIEW = { pendientes: "scheduled", seguimiento: "visited_pending_
 
 // Las visitas del cronograma solo se marcan realizadas desde Asistencia: aquí no se completan ni cancelan.
 const fromSchedule = (a) => a.source_module === "schedule" || (a.activity_type === "visita" && Boolean(a.is_scheduled_visit));
-const originOf = (a) => (a.source_module === "work_management" ? "Work Management" : fromSchedule(a) ? "Cronograma" : "CRM");
+const ORIGINS = {
+  work_management: "Work Management", attendance: "Asistencia", business_case: "Business Case",
+  public_purchase: "Compra pública", private_purchase: "Compra privada", consumables: "Consumibles", purchase_sync: "Expediente",
+};
+const originOf = (a) => ORIGINS[a.source_module] || (fromSchedule(a) ? "Cronograma" : "CRM");
 const needsClose = (a) => a.status === "visited_pending_followup" || a.followup_status === "incomplete_followup";
 const customerOf = (a) => a.visit_client_name || a.account_name || a.opportunity_name || "Sin cliente vinculado";
 const whenOf = (a) => a.hora_salida || a.completed_at || a.scheduled_at || a.visit_date;
@@ -111,13 +116,14 @@ function ActivityPeek({ a }) {
         </a>
       )}
 
-      {(a.outcome || a.outcome_notes || a.next_step) && (
+      {(a.outcome || a.outcome_notes || a.next_step || a.outcome_rating) && (
         <div className="border-t border-slate-200 pt-4">
-          <h3 className="mb-3 text-[13px] font-semibold text-slate-900">Cierre comercial</h3>
+          <h3 className="mb-3 text-sm font-semibold text-slate-900">Cierre comercial</h3>
           <DefList
             items={[
+              ...(a.outcome_rating ? [{ label: "Cómo le fue", value: <Badge tone={a.outcome_rating >= 4 ? "success" : a.outcome_rating === 3 ? "warning" : "danger"}>{ratingLabel(a.outcome_rating)}</Badge> }] : []),
               { label: "Qué se logró", value: a.outcome ? <span className="whitespace-pre-wrap">{a.outcome}</span> : "Pendiente" },
-              { label: "Comentarios", value: a.outcome_notes ? <span className="whitespace-pre-wrap">{a.outcome_notes}</span> : "Pendiente" },
+              ...(a.outcome_notes ? [{ label: "Comentarios", value: <span className="whitespace-pre-wrap">{a.outcome_notes}</span> }] : []),
               { label: "Próximo paso", value: a.next_step ? <span className="whitespace-pre-wrap">{a.next_step}</span> : "Sin siguiente paso" },
             ]}
           />

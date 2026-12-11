@@ -7,7 +7,8 @@ import Button from "../components/Button";
 import { createPersonnelRequest } from "../../api/personnelRequestsApi";
 import { ECUADOR_CITY_OPTIONS } from "../../../modules/talento/components/collaboratorProfileDefinitions";
 
-const PersonnelRequestForm = ({ onClose, onSuccess, isModal = true }) => {
+// directVacancy: TH abre la vacante sin solicitud de un jefe; nace aprobada y lista para publicar el enlace.
+const PersonnelRequestForm = ({ onClose, onSuccess, isModal = true, directVacancy = false }) => {
   const [loading, setLoading] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
   const [portalNode] = useState(() => document.createElement("div"));
@@ -73,8 +74,8 @@ const PersonnelRequestForm = ({ onClose, onSuccess, isModal = true }) => {
 
     setLoading(true);
     try {
-      await createPersonnelRequest(formData);
-      toast.success("Solicitud de personal creada exitosamente");
+      await createPersonnelRequest(directVacancy ? { ...formData, direct_vacancy: true } : formData);
+      toast.success(directVacancy ? "Vacante abierta: ya puedes publicar el enlace" : "Solicitud de personal creada exitosamente");
       onSuccess?.();
       onClose?.();
     } catch (error) {
@@ -104,10 +105,12 @@ const PersonnelRequestForm = ({ onClose, onSuccess, isModal = true }) => {
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
               <h2 className="text-xl font-bold text-slate-900 sm:text-2xl">
-                Solicitud de requerimiento de personal
+                {directVacancy ? "Abrir vacante directa" : "Solicitud de requerimiento de personal"}
               </h2>
               <p className="mt-1 max-w-2xl text-sm text-slate-600">
-                Registra el cargo solicitado, la cantidad requerida y el sitio donde se realizará la labor.
+                {directVacancy
+                  ? "Talento Humano registra el cargo sin solicitud previa: la vacante queda aprobada y lista para publicar el enlace."
+                  : "Registra el cargo solicitado, la cantidad requerida y el sitio donde se realizará la labor."}
               </p>
             </div>
             <button
@@ -125,12 +128,18 @@ const PersonnelRequestForm = ({ onClose, onSuccess, isModal = true }) => {
           <div className="space-y-6 px-4 py-5 sm:px-6 sm:py-6">
             {/* Que pasa despues: el mismo recorrido que ve Talento Humano */}
             <ol className="flex flex-wrap items-center gap-x-2 gap-y-2 rounded-2xl border border-sky-100 bg-gradient-to-r from-sky-50 to-indigo-50 px-4 py-3 text-xs text-slate-600">
-              {[
-                { icon: FiFileText, label: "Envías la solicitud", current: true },
-                { icon: FiCheckCircle, label: "TH y Gerencia la revisan" },
-                { icon: FiUsers, label: "TH publica el enlace y selecciona" },
-                { icon: FiUserCheck, label: "Contratación e incorporación" },
-              ].map((step, i) => (
+              {(directVacancy
+                ? [
+                    { icon: FiFileText, label: "TH registra el cargo", current: true },
+                    { icon: FiUsers, label: "Publica el enlace y selecciona" },
+                    { icon: FiUserCheck, label: "Contratación e incorporación" },
+                  ]
+                : [
+                    { icon: FiFileText, label: "Envías la solicitud", current: true },
+                    { icon: FiCheckCircle, label: "TH y Gerencia la revisan" },
+                    { icon: FiUsers, label: "TH publica el enlace y selecciona" },
+                    { icon: FiUserCheck, label: "Contratación e incorporación" },
+                  ]).map((step, i) => (
                 <li key={step.label} className="flex items-center gap-2">
                   {i > 0 && <FiChevronRight size={12} className="text-slate-300" aria-hidden="true" />}
                   <span className={`flex h-6 w-6 items-center justify-center rounded-full ${step.current ? "bg-blue-600 text-white" : "bg-white text-sky-600 border border-sky-100"}`}>
@@ -266,7 +275,7 @@ const PersonnelRequestForm = ({ onClose, onSuccess, isModal = true }) => {
 
                 <div>
                   <label className="mb-1 block text-sm font-medium text-slate-700">
-                    Justificacion de la solicitud <span className="text-red-500">*</span>
+                    {directVacancy ? "Motivo de la vacante" : "Justificacion de la solicitud"} <span className="text-red-500">*</span>
                   </label>
                   <textarea
                     name="justification"
@@ -289,7 +298,7 @@ const PersonnelRequestForm = ({ onClose, onSuccess, isModal = true }) => {
                 Cancelar
               </Button>
               <Button type="submit" variant="primary" icon={FiSave} disabled={loading}>
-                {loading ? "Procesando..." : "Guardar solicitud"}
+                {loading ? "Procesando..." : directVacancy ? "Abrir vacante" : "Guardar solicitud"}
               </Button>
             </div>
           </div>

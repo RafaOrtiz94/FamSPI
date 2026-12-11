@@ -21,6 +21,22 @@
  *  - Lo pedido sin envio en pedidos anteriores al ultimo despacho del libro se cierra (dato historico, queda anotado).
  *    Lo pedido despues del ultimo despacho queda por despachar.
  *  - Idempotente: si ya existe un expediente con el mismo metadata.legacy_import.key, el libro se omite.
+ *
+ * Reimportacion (2026-12-08): los Sheets siguieron en uso despues del import.
+ *   --only=<texto>   solo los libros cuya clave contiene el texto (se puede repetir)
+ *   CORTE: desde 2026-12-08 el Sheets ya no es la fuente; los pedidos se hacen en SPI. No reimportar.
+ *   --replace        si el libro ya esta importado, lo borra y lo vuelve a crear con el MISMO id. Se niega si el
+ *                    expediente tiene trabajo hecho en SPI (pedidos, despachos, egresos, actas, facturas, canjes, kits, precios).
+ *   --drop-spi-orders  permite descartar pedidos hechos en SPI (quedan en metadata y auditoria). Solo antes del corte.
+ *   --client=<texto>=<id>  vincula el libro cuya clave contiene <texto> al cliente public.client_requests.id
+ *   --drive="<asesor>:<fileId>"  descarga el Sheets vivo (GSA_KEY_JSON + GOOGLE_SUBJECT) y guarda su id de Drive: el
+ *                    expediente se reconoce por ese id aunque se renombre el archivo (se puede repetir)
+ *   --actor=<email>  usuario que queda en auditoria.logs (por defecto "script:import_consumables_sheets")
+ *   Cada import/reimport deja registro en auditoria.logs; el reemplazo guarda en metadata.legacy_import.reimports lo que
+ *   habia antes y los pedidos hechos en SPI que se descartaron. Las lineas que nacen sin saldo quedan marcadas como ya
+ *   avisadas (exhausted_notified_at) para no disparar avisos de "saldo agotado" de meses atras.
+ *   Precio: CONTROL_PRECIOS por hoja/fila y, si falta, CATALOGO_PRECIOS por codigo.
+ *   Nota libre con "egreso <numero>" (sin "prestamo") en una celda con cantidad = envio anotado a mano.
  */
 const fs = require("fs");
 const path = require("path");
@@ -31,6 +47,22 @@ const { Client } = require("pg");
 const ROOT = process.argv[2];
 const APPLY = process.argv.includes("--apply");
 const FIX_UNITS = process.argv.includes("--fix-units");
+const REPLACE = process.argv.includes("--replace");
+const DROP_SPI_ORDERS = process.argv.includes("--drop-spi-orders");
+const argValues = (name) => process.argv.filter((arg) => arg.startsWith(`--${name}=`)).map((arg) => arg.slice(name.length + 3));
+const ONLY = argValues("only");
+const CLIENTS = argValues("client").map((value) => {
+  const at = value.lastIndexOf("=");
+  return { match: value.slice(0, at), id: Number(value.slice(at + 1)) };
+});
+// "1.234,56" / "834,00" / 834 -> numero
+const money = (value) => {
+  if (typeof value === "number") return value;
+  const text = String(value ?? "").trim();
+  const n = Number(text.includes(",") ? text.replace(/\./g, "").replace(",", ".") : text);
+  return Number.isFinite(n) ? n : 0;
+};
+const codeKey = (value) => String(value ?? "").replace(/\s+/g, "").replace(/^0+/, "");
 
 // El Sheets cuenta UNIDADES (determinaciones): E = C (DET/KIT) x D (cajas). En SPI eso es
 // units_per_box = DET/KIT y box_qty = cajas; si C x D no cuadra con E se deja 1 (unidad = empaque).
@@ -100,6 +132,13 @@ function parseBook(advisorFolder, fileName) {
       if (price > 0) prices.set(`${row.HOJA}|${row.FILA}`, price);
     }
   }
+  const catalogPrices = new Map();
+  if (wb.Sheets.CATALOGO_PRECIOS) {
+    for (const row of XLSX.utils.sheet_to_json(wb.Sheets.CATALOGO_PRECIOS, { defval: "" })) {
+      const price = money(row.PRECIO_UNITARIO);
+      if (price > 0 && !catalogPrices.has(codeKey(row.ID))) catalogPrices.set(codeKey(row.ID), price);
+    }
+  }
   const book = { advisorFolder, fileName, key: `${advisorFolder}/${fileName}`, sections: [], issues: [] };
   for (const sheetName of wb.SheetNames) {
     const ws = wb.Sheets[sheetName];
@@ -140,7 +179,8 @@ function parseBook(advisorFolder, fileName) {
         max_boxes: num(rows[r][3]),
         max_units: num(rows[r][4]),
         sheet_restante: restanteCol < 0 || rows[r][restanteCol] === "" ? null : num(rows[r][restanteCol]),
-        unit_price: prices.get(`${sheetName}|${r + 1}`) || null,
+        // CATALOGO_PRECIOS primero: CONTROL_PRECIOS es una plantilla copiada entre libros (hojas "Hoja 1"/"OPERATIVA ...").
+        unit_price: catalogPrices.get(codeKey(rows[r][0])) || prices.get(`${sheetName}|${r + 1}`) || null,
         // La formula RESTANTE del Sheets suma tambien las columnas "Stock": se guarda para explicar diferencias.
         stock_in_sum: stockCols.reduce((acc, c) => acc + (typeof rows[r][c] === "number" ? rows[r][c] : 0), 0),
         cells: [],
@@ -158,6 +198,12 @@ function parseBook(advisorFolder, fileName) {
           cell.alcance = /^ALCANCE/i.test(field(note, "Tipo"));
           const emails = note.match(/[\w.+-]+@fam-project\.com/gi);
           cell.sent_by = emails ? emails[emails.length - 1].toLowerCase() : null;
+        } else if (requested > 0 && /egreso\D{0,12}(\d{4,})/i.test(note) && !/PRESTAMO|PR[ÉE]STAMO/i.test(note)) {
+          // Envio anotado a mano (sin "ENVIO REGISTRADO" del Apps Script): se toma lo pedido como enviado en la fecha de la columna.
+          cell.sent = requested;
+          cell.egreso = note.match(/egreso\D{0,12}(\d{4,})/i)[1];
+          cell.manual = true;
+          book.issues.push(`${sheetName} ${addr}: envio anotado a mano, egreso ${cell.egreso} (${requested} u)`);
         } else if (note.trim()) {
           book.issues.push(`${sheetName} ${addr}: comentario libre "${note.replace(/\s+/g, " ").slice(0, 60)}" (se toma como pedido sin envio)`);
         }
@@ -219,6 +265,7 @@ function planBook(book) {
   for (const section of book.sections) {
     for (const line of section.lines) {
       const saldo = Math.max(0, line.max_units - (used.get(line) || 0));
+      line.saldo = saldo; // agotado (saldo 0) nace ya avisado: el aviso "SIN RESTANTE" se dio en el Sheets
       const sheetWithoutStock = Math.max(0, line.sheet_restante + line.stock_in_sum);
       const explained = line.stock_in_sum > 0 && (Math.abs(saldo - sheetWithoutStock) < 0.001 || (line.sheet_restante === 0 && saldo <= sheetWithoutStock));
       if (explained) plan_explained += 1;
@@ -249,10 +296,81 @@ async function resolveAdvisor(db, book) {
   return fallback[0] ? { ...fallback[0], fallback: true } : null;
 }
 
-async function importBook(db, book, plan, ctx) {
-  const { rows: existing } = await db.query(
-    "SELECT id FROM public.consumable_files WHERE metadata->'legacy_import'->>'key' = $1", [book.key],
+// Borra un expediente importado para recrearlo con el mismo id. Se niega si en SPI ya hubo trabajo que el Sheets no tiene.
+// Los despachos importados llevan created_at = fecha del envio (anterior al import); uno posterior al import se hizo en SPI.
+async function deleteImportedFile(db, fileId) {
+  const { rows: [file] } = await db.query(
+    "SELECT id, metadata, created_at, registered_at FROM public.consumable_files WHERE id = $1 FOR UPDATE", [fileId],
   );
+  const since = file.metadata?.legacy_import?.reimported_at || file.metadata?.legacy_import?.imported_at;
+  const orders = "SELECT id FROM public.consumable_orders WHERE consumable_file_id = $1";
+  const lines = "SELECT l.id FROM public.consumable_file_lines l JOIN public.consumable_file_sections s ON s.id = l.consumable_file_section_id WHERE s.consumable_file_id = $1";
+  const { rows: [work] } = await db.query(
+    `SELECT
+       (SELECT COUNT(*) FROM public.consumable_dispatch_lines WHERE consumable_order_id IN (${orders}) AND created_at > $2::timestamptz)::int AS despachos,
+       (SELECT COUNT(*) FROM public.consumable_dispatch_shipments WHERE consumable_order_id IN (${orders}))::int AS egresos,
+       (SELECT COUNT(*) FROM public.consumable_dispatch_receipts WHERE consumable_order_id IN (${orders}))::int AS actas,
+       (SELECT COUNT(*) FROM public.consumable_dispatch_invoices WHERE consumable_order_id IN (${orders}))::int AS facturas,
+       (SELECT COUNT(*) FROM public.consumable_swaps WHERE consumable_file_id = $1)::int AS canjes,
+       (SELECT COUNT(*) FROM public.consumable_line_price_changes WHERE consumable_file_line_id IN (${lines}))::int AS cambios_precio,
+       (SELECT COUNT(*) FROM public.consumable_replenishments WHERE consumable_file_line_id IN (${lines}))::int AS reposiciones,
+       (SELECT COUNT(*) FROM public.consumable_kit_openings k JOIN public.consumable_dispatch_lines d ON d.id = k.dispatch_line_id
+         WHERE d.consumable_order_id IN (${orders}))::int AS kits,
+       (SELECT COUNT(*) FROM public.consumable_orders WHERE consumable_file_id = $1 AND created_at > $2::timestamptz)::int AS pedidos_spi`,
+    [fileId, since || "infinity"],
+  );
+  // Desde el corte del Sheets (2026-12-08) los pedidos se hacen en SPI: un pedido SPI tambien bloquea, salvo --drop-spi-orders.
+  const blocking = Object.entries(work).filter(([key, n]) => (key !== "pedidos_spi" || !DROP_SPI_ORDERS) && n > 0);
+  if (blocking.length) return { blocked: blocking.map(([key, n]) => `${n} ${key}`).join(", ") + " hechos en SPI" };
+  const { rows: spiOrders } = await db.query(
+    `SELECT o.id, o.period, o.status, o.created_at, u.email AS requested_by, o.notes,
+            COALESCE(json_agg(json_build_object('item', l.item_name, 'units', ol.requested_units)) FILTER (WHERE ol.id IS NOT NULL), '[]') AS lines
+       FROM public.consumable_orders o
+       LEFT JOIN public.users u ON u.id = o.requested_by
+       LEFT JOIN public.consumable_order_lines ol ON ol.consumable_order_id = o.id
+       LEFT JOIN public.consumable_file_lines l ON l.id = ol.consumable_file_line_id
+      WHERE o.consumable_file_id = $1 AND o.created_at > $2::timestamptz
+      GROUP BY o.id, u.email ORDER BY o.created_at`,
+    [fileId, since || "infinity"],
+  );
+  const summary = await fileSummary(db, fileId);
+  await db.query(`DELETE FROM public.consumable_dispatch_lines WHERE consumable_order_id IN (${orders}) OR carried_forward_order_id IN (${orders})`, [fileId]);
+  await db.query(`DELETE FROM public.consumable_order_lines WHERE consumable_order_id IN (${orders})`, [fileId]);
+  await db.query("DELETE FROM public.consumable_orders WHERE consumable_file_id = $1", [fileId]);
+  await db.query(`DELETE FROM public.consumable_file_lines WHERE id IN (${lines})`, [fileId]);
+  await db.query("DELETE FROM public.consumable_file_sections WHERE consumable_file_id = $1", [fileId]);
+  await db.query("DELETE FROM public.consumable_files WHERE id = $1", [fileId]);
+  return { ...file, spiOrders, summary };
+}
+
+async function fileSummary(db, fileId) {
+  const { rows: [s] } = await db.query(
+    `SELECT f.process_name, f.process_code, f.client_id,
+       (SELECT COUNT(*) FROM public.consumable_file_lines l JOIN public.consumable_file_sections s ON s.id = l.consumable_file_section_id WHERE s.consumable_file_id = f.id)::int AS lineas,
+       (SELECT COUNT(*) FROM public.consumable_orders o WHERE o.consumable_file_id = f.id)::int AS pedidos,
+       (SELECT COUNT(*) FROM public.consumable_dispatch_lines d JOIN public.consumable_orders o ON o.id = d.consumable_order_id WHERE o.consumable_file_id = f.id)::int AS despachos,
+       (SELECT COALESCE(SUM(d.sent_units), 0) FROM public.consumable_dispatch_lines d JOIN public.consumable_orders o ON o.id = d.consumable_order_id WHERE o.consumable_file_id = f.id)::float AS unidades_despachadas,
+       (SELECT COALESCE(SUM(d.sent_units * COALESCE(d.unit_price, 0)), 0) FROM public.consumable_dispatch_lines d JOIN public.consumable_orders o ON o.id = d.consumable_order_id WHERE o.consumable_file_id = f.id)::float AS valor_despachado
+     FROM public.consumable_files f WHERE f.id = $1`,
+    [fileId],
+  );
+  return s;
+}
+
+// Expediente ya importado: primero por id de Drive (sobrevive a renombrar el Sheets), si no por carpeta/archivo.
+async function findImported(db, book) {
+  const { rows } = await db.query(
+    `SELECT id FROM public.consumable_files
+      WHERE ($1::text IS NOT NULL AND metadata->'legacy_import'->>'drive_file_id' = $1)
+         OR metadata->'legacy_import'->>'key' = $2
+      ORDER BY (metadata->'legacy_import'->>'drive_file_id' = $1) DESC NULLS LAST LIMIT 1`,
+    [book.driveFileId || null, book.key],
+  );
+  return rows;
+}
+
+async function importBook(db, book, plan, ctx) {
+  const existing = await findImported(db, book);
   if (existing.length && FIX_UNITS) {
     let fixed = 0;
     for (const section of book.sections) {
@@ -271,22 +389,40 @@ async function importBook(db, book, plan, ctx) {
     }
     return { skipped: `ya importado (${existing[0].id}); unidades por caja corregidas en ${fixed} linea(s)` };
   }
-  if (existing.length) return { skipped: `ya importado (${existing[0].id})` };
+  if (existing.length && !REPLACE) return { skipped: `ya importado (${existing[0].id})` };
   const advisor = await resolveAdvisor(db, book);
   if (!advisor) return { skipped: `asesor "${book.advisorFolder}" no existe en usuarios activos` };
+  let reuse = null;
+  if (existing.length) {
+    reuse = await deleteImportedFile(db, existing[0].id);
+    if (reuse.blocked) return { skipped: `no se reemplaza (${existing[0].id}): ${reuse.blocked}` };
+  }
+  const clientMatch = CLIENTS.find((c) => book.key.includes(c.match));
+  let clientSnapshot = null;
+  if (clientMatch) {
+    const { rows: [cr] } = await db.query(
+      "SELECT id, commercial_name, ruc_cedula, establishment_city, establishment_province FROM public.client_requests WHERE id = $1",
+      [clientMatch.id],
+    );
+    if (!cr) throw new Error(`cliente ${clientMatch.id} no existe en client_requests`);
+    clientSnapshot = {
+      id: Number(cr.id), name: cr.commercial_name, legal_name: cr.commercial_name, commercial_name: cr.commercial_name,
+      ruc: cr.ruc_cedula, city: cr.establishment_city, province: cr.establishment_province,
+    };
+  }
 
   const meta = book.sections.find((s) => s.meta.entity)?.meta || book.sections[0].meta;
   const baseName = book.fileName.replace(/\.xlsx$/i, "").replace(/^TICS\s*-?\s*/i, "").trim();
-  const entity = meta.entity || baseName;
-  const fileId = crypto.randomUUID();
+  const entity = meta.entity || clientSnapshot?.name || baseName;
+  const fileId = reuse?.id || crypto.randomUUID();
   const metadata = {
     standalone: {
       process_name_snapshot: baseName,
       contracting_entity: entity,
-      same_entity_as_client: !meta.client || meta.client === meta.entity,
-      client_id: null,
-      client_name: meta.client || entity,
-      client_snapshot: null,
+      same_entity_as_client: clientSnapshot ? true : !meta.client || meta.client === meta.entity,
+      client_id: clientSnapshot?.id || null,
+      client_name: clientSnapshot?.name || meta.client || entity,
+      client_snapshot: clientSnapshot,
       contract_object: meta.object || null,
       advisor_user_id: advisor.id,
       advisor_name: advisor.fullname,
@@ -294,22 +430,32 @@ async function importBook(db, book, plan, ctx) {
       advisor_role: advisor.role,
       selected_equipment_ids: [],
       selected_equipment: [],
-      documents: {},
-      city: meta.city || null,
+      documents: reuse?.metadata?.standalone?.documents || {},
+      // La ciudad del cliente manda: la de la hoja suele venir de PLANTILLA_BASE (Guaranda).
+      city: clientSnapshot ? [clientSnapshot.province, clientSnapshot.city].filter(Boolean).join("/") : meta.city || null,
       updated_at: new Date().toISOString(),
     },
     legacy_import: {
       key: book.key,
       source: "sheets_apps_script",
-      imported_at: new Date().toISOString(),
+      imported_at: reuse?.metadata?.legacy_import?.imported_at || new Date().toISOString(),
+      drive_file_id: book.driveFileId || reuse?.metadata?.legacy_import?.drive_file_id || null,
+      ...(reuse ? {
+        reimported_at: new Date().toISOString(),
+        // Historial de reimportaciones: lo que habia antes y los pedidos hechos en SPI que se descartaron.
+        reimports: [...(reuse.metadata?.legacy_import?.reimports || []), {
+          at: new Date().toISOString(), before: reuse.summary, dropped_spi_orders: reuse.spiOrders,
+        }],
+      } : {}),
       closed_unsent_units: plan.closedUnsent,
       documents_pending: true,
     },
   };
   await db.query(
-    `INSERT INTO public.consumable_files (id, origin_type, process_name, process_code, status, registered_at, metadata, created_by, created_at, updated_at)
-     VALUES ($1, 'standalone', $2, $3, 'registered', NOW(), $4::jsonb, $5, NOW(), NOW())`,
-    [fileId, baseName, meta.process_code && meta.process_code !== "NA" ? meta.process_code : null, JSON.stringify(metadata), advisor.id],
+    `INSERT INTO public.consumable_files (id, origin_type, process_name, process_code, status, registered_at, metadata, created_by, created_at, updated_at, client_id)
+     VALUES ($1, 'standalone', $2, $3, 'registered', COALESCE($6::timestamptz, NOW()), $4::jsonb, $5, COALESCE($7::timestamptz, NOW()), NOW(), $8)`,
+    [fileId, baseName, meta.process_code && meta.process_code !== "NA" ? meta.process_code : null, JSON.stringify(metadata), advisor.id,
+      reuse?.registered_at || null, reuse?.created_at || null, clientSnapshot?.id || null],
   );
 
   const lineIds = new Map();
@@ -323,12 +469,12 @@ async function importBook(db, book, plan, ctx) {
       const catalog = line.code ? ctx.catalog.get(line.code) : null;
       const { rows: [inserted] } = await db.query(
         `INSERT INTO public.consumable_file_lines (consumable_file_section_id, item_key, item_name, item_type, source_type, catalog_consumable_id,
-           presentation_unit, units_per_box, box_qty, max_units, unit_price, snapshot, created_by, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, 'unidad', $11, $12, $7, $8, $9::jsonb, $10, NOW(), NOW()) RETURNING id`,
+           presentation_unit, units_per_box, box_qty, max_units, unit_price, snapshot, created_by, created_at, updated_at, exhausted_notified_at)
+         VALUES ($1, $2, $3, $4, $5, $6, 'unidad', $11, $12, $7, $8, $9::jsonb, $10, NOW(), NOW(), CASE WHEN $13 THEN NOW() END) RETURNING id`,
         [sec.id, `legacy:${line.row}`, line.item, guessItemType(line.item, catalog?.type), catalog ? "catalog" : "manual",
           catalog?.id || null, line.max_units, line.unit_price,
           JSON.stringify({ imported_from: "sheets", code: line.code || null, sheet: section.sheetName, row: line.row, sheet_restante: line.sheet_restante }),
-          advisor.id, packOf(line).unitsPerBox, packOf(line).boxQty],
+          advisor.id, packOf(line).unitsPerBox, packOf(line).boxQty, line.max_units > 0 && line.saldo <= 0],
       );
       lineIds.set(line, inserted.id);
     }
@@ -360,20 +506,66 @@ async function importBook(db, book, plan, ctx) {
         `INSERT INTO public.consumable_dispatch_lines (consumable_order_id, consumable_order_line_id, sent_units, pending_units, notes, dispatched_by,
            dispatched_at, dispatch_date, egreso_number, dispatch_batch_id, unit_price, created_at)
          VALUES ($1, $2, $3, 0, $4, $5, $6, $7, $8, $9, $10, $6)`,
-        [ord.id, ol.id, x.cell.sent, x.cell.alcance ? "Alcance (Sheets)" : null, ctx.users.get(x.cell.sent_by) || null,
+        [ord.id, ol.id, x.cell.sent, x.cell.alcance ? "Alcance (Sheets)" : x.cell.manual ? "Envio anotado a mano en el Sheets" : null, ctx.users.get(x.cell.sent_by) || null,
           `${sentAt}T12:00:00-05:00`, sentAt, x.cell.egreso, batches.get(batchKey), x.line.unit_price],
       );
     }
   }
-  return { fileId, advisor: advisor.email };
+  const after = await fileSummary(db, fileId);
+  // Escritura directa (sin auditMiddleware): se deja el rastro en auditoria.logs a mano.
+  await db.query(
+    `INSERT INTO auditoria.logs (usuario_id, usuario_email, rol, modulo, accion, descripcion, datos_anteriores, datos_nuevos, auto, creado_en)
+     VALUES ($1, $2, $3, 'consumable-files', $4, $5, $6::jsonb, $7::jsonb, true, NOW())`,
+    [ctx.actor?.id || null, ctx.actor?.email || "script:import_consumables_sheets", ctx.actor?.role || null,
+      reuse ? "reimport_sheets" : "import_sheets",
+      `${reuse ? "Reimportado" : "Importado"} desde el Sheets ${book.key}${book.driveFileId ? ` (Drive ${book.driveFileId})` : ""}`,
+      reuse ? JSON.stringify({ file_id: fileId, ...reuse.summary, dropped_spi_orders: reuse.spiOrders }) : null,
+      JSON.stringify({ file_id: fileId, client_id: clientSnapshot?.id || null, ...after })],
+  );
+  return { fileId, advisor: advisor.email, after };
+}
+
+// --drive="<carpeta asesor>:<fileId>": descarga el Sheets vivo como xlsx a <carpeta>/<asesor>/<nombre>.xlsx con la cuenta
+// de servicio (GSA_KEY_JSON + GOOGLE_SUBJECT del entorno) y recuerda el id de Drive del libro.
+async function downloadDriveBooks() {
+  const specs = argValues("drive");
+  const ids = new Map();
+  if (!specs.length) return ids;
+  const { google } = require("googleapis");
+  const key = JSON.parse(process.env.GSA_KEY_JSON || "{}");
+  if (!key.client_email || !process.env.GOOGLE_SUBJECT) throw new Error("--drive necesita GSA_KEY_JSON y GOOGLE_SUBJECT en el entorno");
+  const auth = new google.auth.JWT({
+    email: key.client_email, key: key.private_key.replace(/\\n/g, "\n"),
+    // Mismo scope que el backend: la delegacion de dominio no autoriza drive.readonly. Solo se lee y exporta.
+    scopes: ["https://www.googleapis.com/auth/drive"], subject: process.env.GOOGLE_SUBJECT,
+  });
+  const drive = google.drive({ version: "v3", auth });
+  for (const spec of specs) {
+    const at = spec.lastIndexOf(":");
+    const advisorFolder = spec.slice(0, at);
+    const fileId = spec.slice(at + 1);
+    const { data: meta } = await drive.files.get({ fileId, fields: "name,modifiedTime", supportsAllDrives: true });
+    const fileName = `${meta.name.replace(/[\\/:*?"<>|]/g, "_").trim()}.xlsx`;
+    const { data } = await drive.files.export(
+      { fileId, mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }, { responseType: "arraybuffer" },
+    );
+    fs.mkdirSync(path.join(ROOT, advisorFolder), { recursive: true });
+    fs.writeFileSync(path.join(ROOT, advisorFolder, fileName), Buffer.from(data));
+    ids.set(`${advisorFolder}/${fileName}`, fileId);
+    console.log(`Drive ${fileId} -> ${advisorFolder}/${fileName} (modificado ${meta.modifiedTime})`);
+  }
+  return ids;
 }
 
 (async () => {
+  const driveIds = await downloadDriveBooks();
   const books = [];
   for (const advisorFolder of fs.readdirSync(ROOT).filter((d) => fs.statSync(path.join(ROOT, d)).isDirectory())) {
     for (const fileName of fs.readdirSync(path.join(ROOT, advisorFolder))) {
       if (!fileName.endsWith(".xlsx") || SKIP.test(fileName)) continue;
+      if (ONLY.length && !ONLY.some((text) => `${advisorFolder}/${fileName}`.includes(text))) continue;
       const book = parseBook(advisorFolder, fileName);
+      book.driveFileId = driveIds.get(book.key) || null;
       if (!book.sections.length) {
         console.log(`- OMITIDO ${book.key}: sin hoja de control del sistema anterior (formato libre)`);
         continue;
@@ -397,6 +589,11 @@ async function importBook(db, book, plan, ctx) {
     if (!ctx.catalog.has(row.code)) ctx.catalog.set(row.code, row);
   }
   for (const row of (await db.query("SELECT id, LOWER(email) AS email FROM public.users")).rows) ctx.users.set(row.email, row.id);
+  const actorArg = argValues("actor")[0];
+  if (actorArg) {
+    ctx.actor = (await db.query("SELECT id, email, role FROM public.users WHERE LOWER(email) = LOWER($1) OR LOWER(username) = LOWER($1) LIMIT 1", [actorArg])).rows[0];
+    if (!ctx.actor) throw new Error(`--actor ${actorArg} no existe en usuarios`);
+  }
 
   console.log(`\n${APPLY ? "IMPORTANDO" : "PRUEBA EN SECO (sin escribir)"} en ${process.env.DB_HOST}/${process.env.DB_NAME}: ${books.length} libro(s)\n`);
   for (const book of books) {
@@ -408,11 +605,28 @@ async function importBook(db, book, plan, ctx) {
     console.log(`# ${book.key}`);
     console.log(`  asesor: ${advisor ? `${advisor.email}${advisor.fallback ? " (RESPALDO)" : ""}` : "NO ENCONTRADO"} | secciones: ${book.sections.map((s) => s.label).join(", ")} | lineas: ${lines}`);
     console.log(`  pedidos: ${plan.orders.length} ${JSON.stringify(counts)} | envios: ${dispatched.length} (sin egreso ${dispatched.filter((x) => !x.cell.egreso).length}) | catalogo: ${book.sections.flatMap((s) => s.lines).filter((l) => ctx.catalog.has(l.code)).length}/${lines}`);
+    const allLines = book.sections.flatMap((s) => s.lines);
+    const value = dispatched.reduce((acc, x) => acc + x.cell.sent * (x.line.unit_price || 0), 0);
+    console.log(`  precios: ${allLines.filter((l) => l.unit_price).length}/${lines} lineas | valor despachado USD ${value.toFixed(2)} | sin precio: ${allLines.filter((l) => !l.unit_price).map((l) => l.item.slice(0, 25)).join("; ") || "-"}`);
+    const client = CLIENTS.find((c) => book.key.includes(c.match));
+    if (client) console.log(`  cliente: client_requests.id ${client.id}`);
+    const prev = await findImported(db, book);
+    if (prev.length) console.log(`  ya importado ${prev[0].id}: ${REPLACE ? "se REEMPLAZA (mismo id)" : "se omite (usa --replace)"}`);
+    if (prev.length && REPLACE) {
+      const { rows: spi } = await db.query(
+        `SELECT o.period, o.status, o.created_at::date AS creado, u.email FROM public.consumable_orders o
+           JOIN public.consumable_files f ON f.id = o.consumable_file_id LEFT JOIN public.users u ON u.id = o.requested_by
+          WHERE f.id = $1 AND o.created_at > COALESCE(f.metadata->'legacy_import'->>'reimported_at', f.metadata->'legacy_import'->>'imported_at')::timestamptz`,
+        [prev[0].id],
+      );
+      spi.forEach((o) => console.log(`  ! se descarta pedido hecho en SPI: ${o.period} ${o.status} creado ${o.creado.toISOString().slice(0, 10)} por ${o.email} (queda guardado en metadata y auditoria)`));
+    }
+    console.log(`  lineas que nacen agotadas (sin aviso nuevo): ${allLines.filter((l) => l.max_units > 0 && l.saldo <= 0).length} | Drive: ${book.driveFileId || "-"}`);
     if (plan.closedUnsent) console.log(`  ! ${plan.closedUnsent} u pedidas sin envio en pedidos anteriores al ultimo despacho (${plan.lastSentDate}): se cierran`);
     if (plan.stockExplained) console.log(`  i ${plan.stockExplained} linea(s) con saldo mayor que RESTANTE del Sheets: la formula del Sheets resta las columnas "Stock"`);
     plan.restanteDiffs.slice(0, 5).forEach((d) => console.log(`  ! RESTANTE distinto: ${d}`));
     if (plan.restanteDiffs.length > 5) console.log(`  ! ... ${plan.restanteDiffs.length - 5} diferencia(s) de RESTANTE mas`);
-    book.issues.slice(0, 6).forEach((i) => console.log(`  ! ${i}`));
+    book.issues.slice(0, 15).forEach((i) => console.log(`  ! ${i}`));
     if (APPLY) {
       try {
         await db.query("BEGIN");

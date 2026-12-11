@@ -438,7 +438,7 @@ const SignatureWorkflowDetailPage = () => {
 
   if (error || !workflow) {
     return (
-      <div className="mx-auto max-w-4xl p-6">
+      <div className="mx-auto max-w-4xl">
         <div className="rounded-2xl border border-red-200 bg-red-50 p-5 text-red-700">
           <div className="flex items-center gap-2 font-semibold">
             <FiAlertTriangle size={16} />

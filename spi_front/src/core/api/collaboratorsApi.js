@@ -51,3 +51,16 @@ export const generateDocumentsConsolidated = async (payload = {}) => {
   return response;
 };
 
+
+// Pedidos de TH sobre documentos del colaborador (actualizar / firmar con FamSign).
+export const listDocumentRequests = async (id) => (await api.get(`/collaborators/${id}/document-requests`)).data?.data || [];
+export const requestDocumentUpdate = async (id, docType, reason) =>
+  (await api.post(`/collaborators/${id}/document-requests`, { doc_type: docType, reason })).data?.data;
+export const sendDocumentForSignature = async (id, docType, file, thSigns) => {
+  const formData = new FormData();
+  formData.append('doc_type', docType);
+  formData.append('th_signs', thSigns ? 'true' : 'false');
+  formData.append('file', file);
+  return (await api.post(`/collaborators/${id}/document-requests/sign`, formData, { headers: { 'Content-Type': 'multipart/form-data' } })).data?.data;
+};
+export const cancelDocumentRequest = async (id, requestId) => (await api.delete(`/collaborators/${id}/document-requests/${requestId}`)).data?.data;

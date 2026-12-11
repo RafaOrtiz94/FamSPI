@@ -20,19 +20,17 @@ describe("offboarding – etapa operativa desde el checklist de salida real", ()
   const { getOnboardingFlags } = require("../offboarding.service");
   const clientWith = (onboarding) => ({ query: jest.fn().mockResolvedValue({ rows: [{ profile: { onboarding } }] }) });
 
-  it("las casillas del checklist 'Salida / Desvinculacion' completan equipos y cuentas", async () => {
+  it("el acta de descargo de herramientas completa la etapa operativa (actas TI y CRM no son de TH)", async () => {
+    const flags = await getOnboardingFlags(clientWith({ acta_descargo_herramientas: true }), 1);
+    expect(flags.salida_equipos).toBe(true);
+    expect(flags).not.toHaveProperty("salida_cuentas");
+  });
+
+  it("sin el acta de descargo la etapa sigue pendiente aunque TI haya marcado lo suyo", async () => {
     const flags = await getOnboardingFlags(clientWith({
-      acta_descargo_herramientas: true,
       acta_entrega_equipos_comunicacion: true,
       eliminacion_accesos_sistemas: true,
     }), 1);
-    expect(flags.salida_equipos).toBe(true);
-    expect(flags.salida_cuentas).toBe(true);
-  });
-
-  it("con una sola de las actas de equipos la etapa sigue pendiente", async () => {
-    const flags = await getOnboardingFlags(clientWith({ acta_descargo_herramientas: true }), 1);
     expect(flags.salida_equipos).toBe(false);
-    expect(flags.salida_cuentas).toBe(false);
   });
 });

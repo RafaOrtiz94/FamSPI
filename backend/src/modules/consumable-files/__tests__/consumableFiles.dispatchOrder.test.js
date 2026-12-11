@@ -61,9 +61,9 @@ describe("consumable-files – dispatchOrder (egreso)", () => {
     await expect(dispatchOrder({ ...base, invoiceNumber: "x", lines: oneLine })).rejects.toMatchObject({ code: "EGRESO_INVOICE_INVALID" });
   });
 
-  test("exige un PDF valido como respaldo del egreso", async () => {
+  test("el PDF es opcional (2026-12-10), pero si se adjunta debe ser un PDF valido", async () => {
     buildClient();
-    await expect(dispatchOrder({ ...base, egresoPdfBase64: null, lines: oneLine })).rejects.toMatchObject({ code: "EGRESO_PDF_REQUIRED" });
+    await expect(dispatchOrder({ ...base, egresoPdfBase64: null, lines: oneLine }).catch((e) => e.code)).resolves.not.toBe("EGRESO_PDF_REQUIRED");
     await expect(dispatchOrder({ ...base, egresoPdfName: "egreso.png", egresoPdfMimeType: "image/png", lines: oneLine })).rejects.toMatchObject({ code: "EGRESO_PDF_INVALID" });
   });
 

@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { FiChevronDown, FiChevronRight, FiClock, FiLoader } from "react-icons/fi";
 import { getConsumableFileTimeline } from "../../../../../core/api/consumableFilesApi";
+import { fmtQty } from "../../../consumables/UnitEquivalence";
 
 const LABELS = {
   file_created: "Expediente creado",
@@ -9,6 +10,8 @@ const LABELS = {
   order_submitted: "Pedido enviado",
   order_approved: "Pedido aprobado",
   order_cancelled: "Pedido cancelado",
+  order_cancel_requested: "Cancelacion solicitada",
+  order_cancel_rejected: "Cancelacion rechazada",
   dispatch: "Despacho registrado",
   egreso: "Egreso registrado (backoffice)",
   shipped: "Despachado por logistica",
@@ -23,6 +26,7 @@ const LABELS = {
   receipt_replenish: "Diferencia: se repone",
   receipt_closed: "Diferencia cerrada",
   price_changed: "Precio actualizado",
+  catalog_linked: "Item enlazado con el catalogo",
 };
 
 const DOT = {
@@ -32,6 +36,8 @@ const DOT = {
   egreso_returned: "bg-alert-red",
   file_cancelled: "bg-red-500",
   order_cancelled: "bg-red-500",
+  order_cancel_requested: "bg-amber-400",
+  order_cancel_rejected: "bg-slate-400",
   swap_rejected: "bg-red-500",
   swap_approved: "bg-emerald-500",
   order_approved: "bg-emerald-500",
@@ -41,9 +47,10 @@ const DOT = {
   receipt_replenish: "bg-amber-500",
   receipt_closed: "bg-slate-400",
   price_changed: "bg-violet-500",
+  catalog_linked: "bg-sky-500",
 };
 
-const fmt = (value) => Number(value || 0).toLocaleString("es-EC", { maximumFractionDigits: 3 });
+const fmt = fmtQty;
 
 /** Historial del expediente (solo lectura); se carga al abrirlo para no sumar peticiones. */
 const ConsumableTimeline = ({ fileId }) => {

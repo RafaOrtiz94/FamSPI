@@ -3,8 +3,9 @@ import { FiLoader, FiSearch } from "react-icons/fi";
 import { Link } from "react-router-dom";
 import { searchConsumableDispatchesByLot } from "../../../core/api/consumableFilesApi";
 import ConsumableEmptyState from "./ConsumableVisuals";
+import { fmtQty } from "./UnitEquivalence";
 
-const fmt = (value) => Number(value || 0).toLocaleString("es-EC", { maximumFractionDigits: 3 });
+const fmt = fmtQty;
 const fmtDay = (value) => (value ? new Date(`${String(value).slice(0, 10)}T00:00:00`).toLocaleDateString("es-EC") : "—");
 
 /** Busqueda inversa lote -> clientes/egresos (retiros de producto, reclamos de calidad). */
@@ -76,7 +77,7 @@ const LotTraceView = () => {
                       <td className="px-3 py-2">{row.item_name}</td>
                       <td className="px-3 py-2">
                         <div className="font-medium text-ink-slate">{row.client_name || "Sin cliente"}</div>
-                        <Link to={`?tab=files&file=${row.file_id}`} className="text-xs text-action-blue hover:underline">{row.process_name} · pedido #{row.order_id}</Link>
+                        <Link to={`?tab=files&file=${row.file_id}`} className="text-xs text-action-blue hover:underline">{row.process_name} · pedido #{row.order_number ?? row.order_id}</Link>
                       </td>
                       <td className="px-3 py-2 font-mono">{row.egreso_number || "—"}</td>
                       <td className="px-3 py-2">{fmtDay(row.dispatch_date)}</td>

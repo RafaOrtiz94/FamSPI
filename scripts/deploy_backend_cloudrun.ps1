@@ -251,6 +251,8 @@ try {
     "--set-env-vars", "SYSTEM_MAIL_DELEGATED_USER=administrador@fam-project.com",
     "--set-env-vars", "SYSTEM_MAIL_REPLY_TO=administrador@fam-project.com",
     "--set-env-vars", "SYSTEM_MAIL_NAME=FamSPI Sistema",
+    # Inventario en vivo desde Oracle Silver (ADR-004, docs/integraciones/silver): el agente de la LAN firma con ERP_BRIDGE_HMAC.
+    "--set-env-vars", "ERP_BRIDGE_ENABLED=true",
     "--set-env-vars", "GMAIL_SERVICE_ACCOUNT_SENDER=administrador@fam-project.com",
     "--set-secrets", "APPLICANTS_API_KEY=APPLICANTS_API_KEY:latest",
     "--set-secrets", "DOC_TEMPLATE_SOLICITUD_1=DOC_TEMPLATE_SOLICITUD_1:latest",
@@ -276,6 +278,7 @@ try {
     "--set-secrets", "WEB_PUSH_SUBJECT=WEB_PUSH_SUBJECT:latest",
     "--set-secrets", "SMTP_PASS=SMTP_PASS:latest",
     "--set-secrets", "JOBS_KEY=JOBS_KEY:latest",
+    "--set-secrets", "ERP_BRIDGE_HMAC=ERP_BRIDGE_HMAC:latest",
     "--set-secrets", "GCHAT_WEBHOOK_URL_TH=GCHAT_WEBHOOK_URL_TH:latest",  # webhook del Space privado de Talento Humano (alertas de asistencia/regularizacion/teletrabajo van solo por chat)
     "--set-secrets", "/secrets/gsa-key.json=GSA_KEY_JSON:latest"
   )
@@ -298,6 +301,7 @@ try {
       "DISABLE_MAIL"                = "true"
       "DISABLE_GCHAT"               = "true"
       "DB_BACKUP_AUTO_ENABLED"      = "false"
+      "ERP_BRIDGE_ENABLED"          = "false"  # el agente de Silver solo envia a produccion
     }
     $secretOverrides = @{
       "DB_PASSWORD"        = "DB_PASSWORD_STAGING"
@@ -306,7 +310,7 @@ try {
       "JOBS_KEY"           = "JOBS_KEY_STAGING"
     }
     # Sin estos secretos staging no puede enviar por SMTP ni publicar en el chat de Talento Humano.
-    $secretsRemoved = @("SMTP_PASS", "GCHAT_WEBHOOK_URL_TH")
+    $secretsRemoved = @("SMTP_PASS", "GCHAT_WEBHOOK_URL_TH", "ERP_BRIDGE_HMAC")
 
     $stagingArgs = New-Object System.Collections.Generic.List[string]
     for ($i = 0; $i -lt $deployArgs.Count; $i++) {

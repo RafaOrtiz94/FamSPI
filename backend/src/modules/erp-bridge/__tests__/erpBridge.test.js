@@ -1,6 +1,8 @@
 // API interna de solo lectura para FAM ERP: apagada por defecto, firma HMAC y forma de las ofertas y contratos.
 jest.mock("../../../config/db", () => ({ query: jest.fn() }));
 jest.mock("../../../config/logger", () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock("../../notifications/notificationManager", () => ({ sendNotification: jest.fn() }));
+jest.mock("../../consumable-files/erpDispatches.service", () => ({ syncErpDispatches: jest.fn(async ({ dispatches }) => ({ received: dispatches.length, stored: dispatches.length })) }));
 jest.mock("google-auth-library", () => ({ OAuth2Client: jest.fn(() => ({ verifyIdToken: jest.fn() })) }));
 
 const crypto = require("crypto");
@@ -54,5 +56,21 @@ describe("Lecturas", () => {
     const r = await request(app).get("/internal/erp/v1/demand").set("x-erp-signature", sign()).expect(200);
     expect(r.body.contracts[0]).toMatchObject({ file_id: "f1", tax_id: null, client_name: "Proceso X" });
     expect(r.body.contracts[0].lines[0]).toMatchObject({ ordered_units: 10, pending_dispatch_units: 0, dispatched_90d_units: 4 });
+  });
+});
+
+describe("Egresos de Silver (ADR-005)", () => {
+  const jsonApp = express();
+  jsonApp.use(express.json());
+  jsonApp.use("/internal/erp/v1", router);
+  const signBody = (body, secret = SECRET) => {
+    const t = Math.floor(Date.now() / 1000);
+    return `t=${t},v1=${crypto.createHmac("sha256", secret).update(`${t}.${JSON.stringify(body)}`).digest("hex")}`;
+  };
+  test("POST firmado se acepta; firma de otro cuerpo 401", async () => {
+    const body = { agent: "x", dispatches: [{ number: "1" }] };
+    const r = await request(jsonApp).post("/internal/erp/v1/consumables/erp-dispatches").set("x-erp-signature", signBody(body)).send(body).expect(200);
+    expect(r.body).toMatchObject({ ok: true, received: 1 });
+    await request(jsonApp).post("/internal/erp/v1/consumables/erp-dispatches").set("x-erp-signature", signBody({ otro: 1 })).send(body).expect(401);
   });
 });

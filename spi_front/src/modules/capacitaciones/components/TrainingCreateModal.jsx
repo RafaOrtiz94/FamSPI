@@ -63,6 +63,8 @@ const EMPTY_FORM = {
   modality:           "presencial",
   trainer_name:       "",
   objectives:         "",
+  scope:              "",
+  agenda:             "",
   material:           "",
 };
 
@@ -262,6 +264,8 @@ export default function TrainingCreateModal({ open, onClose, onSubmit, busy }) {
         trainer_type:       form.type === "interna" ? "interno" : "externo",
         attendees:          selected.map((s) => s.id),
         objectives:         form.objectives || null,
+        description:        form.scope || null,
+        topics:             form.agenda.split("\n").map((t) => t.trim()).filter(Boolean),
         material:           form.material || null,
       });
     } catch (e) {
@@ -476,6 +480,28 @@ export default function TrainingCreateModal({ open, onClose, onSubmit, busy }) {
                   placeholder="Ej. Entender los protocolos de seguridad..."
                   value={form.objectives}
                   onChange={(e) => field("objectives", e.target.value)}
+                />
+              </div>
+
+              <div>
+                <FieldLabel>Alcance</FieldLabel>
+                <textarea
+                  rows={2}
+                  className={`${inputCls} resize-none`}
+                  placeholder="Ej. Aplica a todo el personal técnico de la regional Sierra..."
+                  value={form.scope}
+                  onChange={(e) => field("scope", e.target.value)}
+                />
+              </div>
+
+              <div>
+                <FieldLabel>Agenda a tratar (un punto por línea)</FieldLabel>
+                <textarea
+                  rows={3}
+                  className={`${inputCls} resize-none`}
+                  placeholder={"Bienvenida\nRevisión del procedimiento\nPreguntas"}
+                  value={form.agenda}
+                  onChange={(e) => field("agenda", e.target.value)}
                 />
               </div>
 

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { FiAlertCircle, FiArchive, FiCheckCircle, FiDollarSign, FiEdit3, FiFileText, FiPlus, FiRefreshCw, FiRepeat, FiSearch, FiTruck } from "react-icons/fi";
+import { FiAlertCircle, FiArchive, FiCheckCircle, FiClock, FiDollarSign, FiEdit3, FiFileText, FiPlus, FiRefreshCw, FiRepeat, FiSearch, FiTruck } from "react-icons/fi";
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import { useSearchParams } from "react-router-dom";
 
@@ -9,9 +9,12 @@ import ConsumableKpiStrip from "./ConsumableKpiStrip";
 import ConsumableFilesTab from "../purchases-workspace/expediente/tabs/ConsumableFilesTab";
 import NewConsumableFileModal from "./NewConsumableFileModal";
 import LotTraceView from "./LotTraceView";
+import ErpDispatchesView from "./ErpDispatchesView";
+import ConsumableLeadTimesView from "./ConsumableLeadTimesView";
 import ConsumableEmptyState from "./ConsumableVisuals";
 import InventoryFreshnessBanner from "../product-inventory/InventoryFreshnessBanner";
 import { getProductInventoryStatus } from "../../../core/api/productInventoryApi";
+import { fmtQty } from "./UnitEquivalence";
 
 const INVENTORY_ROLES = ["jefe_logistica", "logistica", "jefe_operaciones", "operaciones"];
 
@@ -25,7 +28,7 @@ const normalizeRoles = (user) => {
 };
 
 const money = (value) => Number(value || 0).toLocaleString("es-EC", { style: "currency", currency: "USD" });
-const fmt = (value) => Number(value || 0).toLocaleString("es-EC", { maximumFractionDigits: 3 });
+const fmt = fmtQty;
 
 // Cada rol ve solo las bandejas de su parte del flujo. Admin ve todo.
 const EDITOR_ROLES = ["comercial", "asesor_comercial", "analista_comercial", "backoffice", "acp_comercial", "jefe_comercial"];
@@ -44,7 +47,9 @@ const TABS = [
   { id: "billing", label: "Por facturar", icon: FiFileText, roles: ["backoffice_comercial"], match: toInvoice, count: (f) => f.dispatches_to_invoice, hideEmpty: true },
   { id: "extra", label: "Excedentes y canjes", icon: FiAlertCircle, roles: ["jefe_operaciones"], match: (f) => f.orders_pending_extra > 0 || f.swaps_pending > 0 },
   { id: "files", label: "Expedientes", icon: FiArchive, roles: null, match: (f) => f.status === "registered" },
+  { id: "silver", label: "Egresos de Silver", icon: FiRepeat, roles: ["backoffice_comercial", "jefe_operaciones", "operaciones", ...GERENCIA] },
   { id: "lots", label: "Trazabilidad de lotes", icon: FiSearch, roles: ["jefe_operaciones", "operaciones", "jefe_financiero", "jefe_logistica", "logistica", "jefe_comercial", ...GERENCIA] },
+  { id: "times", label: "Tiempos", icon: FiClock, roles: ["jefe_operaciones", ...GERENCIA] },
   { id: "economics", label: "Resumen economico", icon: FiDollarSign, roles: ["jefe_operaciones", "operaciones", "jefe_financiero", ...GERENCIA] },
 ];
 const EMPTY_TRAY = {
@@ -206,7 +211,7 @@ const ConsumablesControlPage = () => {
 
       {error && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
 
-      {activeTab.id === "lots" ? <LotTraceView /> : activeTab.id === "economics" ? (
+      {activeTab.id === "silver" ? <ErpDispatchesView /> : activeTab.id === "times" ? <ConsumableLeadTimesView /> : activeTab.id === "lots" ? <LotTraceView /> : activeTab.id === "economics" ? (
         <section className="rounded-2xl border border-soft-border bg-white p-5 shadow-ambient">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
@@ -290,14 +295,14 @@ const ConsumablesControlPage = () => {
                   <p className="text-xs text-warm-ash">
                     {file.latest_order_period ? `Ultimo pedido ${file.latest_order_period}` : "Sin pedidos"} · {file.total_lines} items
                   </p>
-                  <div className="mt-2 flex flex-wrap gap-1 text-[11px] font-semibold">
-                    {file.orders_ready_dispatch > 0 && <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 text-sky-800"><FiCheckCircle size={11} aria-hidden="true" />{file.orders_ready_dispatch} listo(s)</span>}
-                    {file.orders_partial > 0 && <span className="inline-flex items-center gap-1 rounded-full bg-orange-100 px-2 py-0.5 text-orange-800"><FiTruck size={11} aria-hidden="true" />{file.orders_partial} parcial(es)</span>}
-                    {file.orders_pending_extra > 0 && <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-amber-800"><FiAlertCircle size={11} aria-hidden="true" />{file.orders_pending_extra} excedente(s)</span>}
+                  <div className="mt-2 flex flex-wrap gap-1 text-xs font-semibold">
+                    {file.orders_ready_dispatch > 0 && !roles.includes("backoffice_comercial") && <span title="Aprobados, esperan el egreso de backoffice" className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 text-sky-800"><FiCheckCircle size={11} aria-hidden="true" />{file.orders_ready_dispatch} pedido(s) esperando egreso</span>}
+                    {file.orders_partial > 0 && <span className="inline-flex items-center gap-1 rounded-full bg-orange-100 px-2 py-0.5 text-orange-800"><FiTruck size={11} aria-hidden="true" />{file.orders_partial} pedido(s) a medio enviar</span>}
+                    {file.orders_pending_extra > 0 && <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-amber-800"><FiAlertCircle size={11} aria-hidden="true" />{file.orders_pending_extra} excedente(s) por aprobar</span>}
                     {roles.includes("backoffice_comercial") && file.orders_to_egress > 0 && <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-action-blue"><FiFileText size={11} aria-hidden="true" />{file.orders_to_egress} por egresar</span>}
                     {file.dispatches_to_ship > 0 && <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-amber-800"><FiTruck size={11} aria-hidden="true" />{file.dispatches_to_ship} egreso(s) por despachar</span>}
                     {roles.includes("backoffice_comercial") && file.dispatches_to_invoice > 0 && <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-action-blue"><FiFileText size={11} aria-hidden="true" />{file.dispatches_to_invoice} por facturar</span>}
-                    {file.swaps_pending > 0 && <span className="inline-flex items-center gap-1 rounded-full bg-violet-100 px-2 py-0.5 text-violet-800"><FiRepeat size={11} aria-hidden="true" />{file.swaps_pending} canje(s)</span>}
+                    {file.swaps_pending > 0 && <span className="inline-flex items-center gap-1 rounded-full bg-violet-100 px-2 py-0.5 text-violet-800"><FiRepeat size={11} aria-hidden="true" />{file.swaps_pending} canje(s) por revisar</span>}
                   </div>
                 </motion.button>
               );

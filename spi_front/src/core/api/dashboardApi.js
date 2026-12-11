@@ -41,6 +41,8 @@ export const getControlAssignments = gerenciaControl('assignments');
 export const getControlBusinessCaseTimes = gerenciaControl('business-case-times');
 export const getControlConsumableTimes = gerenciaControl('consumable-times');
 export const getControlCrm = gerenciaControl('crm');
+export const getControlTeam = gerenciaControl('team');
+export const getControlTeamPerson = (userId, params) => gerenciaControl(`team/${encodeURIComponent(userId)}`)(params);
 
 const dashboardApi = {
     getCommercialSummary,

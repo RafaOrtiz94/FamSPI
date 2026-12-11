@@ -9,9 +9,16 @@ const {
   normalizeAttendanceRangeFilters,
 } = require("./attendanceRangeFilters");
 
+const {
+  PUNCTUALITY_BASE_MINUTES: LATE_BASE_MINUTES,
+  PUNCTUALITY_TOLERANCE_MINUTES: LATE_TOLERANCE_MINUTES,
+} = require("./attendancePunctuality.service");
+
 const ATTENDANCE_TIMEZONE = "America/Guayaquil";
-const LATE_BASE_MINUTES = 9 * 60;
-const LATE_TOLERANCE_MINUTES = 5;
+// Misma regla que Puntualidad: atraso = entrada despues de 09:00 + tolerancia.
+
+const todayKeyInTimezone = (now = new Date()) =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: ATTENDANCE_TIMEZONE }).format(now);
 const OPERATIONAL_EXCEPTION_TYPES = new Set([
   "operacion_campo",
   "operacion_de_campo",
@@ -26,7 +33,14 @@ const normalizeToken = (value) =>
     .toLowerCase()
     .replace(/[\s-]+/g, "_");
 
-const normalizeDateKey = (value) => String(value || "").slice(0, 10);
+// pg devuelve las columnas date como Date a medianoche local: String(Date) daria "Sat Dec 05".
+const normalizeDateKey = (value) => {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
+  }
+  return String(value || "").slice(0, 10);
+};
 
 const formatClockInTimezone = (value) => {
   if (!value) return null;
@@ -163,6 +177,53 @@ const getApprovedJustificationsMap = async ({ userIds, start, end }) => {
     map.set(`${row.user_id}:${normalizeDateKey(row.attendance_date)}`, Number(row.total || 0));
     return map;
   }, new Map());
+};
+
+// Dias en que un permiso aprobado cubre el inicio de la jornada: permiso por dias, o por horas
+// que empieza a mas tardar a la hora limite de entrada. Clave `${userId}:${fecha}`.
+const getPermissionLateExemptions = async ({ collaborators = [], start, end }) => {
+  const users = (Array.isArray(collaborators) ? collaborators : [])
+    .map((c) => ({ id: Number(c.user_id), email: String(c.email || "").trim().toLowerCase() }))
+    .filter((c) => Number.isInteger(c.id) && c.id > 0);
+  if (!users.length || !start || !end) return new Set();
+
+  const result = await db.query(
+    `
+      WITH u AS (
+        SELECT * FROM UNNEST($1::int[], $2::text[]) AS t(user_id, email)
+      ),
+      p AS (
+        SELECT u.user_id, pv.fecha_inicio, pv.fecha_fin, pv.fecha_inicio_hora, pv.fecha_fin_hora
+        FROM permisos_vacaciones pv
+        JOIN u ON pv.user_id = u.user_id
+          OR (pv.user_id IS NULL AND u.email <> '' AND LOWER(COALESCE(pv.user_email, '')) = u.email)
+        WHERE LOWER(COALESCE(pv.tipo_solicitud, '')) = 'permiso'
+          AND (
+            LOWER(COALESCE(pv.status, '')) IN ('approved', 'aprobado')
+            OR (LOWER(COALESCE(pv.status, '')) = 'partially_approved' AND pv.aprobacion_final_at IS NOT NULL)
+          )
+      )
+      SELECT user_id, to_char((fecha_inicio_hora AT TIME ZONE '${ATTENDANCE_TIMEZONE}')::date, 'YYYY-MM-DD') AS day
+      FROM p
+      WHERE fecha_inicio_hora IS NOT NULL AND fecha_fin_hora IS NOT NULL
+        AND (fecha_inicio_hora AT TIME ZONE '${ATTENDANCE_TIMEZONE}')::date BETWEEN $3::date AND $4::date
+        AND EXTRACT(HOUR FROM fecha_inicio_hora AT TIME ZONE '${ATTENDANCE_TIMEZONE}') * 60
+          + EXTRACT(MINUTE FROM fecha_inicio_hora AT TIME ZONE '${ATTENDANCE_TIMEZONE}') <= $5::int
+      UNION
+      SELECT p.user_id, to_char(gs::date, 'YYYY-MM-DD') AS day
+      FROM p
+      CROSS JOIN LATERAL generate_series(
+        GREATEST(p.fecha_inicio, $3::date),
+        LEAST(COALESCE(p.fecha_fin, p.fecha_inicio), $4::date),
+        INTERVAL '1 day'
+      ) AS gs
+      WHERE (p.fecha_inicio_hora IS NULL OR p.fecha_fin_hora IS NULL)
+        AND p.fecha_inicio IS NOT NULL
+    `,
+    [users.map((u) => u.id), users.map((u) => u.email), start, end, LATE_BASE_MINUTES + LATE_TOLERANCE_MINUTES],
+  );
+
+  return new Set((result.rows || []).map((row) => `${row.user_id}:${normalizeDateKey(row.day)}`));
 };
 
 const getFollowUpMeetingsMap = async ({ userIds, start, end }) => {
@@ -319,6 +380,7 @@ const buildBaseMetrics = () => ({
   lunch_breaches: 0,
   unexpected_exits: 0,
   irregular_exits: 0,
+  open_shift_breaches: 0,
   real_overtime_hours: 0,
   real_overtime_seconds: 0,
   declared_overtime_seconds: 0,
@@ -326,8 +388,60 @@ const buildBaseMetrics = () => ({
   operational_hours: 0,
 });
 
-const buildMetricsFromRows = (rows = [], justificationMap = new Map()) => {
+// Unica regla de incumplimientos por dia: la usan los indicadores y la lista, asi siempre cuadran.
+// `exemptions`: dias con justificacion de atraso o permiso aprobado al inicio de la jornada.
+const evaluateRowBreaches = (row = {}, exemptions = new Set(), todayKey = todayKeyInTimezone()) => {
+  const userId = Number(row.user_id || 0);
+  const dateKey = normalizeDateKey(row.date);
+  const lateMinutes = computeLateMinutes(row.entry_time);
+  const lunchMinutes = computeLunchMinutes(row);
+  const exceptionType = normalizeToken(row.exception_type);
+  const breaches = [];
+
+  if (Number.isFinite(lateMinutes) && lateMinutes > LATE_TOLERANCE_MINUTES && !exemptions.has(`${userId}:${dateKey}`)) {
+    breaches.push({
+      breach_type: "late_without_justification",
+      breach_label: "Llegada tarde sin justificacion",
+      detail: `Entrada registrada con ${lateMinutes} minutos de atraso.`,
+    });
+  }
+  if (Number.isFinite(lunchMinutes) && lunchMinutes > 60) {
+    breaches.push({
+      breach_type: "lunch_over_60",
+      breach_label: "Almuerzo mayor a 60 minutos",
+      detail: `El almuerzo registrado fue de ${lunchMinutes} minutos.`,
+    });
+  }
+  if (exceptionType && !isOperationalExceptionType(exceptionType)) {
+    const unexpected = isUnexpectedExitType(exceptionType);
+    breaches.push({
+      breach_type: unexpected ? "unexpected_exit" : "irregular_exit",
+      breach_label: unexpected ? "Salida imprevista" : "Salida irregular",
+      detail: row.exception_description || `Excepcion registrada con tipo ${exceptionType}.`,
+    });
+  }
+  // La jornada de hoy todavia puede cerrarse: solo cuenta como abierta desde el dia siguiente.
+  if (row.attendance_status && row.attendance_status !== "completed" && dateKey < todayKey) {
+    breaches.push({
+      breach_type: "open_shift",
+      breach_label: "Jornada abierta o incompleta",
+      detail: "La jornada no quedo cerrada correctamente para la fecha consultada.",
+    });
+  }
+  return { breaches, lateMinutes, lunchMinutes };
+};
+
+const BREACH_METRIC_KEY = {
+  late_without_justification: "late_breaches",
+  lunch_over_60: "lunch_breaches",
+  unexpected_exit: "irregular_exits",
+  irregular_exit: "irregular_exits",
+  open_shift: "open_shift_breaches",
+};
+
+const buildMetricsFromRows = (rows = [], exemptions = new Set()) => {
   const metrics = buildBaseMetrics();
+  const todayKey = todayKeyInTimezone();
 
   rows.forEach((row) => {
     metrics.attendance_days += 1;
@@ -336,31 +450,12 @@ const buildMetricsFromRows = (rows = [], justificationMap = new Map()) => {
     if (row.has_discrepancy) metrics.discrepancy_days += 1;
     if (row.has_geo) metrics.days_with_geo += 1;
 
-    const userId = Number(row.user_id || 0);
-    const dateKey = normalizeDateKey(row.date);
-    const approvedJustificationCount = justificationMap.get(`${userId}:${dateKey}`) || 0;
-    const lateMinutes = computeLateMinutes(row.entry_time);
-    const lunchMinutes = computeLunchMinutes(row);
-    const exceptionType = normalizeToken(row.exception_type);
-    const isOperational = isOperationalExceptionType(exceptionType);
-
-    if (Number.isFinite(lateMinutes) && lateMinutes > LATE_TOLERANCE_MINUTES && approvedJustificationCount === 0) {
+    const { breaches } = evaluateRowBreaches(row, exemptions, todayKey);
+    breaches.forEach(({ breach_type: type }) => {
       metrics.breaches_total += 1;
-      metrics.late_breaches += 1;
-    }
-
-    if (Number.isFinite(lunchMinutes) && lunchMinutes > 60) {
-      metrics.breaches_total += 1;
-      metrics.lunch_breaches += 1;
-    }
-
-    if (exceptionType && !isOperational) {
-      metrics.breaches_total += 1;
-      metrics.irregular_exits += 1;
-      if (isUnexpectedExitType(exceptionType)) {
-        metrics.unexpected_exits += 1;
-      }
-    }
+      metrics[BREACH_METRIC_KEY[type]] += 1;
+      if (type === "unexpected_exit") metrics.unexpected_exits += 1;
+    });
 
     const overtimeSeconds = Number.isFinite(Number(row.real_overtime_seconds))
       ? Math.max(0, Math.round(Number(row.real_overtime_seconds || 0)))
@@ -378,22 +473,17 @@ const buildMetricsFromRows = (rows = [], justificationMap = new Map()) => {
 
 const buildIncidentEntries = ({
   rows = [],
-  justificationMap = new Map(),
+  exemptions = new Set(),
   collaboratorMap = new Map(),
   followUpMeetingsMap = new Map(),
-}) =>
-  rows.flatMap((row) => {
-    const incidents = [];
+}) => {
+  const todayKey = todayKeyInTimezone();
+  return rows.flatMap((row) => {
     const userId = Number(row.user_id || 0);
     const collaborator = collaboratorMap.get(userId) || {};
-    const dateKey = normalizeDateKey(row.date);
-    const approvedJustificationCount = justificationMap.get(`${userId}:${dateKey}`) || 0;
-    const lateMinutes = computeLateMinutes(row.entry_time);
-    const lunchMinutes = computeLunchMinutes(row);
-    const exceptionType = normalizeToken(row.exception_type);
-    const isOperational = isOperationalExceptionType(exceptionType);
+    const { breaches, lateMinutes, lunchMinutes } = evaluateRowBreaches(row, exemptions, todayKey);
 
-    const baseIncident = {
+    return breaches.map((breach) => ({
       user_id: userId,
       fullname: collaborator.fullname || row.fullname || null,
       email: collaborator.email || row.email || null,
@@ -411,62 +501,24 @@ const buildIncidentEntries = ({
       operational_hours: Number(row.operational_elapsed_hours || 0),
       real_overtime_hours: Number(row.real_overtime_hours || 0),
       real_overtime_seconds: Number(row.real_overtime_seconds || 0),
-    };
-
-    const withFollowUpMeeting = (incident) => ({
-      ...incident,
+      ...breach,
+      late_minutes: lateMinutes,
+      lunch_minutes: lunchMinutes,
       follow_up_meeting:
-        followUpMeetingsMap.get(`${incident.user_id}:${normalizeDateKey(incident.date)}:${normalizeToken(incident.breach_type)}`) || null,
-    });
-
-    if (Number.isFinite(lateMinutes) && lateMinutes > LATE_TOLERANCE_MINUTES && approvedJustificationCount === 0) {
-      incidents.push(withFollowUpMeeting({
-        ...baseIncident,
-        breach_type: "late_without_justification",
-        breach_label: "Llegada tarde sin justificacion",
-        detail: `Entrada registrada con ${lateMinutes} minutos de atraso.`,
-        late_minutes: lateMinutes,
-        lunch_minutes: lunchMinutes,
-      }));
-    }
-
-    if (Number.isFinite(lunchMinutes) && lunchMinutes > 60) {
-      incidents.push(withFollowUpMeeting({
-        ...baseIncident,
-        breach_type: "lunch_over_60",
-        breach_label: "Almuerzo mayor a 60 minutos",
-        detail: `El almuerzo registrado fue de ${lunchMinutes} minutos.`,
-        late_minutes: lateMinutes,
-        lunch_minutes: lunchMinutes,
-      }));
-    }
-
-    if (exceptionType && !isOperational) {
-      incidents.push(withFollowUpMeeting({
-        ...baseIncident,
-        breach_type: isUnexpectedExitType(exceptionType) ? "unexpected_exit" : "irregular_exit",
-        breach_label: isUnexpectedExitType(exceptionType)
-          ? "Salida imprevista"
-          : "Salida irregular",
-        detail: row.exception_description || `Excepcion registrada con tipo ${exceptionType}.`,
-        late_minutes: lateMinutes,
-        lunch_minutes: lunchMinutes,
-      }));
-    }
-
-    if (row.attendance_status && row.attendance_status !== "completed") {
-      incidents.push(withFollowUpMeeting({
-        ...baseIncident,
-        breach_type: "open_shift",
-        breach_label: "Jornada abierta o incompleta",
-        detail: "La jornada no quedo cerrada correctamente para la fecha consultada.",
-        late_minutes: lateMinutes,
-        lunch_minutes: lunchMinutes,
-      }));
-    }
-
-    return incidents;
+        followUpMeetingsMap.get(`${userId}:${normalizeDateKey(row.date)}:${breach.breach_type}`) || null,
+    }));
   });
+};
+
+// Justificaciones de atraso aprobadas + permisos que cubren el inicio de la jornada.
+const loadLateExemptions = async ({ collaborators, start, end }) => {
+  const userIds = collaborators.map((c) => Number(c.user_id));
+  const [justifications, permissionDays] = await Promise.all([
+    getApprovedJustificationsMap({ userIds, start, end }),
+    getPermissionLateExemptions({ collaborators, start, end }),
+  ]);
+  return new Set([...justifications.keys(), ...permissionDays]);
+};
 
 const resolveWorkspaceRows = async ({
   start,
@@ -558,11 +610,7 @@ const getAttendanceWorkspaceOverview = async (filters = {}, requesterUser = {}) 
     requesterId: Number(requesterUser?.id || 0),
     userIds: collaboratorIds,
   });
-  const justifications = await getApprovedJustificationsMap({
-    userIds: collaboratorIds,
-    start: normalized.start,
-    end: normalized.end,
-  });
+  const exemptions = await loadLateExemptions({ collaborators, start: normalized.start, end: normalized.end });
   const followUpMeetings = await getFollowUpMeetingsMap({
     userIds: collaboratorIds,
     start: normalized.start,
@@ -582,7 +630,7 @@ const getAttendanceWorkspaceOverview = async (filters = {}, requesterUser = {}) 
     const userRows = groupedRows.get(Number(collaborator.user_id)) || [];
     metricsByUser.set(
       Number(collaborator.user_id),
-      withReportOvertime(buildMetricsFromRows(userRows, justifications), reportOvertime.get(Number(collaborator.user_id))),
+      withReportOvertime(buildMetricsFromRows(userRows, exemptions), reportOvertime.get(Number(collaborator.user_id))),
     );
   });
 
@@ -591,7 +639,7 @@ const getAttendanceWorkspaceOverview = async (filters = {}, requesterUser = {}) 
   );
   const breaches = buildIncidentEntries({
     rows,
-    justificationMap: justifications,
+    exemptions,
     collaboratorMap,
     followUpMeetingsMap: followUpMeetings,
   });
@@ -655,11 +703,7 @@ const getAttendanceWorkspaceCollaborator = async (userId, filters = {}, requeste
     requesterId: Number(requesterUser?.id || 0),
     userIds: [Number(userId)],
   });
-  const justifications = await getApprovedJustificationsMap({
-    userIds: [Number(userId)],
-    start: normalized.start,
-    end: normalized.end,
-  });
+  const exemptions = await loadLateExemptions({ collaborators: [collaborator], start: normalized.start, end: normalized.end });
   const followUpMeetings = await getFollowUpMeetingsMap({
     userIds: [Number(userId)],
     start: normalized.start,
@@ -669,7 +713,7 @@ const getAttendanceWorkspaceCollaborator = async (userId, filters = {}, requeste
   const collaboratorMap = new Map([[Number(userId), collaborator]]);
   const incidents = buildIncidentEntries({
     rows,
-    justificationMap: justifications,
+    exemptions,
     collaboratorMap,
     followUpMeetingsMap: followUpMeetings,
   });
@@ -684,7 +728,7 @@ const getAttendanceWorkspaceCollaborator = async (userId, filters = {}, requeste
     ok: true,
     data: {
       collaborator,
-      summary: withReportOvertime(buildMetricsFromRows(rows, justifications), reportOvertime.get(Number(userId))),
+      summary: withReportOvertime(buildMetricsFromRows(rows, exemptions), reportOvertime.get(Number(userId))),
       // Un registro por salida, teletrabajo o marcacion con horas extras; y las salidas sin regreso a tiempo.
       overtime_records: reportOvertime.get(Number(userId))?.rows || [],
       overtime_open_exits: reportOvertime.get(Number(userId))?.openExits || [],
@@ -723,8 +767,8 @@ const getAttendanceWorkspaceBreaches = async (filters = {}, requesterUser = {}) 
     requesterId: Number(requesterUser?.id || 0),
     userIds: requestedIds,
   });
-  const justifications = await getApprovedJustificationsMap({
-    userIds: requestedIds,
+  const exemptions = await loadLateExemptions({
+    collaborators: collaborators.filter((c) => requestedIds.includes(Number(c.user_id))),
     start: normalized.start,
     end: normalized.end,
   });
@@ -738,7 +782,7 @@ const getAttendanceWorkspaceBreaches = async (filters = {}, requesterUser = {}) 
   );
   const incidents = buildIncidentEntries({
     rows,
-    justificationMap: justifications,
+    exemptions,
     collaboratorMap,
     followUpMeetingsMap: followUpMeetings,
   });
@@ -808,4 +852,7 @@ module.exports = {
   getAttendanceWorkspaceCollaborator,
   getAttendanceWorkspaceBreaches,
   listScopedCollaborators,
+  evaluateRowBreaches,
+  getPermissionLateExemptions,
+  normalizeDateKey,
 };

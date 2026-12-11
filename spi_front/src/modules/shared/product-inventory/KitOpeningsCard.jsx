@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { FiPackage } from "react-icons/fi";
 import { listKitOpenings } from "../../../core/api/productInventoryApi";
+import { fmtQty } from "../consumables/UnitEquivalence";
 
-const fmt = (value) => Number(value || 0).toLocaleString("es-EC", { maximumFractionDigits: 3 });
+const fmt = fmtQty;
 const fmtDay = (value) => (value ? new Date(value).toLocaleDateString("es-EC") : "—");
 
 // Kits abiertos en egresos (salieron unidades desde el codigo del kit). Mientras no se cargue un CSV
@@ -48,7 +49,9 @@ const KitOpeningsCard = () => {
               </p>
             </div>
             <p className="text-xs text-slate-700">
-              {row.kits_opened} kit(s) convertidos ({fmt(row.units_per_kit)} c/u) · salieron {fmt(row.units_used)} · quedaron <strong>{fmt(row.units_left)}</strong> sueltas
+              {row.source === "silver"
+                ? <>{fmt(row.kits_opened)} kit(s) abiertos en Silver{row.units_left != null ? <> → <strong>{fmt(row.units_left)}</strong> sueltas ({fmt(row.units_per_kit)} por kit)</> : " (sin equivalencia de sueltas aún)"}</>
+                : <>{row.kits_opened} kit(s) convertidos ({fmt(row.units_per_kit)} c/u) · salieron {fmt(row.units_used)} · quedaron <strong>{fmt(row.units_left)}</strong> sueltas</>}
             </p>
             <span className={`w-fit rounded-full px-2.5 py-1 text-xs font-semibold ${{ pending: "bg-amber-50 text-amber-700", check: "bg-rose-50 text-rose-700", reflected: "bg-emerald-50 text-emerald-700" }[row.erp_status] || "bg-slate-100 text-slate-600"}`}>
               {{ pending: "Por verificar", check: "Revisar en ERP", reflected: "Reflejado en ERP" }[row.erp_status] || "—"}

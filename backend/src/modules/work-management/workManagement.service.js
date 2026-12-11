@@ -312,28 +312,39 @@ async function syncCrmActivityForItem(client, { item, project, action, actorUser
       .join("\n");
     const status = item.status === "done" ? "completed" : "scheduled";
     const scheduledAt = item.planned_end_at || null;
+    // Dueño de la actividad = primer responsable del item (no quien lo editó); sin responsables,
+    // se conserva el actual o, al crearla, quien la originó.
+    const ownerSql = (param) => `(SELECT ia.user_id FROM work_management.item_assignees ia WHERE ia.item_id = ${param} ORDER BY ia.user_id LIMIT 1)`;
 
     if (item.crm_activity_id) {
       await client.query(
         `UPDATE crm.crm_activities
             SET subject = $2,
                 description = $3,
-                status = $4,
+                status = $4::text,
                 scheduled_at = $5,
+                completed_at = CASE WHEN $4::text = 'completed' THEN COALESCE(completed_at, now()) ELSE NULL END,
+                owner_user_id = COALESCE(${ownerSql("$7")}, owner_user_id),
                 updated_by = $6,
                 updated_at = now()
           WHERE id = $1
             AND deleted_at IS NULL`,
-        [item.crm_activity_id, subject, description, status, scheduledAt, actorUserId]
+        [item.crm_activity_id, subject, description, status, scheduledAt, actorUserId, item.id]
       );
       return;
     }
 
+    // Si el proyecto solo tiene oportunidad, la cuenta sale de la oportunidad.
     const { rows } = await client.query(
       `INSERT INTO crm.crm_activities
         (opportunity_id, account_id, activity_type, subject, description,
-         scheduled_at, owner_user_id, status, source_module, created_by, updated_by)
-       VALUES ($1,$2,'tarea',$3,$4,$5,$6,$7,'work_management',$6,$6)
+         scheduled_at, completed_at, owner_user_id, status, source_module, created_by, updated_by)
+       VALUES ($1,
+               COALESCE($2::uuid, (SELECT o.account_id FROM crm.crm_opportunities o WHERE o.id = $1::uuid)),
+               'tarea',$3,$4,$5,
+               CASE WHEN $7::text = 'completed' THEN now() ELSE NULL END,
+               COALESCE(${ownerSql("$8")}, $6),
+               $7,'work_management',$6,$6)
        RETURNING id`,
       [
         project.crm_opportunity_id || null,
@@ -343,6 +354,7 @@ async function syncCrmActivityForItem(client, { item, project, action, actorUser
         scheduledAt,
         actorUserId,
         status,
+        item.id,
       ]
     );
     const activityId = rows[0]?.id;
@@ -1357,6 +1369,8 @@ async function getProject(projectId, userId, role) {
     `SELECT p.*,
             w.name AS workspace_name,
             u.fullname AS owner_name,
+            (SELECT a.account_name FROM crm.crm_accounts a WHERE a.id = p.crm_account_id) AS crm_account_name,
+            (SELECT o.name FROM crm.crm_opportunities o WHERE o.id = p.crm_opportunity_id) AS crm_opportunity_name,
             (
               SELECT json_agg(
                 json_build_object(
@@ -1812,6 +1826,15 @@ async function updateItemAssignees(itemId, payload, userId, role) {
     });
 
     await client.query("COMMIT");
+    // La actividad CRM del item (si existe) pasa al nuevo responsable. Fuera de la transacción:
+    // nunca debe tumbar el cambio de responsables.
+    if (assigneeIds.length) {
+      db.query(
+        `UPDATE crm.crm_activities SET owner_user_id = $2, updated_at = now()
+          WHERE id = (SELECT crm_activity_id FROM work_management.items WHERE id = $1) AND deleted_at IS NULL`,
+        [itemId, [...assigneeIds].sort((a, b) => a - b)[0]]
+      ).catch((err) => logger.warn({ err: err?.message, itemId }, "[WORK-MGMT] No se pudo pasar la actividad CRM al nuevo responsable"));
+    }
     return { item_id: itemId, assignee_user_ids: assigneeIds };
   } catch (error) {
     await client.query("ROLLBACK");

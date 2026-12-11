@@ -67,7 +67,7 @@ export default function SignatureWorkflowDetailWorkspace({
     canManageWorkflow;
 
   return (
-    <div className="min-h-screen overflow-x-hidden bg-slate-50/70 px-2 py-3 sm:px-4 lg:px-6 xl:px-8">
+    <div className="overflow-x-hidden">
       <div className="mx-auto flex max-w-[1800px] flex-col gap-4">
         <header className="sticky top-0 z-20 rounded-2xl border border-slate-200 bg-white/95 p-3 shadow-[0_18px_45px_rgba(15,23,42,0.08)] backdrop-blur sm:rounded-3xl sm:p-4">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">

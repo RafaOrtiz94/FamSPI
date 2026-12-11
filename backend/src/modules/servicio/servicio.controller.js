@@ -1935,6 +1935,9 @@ const registrarResultadoActividadTecnica = async (req, res) => {
     if (result === 'reprogramada' && !/^\d{4}-\d{2}-\d{2}$/.test(proposedDate)) return res.status(400).json({ ok: false, error: 'Debes indicar la nueva fecha propuesta' });
     const { rows: current } = await db.query('SELECT * FROM servicio.cronograma_actividades_tecnicas WHERE id = $1', [id]);
     if (!current.length) return res.status(404).json({ ok: false, error: 'La actividad no existe' });
+    // Realizada / no realizada / cancelada cierran la actividad. Reprogramada sigue abierta: el tecnico
+    // puede registrar su resultado final (o volver a reprogramar).
+    if (!['pendiente', 'reprogramada'].includes(String(current[0].execution_status || 'pendiente').toLowerCase())) return res.status(409).json({ ok: false, error: 'El resultado de esta actividad ya fue registrado' });
     const ownerId = current[0].user_id ? Number(current[0].user_id) : null;
     const roles = Array.isArray(req.user?.roles) ? req.user.roles : [req.user?.role];
     const isChief = roles.some((role) => ['jefe_servicio', 'jefe_servicio_tecnico', 'admin', 'administrador'].includes(String(role || '').toLowerCase()));
@@ -1956,7 +1959,7 @@ const revisarReprogramacionActividad = async (req, res) => {
     if (!['approved', 'rejected'].includes(decision)) return res.status(400).json({ ok: false, error: 'Decision no permitida' });
     const roles = Array.isArray(req.user?.roles) ? req.user.roles : [req.user?.role];
     if (!roles.some((role) => ['jefe_servicio', 'jefe_servicio_tecnico', 'admin', 'administrador'].includes(String(role || '').toLowerCase()))) return res.status(403).json({ ok: false, error: 'Solo jefe_servicio puede revisar la reprogramacion' });
-    const { rows } = await db.query(`UPDATE servicio.cronograma_actividades_tecnicas SET reschedule_status = $1, reschedule_reviewed_by = $2, reschedule_reviewed_at = NOW(), activity_date = CASE WHEN $1 = 'approved' THEN reschedule_proposed_date ELSE activity_date END, updated_at = NOW() WHERE id = $3 AND reschedule_status = 'pending' RETURNING *`, [decision, req.user?.id || null, id]);
+    const { rows } = await db.query(`UPDATE servicio.cronograma_actividades_tecnicas SET reschedule_status = $1, reschedule_reviewed_by = $2, reschedule_reviewed_at = NOW(), activity_date = CASE WHEN $1 = 'approved' THEN reschedule_proposed_date ELSE activity_date END, execution_status = CASE WHEN execution_status = 'reprogramada' THEN 'pendiente' ELSE execution_status END, updated_at = NOW() WHERE id = $3 AND reschedule_status = 'pending' RETURNING *`, [decision, req.user?.id || null, id]);
     if (!rows.length) return res.status(404).json({ ok: false, error: 'No hay una reprogramacion pendiente' });
     await notifyServiceUsers({ userIds: [Number(rows[0].user_id)], skipUserId: req.user?.id, source: 'servicio.cronograma.reprogramacion', title: decision === 'approved' ? 'Reprogramacion aprobada' : 'Reprogramacion rechazada', message: decision === 'approved' ? `La nueva fecha de «${rows[0].title}» fue aprobada.` : `La nueva fecha de «${rows[0].title}» fue rechazada.`, meta: { activity_id: id, decision } });
     res.json({ ok: true, row: rows[0] });

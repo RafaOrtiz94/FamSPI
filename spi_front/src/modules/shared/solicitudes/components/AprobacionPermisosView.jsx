@@ -699,6 +699,7 @@ const AprobacionPermisosView = ({ compact = false }) => {
       salud: "Permiso por Salud",
       calamidad: "Calamidad Domestica",
       compensatorio: "Día compensatorio (feriado trabajado)",
+      cumpleanos: "Día libre por cumpleaños",
     };
     return tipos[solicitud.tipo_permiso] || "Permiso";
   };

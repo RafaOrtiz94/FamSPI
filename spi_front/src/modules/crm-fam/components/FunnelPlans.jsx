@@ -11,6 +11,7 @@ import { FiChevronDown, FiChevronRight, FiExternalLink } from "react-icons/fi";
 import { Badge, cx, Skeleton } from "../ui/kit";
 import { date, money, number } from "../ui/format";
 import { accountClassification } from "../ui/status";
+import { PlanProgress, planPace } from "../ui/plans";
 
 export const PLAN_COLOR = "#0EA5E9";
 // El Business Case no es un origen: es la herramienta de factibilidad de una compra pública o privada.
@@ -56,7 +57,7 @@ const periodOf = (plan) => {
 
 function PlanCard({ plan, selected, onSelect }) {
   const tier = plan.account_classification ? accountClassification(plan.account_classification) : null;
-  const pct = plan.progress_pct;
+  const pace = planPace(plan);
   return (
     <article
       className={cx("flex w-[18rem] shrink-0 flex-col rounded-lg border bg-white p-3", selected ? "border-blue-600 ring-1 ring-blue-600" : "border-slate-200")}
@@ -71,11 +72,10 @@ function PlanCard({ plan, selected, onSelect }) {
       </button>
       <div className="mt-2 flex items-baseline justify-between gap-2">
         <span className="fam-numeric text-sm font-semibold text-slate-900">{money(plan.sold_amount)}</span>
-        <span className="fam-numeric text-xs text-slate-600">de {money(plan.target_amount)}{pct !== null ? ` · ${pct}%` : ""}</span>
+        <span className="fam-numeric text-xs text-slate-600">de {money(plan.target_amount)}{pace.achieved !== null ? ` · ${pace.achieved} %` : ""}</span>
       </div>
-      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-50" role="img" aria-label={pct !== null ? `Avance del plan: ${pct}%` : "Plan sin meta"}>
-        <div className="h-full rounded-full" style={{ width: `${pct || 0}%`, backgroundColor: PLAN_COLOR }} />
-      </div>
+      <PlanProgress plan={plan} pace={pace} compact className="mt-1.5" />
+      <Badge tone={pace.tone} className="mt-2 self-start">{pace.label}</Badge>
       <div className="mt-2 flex items-center justify-between gap-2 text-xs text-slate-600">
         <span>{number(plan.open_count)} abierta{plan.open_count === 1 ? "" : "s"} · {money(plan.open_amount)}</span>
         <Link to={`/dashboard/crm-fam/accounts/${plan.account_id}?tab=planes&plan=${plan.id}`} aria-label={`Abrir el plan de ${plan.account_name}`} title="Abrir plan de cuenta" className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-50 hover:text-slate-900">

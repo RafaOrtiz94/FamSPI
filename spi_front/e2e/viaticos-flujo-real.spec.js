@@ -87,7 +87,7 @@ test("1. Asistencia: salida operacional con vehiculo personal", async ({ page, c
   await modal.getByRole("button", { name: "Con vehiculo personal" }).click();
   await page.waitForTimeout(800);
   await shot(page, "01b-modal-salida");
-  await modal.getByRole("button", { name: /^Otra gestion/ }).click();
+  await modal.getByRole("button", { name: /^Otra gestión/ }).click();
   await page.waitForTimeout(800);
   await modal.getByLabel("Destino de la salida operacional").fill(`${MARK} - Proveedor diesel Riobamba`);
   const city = modal.getByLabel("Ciudad de la salida");
@@ -97,7 +97,7 @@ test("1. Asistencia: salida operacional con vehiculo personal", async ({ page, c
   await modal.locator('input[type="file"]').first().setInputFiles({ name: "odometro_inicio.jpg", mimeType: "image/jpeg", buffer: PHOTO });
   await page.waitForTimeout(800);
   await shot(page, "01c-salida-completa");
-  await modal.getByRole("button", { name: "Registrar marcacion" }).click();
+  await modal.getByRole("button", { name: "Registrar marcación" }).click();
   await expect.poll(async () => (await exitRow())?.status, { timeout: 30000 }).toBe("ACTIVE");
   const exit = await exitRow();
   console.log("SALIDA", JSON.stringify({ id: exit.id, vehiculo: exit.uses_personal_vehicle, km_inicio: exit.odometer_start_km, foto: exit.odometer_start_photo_drive_url, consumo: exit.fuel_consumption_l_100km }));
@@ -138,7 +138,7 @@ test("2. Asistencia: cierre de la salida con kilometraje final y consumo L/100 k
   await close.getByLabel("Tipo de combustible").selectOption("diesel");
   await page.waitForTimeout(800);
   await shot(page, "02c-cierre-con-consumo");
-  await close.getByRole("button", { name: "Registrar marcacion" }).click();
+  await close.getByRole("button", { name: "Registrar marcación" }).click();
   await expect.poll(async () => (await exitRow())?.status, { timeout: 30000 }).toBe("COMPLETED");
   const exit = await exitRow();
   await expect.poll(async () => Boolean(await allowanceRow()), { timeout: 20000 }).toBe(true);

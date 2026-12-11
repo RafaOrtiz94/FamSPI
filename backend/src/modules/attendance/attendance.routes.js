@@ -177,10 +177,6 @@ const operationalEvidenceMiddleware = operationalEvidenceUpload.fields([
   { name: "start_odometer_photo", maxCount: 1 },
   { name: "end_odometer_photo", maxCount: 1 },
 ]);
-const birthdayBenefitUpload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 8 * 1024 * 1024, files: 6 },
-});
 
 // 🗣️ Siri Smart Attendance (iPhone Shortcuts)
 router.post("/shortcut/run-smart-mark", verifyToken, attendanceMarkLimiter, shortcutController.runSmartMark);
@@ -222,6 +218,7 @@ router.post("/marcar/almuerzo-entrada", verifyToken, attendanceMarkLimiter, cont
 router.post("/marcar/salida", verifyToken, attendanceMarkLimiter, controller.clockOut);
 
 // 📍 Field Attendance Aliases (Commercial & Tech Service)
+router.get("/visit-clients", verifyToken, controller.listVisitClients);
 router.post("/marcar/visita-entrada", verifyToken, attendanceMarkLimiter, controller.clockInField);
 router.post("/marcar/visita-salida", verifyToken, attendanceMarkLimiter, controller.clockOutField);
 router.post("/marcar/cliente-entrada", verifyToken, attendanceMarkLimiter, controller.clockInField);
@@ -278,14 +275,6 @@ router.get("/workspace/overview", verifyToken, controller.getAttendanceWorkspace
 router.get("/workspace/breaches", verifyToken, controller.getAttendanceWorkspaceBreaches);
 router.get("/workspace/operational-exits", verifyToken, controller.getAttendanceWorkspaceOperationalExits);
 router.get("/workspace/collaborators/:userId", verifyToken, controller.getAttendanceWorkspaceCollaborator);
-router.get("/birthday-benefit/qr/:token", controller.validateBirthdayBenefitQr);
-router.post(
-  "/birthday-benefit/:token/evidence",
-  verifyToken,
-  birthdayBenefitUpload.array("files", 6),
-  controller.submitBirthdayBenefitEvidence
-);
-router.post("/birthday-benefit/:token/redeem", verifyToken, controller.redeemBirthdayBenefit);
 router.get("/user/:userId", verifyToken, requireAttendanceReportAccess("param"), controller.getUserAttendance);
 router.get(
   "/range",
@@ -310,8 +299,6 @@ router.post("/regularizations/:id/status", verifyToken, regularizationsControlle
 // TH: gestión de justificaciones y regularizaciones por colaborador
 router.get("/admin/collaborator/:userId/justifications-panel", verifyToken, controller.getCollaboratorJustificationsPanel);
 router.get("/admin/regularizations-panel", verifyToken, controller.getGlobalRegularizationsPanel);
-router.get("/admin/collaborator/:userId/birthday-benefit", verifyToken, controller.getCollaboratorBirthdayBenefit);
-router.post("/admin/collaborator/:userId/birthday-benefit/qr", verifyToken, controller.generateCollaboratorBirthdayBenefitQr);
 router.put("/admin/late-justification/:id", verifyToken, controller.updateLateJustification);
 router.post("/admin/apply-entry-regularization", verifyToken, controller.applyEntryRegularization);
 

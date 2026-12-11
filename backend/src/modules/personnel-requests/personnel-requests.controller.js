@@ -12,7 +12,7 @@ const logger = require('../../config/logger');
 async function createRequest(req, res) {
     try {
         const userId = req.user.id;
-        const request = await personnelRequestsService.createPersonnelRequest(req.body, userId);
+        const request = await personnelRequestsService.createPersonnelRequest(req.body, userId, req.user.role);
 
         res.status(201).json({
             success: true,

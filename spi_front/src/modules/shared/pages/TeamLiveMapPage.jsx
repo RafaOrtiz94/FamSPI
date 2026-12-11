@@ -5,7 +5,7 @@ import LiveOperationalMap from "../../talento/components/attendance-reports/Live
 // El backend decide a quien ve (attendance.routes.js, LIVE_MAP_TEAM_SCOPES).
 export default function TeamLiveMapPage() {
   return (
-    <div className="flex flex-col gap-4 p-4 sm:p-6">
+    <div className="flex flex-col gap-4">
       <div>
         <div className="mb-1.5 inline-flex items-center rounded-full bg-[#F3F4F6] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#6B7280]">
           Mi equipo

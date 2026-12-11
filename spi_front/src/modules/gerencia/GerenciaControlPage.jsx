@@ -6,13 +6,13 @@ import {
   FiAlertTriangle, FiArchive, FiBriefcase, FiChevronDown, FiChevronRight, FiClock, FiCpu, FiDownload,
   FiActivity, FiExternalLink, FiFileText, FiFlag, FiGrid, FiMonitor, FiTarget, FiTrendingUp, FiPackage, FiPhone, FiRefreshCw, FiSearch, FiTool, FiUser, FiUsers,
 } from "react-icons/fi";
-import { DashboardLayout } from "../../core/ui/layouts/DashboardLayout";
 import Modal from "../../core/ui/components/Modal";
 import { AnimatedTabs, EmptyIllustrated, HeroButton, KpiTile, PageHero, SectionCard, StatTile, fadeUp } from "../../core/ui/components/PageKit";
 import {
   getControlAssignments, getControlBusinessCaseTimes, getControlCrm, getControlConsumableTimes, getControlTiAssets,
 } from "../../core/api/dashboardApi";
 import { getSectionLabel } from "../../core/utils/businessCaseSections";
+import TeamActivityTab from "./components/TeamActivityTab";
 
 /*
  * Control gerencial (skill diseno-ui-spi). Vistas de solo lectura para Gerencia General:
@@ -27,6 +27,7 @@ const TABS = [
   { key: "bc", label: "Tiempos Business Case", icon: FiBriefcase },
   { key: "consumibles", label: "Tiempos consumibles", icon: FiGrid },
   { key: "crm", label: "CRM", icon: FiTarget },
+  { key: "equipo", label: "Equipo", icon: FiActivity },
 ];
 
 const STATUS_LABELS = {
@@ -328,7 +329,13 @@ function ConsumableTimesTab({ data, loading, months, onMonths }) {
   const slowest = stages.reduce((acc, s) => (Number(s.avg_days || 0) > Number(acc?.avg_days || 0) ? s : acc), null);
   return (
     <div className="flex flex-col gap-4">
-      <PeriodPicker months={months} onMonths={onMonths} />
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <PeriodPicker months={months} onMonths={onMonths} />
+        <button type="button" onClick={() => navigate("/dashboard/purchases/workspace/consumibles?tab=times")}
+          className="inline-flex min-h-10 items-center gap-2 self-start rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-blue-700 hover:bg-slate-50">
+          <FiClock size={14} /> Armar informe a medida
+        </button>
+      </div>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <StatTile index={0} loading={loading && !data} icon={FiClock} tone="bg-sky-50 text-sky-600" label="Pedido → recepción" value={daysLabel(data?.total_avg_days)} hint="Promedio de punta a punta" />
         <StatTile index={1} loading={loading && !data} icon={FiPackage} tone="bg-indigo-50 text-indigo-600" label="Pedidos" value={data?.orders ?? 0} hint={`En los últimos ${months} meses`} />
@@ -342,9 +349,9 @@ function ConsumableTimesTab({ data, loading, months, onMonths }) {
                 <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-sky-50 text-xs font-semibold text-sky-700">{i + 1}</span>
                 <p className="text-sm font-semibold text-slate-900">{s.label}</p>
               </div>
-              <p className="text-[11px] text-slate-500">{s.actor}</p>
+              <p className="text-xs text-slate-600">{s.actor}</p>
               <p className="text-2xl font-semibold tabular-nums text-slate-900">{daysLabel(s.avg_days)}</p>
-              <p className="text-[11px] text-slate-500">mediana {daysLabel(s.median_days)} · {s.completed} medidos</p>
+              <p className="text-xs text-slate-600">mediana {daysLabel(s.median_days)} · {s.completed} medidos</p>
               {s.waiting > 0 && <span className="self-start rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">{s.waiting} esperando</span>}
             </motion.div>
           ))}
@@ -607,6 +614,7 @@ export default function GerenciaControlPage() {
   const [crm, setCrm] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [teamReload, setTeamReload] = useState(0);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -620,6 +628,7 @@ export default function GerenciaControlPage() {
       if (tab === "bc") setBcTimes(await getControlBusinessCaseTimes({ months }));
       if (tab === "consumibles") setConsTimes(await getControlConsumableTimes({ months }));
       if (tab === "crm") setCrm(await getControlCrm());
+      if (tab === "equipo") setTeamReload((n) => n + 1);
     } catch {
       setError("No se pudo cargar la información. Intenta con «Actualizar».");
     } finally {
@@ -630,12 +639,11 @@ export default function GerenciaControlPage() {
   useEffect(() => { load(); }, [load]);
 
   return (
-    <DashboardLayout includeWidgets={false}>
-      <div className="flex flex-col gap-5">
+    <div className="mx-auto flex w-full max-w-7xl flex-col gap-5">
         <PageHero
           eyebrow="Gerencia General"
           title="Control gerencial"
-          subtitle="Dónde está cada equipo y qué tiene cada persona a su cargo, cuánto tardan los procesos clave en cada paso y cómo va el CRM."
+          subtitle="Dónde está cada equipo y qué tiene cada persona a su cargo, cuánto tardan los procesos clave, cómo va el CRM y qué hizo cada colaborador en el mes."
           icon={FiGrid}
           accents={[FiMonitor, FiUsers, FiClock]}
           actions={<HeroButton icon={FiRefreshCw} onClick={load} disabled={loading}>{loading ? "Actualizando…" : "Actualizar"}</HeroButton>}
@@ -647,7 +655,7 @@ export default function GerenciaControlPage() {
         {tab === "bc" && <BcTimesTab data={bcTimes} loading={loading} months={months} onMonths={setMonths} />}
         {tab === "crm" && <CrmTab data={crm} loading={loading} />}
         {tab === "consumibles" && <ConsumableTimesTab data={consTimes} loading={loading} months={months} onMonths={setMonths} />}
-      </div>
-    </DashboardLayout>
+        {tab === "equipo" && <TeamActivityTab reloadKey={teamReload} />}
+    </div>
   );
 }

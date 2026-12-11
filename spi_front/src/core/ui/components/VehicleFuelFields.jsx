@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { FUEL_TYPE_OPTIONS, readVehicleFuelProfile, writeVehicleFuelProfile } from "../attendanceFlowUtils";
+import QuickChoiceChips from "./QuickChoiceChips";
 
 // Consumo promedio y tipo de combustible al cerrar la salida con vehiculo personal (opcional). Se recuerda en el
 // dispositivo; los payloads de cierre (buildOperationalClosurePayload / buildOperationalTripClosePayload) lo envian.
@@ -28,18 +29,16 @@ export default function VehicleFuelFields({ inputClassName = "", labelClassName 
         />
       </div>
       <div>
-        <label htmlFor="vehicle-fuel-type" className={labelClassName}>Tipo de combustible</label>
-        <select
-          id="vehicle-fuel-type"
+        <span className={labelClassName}>Tipo de combustible</span>
+        {/* Pocas opciones: botones tocables en vez de un desplegable. Tocar la elegida la quita. */}
+        <QuickChoiceChips
+          ariaLabel="Tipo de combustible"
+          options={FUEL_TYPE_OPTIONS}
           value={profile.fuelType}
-          onChange={(e) => update({ fuelType: e.target.value })}
-          className={inputClassName}
-        >
-          <option value="">Sin indicar</option>
-          {FUEL_TYPE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-        </select>
+          onPick={(fuelType) => update({ fuelType: profile.fuelType === fuelType ? "" : fuelType })}
+        />
       </div>
-      <p className="text-[11px] text-slate-500 sm:col-span-2">
+      <p className="text-xs text-slate-600 sm:col-span-2">
         Opcional. Con este dato, la factura de combustible de la salida se reconoce hasta lo calculado por los km recorridos.
       </p>
     </div>

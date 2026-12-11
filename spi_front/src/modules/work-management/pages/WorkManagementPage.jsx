@@ -2,6 +2,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate, useParams } from "react-router-dom";
 import {
   FiAlertCircle,
+  FiCalendar,
+  FiExternalLink,
+  FiFolder,
   FiArrowRight,
   FiBriefcase,
   FiCheckSquare,
@@ -58,6 +61,8 @@ import {
 } from "../../../core/api/workManagementApi";
 import { useAuth } from "../../../core/auth/AuthContext";
 import Modal from "../../../core/ui/components/Modal";
+import { AnimatedTabs, EmptyIllustrated, HeroButton, PageHero, StatTile } from "../../../core/ui/components/PageKit";
+import { useConfirmDialog } from "../../../core/ui/components/ReasonModal";
 import { useUI } from "../../../core/ui/UIContext";
 import { WORKSPACE_PAGE_CLASS } from "../../../core/ui/workspaceLayout";
 
@@ -101,26 +106,13 @@ const EMPTY_ITEM_FORM = {
 };
 
 const VIEW_OPTIONS = [
-  { id: "board", label: "Board", icon: FiGrid },
+  { id: "board", label: "Tablero", icon: FiGrid },
   { id: "my_work", label: "Mi trabajo", icon: FiCheckCircle },
   { id: "overview", label: "Resumen", icon: FiTarget },
 ];
 
-const MONDAY_COLUMNS = [
-  { key: "item", label: "Item", width: "minmax(250px,1.9fr)" },
-  { key: "status", label: "Estado", width: "minmax(120px,0.8fr)" },
-  { key: "priority", label: "Prioridad", width: "minmax(120px,0.8fr)" },
-  { key: "assignees", label: "Responsable", width: "minmax(150px,0.95fr)" },
-  { key: "support", label: "Apoyo", width: "minmax(230px,1.15fr)" },
-  { key: "checklist", label: "Checklist", width: "minmax(260px,1.25fr)" },
-  { key: "updates", label: "Actualizaciones", width: "minmax(280px,1.3fr)" },
-  { key: "documents", label: "Documentos", width: "minmax(190px,0.95fr)" },
-  { key: "date", label: "Fecha", width: "minmax(130px,0.8fr)" },
-  { key: "type", label: "Tipo", width: "minmax(120px,0.7fr)" },
-];
-
 const ITEM_STATUS_OPTIONS = [
-  { value: "todo", label: "Todo" },
+  { value: "todo", label: "Por hacer" },
   { value: "in_progress", label: "En curso" },
   { value: "done", label: "Hecho" },
   { value: "blocked", label: "Bloqueado" },
@@ -131,34 +123,28 @@ const ITEM_PRIORITY_OPTIONS = [
   { value: "low", label: "Baja" },
   { value: "medium", label: "Media" },
   { value: "high", label: "Alta" },
-  { value: "critical", label: "Critica" },
+  { value: "critical", label: "Crítica" },
 ];
 
 const ITEM_TYPE_OPTIONS = [
   { value: "task", label: "Tarea" },
   { value: "subtask", label: "Subtarea" },
-  { value: "meeting", label: "Reunion" },
+  { value: "meeting", label: "Reunión" },
   { value: "visit", label: "Visita" },
-  { value: "approval", label: "Aprobacion" },
+  { value: "approval", label: "Aprobación" },
   { value: "followup", label: "Seguimiento" },
 ];
 
-const getBoardGridClass = (showGroupColumn) =>
-  showGroupColumn
-    ? "grid grid-cols-1 md:min-w-[2120px] md:grid-cols-[minmax(260px,1.55fr)_minmax(145px,0.7fr)_minmax(120px,0.58fr)_minmax(120px,0.58fr)_minmax(160px,0.78fr)_minmax(230px,1.05fr)_minmax(260px,1.2fr)_minmax(280px,1.25fr)_minmax(190px,0.9fr)_minmax(130px,0.62fr)_minmax(120px,0.56fr)]"
-    : "grid grid-cols-1 md:min-w-[1840px] md:grid-cols-[minmax(300px,1.85fr)_minmax(130px,0.64fr)_minmax(130px,0.64fr)_minmax(165px,0.78fr)_minmax(235px,1.06fr)_minmax(260px,1.2fr)_minmax(280px,1.28fr)_minmax(195px,0.92fr)_minmax(140px,0.64fr)_minmax(120px,0.54fr)]";
+const optionLabel = (options, value, fallback = "Sin dato") => options.find((o) => o.value === value)?.label || fallback;
+const PROJECT_STATUS_LABELS = { draft: "Borrador", active: "Activo", on_hold: "En pausa", completed: "Completado", cancelled: "Cancelado" };
+const PROJECT_TYPE_LABELS = { general: "General", crm: "Comercial (CRM)", purchase: "Compra", service: "Servicio", operations: "Operaciones" };
+const ACCESS_ROLE_LABELS = { owner: "Dueño", admin: "Admin", member: "Miembro", viewer: "Lector" };
+const STATUS_DOT = { todo: "bg-amber-400", in_progress: "bg-sky-500", done: "bg-emerald-500", blocked: "bg-rose-500", cancelled: "bg-slate-300" };
+const PRIMARY_BTN = "inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-700 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-[36px]";
+const SECONDARY_BTN = "inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-[36px]";
 
 const boardSelectClass =
   "min-h-9 w-full rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#0EA5E9]/20 disabled:cursor-wait disabled:opacity-60";
-
-const boardDateClass =
-  "min-h-9 w-full rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#0EA5E9]/20 disabled:cursor-wait disabled:opacity-60";
-
-const mondayShell =
-  "bg-[radial-gradient(circle_at_top_left,#DFF7F2_0,#F6F8FF_34%,#FFF8EC_72%,#FFFFFF_100%)]";
-
-const mondayCard =
-  "border border-white/80 bg-white/90 shadow-[0_18px_50px_rgba(15,23,42,0.10)] backdrop-blur";
 
 const formatDate = (value) => {
   if (!value) return "Sin fecha";
@@ -254,38 +240,6 @@ const priorityTone = (priority) => {
   return "border-teal-200 bg-teal-100 text-teal-800";
 };
 
-const statusColorBar = (status) => {
-  const normalized = normalize(status);
-  if (normalized.includes("done") || normalized.includes("complete")) return "bg-[#00C875]";
-  if (normalized.includes("blocked") || normalized.includes("cancel")) return "bg-[#E2445C]";
-  if (normalized.includes("progress") || normalized.includes("active")) return "bg-[#0086C9]";
-  return "bg-[#FDAB3D]";
-};
-
-const statusAccent = (status) => {
-  const normalized = normalize(status);
-  if (normalized.includes("done") || normalized.includes("complete")) return "from-emerald-400 to-teal-500";
-  if (normalized.includes("blocked") || normalized.includes("cancel")) return "from-rose-400 to-orange-500";
-  if (normalized.includes("progress") || normalized.includes("active")) return "from-sky-400 to-blue-600";
-  return "from-amber-300 to-orange-500";
-};
-
-const columnAccent = (key) => {
-  const accents = {
-    item: "bg-[#0086C9]",
-    group: "bg-[#6161FF]",
-    status: "bg-[#FDAB3D]",
-    priority: "bg-[#A25DDC]",
-    assignees: "bg-[#00C875]",
-    support: "bg-[#00B8D9]",
-    checklist: "bg-[#A25DDC]",
-    documents: "bg-[#FFCB00]",
-    date: "bg-[#579BFC]",
-    type: "bg-[#E2445C]",
-  };
-  return accents[key] || "bg-slate-300";
-};
-
 const SectionBadge = ({ children, tone = "neutral" }) => {
   const className =
     tone === "success"
@@ -300,7 +254,7 @@ const SectionBadge = ({ children, tone = "neutral" }) => {
 
   return (
     <span
-      className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] font-semibold leading-none ${className}`}
+      className={`inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-semibold leading-none ${className}`}
     >
       {children}
     </span>
@@ -326,7 +280,7 @@ const LoadingSkeleton = ({ rows = 3, height = "h-16" }) => (
 
 const MondayPill = ({ label, tone }) => (
   <span
-    className={`inline-flex min-h-8 items-center rounded-full border px-2.5 py-1 text-[11px] font-semibold ${tone}`}
+    className={`inline-flex min-h-8 items-center rounded-full border px-2.5 py-1 text-xs font-semibold ${tone}`}
   >
     {label}
   </span>
@@ -338,27 +292,27 @@ const WorkspaceCard = ({ workspace, active, onClick, canManage, onManage }) => (
     onClick={onClick}
     className={`group relative w-full cursor-pointer overflow-hidden rounded-2xl border px-3 py-3 text-left transition-all duration-200 active:scale-[0.99] ${
       active
-        ? "border-[#6161FF] bg-[#6161FF] text-white shadow-[0_16px_32px_rgba(97,97,255,0.24)]"
-        : "border-white bg-white text-slate-700 shadow-sm hover:-translate-y-0.5 hover:border-cyan-200 hover:bg-cyan-50/60 hover:shadow-md"
+        ? "border-blue-200 bg-blue-50 text-slate-900"
+        : "border-slate-200 bg-white text-slate-700 hover:border-sky-200 hover:bg-sky-50/60"
     }`}
   >
-    <span className={`absolute inset-y-0 left-0 w-1.5 ${active ? "bg-[#00C875]" : "bg-transparent group-hover:bg-[#00C875]"}`} />
+    <span className={`absolute inset-y-0 left-0 w-1 ${active ? "bg-blue-600" : "bg-transparent group-hover:bg-sky-300"}`} />
     <div className="flex items-start justify-between gap-3">
       <div className="min-w-0">
         <p className="truncate text-sm font-semibold">{workspace.name}</p>
-        <p className={`mt-1 text-xs ${active ? "text-slate-300" : "text-slate-500"}`}>
+        <p className="mt-1 text-xs text-slate-600">
           {workspace.project_count || 0} proyectos
         </p>
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
         <SectionBadge tone={active ? "neutral" : "info"}>
-          {workspace.access_role || "member"}
+          {ACCESS_ROLE_LABELS[workspace.access_role] || "Miembro"}
         </SectionBadge>
         {canManage && (
           <span
             role="button"
             tabIndex={0}
-            title="Administrar workspace"
+            title="Administrar espacio"
             onClick={(event) => {
               event.stopPropagation();
               onManage(workspace);
@@ -370,8 +324,8 @@ const WorkspaceCard = ({ workspace, active, onClick, canManage, onManage }) => (
                 onManage(workspace);
               }
             }}
-            className={`inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors ${
-              active ? "text-white/80 hover:bg-white/20" : "text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            className={`inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors ${
+              "text-slate-500 hover:bg-slate-100 hover:text-slate-700"
             }`}
           >
             <FiSettings className="h-3.5 w-3.5" aria-hidden="true" />
@@ -388,42 +342,25 @@ const ProjectRow = ({ project, active, onClick }) => (
     onClick={onClick}
     className={`group relative w-full cursor-pointer overflow-hidden rounded-2xl border px-3 py-3 text-left transition-all duration-200 active:scale-[0.99] ${
       active
-        ? "border-[#00C875]/40 bg-emerald-50 shadow-sm"
-        : "border-transparent bg-transparent hover:border-violet-100 hover:bg-white hover:shadow-sm"
+        ? "border-blue-200 bg-blue-50"
+        : "border-transparent bg-transparent hover:border-slate-200 hover:bg-white"
     }`}
   >
-    <span className={`absolute inset-y-0 left-0 w-1 ${active ? "bg-[#00C875]" : "bg-transparent group-hover:bg-[#A25DDC]"}`} />
+    <span className={`absolute inset-y-0 left-0 w-1 ${active ? "bg-blue-600" : "bg-transparent group-hover:bg-sky-300"}`} />
     <div className="flex items-start justify-between gap-3">
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-semibold text-slate-900">{project.name}</p>
-        <p className="mt-1 text-xs text-slate-500">
-          {project.item_count || 0} items, {project.board_count || 0} secciones
+        <p className="line-clamp-2 text-sm font-semibold text-slate-900">{project.name}</p>
+        <p className="mt-1 text-xs text-slate-600">
+          {project.item_count || 0} tareas
         </p>
       </div>
       <span
-        className={`inline-flex rounded-full border px-2 py-1 text-[10px] font-semibold ${statusTone(project.status)}`}
+        className={`inline-flex rounded-full border px-2 py-1 text-xs font-semibold ${statusTone(project.status)}`}
       >
-        {formatLabel(project.status)}
+        {PROJECT_STATUS_LABELS[project.status] || formatLabel(project.status)}
       </span>
     </div>
   </button>
-);
-
-const BoardHeaderRow = ({ showGroupColumn, boardGridClass }) => (
-  <div className={`${boardGridClass} sticky top-0 z-10 hidden rounded-t-[24px] border-b border-slate-200 bg-white/95 shadow-[0_8px_22px_rgba(15,23,42,0.05)] backdrop-blur md:grid`}>
-    {MONDAY_COLUMNS.filter((column) => showGroupColumn || column.key !== "group").map((column) => (
-      <div
-        key={column.key}
-        className="border-r border-slate-200 px-4 py-3 text-[11px] font-black uppercase tracking-[0.08em] text-slate-500 last:border-r-0"
-        style={{ minWidth: 0 }}
-      >
-        <span className="inline-flex items-center gap-2">
-          <span className={`h-2 w-2 rounded-full ${columnAccent(column.key)}`} />
-          {column.label}
-        </span>
-      </div>
-    ))}
-  </div>
 );
 
 const SupportCell = ({ item, collaboratorOptions, saving, onAddClick, onChipClick, onRemove }) => {
@@ -438,11 +375,11 @@ const SupportCell = ({ item, collaboratorOptions, saving, onAddClick, onChipClic
   return (
     <div className="rounded-2xl border border-cyan-100 bg-gradient-to-br from-cyan-50/80 to-white p-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]">
       <div className="mb-2 flex items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-[0.08em] text-cyan-800">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.08em] text-cyan-800">
           <FiUserPlus className="h-3.5 w-3.5" aria-hidden="true" />
           Apoyo
         </span>
-        <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-black text-cyan-700 shadow-sm">
+        <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-cyan-700 shadow-sm">
           {supporters.length}
         </span>
       </div>
@@ -460,10 +397,10 @@ const SupportCell = ({ item, collaboratorOptions, saving, onAddClick, onChipClic
                   onChipClick(item, supporter);
                 }
               }}
-              className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-white bg-white px-2 py-1 text-[11px] font-bold text-cyan-900 shadow-sm transition-colors hover:border-cyan-200"
+              className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-white bg-white px-2 py-1 text-xs font-bold text-cyan-900 shadow-sm transition-colors hover:border-cyan-200"
               title={`Ver contexto del apoyo · ${supporter.email || supporter.fullname}`}
             >
-              <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-cyan-400 to-blue-600 text-[9px] font-black text-white shadow-sm">
+              <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-cyan-400 to-blue-600 text-xs font-semibold text-white shadow-sm">
                 {getInitials(supporter.fullname)}
               </span>
               <span className="max-w-[110px] truncate">{supporter.fullname}</span>
@@ -482,7 +419,7 @@ const SupportCell = ({ item, collaboratorOptions, saving, onAddClick, onChipClic
             </span>
           ))
         ) : (
-          <span className="inline-flex items-center rounded-full border border-dashed border-cyan-200 bg-white/70 px-2.5 py-1 text-[11px] font-semibold text-cyan-700">
+          <span className="inline-flex items-center rounded-full border border-dashed border-cyan-200 bg-white/70 px-2.5 py-1 text-xs font-semibold text-cyan-700">
             Sin apoyo
           </span>
         )}
@@ -531,11 +468,11 @@ const ChecklistCell = ({ item, savingFieldKey, onAdd, onToggle, onRename, onDele
   return (
     <div className="rounded-2xl border border-violet-100 bg-gradient-to-br from-violet-50/90 to-white p-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]">
       <div className="mb-2 flex items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-[0.08em] text-violet-800">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.08em] text-violet-800">
           <FiCheckSquare className="h-3.5 w-3.5" aria-hidden="true" />
           Checklist
         </span>
-        <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-black text-violet-700 shadow-sm">
+        <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-violet-700 shadow-sm">
           {doneItems}/{totalItems}
         </span>
       </div>
@@ -591,8 +528,8 @@ const ChecklistCell = ({ item, savingFieldKey, onAdd, onToggle, onRename, onDele
             );
           })
         ) : (
-          <div className="rounded-xl border border-dashed border-violet-200 bg-white/70 px-2.5 py-2 text-[11px] font-semibold text-violet-700">
-            Agrega pasos para cumplir este item.
+          <div className="rounded-xl border border-dashed border-violet-200 bg-white/70 px-2.5 py-2 text-xs font-semibold text-violet-700">
+            Agrega pasos para cumplir esta tarea.
           </div>
         )}
       </div>
@@ -640,11 +577,11 @@ const UpdatesCell = ({ item, saving, onAdd }) => {
   return (
     <div className="rounded-2xl border border-sky-100 bg-gradient-to-br from-sky-50/90 to-white p-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]">
       <div className="mb-2 flex items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-[0.08em] text-sky-800">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.08em] text-sky-800">
           <FiMessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
           Actualizaciones
         </span>
-        <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-black text-sky-700 shadow-sm">
+        <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-sky-700 shadow-sm">
           {totalComments}
         </span>
       </div>
@@ -657,10 +594,10 @@ const UpdatesCell = ({ item, saving, onAdd }) => {
               className="rounded-xl border border-white bg-white px-2.5 py-2 shadow-sm"
             >
               <div className="mb-1 flex items-center justify-between gap-2">
-                <span className="truncate text-[10px] font-black uppercase tracking-[0.06em] text-sky-700">
+                <span className="truncate text-xs font-semibold uppercase tracking-[0.06em] text-sky-700">
                   {comment.created_by_name || "Colaborador"}
                 </span>
-                <span className="shrink-0 text-[10px] font-semibold text-slate-400">
+                <span className="shrink-0 text-xs font-semibold text-slate-400">
                   {formatDateTime(comment.created_at)}
                 </span>
               </div>
@@ -670,7 +607,7 @@ const UpdatesCell = ({ item, saving, onAdd }) => {
             </div>
           ))
         ) : (
-          <div className="rounded-xl border border-dashed border-sky-200 bg-white/70 px-2.5 py-2 text-[11px] font-semibold text-sky-700">
+          <div className="rounded-xl border border-dashed border-sky-200 bg-white/70 px-2.5 py-2 text-xs font-semibold text-sky-700">
             Sin notas todavia. Agrega contexto, acuerdos o avances.
           </div>
         )}
@@ -715,11 +652,11 @@ const DocumentsCell = ({ item, saving, onUpload }) => {
   return (
     <div className="rounded-2xl border border-amber-100 bg-gradient-to-br from-amber-50/90 to-white p-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]">
       <div className="mb-2 flex items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-[0.08em] text-amber-800">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.08em] text-amber-800">
           <FiPaperclip className="h-3.5 w-3.5" aria-hidden="true" />
           Evidencias
         </span>
-        <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-black text-amber-700 shadow-sm">
+        <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-amber-700 shadow-sm">
           {attachments.length}
         </span>
       </div>
@@ -748,18 +685,18 @@ const DocumentsCell = ({ item, saving, onUpload }) => {
             )
           )
         ) : (
-          <span className="inline-flex items-center rounded-full border border-dashed border-amber-200 bg-white/70 px-2.5 py-1 text-[11px] font-semibold text-amber-700">
+          <span className="inline-flex items-center rounded-full border border-dashed border-amber-200 bg-white/70 px-2.5 py-1 text-xs font-semibold text-amber-700">
             Sin documentos
           </span>
         )}
         {hiddenCount ? (
-          <span className="inline-flex h-9 min-w-9 items-center justify-center rounded-xl border border-slate-200 bg-white px-2 text-[11px] font-black text-slate-600">
+          <span className="inline-flex h-9 min-w-9 items-center justify-center rounded-xl border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-600">
             +{hiddenCount}
           </span>
         ) : null}
       </div>
       <label
-        className={`inline-flex min-h-9 w-full items-center justify-center gap-2 rounded-xl border px-3 text-xs font-black transition-all duration-150 ${
+        className={`inline-flex min-h-9 w-full items-center justify-center gap-2 rounded-xl border px-3 text-xs font-semibold transition-all duration-150 ${
           saving
             ? "cursor-wait border-slate-200 bg-slate-50 text-slate-400"
             : "cursor-pointer border-amber-200 bg-white text-amber-800 hover:-translate-y-0.5 hover:border-amber-300 hover:bg-amber-100"
@@ -782,329 +719,71 @@ const DocumentsCell = ({ item, saving, onUpload }) => {
   );
 };
 
-const BoardItemRow = ({
-  item,
-  showGroupColumn,
-  boardGridClass,
-  availableGroups,
-  assigneeOptions,
-  collaboratorOptions,
-  savingFieldKey,
-  onOpenProject,
-  onOpenDetail,
-  onFieldChange,
-  onAssigneeChange,
-  onAddSupportClick,
-  onSupportChipClick,
-  onRemoveSupport,
-  onChecklistAdd,
-  onChecklistToggle,
-  onChecklistRename,
-  onChecklistDelete,
-  onCommentAdd,
-  onAttachmentUpload,
-}) => (
-  <div className={`${boardGridClass} group border-b border-slate-100 bg-white/95 transition-all duration-200 hover:bg-white hover:shadow-[0_16px_36px_rgba(15,23,42,0.08)]`}>
-    <div className="relative overflow-hidden border-r border-slate-100 px-4 py-3 last:border-r-0 md:min-h-[92px]">
-      <span className={`absolute inset-y-0 left-0 w-1.5 bg-gradient-to-b ${statusAccent(item.status)}`} />
-      <div className="min-w-0 pl-2">
-        <div className="flex items-start gap-3">
-          <span className={`mt-1 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br ${statusAccent(item.status)} text-xs font-black text-white shadow-[0_10px_20px_rgba(15,23,42,0.14)]`}>
-            {getInitials(item.title)}
-          </span>
-          <div className="min-w-0 flex-1">
-            <input
-              key={`${item.id}:${item.title || ""}`}
-              defaultValue={item.title || ""}
-              onBlur={(event) => {
-                if (event.target.value !== (item.title || "")) {
-                  onFieldChange(item.id, "title", event.target.value);
-                }
-              }}
-              disabled={savingFieldKey === `${item.id}:title`}
-              className="min-h-9 w-full rounded-xl border border-transparent bg-transparent px-2 py-1 text-sm font-black text-slate-950 transition-colors focus:border-slate-200 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0EA5E9]/20 disabled:cursor-wait disabled:opacity-60"
-            />
-            <p className="mt-1 inline-flex max-w-full items-center rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-600">
-              <span className="truncate">{formatLabel(item.item_type, "Tarea")} del proyecto</span>
-            </p>
+// Una tarea en el tablero: lo que se mira de un vistazo. La edición fina (checklist, notas,
+// apoyo, documentos) vive en el detalle.
+const TaskCard = ({ item, saving, onOpen, onStatusChange }) => {
+  const checklist = item.checklist || {};
+  const checklistItems = Array.isArray(checklist.items) ? checklist.items : [];
+  const total = Number(checklist.total_items ?? checklistItems.length ?? 0);
+  const doneChecks = Number(checklist.done_items ?? checklistItems.filter((c) => c.is_done).length ?? 0);
+  const assignee = item.assignees?.[0];
+  const closed = item.status === "done" || item.status === "cancelled";
+  const overdue = !closed && classifyDateBucket(item.planned_end_at) === "Vencido";
+  const supporters = Array.isArray(item.supporters) ? item.supporters.length : 0;
+  const comments = Number(item.comment_count ?? (item.comments || []).length ?? 0);
+  const attachments = Number(item.attachment_count ?? (item.attachments || []).length ?? 0);
+  return (
+    <li className="flex flex-col gap-3 px-4 py-3 transition-colors hover:bg-slate-50 sm:flex-row sm:items-center sm:gap-4">
+      <div className="flex min-w-0 flex-1 items-start gap-3">
+        <span className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${STATUS_DOT[item.status] || "bg-slate-300"}`} aria-hidden="true" />
+        <div className="min-w-0 flex-1">
+          <button
+            type="button"
+            onClick={() => onOpen(item)}
+            className={`flex min-h-[40px] max-w-full items-center text-left text-sm font-semibold transition-colors hover:text-blue-700 sm:min-h-0 ${item.status === "done" ? "text-slate-500 line-through" : "text-slate-900"}`}
+          >
+            {item.title}
+          </button>
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
+            <span>{optionLabel(ITEM_TYPE_OPTIONS, item.item_type, "Tarea")}</span>
+            <span className={`inline-flex items-center gap-1 ${overdue ? "font-semibold text-rose-600" : ""}`}>
+              <FiCalendar size={12} aria-hidden="true" />
+              {overdue ? "Vencida · " : ""}{formatDate(item.planned_end_at)}
+            </span>
+            {total ? <span className="inline-flex items-center gap-1" title="Checklist"><FiCheckSquare size={12} aria-hidden="true" />{doneChecks}/{total}</span> : null}
+            {comments ? <span className="inline-flex items-center gap-1" title="Notas"><FiMessageSquare size={12} aria-hidden="true" />{comments}</span> : null}
+            {supporters ? <span className="inline-flex items-center gap-1" title="Apoyo"><FiUsers size={12} aria-hidden="true" />{supporters}</span> : null}
+            {attachments ? <span className="inline-flex items-center gap-1" title="Documentos"><FiPaperclip size={12} aria-hidden="true" />{attachments}</span> : null}
           </div>
         </div>
-        {item.description ? (
-          <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-slate-500">{item.description}</p>
-        ) : null}
-        <div className="mt-2 flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={() => onOpenProject(item.project_id)}
-            className="inline-flex cursor-pointer items-center gap-1 text-xs font-semibold text-[#2563EB] transition-colors hover:text-[#1D4ED8]"
-          >
-            Abrir proyecto
-            <FiArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            onClick={() => onOpenDetail(item)}
-            className="inline-flex cursor-pointer items-center gap-1 text-xs font-semibold text-slate-600 transition-colors hover:text-slate-900"
-          >
-            Detalle
-          </button>
-        </div>
       </div>
-    </div>
-    {showGroupColumn ? (
-      <div className="border-r border-slate-200 px-4 py-3">
+      <div className="flex flex-wrap items-center gap-2 pl-5 sm:shrink-0 sm:pl-0">
+        <span className="inline-flex items-center gap-1.5 text-xs text-slate-700" title="Responsable">
+          <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-sky-50 text-xs font-semibold text-sky-700">{getInitials(assignee?.fullname)}</span>
+          <span className="max-w-[140px] truncate">{assignee?.fullname || "Sin responsable"}</span>
+        </span>
+        <span className={`rounded-full border px-2.5 py-1 text-xs font-medium ${priorityTone(item.priority)}`}>
+          {optionLabel(ITEM_PRIORITY_OPTIONS, item.priority, "Media")}
+        </span>
         <select
-          value={item.group_id || ""}
-          onChange={(event) => onFieldChange(item.id, "group_id", event.target.value)}
-          disabled={savingFieldKey === `${item.id}:group_id`}
-          className={boardSelectClass}
+          aria-label={`Estado de ${item.title}`}
+          value={item.status || "todo"}
+          disabled={saving}
+          onChange={(event) => onStatusChange(item.id, "status", event.target.value)}
+          className={`min-h-[40px] rounded-xl border px-2.5 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-100 disabled:opacity-60 sm:min-h-[32px] ${statusTone(item.status)}`}
         >
-          {availableGroups.map((group) => (
-            <option key={group.id} value={group.id}>
-              {group.label}
-            </option>
+          {ITEM_STATUS_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>{option.label}</option>
           ))}
         </select>
       </div>
-    ) : null}
-    <div className="border-r border-slate-200 px-4 py-3">
-      <div className="mb-2 h-1.5 rounded-full bg-slate-100">
-        <div className={`h-full rounded-full ${statusColorBar(item.status)}`} />
-      </div>
-      <select
-        value={item.status || "todo"}
-        onChange={(event) => onFieldChange(item.id, "status", event.target.value)}
-        disabled={savingFieldKey === `${item.id}:status`}
-        className={`${boardSelectClass} ${statusTone(item.status)}`}
-      >
-        {ITEM_STATUS_OPTIONS.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-    </div>
-    <div className="border-r border-slate-200 px-4 py-3">
-      <select
-        value={item.priority || "medium"}
-        onChange={(event) => onFieldChange(item.id, "priority", event.target.value)}
-        disabled={savingFieldKey === `${item.id}:priority`}
-        className={`${boardSelectClass} ${priorityTone(item.priority)}`}
-      >
-        {ITEM_PRIORITY_OPTIONS.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-    </div>
-    <div className="border-r border-slate-200 px-4 py-3">
-      <select
-        value={item.assignees?.[0]?.user_id || ""}
-        onChange={(event) => onAssigneeChange(item.id, event.target.value)}
-        disabled={savingFieldKey === `${item.id}:assignees`}
-        className={boardSelectClass}
-      >
-        <option value="">Sin asignar</option>
-        {assigneeOptions.map((option) => (
-          <option key={option.id} value={option.id}>
-            {option.fullname}
-          </option>
-        ))}
-      </select>
-    </div>
-    <div className="border-r border-slate-200 px-4 py-3">
-      <SupportCell
-        item={item}
-        collaboratorOptions={collaboratorOptions}
-        saving={savingFieldKey === `${item.id}:supporters`}
-        onAddClick={onAddSupportClick}
-        onChipClick={onSupportChipClick}
-        onRemove={onRemoveSupport}
-      />
-    </div>
-    <div className="border-r border-slate-200 px-4 py-3">
-      <ChecklistCell
-        item={item}
-        savingFieldKey={savingFieldKey}
-        onAdd={onChecklistAdd}
-        onToggle={onChecklistToggle}
-        onRename={onChecklistRename}
-        onDelete={onChecklistDelete}
-      />
-    </div>
-    <div className="border-r border-slate-200 px-4 py-3">
-      <UpdatesCell
-        item={item}
-        saving={savingFieldKey === `${item.id}:comment`}
-        onAdd={onCommentAdd}
-      />
-    </div>
-    <div className="border-r border-slate-200 px-4 py-3">
-      <DocumentsCell
-        item={item}
-        saving={savingFieldKey === `${item.id}:attachment`}
-        onUpload={onAttachmentUpload}
-      />
-    </div>
-    <div className="border-r border-slate-200 px-4 py-3">
-      <input
-        type="date"
-        value={formatDateInput(item.planned_end_at)}
-        onChange={(event) => onFieldChange(item.id, "planned_end_at", event.target.value || null)}
-        disabled={savingFieldKey === `${item.id}:planned_end_at`}
-        className={boardDateClass}
-      />
-    </div>
-    <div className="px-4 py-3">
-      <select
-        value={item.item_type || "task"}
-        onChange={(event) => onFieldChange(item.id, "item_type", event.target.value)}
-        disabled={savingFieldKey === `${item.id}:item_type`}
-        className={boardSelectClass}
-      >
-        {ITEM_TYPE_OPTIONS.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-    </div>
-  </div>
-);
-
-const MobileItemCard = ({ item, onOpenProject, onSupportChipClick }) => (
-  <article className="relative overflow-hidden rounded-[28px] border border-white bg-white p-4 shadow-[0_16px_34px_rgba(15,23,42,0.10)] ring-1 ring-slate-900/5 md:hidden">
-    <span className={`absolute inset-y-0 left-0 w-1.5 bg-gradient-to-b ${statusAccent(item.status)}`} />
-    <div className="flex items-start justify-between gap-3">
-      <div className="flex min-w-0 items-start gap-3 pl-1">
-        <span className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br ${statusAccent(item.status)} text-xs font-black text-white shadow-[0_10px_20px_rgba(15,23,42,0.14)]`}>
-          {getInitials(item.title)}
-        </span>
-        <div className="min-w-0">
-          <p className="truncate text-sm font-black text-slate-950">{item.title}</p>
-          <p className="mt-1 truncate text-xs font-medium text-slate-500">
-            {formatLabel(item.item_type, "Tarea")} del proyecto
-          </p>
-        </div>
-      </div>
-      <MondayPill label={formatLabel(item.status, "Todo")} tone={statusTone(item.status)} />
-    </div>
-    <div className="mt-3 flex flex-wrap gap-2">
-      <MondayPill
-        label={formatLabel(item.priority, "Media")}
-        tone={priorityTone(item.priority)}
-      />
-      <SectionBadge>{formatLabel(item.item_type, "task")}</SectionBadge>
-      <SectionBadge>{formatDate(item.planned_end_at)}</SectionBadge>
-    </div>
-    {item.assignees?.length ? (
-      <p className="mt-3 text-xs text-slate-600">
-        Responsable: {item.assignees.map((assignee) => assignee.fullname).join(", ")}
-      </p>
-    ) : null}
-    {item.supporters?.length ? (
-      <div className="mt-3 rounded-2xl border border-cyan-100 bg-cyan-50/70 p-2">
-        <p className="mb-1 text-[10px] font-black uppercase tracking-[0.08em] text-cyan-800">Apoyo</p>
-        <div className="flex flex-wrap gap-1.5">
-          {item.supporters.slice(0, 4).map((supporter) => (
-            <span
-              key={supporter.user_id}
-              onClick={() => onSupportChipClick?.(item, supporter)}
-              role="button"
-              tabIndex={0}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-white px-2 py-1 text-[11px] font-bold text-cyan-900 shadow-sm"
-              title={`Ver contexto del apoyo · ${supporter.email || supporter.fullname}`}
-            >
-              <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-gradient-to-br from-cyan-400 to-blue-600 text-[9px] font-black text-white">
-                {getInitials(supporter.fullname)}
-              </span>
-              {supporter.fullname}
-            </span>
-          ))}
-        </div>
-      </div>
-    ) : null}
-    {Number(item.checklist?.total_items || 0) > 0 ? (
-      <div className="mt-3 rounded-2xl border border-violet-100 bg-violet-50/80 p-2">
-        <div className="mb-1 flex items-center justify-between gap-2">
-          <span className="text-[10px] font-black uppercase tracking-[0.08em] text-violet-800">
-            Checklist
-          </span>
-          <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-black text-violet-700">
-            {Number(item.checklist?.done_items || 0)}/{Number(item.checklist?.total_items || 0)}
-          </span>
-        </div>
-        <div className="h-1.5 overflow-hidden rounded-full bg-violet-100">
-          <div
-            className="h-full rounded-full bg-gradient-to-r from-violet-500 to-fuchsia-500"
-            style={{
-              width: `${
-                Number(item.checklist?.total_items || 0)
-                  ? Math.round(
-                      (Number(item.checklist?.done_items || 0) /
-                        Number(item.checklist?.total_items || 0)) *
-                        100
-                    )
-                  : 0
-              }%`,
-            }}
-          />
-        </div>
-      </div>
-    ) : null}
-    {Number(item.comment_count || 0) > 0 ? (
-      <div className="mt-3 rounded-2xl border border-sky-100 bg-sky-50/80 p-2">
-        <div className="mb-1 flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.08em] text-sky-800">
-            <FiMessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
-            Actualizaciones
-          </span>
-          <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-black text-sky-700">
-            {Number(item.comment_count || 0)}
-          </span>
-        </div>
-        <p className="line-clamp-2 whitespace-pre-line text-xs leading-relaxed text-slate-700">
-          {(item.comments || [])[0]?.body || "Sin detalle reciente"}
-        </p>
-      </div>
-    ) : null}
-    {Number(item.attachment_count || 0) > 0 ? (
-      <div className="mt-3 flex flex-wrap items-center gap-1.5 rounded-2xl border border-amber-100 bg-amber-50/80 p-2">
-        <span className="mr-1 text-[10px] font-black uppercase tracking-[0.08em] text-amber-800">Docs</span>
-        {(item.attachments || []).slice(0, 5).map((attachment, index) => (
-          <a
-            key={attachment.id || `${attachment.file_name}-${index}`}
-            href={attachment.file_url}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-white text-amber-700 shadow-sm"
-            title={attachment.file_name || "Documento"}
-          >
-            <FiFileText className="h-3.5 w-3.5" aria-hidden="true" />
-          </a>
-        ))}
-        {Number(item.attachment_count || 0) > 5 ? (
-          <span className="rounded-full bg-white px-2 py-1 text-[10px] font-black text-amber-700">
-            +{Number(item.attachment_count || 0) - 5}
-          </span>
-        ) : null}
-      </div>
-    ) : null}
-    <button
-      type="button"
-      onClick={() => onOpenProject(item.project_id)}
-      className="mt-3 inline-flex cursor-pointer items-center gap-1 text-xs font-semibold text-[#2563EB] transition-colors hover:text-[#1D4ED8]"
-    >
-      Abrir proyecto
-      <FiArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-    </button>
-  </article>
-);
+    </li>
+  );
+};
 
 const OverviewMetric = ({ label, value, detail }) => (
-  <div className="rounded-3xl border border-white bg-white px-4 py-4 shadow-[0_12px_28px_rgba(15,23,42,0.08)] transition-transform duration-200 hover:-translate-y-0.5">
-    <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">
+  <div className="rounded-2xl border border-slate-200 bg-white px-4 py-4">
+    <p className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-600">
       {label}
     </p>
     <p className="mt-2 text-[1.6rem] font-semibold tracking-[-0.03em] text-slate-900">
@@ -1119,6 +798,7 @@ const WorkManagementPage = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { showToast } = useUI();
+  const [confirm, confirmDialog] = useConfirmDialog();
 
   const userId = Number(user?.id || 0);
   const isWorkManagementManager = WORK_MANAGEMENT_MANAGER_ROLES.has(String(user?.role || "").trim().toLowerCase());
@@ -1231,15 +911,12 @@ const WorkManagementPage = () => {
       for (const group of board.groups || []) {
         groups.push({
           id: group.id,
-          label: `${board.name} / ${group.name}`,
+          label: groupedBoards.length > 1 ? `${board.name} / ${group.name}` : group.name,
         });
       }
     }
     return groups;
   }, [groupedBoards]);
-
-  const showGroupColumn = false;
-  const boardGridClass = useMemo(() => getBoardGridClass(showGroupColumn), [showGroupColumn]);
 
   const projectStats = useMemo(() => {
     const totalItems = items.length;
@@ -1285,6 +962,31 @@ const WorkManagementPage = () => {
       return haystack.includes(query);
     });
   }, [hideDone, items, searchTerm]);
+
+  // Tablero agrupado por sección (board/grupo); las tareas sin sección van al final.
+  const boardSections = useMemo(() => {
+    const sections = [];
+    const known = new Set();
+    for (const board of groupedBoards) {
+      for (const group of board.groups || []) {
+        known.add(group.id);
+        sections.push({
+          id: group.id,
+          name: groupedBoards.length > 1 ? `${board.name} · ${group.name}` : group.name,
+          color: group.color,
+          items: filteredItems.filter((item) => item.group_id === group.id),
+        });
+      }
+    }
+    const orphans = filteredItems.filter((item) => !known.has(item.group_id));
+    if (orphans.length) sections.push({ id: "none", name: "Sin sección", items: orphans });
+    return sections;
+  }, [filteredItems, groupedBoards]);
+
+  const detailItem = useMemo(
+    () => (itemDetailDraft?.id ? items.find((item) => item.id === itemDetailDraft.id) || null : null),
+    [itemDetailDraft, items]
+  );
 
   const myWorkSections = useMemo(() => {
     const base = ["Vencido", "Hoy", "Esta semana", "Luego", "Sin fecha"];
@@ -1603,7 +1305,7 @@ const WorkManagementPage = () => {
     if (!manageWorkspaceTarget) return;
     const nextName = manageWorkspaceName.trim();
     if (!nextName) {
-      showToast("El nombre del workspace es obligatorio.", "error");
+      showToast("El nombre del espacio es obligatorio.", "error");
       return;
     }
     setManageWorkspaceSaving(true);
@@ -1611,9 +1313,9 @@ const WorkManagementPage = () => {
       const updated = await updateWorkspace(manageWorkspaceTarget.id, { name: nextName });
       setWorkspaces((current) => current.map((w) => (w.id === updated.id ? { ...w, ...updated } : w)));
       setManageWorkspaceTarget((current) => (current ? { ...current, name: updated.name } : current));
-      showToast("Workspace renombrado.", "success");
+      showToast("Espacio renombrado.", "success");
     } catch (error) {
-      showToast(error?.response?.data?.message || "No se pudo renombrar el workspace.", "error");
+      showToast(error?.response?.data?.message || "No se pudo renombrar el espacio.", "error");
     } finally {
       setManageWorkspaceSaving(false);
     }
@@ -1649,9 +1351,12 @@ const WorkManagementPage = () => {
   const handleDeleteWorkspace = async () => {
     if (!manageWorkspaceTarget) return;
     if (
-      !window.confirm(
-        `¿Eliminar el workspace "${manageWorkspaceTarget.name}"? Se eliminaran tambien todos sus proyectos, tableros e items. Esta accion no se puede deshacer.`
-      )
+      !(await confirm({
+        title: `Eliminar el espacio "${manageWorkspaceTarget.name}"`,
+        description: "Se eliminan también todos sus proyectos, secciones y tareas. No se puede deshacer.",
+        confirmLabel: "Eliminar espacio",
+        destructive: true,
+      }))
     ) {
       return;
     }
@@ -1669,9 +1374,9 @@ const WorkManagementPage = () => {
       }
       setManageWorkspaceOpen(false);
       setManageWorkspaceTarget(null);
-      showToast("Workspace eliminado.", "success");
+      showToast("Espacio eliminado.", "success");
     } catch (error) {
-      showToast(error?.response?.data?.message || "No se pudo eliminar el workspace.", "error");
+      showToast(error?.response?.data?.message || "No se pudo eliminar el espacio.", "error");
     } finally {
       setManageWorkspaceSaving(false);
     }
@@ -1680,9 +1385,12 @@ const WorkManagementPage = () => {
   const handleDeleteProject = async () => {
     if (!selectedProjectId || !selectedProject) return;
     if (
-      !window.confirm(
-        `¿Eliminar el proyecto "${selectedProject.name}"? Se eliminaran tambien todos sus tableros e items. Esta accion no se puede deshacer.`
-      )
+      !(await confirm({
+        title: `Eliminar el proyecto "${selectedProject.name}"`,
+        description: "Se eliminan también todas sus secciones y tareas. No se puede deshacer.",
+        confirmLabel: "Eliminar proyecto",
+        destructive: true,
+      }))
     ) {
       return;
     }
@@ -1702,7 +1410,7 @@ const WorkManagementPage = () => {
 
   const handleDeleteItem = async (itemId) => {
     const item = items.find((current) => current.id === itemId);
-    if (!window.confirm(`¿Eliminar "${item?.title || "este item"}"? Esta accion no se puede deshacer.`)) {
+    if (!(await confirm({ title: `Eliminar "${item?.title || "esta tarea"}"`, description: "No se puede deshacer.", confirmLabel: "Eliminar tarea", destructive: true }))) {
       return;
     }
     try {
@@ -1710,15 +1418,15 @@ const WorkManagementPage = () => {
       await loadProjectData(selectedProjectId);
       await loadOverview();
       setItemDetailOpen(false);
-      showToast("Item eliminado.", "success");
+      showToast("Tarea eliminada.", "success");
     } catch (error) {
-      showToast(error?.response?.data?.message || "No se pudo eliminar el item.", "error");
+      showToast(error?.response?.data?.message || "No se pudo eliminar la tarea.", "error");
     }
   };
 
   const handleCreateWorkspace = async () => {
     if (!workspaceForm.name.trim()) {
-      showToast("Debes ingresar el nombre del workspace.", "error");
+      showToast("Debes ingresar el nombre del espacio.", "error");
       return;
     }
     setSubmitting("workspace");
@@ -1729,10 +1437,10 @@ const WorkManagementPage = () => {
       setWorkspaceModalOpen(false);
       resetWorkspaceForm();
       setWorkspaceMemberSearch("");
-      showToast("Workspace creado correctamente.", "success");
+      showToast("Espacio creado.", "success");
     } catch (error) {
       showToast(
-        error?.response?.data?.message || "No se pudo crear el workspace.",
+        error?.response?.data?.message || "No se pudo crear el espacio.",
         "error"
       );
     } finally {
@@ -1742,7 +1450,7 @@ const WorkManagementPage = () => {
 
   const handleCreateProject = async () => {
     if (!workspaceId) {
-      showToast("Primero selecciona un workspace.", "error");
+      showToast("Primero selecciona un espacio.", "error");
       return;
     }
     if (!projectForm.name.trim()) {
@@ -1795,11 +1503,11 @@ const WorkManagementPage = () => {
 
   const handleCreateItem = async () => {
     if (!itemForm.group_id) {
-      showToast("Selecciona una columna para crear el item.", "error");
+      showToast("Selecciona una sección para crear la tarea.", "error");
       return;
     }
     if (!itemForm.title.trim()) {
-      showToast("Debes ingresar el titulo del item.", "error");
+      showToast("Debes ingresar el titulo dla tarea.", "error");
       return;
     }
     setSubmitting("item");
@@ -1821,10 +1529,10 @@ const WorkManagementPage = () => {
       await loadOverview();
       setItemModalOpen(false);
       resetItemForm();
-      showToast("Item creado correctamente.", "success");
+      showToast("Tarea creada.", "success");
     } catch (error) {
       showToast(
-        error?.response?.data?.message || "No se pudo crear el item.",
+        error?.response?.data?.message || "No se pudo crear la tarea.",
         "error"
       );
     } finally {
@@ -1849,48 +1557,12 @@ const WorkManagementPage = () => {
 
     try {
       await updateItem(itemId, { [field]: nextValue });
-      showToast("Item actualizado.", "success");
+      showToast("Tarea actualizada.", "success");
       await Promise.all([loadProjectData(selectedProjectId), loadOverview()]);
     } catch (error) {
       setItems(previousItems);
       showToast(
-        error?.response?.data?.message || "No se pudo actualizar el item.",
-        "error"
-      );
-    } finally {
-      setSavingFieldKey("");
-    }
-  };
-
-  const handleInlineAssigneeChange = async (itemId, assigneeUserId) => {
-    const previousItems = items;
-    const assigneeId = assigneeUserId ? Number(assigneeUserId) : null;
-    const selectedAssignee = assigneeOptions.find((option) => Number(option.id) === assigneeId);
-
-    setSavingFieldKey(`${itemId}:assignees`);
-    setItems((current) =>
-      current.map((item) =>
-        item.id === itemId
-          ? {
-              ...item,
-              assignees: selectedAssignee
-                ? [{ user_id: selectedAssignee.id, fullname: selectedAssignee.fullname }]
-                : [],
-            }
-          : item
-      )
-    );
-
-    try {
-      await updateItemAssignees(itemId, {
-        assignee_user_ids: assigneeId ? [assigneeId] : [],
-      });
-      showToast("Responsable actualizado.", "success");
-      await Promise.all([loadProjectData(selectedProjectId), loadOverview()]);
-    } catch (error) {
-      setItems(previousItems);
-      showToast(
-        error?.response?.data?.message || "No se pudo actualizar el responsable.",
+        error?.response?.data?.message || "No se pudo actualizar la tarea.",
         "error"
       );
     } finally {
@@ -2095,7 +1767,7 @@ const WorkManagementPage = () => {
       const comment = await createItemComment(itemId, { body: cleanBody });
       applyCommentToItem(itemId, comment);
       if (typeof onSuccess === "function") onSuccess();
-      showToast("Actualizacion agregada al item.", "success");
+      showToast("Nota agregada a la tarea.", "success");
       await loadProjectData(selectedProjectId);
     } catch (error) {
       showToast(
@@ -2113,7 +1785,7 @@ const WorkManagementPage = () => {
     setSavingFieldKey(`${itemId}:attachment`);
     try {
       await uploadItemAttachment(itemId, file);
-      showToast("Documento subido al item.", "success");
+      showToast("Documento subido a la tarea.", "success");
       await loadProjectData(selectedProjectId);
     } catch (error) {
       showToast(
@@ -2149,7 +1821,7 @@ const WorkManagementPage = () => {
   const handleSaveItemDetail = async () => {
     if (!itemDetailDraft?.id) return;
     if (!String(itemDetailDraft.title || "").trim()) {
-      showToast("Debes ingresar el titulo del item.", "error");
+      showToast("Debes ingresar el titulo dla tarea.", "error");
       return;
     }
 
@@ -2176,10 +1848,10 @@ const WorkManagementPage = () => {
       await Promise.all([loadProjectData(selectedProjectId), loadOverview()]);
       setItemDetailOpen(false);
       setItemDetailDraft(null);
-      showToast("Detalle del item actualizado.", "success");
+      showToast("Tarea actualizada.", "success");
     } catch (error) {
       showToast(
-        error?.response?.data?.message || "No se pudo actualizar el detalle del item.",
+        error?.response?.data?.message || "No se pudo actualizar el detalle dla tarea.",
         "error"
       );
     } finally {
@@ -2188,138 +1860,66 @@ const WorkManagementPage = () => {
   };
 
   return (
-    <main className={`${WORKSPACE_PAGE_CLASS} ${mondayShell} gap-4 px-2 pb-6 pt-3 sm:px-0`}>
-      <section className={`overflow-hidden rounded-[28px] ${mondayCard}`}>
-        <div className="relative overflow-hidden border-b border-slate-200 px-4 py-5 sm:px-6 lg:px-7">
-          <div className="absolute -right-16 -top-24 h-56 w-56 rounded-full bg-[#6161FF]/16 blur-3xl" />
-          <div className="absolute right-32 top-8 h-24 w-24 rounded-full bg-[#00C875]/20 blur-2xl" />
-          <div className="relative flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-              <span className="rounded-full bg-white px-2.5 py-1 font-semibold text-slate-700 shadow-sm">Workspaces</span>
-              <span>/</span>
-              <span>{selectedWorkspace?.name || "Selecciona un workspace"}</span>
-              {selectedProject ? (
-                <>
-                  <span>/</span>
-                  <span className="font-medium text-slate-700">{selectedProject.name}</span>
-                </>
-              ) : null}
-            </div>
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <h1 className="text-[1.75rem] font-black tracking-[-0.04em] text-slate-950 sm:text-[2.25rem]">
-                Work Management
-              </h1>
-              <SectionBadge tone="warm">Workspace colaborativo</SectionBadge>
-              <SectionBadge>{workspaces.length} workspaces</SectionBadge>
-              <SectionBadge tone={overviewStats.overdue ? "danger" : "success"}>
-                {overviewStats.overdue} alertas
-              </SectionBadge>
-            </div>
-            <p className="mt-2 max-w-3xl text-sm leading-relaxed text-slate-600">
-              Organizacion visible tipo monday: espacio, proyecto e items en una sola
-              superficie de trabajo. El flujo sigue conectado a CRM y a procesos SPI ya existentes.
-            </p>
-          </div>
-
-          <div className="flex flex-col gap-3 lg:items-end">
-            <div className="grid w-full gap-2 sm:grid-cols-3 lg:w-[440px]">
-              <div className="rounded-2xl border border-white bg-white/80 px-3 py-2 shadow-sm">
-                <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400">Portafolio</p>
-                <p className="mt-1 text-lg font-black text-slate-950">{overviewStats.portfolioProjects}</p>
-              </div>
-              <div className="rounded-2xl border border-white bg-white/80 px-3 py-2 shadow-sm">
-                <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400">Items</p>
-                <p className="mt-1 text-lg font-black text-slate-950">{overviewStats.portfolioItems}</p>
-              </div>
-              <div className="rounded-2xl border border-white bg-white/80 px-3 py-2 shadow-sm">
-                <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400">Abiertos</p>
-                <p className="mt-1 text-lg font-black text-slate-950">{overviewStats.mineOpen}</p>
-              </div>
-            </div>
-            <div className="flex flex-wrap justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setStructureOpen((current) => !current)}
-              className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-2xl border border-white bg-white px-4 text-sm font-bold text-slate-700 shadow-sm transition-all duration-200 hover:bg-white hover:shadow-md active:scale-[0.97] xl:hidden"
-            >
-              <FiList className="h-4 w-4" aria-hidden="true" />
-              Estructura
+    <main className={`${WORKSPACE_PAGE_CLASS} mx-auto w-full max-w-7xl gap-4 pb-24`}>
+      <PageHero
+        eyebrow="Herramientas · Work Management"
+        title="Proyectos y tareas del equipo"
+        subtitle="Organiza el trabajo por espacio y proyecto. Las tareas de proyectos ligados a una cuenta u oportunidad también aparecen como actividades en el CRM."
+        icon={FiGrid}
+        accents={[FiCheckSquare, FiUsers, FiCalendar]}
+        chips={[
+          overviewStats.overdue ? { label: `${overviewStats.overdue} vencidas`, icon: FiAlertCircle } : null,
+          selectedWorkspace ? { label: selectedWorkspace.name, icon: FiFolder } : null,
+        ]}
+        actions={
+          <>
+            <button type="button" onClick={() => setStructureOpen((current) => !current)} className={`${SECONDARY_BTN} xl:hidden`}>
+              <FiList size={14} aria-hidden="true" /> Proyectos
             </button>
-            <button
-              type="button"
+            <HeroButton
+              icon={FiRefreshCw}
               onClick={handleRefresh}
-              disabled={
-                loadingWorkspaces || loadingProjects || loadingProjectData || loadingOverview
-              }
-              className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-2xl border border-white bg-white/80 px-4 text-sm font-bold text-slate-700 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:bg-white hover:shadow-md active:scale-[0.97] disabled:cursor-wait disabled:opacity-60"
+              disabled={loadingWorkspaces || loadingProjects || loadingProjectData || loadingOverview}
             >
-              <FiRefreshCw
-                className={`h-4 w-4 ${
-                  loadingWorkspaces || loadingProjects || loadingProjectData || loadingOverview
-                    ? "animate-spin"
-                    : ""
-                }`}
-                aria-hidden="true"
-              />
               Actualizar
-            </button>
-            </div>
-          </div>
-          </div>
+            </HeroButton>
+            <HeroButton icon={FiPlus} primary onClick={() => setProjectModalOpen(true)} disabled={!workspaceId}>
+              Nuevo proyecto
+            </HeroButton>
+          </>
+        }
+      />
+
+      {errorMessage ? (
+        <div className="flex items-start gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          <FiAlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0" aria-hidden="true" />
+          <span>{errorMessage}</span>
         </div>
+      ) : null}
 
-        {errorMessage ? (
-          <div className="border-b border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-            <div className="flex items-start gap-2">
-              <FiAlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0" aria-hidden="true" />
-              <span>{errorMessage}</span>
-            </div>
-          </div>
-        ) : null}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatTile icon={FiFolder} label="Proyectos" value={overviewStats.portfolioProjects} hint="a los que tienes acceso" index={0} loading={loadingOverview} />
+        <StatTile icon={FiCheckSquare} tone="bg-indigo-50 text-indigo-600" label="Tareas" value={overviewStats.portfolioItems} hint="en todos tus proyectos" index={1} loading={loadingOverview} />
+        <StatTile icon={FiClock} tone="bg-blue-50 text-blue-600" label="Mis pendientes" value={overviewStats.mineOpen} hint="Ver Mi trabajo" onClick={() => setActiveView("my_work")} index={2} loading={loadingOverview} />
+        <StatTile icon={FiAlertCircle} tone={overviewStats.overdue ? "bg-rose-50 text-rose-600" : "bg-emerald-50 text-emerald-600"} label="Vencidas" value={overviewStats.overdue} hint={overviewStats.overdue ? "Requieren atención" : "Todo al día"} onClick={() => setActiveView("overview")} index={3} loading={loadingOverview} />
+      </div>
 
+      <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white">
         <div className="grid gap-0 xl:grid-cols-[280px_minmax(0,1fr)]">
           <aside
-            className={`border-b border-slate-200 bg-white/65 xl:block xl:border-b-0 xl:border-r ${
+            className={`border-b border-slate-100 bg-slate-50/60 xl:block xl:border-b-0 xl:border-r ${
               structureOpen ? "block" : "hidden"
             }`}
           >
-            <div className="border-b border-slate-200 px-4 py-4">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <p className="text-sm font-black text-slate-900">Estructura viva</p>
-                  <p className="text-xs text-slate-500">Espacios, proyectos y acceso del equipo.</p>
-                </div>
-                <FiBriefcase className="h-4 w-4 text-slate-400" aria-hidden="true" />
-              </div>
-              <div className="mt-4 rounded-3xl border border-cyan-100 bg-cyan-50/80 p-3">
-                <div className="flex items-start gap-3">
-                  <span className="inline-flex h-9 w-9 items-center justify-center rounded-2xl bg-white text-[#0086C9] shadow-sm">
-                    <FiUsers className="h-4 w-4" aria-hidden="true" />
-                  </span>
-                  <div>
-                    <p className="text-sm font-bold text-slate-900">Participacion visible</p>
-                    <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                      Asigna responsables y fechas para que cada persona vea su carga en Mi trabajo.
-                    </p>
-                  </div>
-                </div>
-              </div>
-              <div className="mt-4 grid gap-2">
-                <button
-                  type="button"
-                  onClick={() => setWorkspaceModalOpen(true)}
-                  className="inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-2xl border border-[#6161FF]/20 bg-white px-3 text-sm font-bold text-[#5151E5] shadow-sm transition-colors hover:bg-[#F1F1FF]"
-                >
+            <div className="border-b border-slate-100 px-4 py-4">
+              <p className="text-base font-semibold text-slate-900">Espacios y proyectos</p>
+              <p className="mt-0.5 text-xs text-slate-600">Elige un espacio y luego el proyecto a trabajar.</p>
+              <div className="mt-3 grid grid-cols-2 gap-2 xl:grid-cols-1">
+                <button type="button" onClick={() => setWorkspaceModalOpen(true)} className={SECONDARY_BTN}>
                   <FiPlus className="h-4 w-4" aria-hidden="true" />
-                  Nuevo workspace
+                  Nuevo espacio
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setProjectModalOpen(true)}
-                  disabled={!workspaceId}
-                  className="inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-2xl bg-[#6161FF] px-3 text-sm font-bold text-white shadow-[0_10px_20px_rgba(97,97,255,0.20)] transition-colors hover:bg-[#5151E5] disabled:cursor-not-allowed disabled:opacity-50"
-                >
+                <button type="button" onClick={() => setProjectModalOpen(true)} disabled={!workspaceId} className={PRIMARY_BTN}>
                   <FiPlus className="h-4 w-4" aria-hidden="true" />
                   Nuevo proyecto
                 </button>
@@ -2329,8 +1929,8 @@ const WorkManagementPage = () => {
             <div className="space-y-4 px-4 py-4">
               <div>
                 <div className="mb-2">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">
-                    Workspaces
+                  <p className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-600">
+                    Espacios
                   </p>
                 </div>
 
@@ -2350,8 +1950,8 @@ const WorkManagementPage = () => {
                     ))
                   ) : (
                     <EmptyBlock
-                      title="Sin workspaces"
-                      detail="Crea el primer espacio para empezar a organizar proyectos e items."
+                      title="Aún no tienes espacios"
+                      detail="Crea el primer espacio (por ejemplo, tu equipo) para organizar proyectos y tareas."
                     />
                   )}
                 </div>
@@ -2359,7 +1959,7 @@ const WorkManagementPage = () => {
 
               <div>
                 <div className="mb-2">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">
+                  <p className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-600">
                     Proyectos del espacio
                   </p>
                 </div>
@@ -2382,7 +1982,7 @@ const WorkManagementPage = () => {
                   ) : (
                     <EmptyBlock
                       title="Sin proyectos"
-                      detail="El workspace seleccionado todavía no tiene proyectos."
+                      detail="Este espacio todavía no tiene proyectos. Crea uno con «Nuevo proyecto»."
                     />
                   )}
                 </div>
@@ -2391,27 +1991,46 @@ const WorkManagementPage = () => {
           </aside>
 
           <section className="min-w-0">
-            <div className="border-b border-slate-200 bg-white/80 px-4 py-4">
+            <div className="border-b border-slate-100 px-4 py-4">
               <div className="flex flex-col gap-4">
                 <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                   <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="truncate text-lg font-semibold tracking-[-0.02em] text-slate-900">
-                        {selectedProject?.name || "Selecciona un proyecto"}
-                      </p>
-                      {selectedProject ? (
-                        <>
-                          <SectionBadge>{formatLabel(selectedProject.project_type)}</SectionBadge>
-                          <SectionBadge tone="info">
-                            {groupedBoards.length} secciones
-                          </SectionBadge>
-                        </>
-                      ) : null}
-                    </div>
-                    <p className="mt-1 max-w-3xl text-sm leading-relaxed text-slate-500">
-                      {selectedProject?.description ||
-                        "La superficie principal concentra items editables del proyecto en una sola vista."}
+                    <h2 className="text-lg font-semibold text-slate-900">
+                      {selectedProject?.name || "Elige un proyecto"}
+                    </h2>
+                    <p className="mt-1 max-w-3xl text-sm text-slate-600">
+                      {selectedProject
+                        ? selectedProject.description || "Sin descripción."
+                        : "Selecciona un proyecto en el panel para ver y mover sus tareas."}
                     </p>
+                    {selectedProject ? (
+                      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                        <span className={`rounded-full border px-2.5 py-1 font-medium ${statusTone(selectedProject.status)}`}>
+                          {PROJECT_STATUS_LABELS[selectedProject.status] || formatLabel(selectedProject.status)}
+                        </span>
+                        <span className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-slate-700">
+                          {PROJECT_TYPE_LABELS[selectedProject.project_type] || formatLabel(selectedProject.project_type)}
+                        </span>
+                        {projectDetail?.owner_name ? (
+                          <span className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-slate-700">Responsable: {projectDetail.owner_name}</span>
+                        ) : null}
+                        {projectDetail?.due_date ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-slate-700">
+                            <FiCalendar size={12} aria-hidden="true" /> Vence {formatDate(projectDetail.due_date)}
+                          </span>
+                        ) : null}
+                        {projectDetail?.crm_account_id ? (
+                          <button type="button" onClick={() => navigate(`/dashboard/crm-fam/accounts/${projectDetail.crm_account_id}`)} className="inline-flex min-h-[40px] items-center gap-1 rounded-full sm:min-h-[32px] border border-sky-200 bg-sky-50 px-2.5 py-1 font-medium text-sky-700 hover:bg-sky-100">
+                            <FiBriefcase size={12} aria-hidden="true" /> {projectDetail.crm_account_name || "Cuenta CRM"} <FiExternalLink size={12} aria-hidden="true" />
+                          </button>
+                        ) : null}
+                        {projectDetail?.crm_opportunity_id ? (
+                          <button type="button" onClick={() => navigate(`/dashboard/crm-fam/opportunities/${projectDetail.crm_opportunity_id}`)} className="inline-flex min-h-[40px] items-center gap-1 rounded-full sm:min-h-[32px] border border-indigo-200 bg-indigo-50 px-2.5 py-1 font-medium text-indigo-700 hover:bg-indigo-100">
+                            <FiTarget size={12} aria-hidden="true" /> Ver oportunidad <FiExternalLink size={12} aria-hidden="true" />
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : null}
                   </div>
 
                   {selectedProject && canManageWorkspace(selectedWorkspace) ? (
@@ -2419,7 +2038,7 @@ const WorkManagementPage = () => {
                       type="button"
                       onClick={handleDeleteProject}
                       title="Eliminar proyecto"
-                      className="inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 self-start rounded-2xl border border-rose-200 bg-white px-3 text-xs font-semibold text-rose-600 transition-colors hover:bg-rose-50"
+                      className="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 self-start rounded-xl border border-rose-200 bg-white px-3 text-sm font-semibold text-rose-700 transition-colors hover:bg-rose-50 sm:min-h-[36px]"
                     >
                       <FiTrash2 className="h-3.5 w-3.5" aria-hidden="true" />
                       Eliminar proyecto
@@ -2428,30 +2047,17 @@ const WorkManagementPage = () => {
                 </div>
 
                 <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-                  <div className="flex flex-wrap gap-2">
-                    {VIEW_OPTIONS.map((view) => {
-                      const Icon = view.icon;
-                      const active = activeView === view.id;
-                      return (
-                        <button
-                          key={view.id}
-                          type="button"
-                          onClick={() => setActiveView(view.id)}
-                          className={`inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-2xl border px-4 text-sm font-medium transition-all duration-150 active:scale-[0.97] ${
-                            active
-                              ? "border-[#6161FF] bg-[#6161FF] text-white shadow-[0_10px_22px_rgba(97,97,255,0.22)]"
-                              : "border-white bg-white text-slate-700 shadow-sm hover:border-cyan-200 hover:bg-cyan-50/70"
-                          }`}
-                        >
-                          <Icon className="h-4 w-4" aria-hidden="true" />
-                          {view.label}
-                        </button>
-                      );
-                    })}
+                  <div className="sm:min-w-[360px]">
+                    <AnimatedTabs
+                      layoutId="wm-tabs"
+                      tabs={VIEW_OPTIONS.map((view) => ({ key: view.id, label: view.label, icon: view.icon }))}
+                      active={activeView}
+                      onChange={setActiveView}
+                    />
                   </div>
 
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                    <label className="relative block min-w-[250px]">
+                    <label className="relative block sm:min-w-[250px]">
                       <FiSearch
                         className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
                         aria-hidden="true"
@@ -2459,11 +2065,12 @@ const WorkManagementPage = () => {
                       <input
                         value={searchTerm}
                         onChange={(event) => setSearchTerm(event.target.value)}
-                        placeholder="Buscar item, board, responsable o estado"
-                        className="min-h-11 w-full rounded-2xl border border-white bg-white pl-10 pr-3 text-sm text-slate-900 shadow-sm focus:border-[#6161FF] focus:outline-none focus:ring-2 focus:ring-[#6161FF]/20"
+                        placeholder="Buscar tarea, responsable o estado"
+                        aria-label="Buscar tareas"
+                        className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-white pl-10 pr-3 text-sm text-slate-900 focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100"
                       />
                     </label>
-                    <label className="inline-flex min-h-11 cursor-pointer items-center gap-3 rounded-2xl border border-white bg-white px-4 text-sm font-semibold text-slate-700 shadow-sm">
+                    <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700">
                       <FiFilter className="h-4 w-4 text-slate-400" aria-hidden="true" />
                       <input
                         type="checkbox"
@@ -2471,7 +2078,7 @@ const WorkManagementPage = () => {
                         onChange={(event) => setHideDone(event.target.checked)}
                         className="h-4 w-4 rounded border-slate-300 text-[#2563EB] focus:ring-[#0EA5E9]"
                       />
-                      Ocultar done
+                      Ocultar hechas
                     </label>
                   </div>
                 </div>
@@ -2481,150 +2088,72 @@ const WorkManagementPage = () => {
             <div className="space-y-4 p-4">
               {activeView === "board" ? (
                 <section className="space-y-4">
-                  <div className="grid gap-3 lg:grid-cols-4">
-                    <OverviewMetric
-                      label="Items visibles"
-                      value={filteredItems.length}
-                      detail={`${projectStats.completed} hechos`}
-                    />
-                    <OverviewMetric
-                      label="En curso"
-                      value={projectStats.inProgress}
-                      detail="Estado operativo"
-                    />
-                    <OverviewMetric
-                      label="Bloqueados"
-                      value={projectStats.blocked}
-                      detail="Requieren seguimiento"
-                    />
-                    <OverviewMetric
-                      label="Estructura"
-                      value={groupedBoards.length}
-                      detail={`${filteredItems.length} items visibles`}
-                    />
-                  </div>
-
                   {loadingProjectData ? (
-                    <LoadingSkeleton rows={5} height="h-24" />
-                  ) : selectedProjectId ? (
-                    availableGroups.length ? (
-                      <section className="overflow-hidden rounded-[30px] border border-white bg-white/95 shadow-[0_24px_60px_rgba(15,23,42,0.12)] ring-1 ring-slate-900/5">
-                        <div className="relative overflow-hidden border-b border-slate-200 bg-gradient-to-r from-white via-cyan-50/80 to-amber-50/90 px-5 py-5">
-                          <div className="pointer-events-none absolute -right-12 -top-16 h-40 w-40 rounded-full bg-[#FFCB00]/25 blur-3xl" />
-                          <div className="pointer-events-none absolute bottom-0 left-1/3 h-24 w-24 rounded-full bg-[#00B8D9]/20 blur-2xl" />
-                          <div className="relative flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
-                            <div className="min-w-0">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-[#6161FF] to-[#00B8D9] text-white shadow-[0_14px_28px_rgba(97,97,255,0.22)]">
-                                  <FiGrid className="h-5 w-5" aria-hidden="true" />
-                                </span>
-                                <div>
-                                  <h3 className="text-lg font-black tracking-[-0.03em] text-slate-950">Tabla operativa</h3>
-                                  <p className="text-xs font-medium text-slate-500">Coordina items, apoyo y evidencias desde una sola vista.</p>
-                                </div>
-                              </div>
-                              <div className="mt-3 flex flex-wrap items-center gap-2">
-                                <SectionBadge>{filteredItems.length} filas</SectionBadge>
-                                <SectionBadge tone="info">Estados editables</SectionBadge>
-                                <SectionBadge tone="info">Checklist colaborativo</SectionBadge>
-                                <SectionBadge tone="info">Notas por item</SectionBadge>
-                                <SectionBadge tone="success">Apoyo multiple</SectionBadge>
-                                <SectionBadge tone="warm">Documentos por item</SectionBadge>
-                              </div>
-                              <p className="mt-1 text-xs text-slate-500">
-                              Gestiona estado, prioridad, responsables, checklist, notas y evidencias desde una sola tabla continua.
-                              </p>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => setItemModalOpen(true)}
-                              disabled={!selectedProjectId || !availableGroups.length}
-                              className="inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#2563EB] to-[#00B8D9] px-5 text-sm font-black text-white shadow-[0_16px_30px_rgba(37,99,235,0.24)] transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_20px_38px_rgba(37,99,235,0.30)] active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50"
-                            >
-                              <FiPlus className="h-4 w-4" aria-hidden="true" />
-                              Nuevo item
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="hidden overflow-x-auto md:block">
-                          <BoardHeaderRow
-                            showGroupColumn={showGroupColumn}
-                            boardGridClass={boardGridClass}
-                          />
-                          {filteredItems.length ? (
-                            filteredItems.map((item) => (
-                              <BoardItemRow
-                                key={item.id}
-                                item={item}
-                                showGroupColumn={showGroupColumn}
-                                boardGridClass={boardGridClass}
-                                availableGroups={availableGroups}
-                                assigneeOptions={assigneeOptions}
-                                collaboratorOptions={collaboratorOptions}
-                                savingFieldKey={savingFieldKey}
-                                onOpenProject={setSelectedProjectId}
-                                onOpenDetail={openItemDetail}
-                                onFieldChange={handleInlineFieldChange}
-                                onAssigneeChange={handleInlineAssigneeChange}
-                                onAddSupportClick={openAddSupportModal}
-                                onSupportChipClick={openSupportContextModal}
-                                onRemoveSupport={handleRemoveSupporter}
-                                onChecklistAdd={handleChecklistAdd}
-                                onChecklistToggle={handleChecklistToggle}
-                                onChecklistRename={handleChecklistRename}
-                                onChecklistDelete={handleChecklistDelete}
-                                onCommentAdd={handleCommentAdd}
-                                onAttachmentUpload={handleItemAttachmentUpload}
-                              />
-                            ))
-                          ) : (
-                            <div className="p-4">
-                              <EmptyBlock
-                                title="Sin filas visibles"
-                                detail="Ajusta el buscador o crea el primer item para este proyecto."
-                              />
-                            </div>
-                          )}
-                        </div>
-                        <div className="space-y-3 p-3 md:hidden">
-                          {filteredItems.length ? (
-                            filteredItems.map((item) => (
-                              <MobileItemCard
-                                key={item.id}
-                                item={item}
-                                onOpenProject={setSelectedProjectId}
-                                onSupportChipClick={openSupportContextModal}
-                              />
-                            ))
-                          ) : (
-                            <EmptyBlock
-                              title="Sin filas visibles"
-                              detail="Ajusta el buscador o crea el primer item para este proyecto."
-                            />
-                          )}
-                        </div>
-                      </section>
-                    ) : (
-                      <EmptyBlock
-                        title="No hay estructura operativa"
-                        detail="El proyecto existe, pero todavia no tiene una seccion operativa disponible para crear items."
-                        action={
-                          <button
-                            type="button"
-                            onClick={() => setBoardModalOpen(true)}
-                            className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-2xl bg-[#6161FF] px-4 text-sm font-bold text-white shadow-[0_12px_24px_rgba(97,97,255,0.24)] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#5151E5] active:scale-[0.97]"
-                          >
-                            Crear seccion operativa
-                          </button>
-                        }
-                      />
-                    )
-                  ) : (
-                    <EmptyBlock
-                      title="Selecciona un proyecto"
-                      detail="La vista tipo monday se activa cuando eliges un proyecto desde el panel izquierdo."
+                    <LoadingSkeleton rows={5} height="h-20" />
+                  ) : !selectedProjectId ? (
+                    <EmptyIllustrated
+                      icon={FiFolder}
+                      accents={[FiCheckSquare, FiUsers]}
+                      tone="sky"
+                      title="Elige un proyecto"
+                      description="Selecciona un espacio y un proyecto en el panel para ver sus tareas por sección."
+                      action={
+                        <button type="button" onClick={() => setStructureOpen(true)} className={`${SECONDARY_BTN} xl:hidden`}>
+                          <FiList className="h-4 w-4" aria-hidden="true" /> Ver proyectos
+                        </button>
+                      }
                     />
+                  ) : !availableGroups.length ? (
+                    <EmptyIllustrated
+                      icon={FiGrid}
+                      accents={[FiPlus]}
+                      tone="amber"
+                      title="El proyecto aún no tiene secciones"
+                      description="Crea una sección (por ejemplo «Preparación» o «Con el cliente») para empezar a cargar tareas."
+                      action={
+                        <button type="button" onClick={() => setBoardModalOpen(true)} className={PRIMARY_BTN}>
+                          <FiPlus className="h-4 w-4" aria-hidden="true" /> Crear sección
+                        </button>
+                      }
+                    />
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <p className="text-sm text-slate-600">
+                          <span className="font-semibold text-slate-900">{projectStats.totalItems}</span> tareas ·{" "}
+                          {projectStats.inProgress} en curso · {projectStats.blocked} bloqueadas · {projectStats.completed} hechas
+                        </p>
+                        <button type="button" onClick={() => setItemModalOpen(true)} className={PRIMARY_BTN}>
+                          <FiPlus className="h-4 w-4" aria-hidden="true" /> Nueva tarea
+                        </button>
+                      </div>
+                      {boardSections.map((section) => (
+                        <section key={section.id} className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+                          <header className="flex items-center gap-2 border-b border-slate-100 bg-slate-50/70 px-4 py-2.5">
+                            <span className="h-2.5 w-2.5 rounded-full" style={{ background: section.color || "#0ea5e9" }} aria-hidden="true" />
+                            <h3 className="text-sm font-semibold text-slate-900">{section.name}</h3>
+                            <span className="rounded-full bg-white px-2 py-0.5 text-xs text-slate-600 ring-1 ring-slate-200">{section.items.length}</span>
+                          </header>
+                          {section.items.length ? (
+                            <ul className="divide-y divide-slate-100">
+                              {section.items.map((item) => (
+                                <TaskCard
+                                  key={item.id}
+                                  item={item}
+                                  saving={savingFieldKey === `${item.id}:status`}
+                                  onOpen={openItemDetail}
+                                  onStatusChange={handleInlineFieldChange}
+                                />
+                              ))}
+                            </ul>
+                          ) : (
+                            <p className="px-4 py-4 text-sm text-slate-600">
+                              {searchTerm || hideDone ? "Ninguna tarea coincide con los filtros." : "Sin tareas en esta sección."}
+                            </p>
+                          )}
+                        </section>
+                      ))}
+                    </>
                   )}
                 </section>
               ) : null}
@@ -2635,7 +2164,7 @@ const WorkManagementPage = () => {
                     <OverviewMetric
                       label="Asignadas"
                       value={Number(myWork?.summary?.total_items || 0)}
-                      detail="Items directos al usuario"
+                      detail="Tareas asignadas a ti"
                     />
                     <OverviewMetric
                       label="En curso"
@@ -2685,7 +2214,7 @@ const WorkManagementPage = () => {
                                           {item.title}
                                         </p>
                                         <MondayPill
-                                          label={formatLabel(item.status)}
+                                          label={optionLabel(ITEM_STATUS_OPTIONS, item.status)}
                                           tone={statusTone(item.status)}
                                         />
                                       </div>
@@ -2695,7 +2224,7 @@ const WorkManagementPage = () => {
                                     </div>
                                     <div className="flex flex-wrap items-center gap-2">
                                       <MondayPill
-                                        label={formatLabel(item.priority)}
+                                        label={optionLabel(ITEM_PRIORITY_OPTIONS, item.priority)}
                                         tone={priorityTone(item.priority)}
                                       />
                                       <SectionBadge>{formatDate(item.planned_end_at)}</SectionBadge>
@@ -2709,7 +2238,7 @@ const WorkManagementPage = () => {
                                     }}
                                     className="mt-3 inline-flex cursor-pointer items-center gap-1 text-xs font-semibold text-[#2563EB] transition-colors hover:text-[#1D4ED8]"
                                   >
-                                    Abrir en board
+                                    Abrir en el tablero
                                     <FiArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                                   </button>
                                 </article>
@@ -2738,12 +2267,12 @@ const WorkManagementPage = () => {
                         detail="Portafolio accesible"
                       />
                       <OverviewMetric
-                        label="Workspaces"
+                        label="Espacios"
                         value={Number(portfolio?.summary?.workspace_count || 0)}
                         detail="Estructura activa"
                       />
                       <OverviewMetric
-                        label="Items"
+                        label="Tareas"
                         value={Number(portfolio?.summary?.item_count || 0)}
                         detail="Carga total"
                       />
@@ -2773,7 +2302,7 @@ const WorkManagementPage = () => {
                               className="flex items-center justify-between rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3"
                             >
                               <span className="text-sm font-medium text-slate-700">
-                                {formatLabel(row.status)}
+                                {PROJECT_STATUS_LABELS[row.status] || formatLabel(row.status)}
                               </span>
                               <SectionBadge>{row.count}</SectionBadge>
                             </div>
@@ -2824,10 +2353,10 @@ const WorkManagementPage = () => {
                               </div>
                               <div className="flex flex-col items-end gap-2">
                                 <MondayPill
-                                  label={formatLabel(item.priority)}
+                                  label={optionLabel(ITEM_PRIORITY_OPTIONS, item.priority)}
                                   tone={priorityTone(item.priority)}
                                 />
-                                <span className="text-[11px] text-slate-500">
+                                <span className="text-xs text-slate-500">
                                   {formatDate(item.planned_end_at)}
                                 </span>
                               </div>
@@ -2837,7 +2366,7 @@ const WorkManagementPage = () => {
                       ) : (
                         <EmptyBlock
                           title="Sin alertas"
-                          detail="No hay items urgentes ni vencidos dentro del portafolio visible."
+                          detail="No hay tareas urgentes ni vencidos dentro del portafolio visible."
                         />
                       )}
                     </div>
@@ -2852,7 +2381,7 @@ const WorkManagementPage = () => {
                         </div>
                         <div className="mt-3 space-y-2 text-sm text-slate-600">
                           <p>
-                            <span className="font-medium text-slate-800">Workspace:</span>{" "}
+                            <span className="font-medium text-slate-800">Espacio:</span>{" "}
                             {projectDetail?.workspace_name || selectedWorkspace?.name || "Sin dato"}
                           </p>
                           <p>
@@ -2861,7 +2390,7 @@ const WorkManagementPage = () => {
                           </p>
                           <p>
                             <span className="font-medium text-slate-800">Estado:</span>{" "}
-                            {formatLabel(projectDetail?.status)}
+                            {PROJECT_STATUS_LABELS[projectDetail?.status] || formatLabel(projectDetail?.status)}
                           </p>
                         </div>
                       </div>
@@ -2877,8 +2406,8 @@ const WorkManagementPage = () => {
       <Modal
         open={itemDetailOpen}
         onClose={closeItemDetail}
-        title="Detalle del item"
-        maxWidth="max-w-2xl"
+        title="Detalle de la tarea"
+        maxWidth="max-w-3xl"
       >
         <div className="space-y-4">
           <div className="grid gap-4">
@@ -2969,7 +2498,7 @@ const WorkManagementPage = () => {
                 </select>
               </label>
               <label className="space-y-2">
-                <span className="text-xs font-medium text-slate-700">Seccion operativa</span>
+                <span className="text-xs font-medium text-slate-700">Sección</span>
                 <select
                   value={itemDetailDraft?.group_id || ""}
                   onChange={(event) =>
@@ -3022,6 +2551,36 @@ const WorkManagementPage = () => {
               </label>
             </div>
           </div>
+          {detailItem ? (
+            <div className="grid gap-3 border-t border-slate-100 pt-4 md:grid-cols-2">
+              <div className="rounded-2xl border border-slate-200 p-3">
+                <ChecklistCell
+                  item={detailItem}
+                  savingFieldKey={savingFieldKey}
+                  onAdd={handleChecklistAdd}
+                  onToggle={handleChecklistToggle}
+                  onRename={handleChecklistRename}
+                  onDelete={handleChecklistDelete}
+                />
+              </div>
+              <div className="rounded-2xl border border-slate-200 p-3">
+                <UpdatesCell item={detailItem} saving={savingFieldKey === `${detailItem.id}:comment`} onAdd={handleCommentAdd} />
+              </div>
+              <div className="rounded-2xl border border-slate-200 p-3">
+                <SupportCell
+                  item={detailItem}
+                  collaboratorOptions={collaboratorOptions}
+                  saving={savingFieldKey === `${detailItem.id}:supporters`}
+                  onAddClick={openAddSupportModal}
+                  onChipClick={openSupportContextModal}
+                  onRemove={handleRemoveSupporter}
+                />
+              </div>
+              <div className="rounded-2xl border border-slate-200 p-3">
+                <DocumentsCell item={detailItem} saving={savingFieldKey === `${detailItem.id}:attachment`} onUpload={handleItemAttachmentUpload} />
+              </div>
+            </div>
+          ) : null}
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
             {itemDetailDraft?.id ? (
               <button
@@ -3064,7 +2623,7 @@ const WorkManagementPage = () => {
           resetWorkspaceForm();
           setWorkspaceMemberSearch("");
         }}
-        title="Nuevo workspace"
+        title="Nuevo espacio"
         maxWidth="max-w-2xl"
       >
         <div className="space-y-4">
@@ -3113,9 +2672,9 @@ const WorkManagementPage = () => {
             <section className="rounded-3xl border border-cyan-100 bg-cyan-50/60 p-4">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 <div>
-                  <p className="text-sm font-black text-slate-900">Invitar colaboradores</p>
+                  <p className="text-sm font-semibold text-slate-900">Invitar colaboradores</p>
                   <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                    Los usuarios seleccionados podran ver este workspace y participar desde su propia vista de trabajo.
+                    Las personas seleccionadas podrán ver este espacio y participar desde su vista Mi trabajo.
                   </p>
                 </div>
                 {selectedWorkspaceMembers.length ? (
@@ -3135,7 +2694,7 @@ const WorkManagementPage = () => {
                   value={workspaceMemberSearch}
                   onChange={(event) => setWorkspaceMemberSearch(event.target.value)}
                   placeholder="Ej. Rafael, tecnico, comercial..."
-                  className="min-h-11 w-full rounded-2xl border border-white bg-white px-3 text-sm text-slate-900 shadow-sm focus:border-[#6161FF] focus:outline-none focus:ring-2 focus:ring-[#6161FF]/20"
+                  className="min-h-11 w-full rounded-2xl border border-white bg-white px-3 text-sm text-slate-900 shadow-sm focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100"
                 />
               </label>
 
@@ -3146,10 +2705,10 @@ const WorkManagementPage = () => {
                       key={member.id}
                       type="button"
                       onClick={() => toggleWorkspaceMember(member.id)}
-                      className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-[#6161FF]/20 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 shadow-sm transition-colors hover:bg-violet-50"
-                      title="Quitar del workspace"
+                      className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-blue-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 shadow-sm transition-colors hover:bg-violet-50"
+                      title="Quitar del espacio"
                     >
-                      <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#6161FF] text-[10px] font-black text-white">
+                      <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-blue-600 text-xs font-semibold text-white">
                         {(member.fullname || member.email || "?").charAt(0).toUpperCase()}
                       </span>
                       {member.fullname || member.email}
@@ -3159,7 +2718,7 @@ const WorkManagementPage = () => {
                 </div>
               ) : (
                 <p className="mt-3 rounded-2xl border border-dashed border-cyan-200 bg-white/70 px-3 py-2 text-xs text-slate-500">
-                  Si no seleccionas colaboradores, solo tu usuario vera este workspace.
+                  Si no seleccionas a nadie, solo tú verás este espacio.
                 </p>
               )}
 
@@ -3172,7 +2731,7 @@ const WorkManagementPage = () => {
                       onClick={() => toggleWorkspaceMember(member.id)}
                       className="flex cursor-pointer items-center gap-3 rounded-2xl border border-white bg-white px-3 py-3 text-left shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-[#00C875]/40 hover:shadow-md"
                     >
-                      <span className="inline-flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-2xl bg-[#00C875]/12 text-sm font-black text-[#007F50]">
+                      <span className="inline-flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-2xl bg-[#00C875]/12 text-sm font-semibold text-[#007F50]">
                         {(member.fullname || member.email || "?").charAt(0).toUpperCase()}
                       </span>
                       <span className="min-w-0">
@@ -3207,7 +2766,7 @@ const WorkManagementPage = () => {
               disabled={submitting === "workspace"}
               className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-2xl bg-[#2563EB] px-4 text-sm font-semibold text-white transition-all duration-150 hover:bg-[#1D4ED8] active:scale-[0.97] disabled:cursor-wait disabled:opacity-60"
             >
-              {submitting === "workspace" ? "Guardando..." : "Crear workspace"}
+              {submitting === "workspace" ? "Guardando..." : "Crear espacio"}
             </button>
           </div>
         </div>
@@ -3221,7 +2780,7 @@ const WorkManagementPage = () => {
           setManageWorkspaceTarget(null);
           setManageWorkspaceMembers([]);
         }}
-        title="Administrar workspace"
+        title="Administrar espacio"
         maxWidth="max-w-2xl"
       >
         <div className="space-y-5">
@@ -3245,9 +2804,9 @@ const WorkManagementPage = () => {
           </label>
 
           <section className="rounded-3xl border border-cyan-100 bg-cyan-50/60 p-4">
-            <p className="text-sm font-black text-slate-900">Integrantes</p>
+            <p className="text-sm font-semibold text-slate-900">Integrantes</p>
             <p className="mt-1 text-xs leading-relaxed text-slate-600">
-              Agrega o quita quien puede ver y participar en este workspace.
+              Agrega o quita a quién puede ver y participar en este espacio.
             </p>
 
             {manageWorkspaceLoading ? (
@@ -3260,7 +2819,7 @@ const WorkManagementPage = () => {
                     className="flex items-center justify-between gap-3 rounded-2xl border border-white bg-white px-3 py-2 shadow-sm"
                   >
                     <div className="flex min-w-0 items-center gap-2">
-                      <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#6161FF] text-[11px] font-black text-white">
+                      <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-600 text-xs font-semibold text-white">
                         {(member.fullname || member.email || "?").charAt(0).toUpperCase()}
                       </span>
                       <span className="min-w-0">
@@ -3273,7 +2832,7 @@ const WorkManagementPage = () => {
                         type="button"
                         onClick={() => handleRemoveManageMember(member.user_id)}
                         disabled={manageWorkspaceSaving}
-                        title="Quitar del workspace"
+                        title="Quitar del espacio"
                         className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         <FiTrash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -3288,7 +2847,7 @@ const WorkManagementPage = () => {
               <select
                 value={manageWorkspaceAddMemberId}
                 onChange={(event) => setManageWorkspaceAddMemberId(event.target.value)}
-                className="min-h-11 w-full rounded-2xl border border-white bg-white px-3 text-sm text-slate-900 shadow-sm focus:border-[#6161FF] focus:outline-none focus:ring-2 focus:ring-[#6161FF]/20"
+                className="min-h-11 w-full rounded-2xl border border-white bg-white px-3 text-sm text-slate-900 shadow-sm focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100"
               >
                 <option value="">Selecciona un colaborador...</option>
                 {collaboratorOptions
@@ -3311,9 +2870,9 @@ const WorkManagementPage = () => {
           </section>
 
           <section className="rounded-3xl border border-rose-200 bg-rose-50/60 p-4">
-            <p className="text-sm font-black text-rose-900">Zona de peligro</p>
+            <p className="text-sm font-semibold text-rose-900">Zona de peligro</p>
             <p className="mt-1 text-xs leading-relaxed text-rose-700">
-              Eliminar este workspace tambien elimina todos sus proyectos, tableros e items. No se puede deshacer.
+              Eliminar este espacio también elimina todos sus proyectos, secciones y tareas. No se puede deshacer.
             </p>
             <button
               type="button"
@@ -3322,7 +2881,7 @@ const WorkManagementPage = () => {
               className="mt-3 inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-2xl border border-rose-300 bg-white px-4 text-sm font-semibold text-rose-700 transition-colors hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <FiTrash2 className="h-4 w-4" aria-hidden="true" />
-              Eliminar workspace
+              Eliminar espacio
             </button>
           </section>
         </div>
@@ -3343,7 +2902,7 @@ const WorkManagementPage = () => {
             <div className="rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
               Workspace actual:{" "}
               <strong className="text-slate-900">
-                {selectedWorkspace?.name || "Sin workspace seleccionado"}
+                {selectedWorkspace?.name || "Sin espacio seleccionado"}
               </strong>
             </div>
             <label className="space-y-2">
@@ -3525,7 +3084,7 @@ const WorkManagementPage = () => {
           setItemModalOpen(false);
           resetItemForm();
         }}
-        title="Nuevo item"
+        title="Nueva tarea"
         maxWidth="max-w-2xl"
       >
         <div className="space-y-4">
@@ -3640,7 +3199,7 @@ const WorkManagementPage = () => {
                 }
                 className="h-4 w-4 rounded border-slate-300 text-[#2563EB] focus:ring-[#0EA5E9]"
               />
-              Asignarme automaticamente este item
+              Asignarme esta tarea
             </label>
           </div>
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
@@ -3691,7 +3250,7 @@ const WorkManagementPage = () => {
               placeholder="Describe que necesitas de esta persona (ej. revisar un documento, apoyar en una visita, validar un calculo...)"
               className="w-full rounded-2xl border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#0EA5E9]/20"
             />
-            <span className="block text-[11px] text-slate-500">
+            <span className="block text-xs text-slate-500">
               Obligatorio: la persona vera este contexto en la notificacion que recibe.
             </span>
           </label>
@@ -3732,7 +3291,7 @@ const WorkManagementPage = () => {
               ) : null}
             </div>
             <div>
-              <p className="text-xs font-medium text-slate-500">Item</p>
+              <p className="text-xs font-medium text-slate-500">Tarea</p>
               <p className="text-sm text-slate-900">{supportContextModal.item?.title}</p>
             </div>
             <div className="grid grid-cols-2 gap-4">
@@ -3769,6 +3328,7 @@ const WorkManagementPage = () => {
           </div>
         ) : null}
       </Modal>
+      {confirmDialog}
     </main>
   );
 };

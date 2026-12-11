@@ -150,6 +150,20 @@ async function insertAttendees(client, trainingId, attendees = []) {
   }
 }
 
+// Texto de la invitación: tema, objetivo, alcance y agenda (description = alcance, topics = agenda).
+function buildTrainingInviteDescription(training) {
+  const esc = (v) => String(v || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>");
+  const agenda = (training.topics || []).filter(Boolean);
+  return [
+    `<b>Tema:</b> ${esc(training.title)}`,
+    `<b>Objetivo:</b> ${esc(training.objectives) || "Por definir"}`,
+    `<b>Alcance:</b> ${esc(training.description) || "Por definir"}`,
+    `<b>Agenda:</b>${agenda.length ? `<br>${agenda.map((t, i) => `${i + 1}. ${esc(t)}`).join("<br>")}` : " Por definir"}`,
+    "",
+    `Código: ${esc(training.code)} · Área: ${esc(training.area) || "N/A"}`,
+  ].join("<br>");
+}
+
 /**
  * Crea un evento en Google Calendar para la capacitación y envía invitaciones
  * @param {Object} training 
@@ -187,7 +201,7 @@ async function createTrainingCalendarEvent(training) {
 
     const eventData = {
       summary: `[Capacitación] ${training.title}`,
-      description: `${training.description || ""}\n\nCódigo: ${training.code}\nÁrea: ${training.area || "N/A"}`,
+      description: buildTrainingInviteDescription(training),
       start: { dateTime: startDate.toISOString(), timeZone: DEFAULT_TIMEZONE },
       end: { dateTime: endDate.toISOString(), timeZone: DEFAULT_TIMEZONE },
       location: training.location || "N/A",

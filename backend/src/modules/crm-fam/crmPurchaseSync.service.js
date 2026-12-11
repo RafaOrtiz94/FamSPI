@@ -1,5 +1,6 @@
 const db = require("../../config/db");
 const logger = require("../../config/logger");
+const { SOLD_STAGE_NAMES } = require("./crm.constants");
 
 // ponytail: los nombres reales sembrados en migrations/242_crm_embudo_ventas_8_fases.sql
 // no coincidian con estas constantes (faltaba "Análisis de la oportunidad", "Desarrollo
@@ -156,13 +157,56 @@ async function createOpportunityFromLead({ leadId, ownerUserId, name, source, es
 //  - El cierre no depende de la fase: "Cerrado Ganado/Perdido/Archivado" ya no son fases activas
 //    (migracion 242), asi que el estado se aplica aunque esa fase no exista.
 //  - Una oportunidad ya cerrada (won/lost/cancelled) no se toca.
-async function upsertOpportunityStage(opportunityId, stageCandidates, actorUser, finalStatus = null) {
+// Hitos del expediente como actividades del CRM: cada avance real de fase (o cierre) que llega
+// desde Business Case / compras / consumibles deja una actividad completada en la oportunidad,
+// para que el vendedor vea en Actividades y en la cuenta qué pasó y cuándo. source_module = origen.
+const MILESTONE_ORIGINS = Object.freeze({
+  business_case: "Business Case",
+  public_purchase: "Compra pública",
+  private_purchase: "Compra privada",
+  consumables: "Expediente de consumibles",
+  purchase_sync: "Expediente",
+});
+const MILESTONE_SUBJECTS = [
+  [STAGE_NAMES.OFFER_DEVELOPMENT, "Business Case factible: se prepara la oferta", "propuesta"],
+  [STAGE_NAMES.PROPOSAL_PRESENTATION, "Oferta presentada al cliente", "propuesta"],
+  [STAGE_NAMES.NEGOTIATION, "Negociación con el cliente", "seguimiento"],
+  [STAGE_NAMES.ACCEPTANCE, "Oferta en aceptación del cliente", "seguimiento"],
+  [STAGE_NAMES.CONTRACTS, "Contrato en proceso", "seguimiento"],
+  [STAGE_NAMES.DELIVERY, "Entrega e instalación del equipo", "seguimiento"],
+  [STAGE_NAMES.CONSUMABLES, "Venta cerrada: inicia el control de consumibles", "seguimiento"],
+];
+
+async function logOpportunityMilestone(opportunityId, { subject, activityType = "seguimiento", origin = "purchase_sync", detail = null, actorUser = null }) {
+  try {
+    const source = MILESTONE_ORIGINS[origin] ? origin : "purchase_sync";
+    await db.query(
+      `INSERT INTO crm.crm_activities
+         (opportunity_id, account_id, activity_type, subject, description, scheduled_at, completed_at,
+          owner_user_id, status, outcome, source_module, created_by, updated_by)
+       SELECT o.id, o.account_id, $2::text, $3::text, $4::text, now(), now(), o.owner_user_id, 'completed', $5::text, $6::text,
+              COALESCE($7::int, o.owner_user_id), COALESCE($7::int, o.owner_user_id)
+         FROM crm.crm_opportunities o
+        WHERE o.id = $1
+          AND NOT EXISTS (
+            SELECT 1 FROM crm.crm_activities a
+             WHERE a.opportunity_id = o.id AND a.subject = $3::text AND a.source_module = $6::text AND a.deleted_at IS NULL
+          )`,
+      [opportunityId, activityType, subject.slice(0, 255), detail, `Registrado automáticamente desde ${MILESTONE_ORIGINS[source]}.`, source, actorUser?.id || null],
+    );
+  } catch (error) {
+    logger.warn({ err: error?.message, opportunityId }, "[CRM] No se pudo registrar el hito como actividad");
+  }
+}
+
+async function upsertOpportunityStage(opportunityId, stageCandidates, actorUser, finalStatus = null, origin = "purchase_sync") {
   if (!opportunityId) return null;
   const stageId = await resolveStageId(stageCandidates);
   if (!stageId && !finalStatus) {
     logger.warn({ opportunityId, stageCandidates }, "No se encontro etapa CRM para sincronizacion");
     return null;
   }
+  const { rows: prev } = await db.query(`SELECT stage_id, status FROM crm.crm_opportunities WHERE id = $1`, [opportunityId]);
   const { rows } = await db.query(
     `UPDATE crm.crm_opportunities o
         SET stage_id = CASE
@@ -184,7 +228,28 @@ async function upsertOpportunityStage(opportunityId, stageCandidates, actorUser,
       RETURNING *`,
     [opportunityId, stageId, actorUser?.id || null, finalStatus],
   );
-  return rows[0] || null;
+  const updated = rows[0] || null;
+  if (updated && prev[0]) {
+    if (updated.stage_id && updated.stage_id !== prev[0].stage_id) {
+      const { rows: st } = await db.query(`SELECT name FROM crm.crm_pipeline_stages WHERE id = $1`, [updated.stage_id]);
+      const stageName = normalizeText(st[0]?.name);
+      // Entrar a Contratos (o entrega/consumibles) es el cierre real con el cliente: esa fecha ubica
+      // la venta en el periodo del plan de cuenta.
+      if (SOLD_STAGE_NAMES.some((n) => normalizeText(n) === stageName) && !updated.actual_close_date) {
+        await db.query(`UPDATE crm.crm_opportunities SET estimated_close_date = CURRENT_DATE WHERE id = $1`, [updated.id]);
+      }
+      const hit = MILESTONE_SUBJECTS.find(([names]) => names.some((n) => normalizeText(n) === stageName));
+      await logOpportunityMilestone(updated.id, {
+        subject: hit?.[1] || `Avanzó a ${st[0]?.name || "la siguiente fase"}`,
+        activityType: hit?.[2] || "seguimiento",
+        origin, actorUser,
+      });
+    }
+    if (finalStatus && finalStatus !== prev[0].status && ["won", "lost"].includes(finalStatus)) {
+      await logOpportunityMilestone(updated.id, { subject: finalStatus === "won" ? "Oportunidad ganada" : "Oportunidad perdida", origin, actorUser });
+    }
+  }
+  return updated;
 }
 
 function buildCrmSyncPatch({ leadId, opportunityId, source, syncedFrom }) {
@@ -338,6 +403,68 @@ const cleanClientId = (value) => {
   return CLIENT_ID_PATTERN.test(id) ? id : null;
 };
 
+// El registro de clientes vive en public.client_requests: a su id apuntan tanto client_id de
+// equipment_purchase_requests como client_snapshot.id de la compra privada y las visitas del cronograma.
+const fromRegistry = (client, fallbackName = null) => {
+  const ruc = cleanClientId(client?.ruc_cedula);
+  if (!ruc) return null;
+  const person = [client.natural_person_firstname, client.natural_person_lastname].filter(Boolean).join(" ");
+  return {
+    ruc,
+    name: client.commercial_name || client.legal_person_business_name || person || fallbackName,
+    legalName: client.legal_person_business_name || person || null,
+    email: client.client_email || null,
+    phone: client.establishment_phone || client.establishment_cellphone || null,
+    city: client.establishment_city || null,
+    province: client.establishment_province || null,
+    address: client.establishment_address || null,
+  };
+};
+
+// Cuenta CRM del cliente (por RUC); la crea si no existe. Devuelve { accountId, action }.
+async function findOrCreateAccountForClient(client, { ownerUserId = null, actorUserId = null } = {}) {
+  if (!client?.ruc || !client.name) return null;
+  const { rows: existing } = await db.query(
+    `SELECT id FROM crm.crm_accounts WHERE ruc = $1 AND deleted_at IS NULL ORDER BY created_at ASC LIMIT 1`,
+    [client.ruc],
+  );
+  if (existing[0]?.id) return { accountId: existing[0].id, action: "linked" };
+  const actorId = actorUserId || ownerUserId || null;
+  const { rows: created } = await db.query(
+    `INSERT INTO crm.crm_accounts
+       (account_name, legal_name, ruc, province, city, address, phone, email, status, visibility, owner_user_id, created_by, updated_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'active','company',$9,$10,$10)
+     RETURNING id`,
+    [
+      String(client.name).slice(0, 255),
+      client.legalName ? String(client.legalName).slice(0, 255) : null,
+      client.ruc,
+      client.province || null,
+      client.city || null,
+      client.address || null,
+      client.phone || null,
+      client.email || null,
+      ownerUserId || actorId,
+      actorId,
+    ],
+  );
+  return { accountId: created[0].id, action: "created" };
+}
+
+// Cuenta CRM de un cliente del registro (client_requests.id). Nunca lanza: si falla, null.
+async function ensureAccountForClientRequest(clientRequestId, { ownerUserId = null, actorUserId = null } = {}) {
+  const id = Number(clientRequestId);
+  if (!Number.isInteger(id) || id <= 0) return null;
+  try {
+    const { rows } = await db.query(`SELECT to_jsonb(c) AS client FROM public.client_requests c WHERE c.id = $1`, [id]);
+    const result = await findOrCreateAccountForClient(fromRegistry(rows[0]?.client), { ownerUserId, actorUserId });
+    return result?.accountId || null;
+  } catch (err) {
+    logger.warn({ err: err.message, clientRequestId: id }, "No se pudo resolver la cuenta CRM del cliente");
+    return null;
+  }
+}
+
 async function findOpportunityClient(opportunityId) {
   await ensureLinkColumns();
   const { rows: privateRows } = await db.query(
@@ -348,24 +475,6 @@ async function findOpportunityClient(opportunityId) {
       LIMIT 1`,
     [opportunityId],
   );
-  // El registro de clientes vive en public.client_requests: a su id apuntan tanto client_id de
-  // equipment_purchase_requests como client_snapshot.id de la compra privada.
-  const fromRegistry = (client, fallbackName = null) => {
-    const ruc = cleanClientId(client?.ruc_cedula);
-    if (!ruc) return null;
-    const person = [client.natural_person_firstname, client.natural_person_lastname].filter(Boolean).join(" ");
-    return {
-      ruc,
-      name: client.commercial_name || client.legal_person_business_name || person || fallbackName,
-      legalName: client.legal_person_business_name || person || null,
-      email: client.client_email || null,
-      phone: client.establishment_phone || client.establishment_cellphone || null,
-      city: client.establishment_city || null,
-      province: client.establishment_province || null,
-      address: client.establishment_address || null,
-    };
-  };
-
   const snapshot = privateRows[0]?.client_snapshot || {};
   const snapshotName = snapshot.commercial_name || snapshot.name || snapshot.client_name || null;
   if (/^\d+$/.test(String(snapshot.id || ""))) {
@@ -409,36 +518,16 @@ async function linkOpportunityAccount(opportunityId, actorUser, { dryRun = false
     const client = await findOpportunityClient(opportunityId);
     if (!client?.ruc || !client.name) return null;
 
-    const { rows: existing } = await db.query(
-      `SELECT id FROM crm.crm_accounts WHERE ruc = $1 AND deleted_at IS NULL ORDER BY created_at ASC LIMIT 1`,
-      [client.ruc],
-    );
-    if (dryRun) return { accountId: existing[0]?.id || null, action: existing.length ? "linked" : "created" };
-
-    let accountId = existing[0]?.id || null;
-    const action = accountId ? "linked" : "created";
-    if (!accountId) {
-      const actorId = actorUser?.id || opp.owner_user_id || null;
-      const { rows: created } = await db.query(
-        `INSERT INTO crm.crm_accounts
-           (account_name, legal_name, ruc, province, city, address, phone, email, status, visibility, owner_user_id, created_by, updated_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'active','company',$9,$10,$10)
-         RETURNING id`,
-        [
-          String(client.name).slice(0, 255),
-          client.legalName ? String(client.legalName).slice(0, 255) : null,
-          client.ruc,
-          client.province || null,
-          client.city || null,
-          client.address || null,
-          client.phone || null,
-          client.email || null,
-          opp.owner_user_id || actorId,
-          actorId,
-        ],
+    if (dryRun) {
+      const { rows: existing } = await db.query(
+        `SELECT id FROM crm.crm_accounts WHERE ruc = $1 AND deleted_at IS NULL ORDER BY created_at ASC LIMIT 1`,
+        [client.ruc],
       );
-      accountId = created[0].id;
+      return { accountId: existing[0]?.id || null, action: existing.length ? "linked" : "created" };
     }
+    const { accountId, action } = await findOrCreateAccountForClient(client, {
+      ownerUserId: opp.owner_user_id, actorUserId: actorUser?.id || opp.owner_user_id || null,
+    });
     await db.query(
       `UPDATE crm.crm_opportunities SET account_id = $2 WHERE id = $1 AND account_id IS NULL`,
       [opportunityId, accountId],
@@ -448,6 +537,52 @@ async function linkOpportunityAccount(opportunityId, actorUser, { dryRun = false
     logger.warn({ err: err.message, opportunityId }, "No se pudo enlazar la cuenta de la oportunidad");
     return null;
   }
+}
+
+// Monto y fecha de cierre de una oportunidad automatica: sin ellos el plan de cuenta la suma en $0
+// y, si no tiene fecha, nunca cae dentro del periodo del plan.
+//  - Compra publica: precio final de puja (real, manda) o presupuesto referencial (solo si falta);
+//    fecha de adjudicacion o de puja (real, manda).
+//  - Sin dato real: creacion + 90 dias. Lo que el comercial puso a mano no se pisa salvo un dato real.
+//  - Privada / Business Case: el monto lo pone el comercial (la oferta solo trae precios unitarios).
+async function fillOpportunityDefaults(opportunityId) {
+  if (!opportunityId) return null;
+  try {
+    await ensureLinkColumns();
+    const { rows } = await db.query(
+      `UPDATE crm.crm_opportunities o
+          SET estimated_amount = COALESCE(pub.final_price, o.estimated_amount, pub.budget),
+              estimated_close_date = COALESCE(pub.close_date, o.estimated_close_date, (o.created_at + INTERVAL '90 days')::date),
+              updated_at = now()
+         FROM (SELECT $1::uuid AS id) x
+         LEFT JOIN LATERAL (
+           SELECT NULLIF(e.puja_final_price, 0) AS final_price,
+                  NULLIF(e.presupuesto_referencial, 0) AS budget,
+                  COALESCE(e.adjudicacion_resolution_date, e.puja_date) AS close_date
+             FROM public.equipment_purchase_requests e
+            WHERE (e.opportunity_id = x.id OR e.extra->'crm_sync'->>'opportunity_id' = x.id::text)
+              AND COALESCE(e.request_type, 'purchase') <> 'business_case'
+            ORDER BY (e.puja_final_price IS NOT NULL) DESC, e.updated_at DESC
+            LIMIT 1
+         ) pub ON true
+        WHERE o.id = x.id AND o.deleted_at IS NULL AND o.status NOT IN ('won', 'lost', 'cancelled')
+          AND (o.estimated_amount IS DISTINCT FROM COALESCE(pub.final_price, o.estimated_amount, pub.budget)
+               OR o.estimated_close_date IS DISTINCT FROM COALESCE(pub.close_date, o.estimated_close_date, (o.created_at + INTERVAL '90 days')::date))
+        RETURNING o.id`,
+      [opportunityId],
+    );
+    return rows.length > 0;
+  } catch (err) {
+    logger.warn({ err: err.message, opportunityId }, "No se pudo completar monto/fecha de la oportunidad");
+    return null;
+  }
+}
+
+// Cuenta + monto/fecha: lo que necesita la oportunidad para sumar al plan de cuenta.
+async function enrichOpportunity(opportunityId, actorUser) {
+  const result = await linkOpportunityAccount(opportunityId, actorUser);
+  await fillOpportunityDefaults(opportunityId);
+  return result;
 }
 
 // Unifica los leads repetidos que dejo la sincronizacion (uso: script de backfill). Por cada
@@ -624,7 +759,16 @@ async function backfillOpportunityAccounts({ dryRun = true } = {}) {
   const { rows } = await db.query(
     `SELECT id FROM crm.crm_opportunities WHERE account_id IS NULL AND deleted_at IS NULL ORDER BY created_at ASC`,
   );
-  const summary = { total: rows.length, linked: 0, created: 0, skipped: 0, dryRun };
+  const summary = { total: rows.length, linked: 0, created: 0, skipped: 0, filled: 0, dryRun };
+  // Monto/fecha de las automaticas abiertas (compras y Business Case).
+  const { rows: auto } = await db.query(
+    `SELECT id FROM crm.crm_opportunities
+      WHERE deleted_at IS NULL AND status = 'open'
+        AND source IN ('public_purchase', 'private_purchase', 'business_case', 'consumables')
+        AND (estimated_amount IS NULL OR estimated_close_date IS NULL)`,
+  );
+  if (dryRun) summary.filled = auto.length;
+  else for (const { id } of auto) if (await fillOpportunityDefaults(id)) summary.filled += 1;
   const seenNew = new Set();
   for (const { id } of rows) {
     const result = await linkOpportunityAccount(id, null, { dryRun });
@@ -650,7 +794,7 @@ async function syncPublicPurchaseCreated(purchaseId, actorUser) {
   );
   if (!rows.length) return null;
   const result = await ensurePublicOpportunity(rows[0], actorUser);
-  await linkOpportunityAccount(result?.opportunityId, actorUser);
+  await enrichOpportunity(result?.opportunityId, actorUser);
   return result;
 }
 
@@ -664,7 +808,7 @@ async function syncPrivatePurchaseCreated(purchaseId, actorUser) {
   );
   if (!rows.length) return null;
   const result = await ensurePrivateOpportunity(rows[0], actorUser);
-  await linkOpportunityAccount(result?.opportunityId, actorUser);
+  await enrichOpportunity(result?.opportunityId, actorUser);
   return result;
 }
 
@@ -678,8 +822,8 @@ async function syncPublicPurchaseStage(purchaseId, stageCandidates, actorUser, f
   );
   if (!rows.length) return null;
   const { opportunityId } = await ensurePublicOpportunity(rows[0], actorUser);
-  await linkOpportunityAccount(opportunityId, actorUser);
-  return upsertOpportunityStage(opportunityId, stageCandidates, actorUser, finalStatus);
+  await enrichOpportunity(opportunityId, actorUser);
+  return upsertOpportunityStage(opportunityId, stageCandidates, actorUser, finalStatus, "public_purchase");
 }
 
 async function syncPrivatePurchaseStage(purchaseId, stageCandidates, actorUser, finalStatus = null) {
@@ -692,8 +836,8 @@ async function syncPrivatePurchaseStage(purchaseId, stageCandidates, actorUser, 
   );
   if (!rows.length) return null;
   const { opportunityId } = await ensurePrivateOpportunity(rows[0], actorUser);
-  await linkOpportunityAccount(opportunityId, actorUser);
-  return upsertOpportunityStage(opportunityId, stageCandidates, actorUser, finalStatus);
+  await enrichOpportunity(opportunityId, actorUser);
+  return upsertOpportunityStage(opportunityId, stageCandidates, actorUser, finalStatus, "private_purchase");
 }
 
 async function syncBusinessCaseGeneralData(businessCaseId, actorUser) {
@@ -802,7 +946,7 @@ async function syncBusinessCaseGeneralData(businessCaseId, actorUser) {
   if (sourcePurchaseRequestId && opportunityId) {
     await updatePublicPurchaseSync(sourcePurchaseRequestId, patch, opportunityId);
   }
-  await linkOpportunityAccount(opportunityId, actorUser);
+  await enrichOpportunity(opportunityId, actorUser);
   return { leadId, opportunityId };
 }
 
@@ -812,14 +956,14 @@ async function syncBusinessCaseGeneralData(businessCaseId, actorUser) {
 async function syncBusinessCaseFeasible(businessCaseId, actorUser) {
   const linked = await syncBusinessCaseGeneralData(businessCaseId, actorUser);
   if (!linked?.opportunityId) return null;
-  return upsertOpportunityStage(linked.opportunityId, STAGE_NAMES.OFFER_DEVELOPMENT, actorUser);
+  return upsertOpportunityStage(linked.opportunityId, STAGE_NAMES.OFFER_DEVELOPMENT, actorUser, null, "business_case");
 }
 
 // Oferta publicada/enviada -> mueve la oportunidad a "Presentacion de la oferta".
 async function syncBusinessCaseOfferSent(businessCaseId, actorUser) {
   const linked = await syncBusinessCaseGeneralData(businessCaseId, actorUser);
   if (!linked?.opportunityId) return null;
-  return upsertOpportunityStage(linked.opportunityId, STAGE_NAMES.PROPOSAL_PRESENTATION, actorUser);
+  return upsertOpportunityStage(linked.opportunityId, STAGE_NAMES.PROPOSAL_PRESENTATION, actorUser, null, "business_case");
 }
 
 // Business Case declarado no factible -> la oportunidad se cierra como perdida, salvo que ya
@@ -844,6 +988,12 @@ async function syncBusinessCaseNotFeasible(businessCaseId, actorUser, reason = n
       RETURNING id`,
     [opportunityId, `Business Case no factible${reason ? `: ${String(reason).slice(0, 400)}` : ""}`, actorUser?.id || null],
   );
+  if (rows[0]) {
+    await logOpportunityMilestone(opportunityId, {
+      subject: "Business Case no factible", origin: "business_case", actorUser,
+      detail: reason ? String(reason).slice(0, 1000) : null,
+    });
+  }
   return rows[0] || null;
 }
 
@@ -870,7 +1020,7 @@ async function findOpportunityOfPurchase({ privatePurchaseId = null, equipmentPu
 async function syncConsumableFileCreated(purchase, actorUser) {
   const opportunityId = await findOpportunityOfPurchase(purchase);
   if (!opportunityId) return null;
-  return upsertOpportunityStage(opportunityId, STAGE_NAMES.CONSUMABLES, actorUser, "won");
+  return upsertOpportunityStage(opportunityId, STAGE_NAMES.CONSUMABLES, actorUser, "won", "consumables");
 }
 
 module.exports = {
@@ -880,6 +1030,8 @@ module.exports = {
   ensureLinkColumns,
   upsertOpportunityStage,
   linkOpportunityAccount,
+  ensureAccountForClientRequest,
+  fillOpportunityDefaults,
   backfillOpportunityAccounts,
   mergeDuplicateAutoLeads,
   unifyBusinessCaseOpportunities,

@@ -96,7 +96,7 @@ export default function CapacitacionesWorkspace() {
   };
 
   return (
-    <div className="flex min-w-0 flex-col bg-[#F1F5F9] p-4 sm:p-6">
+    <div className="flex min-w-0 flex-col">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
         <div className="flex items-center gap-3">

@@ -1,19 +1,25 @@
 // Planes de la cuenta y su proyección: una cuenta puede tener varios (por año, trimestre, vendedor).
 // El plan seleccionado alimenta los indicadores de la cabecera y el FODA.
 import { useEffect, useState } from "react";
-import { FiBarChart2, FiFlag, FiPlus } from "react-icons/fi";
+import { FiBarChart2, FiClock, FiEdit2, FiExternalLink, FiFlag, FiPlus, FiTrash2 } from "react-icons/fi";
 import Modal from "../../../../core/ui/components/Modal";
-import { createAccountPlan, deleteAccountPlan, updateAccountPlan } from "../../../../core/api/crmFamApi";
+import { createAccountPlan, deleteAccountPlan, fetchAccounts, updateAccountPlan } from "../../../../core/api/crmFamApi";
 import { getUsers } from "../../../../core/api/usersApi";
 import { useUI } from "../../../../core/ui/UIContext";
-import { Badge, Btn, cx, DefList, EmptyState, ErrorNote, Field, Panel, SelectInput, SkeletonRows, TextArea, TextInput } from "../../ui/kit";
+import { Badge, Btn, cx, DefList, EmptyState, ErrorNote, Field, IconBtn, Panel, SelectInput, SkeletonRows, TextArea, TextInput } from "../../ui/kit";
 import { date, errorMessage, money, number } from "../../ui/format";
+import { listOf } from "../../ui/useLoad";
+import { PlanProgress, planPace } from "../../ui/plans";
+import PlanOpportunities from "./PlanOpportunities";
 
 const EMPTY = { name: "", period_start: "", period_end: "", target_amount: "", seller_user_id: "", status: "active", notes: "" };
 const dateOnly = (v) => (v ? String(v).slice(0, 10) : "");
 export const planPeriod = (p) => (p.period_start || p.period_end ? `${p.period_start ? date(dateOnly(p.period_start)) : "…"} – ${p.period_end ? date(dateOnly(p.period_end)) : "…"}` : "Todo el histórico");
 
-function PlanFormModal({ accountId, plan, canEditSeller, onClose, onSaved }) {
+// Sin accountId (pantalla Planes) pide primero la cuenta.
+export function PlanFormModal({ accountId: fixedAccountId, plan, canEditSeller, onClose, onSaved }) {
+  const [accountId, setAccountId] = useState(fixedAccountId || "");
+  const [accounts, setAccounts] = useState([]);
   const [form, setForm] = useState(plan ? {
     name: plan.name || "", period_start: dateOnly(plan.period_start), period_end: dateOnly(plan.period_end),
     target_amount: plan.target_amount ?? "", seller_user_id: plan.seller_user_id || "", status: plan.status || "active", notes: plan.notes || "",
@@ -24,6 +30,11 @@ function PlanFormModal({ accountId, plan, canEditSeller, onClose, onSaved }) {
   const set = (name) => (e) => setForm((f) => ({ ...f, [name]: e.target.value }));
 
   useEffect(() => {
+    if (fixedAccountId) return;
+    fetchAccounts({ limit: 500 }).then((res) => setAccounts(listOf(res))).catch(() => setAccounts([]));
+  }, [fixedAccountId]);
+
+  useEffect(() => {
     if (!canEditSeller) return;
     getUsers()
       .then((users) => setSellers(Array.isArray(users) ? users : (users?.rows || users?.data || [])))
@@ -32,6 +43,7 @@ function PlanFormModal({ accountId, plan, canEditSeller, onClose, onSaved }) {
 
   const submit = async (e) => {
     e.preventDefault();
+    if (!accountId) { setError("Elige la cuenta del plan."); return; }
     setSaving(true); setError("");
     const payload = {
       name: form.name,
@@ -44,7 +56,7 @@ function PlanFormModal({ accountId, plan, canEditSeller, onClose, onSaved }) {
     };
     try {
       const saved = plan?.id ? await updateAccountPlan(accountId, plan.id, payload) : await createAccountPlan(accountId, payload);
-      onSaved(saved, !plan?.id);
+      onSaved(saved, !plan?.id, accountId);
     } catch (err) {
       setError(errorMessage(err, "No se pudo guardar el plan."));
     } finally {
@@ -57,8 +69,22 @@ function PlanFormModal({ accountId, plan, canEditSeller, onClose, onSaved }) {
       <form onSubmit={submit}>
         <ErrorNote message={error} className="mb-4" />
         <div className="grid gap-4 sm:grid-cols-2">
+          {!fixedAccountId && (
+            <div className="sm:col-span-2">
+              <Field label="Cuenta" hint="El plan mide lo que se venda a esta cuenta.">
+                {(p) => (
+                  <SelectInput {...p} value={accountId} onChange={(e) => setAccountId(e.target.value)} required autoFocus>
+                    <option value="">Elige una cuenta…</option>
+                    {[...accounts].sort((x, y) => String(x.account_name).localeCompare(String(y.account_name), "es")).map((a) => (
+                      <option key={a.id} value={a.id}>{a.account_name}{a.city ? ` · ${a.city}` : ""}</option>
+                    ))}
+                  </SelectInput>
+                )}
+              </Field>
+            </div>
+          )}
           <Field label="Nombre">
-            {(p) => <TextInput {...p} value={form.name} onChange={set("name")} required maxLength={150} placeholder="Plan 2026" autoFocus />}
+            {(p) => <TextInput {...p} value={form.name} onChange={set("name")} required maxLength={150} placeholder="Plan 2026" autoFocus={Boolean(fixedAccountId)} />}
           </Field>
           <Field label="Meta de ventas (USD)">
             {(p) => <TextInput {...p} type="number" min="0" step="0.01" value={form.target_amount} onChange={set("target_amount")} required className="fam-numeric" />}
@@ -166,24 +192,34 @@ export default function AccountPlans({ accountId, plans, loading, selectedPlanId
         ) : plans.length === 0 ? (
           <EmptyState title="Esta cuenta no tiene planes" hint="Un plan fija la meta de ventas de un periodo y permite proyectar cuánto pipeline hay que generar." action={<Btn variant="primary" icon={FiPlus} onClick={() => setEditing({})}>Crear el primer plan</Btn>} />
         ) : (
-          <ul className="divide-y divide-slate-200">
+          <ul className="mb-0 space-y-3 p-4 sm:p-5">
             {plans.map((p) => {
               const selected = activeId === p.id;
+              const pace = planPace(p);
               return (
-                <li key={p.id} className={cx("flex flex-wrap items-center gap-3 px-4 py-3 sm:px-5", selected && "bg-sky-50")}>
-                  <button type="button" onClick={() => onSelect(p.id)} aria-pressed={selected} className="min-w-0 flex-1 text-left">
-                    <span className="flex flex-wrap items-center gap-2">
-                      <span className="truncate text-sm font-medium text-slate-900">{p.name}</span>
-                      <Badge tone={p.status === "active" ? "success" : "neutral"}>{p.status === "active" ? "Activo" : "Cerrado"}</Badge>
+                <li key={p.id} className={cx("rounded-2xl border bg-white p-4 transition", selected ? "border-blue-300 ring-2 ring-blue-100" : "border-slate-200 hover:shadow-md hover:shadow-sky-100")}>
+                  <div className="flex items-start gap-2">
+                    <button type="button" onClick={() => onSelect(p.id)} aria-pressed={selected} className="min-w-0 flex-1 text-left">
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold text-slate-900">{p.name}</span>
+                        <Badge tone={pace.tone}>{pace.label}</Badge>
+                      </span>
+                      <span className="mt-0.5 block text-[13px] text-slate-600">{planPeriod(p)}{p.seller_name ? ` · ${p.seller_name}` : ""}</span>
+                    </button>
+                    <span className="flex shrink-0">
+                      <IconBtn icon={FiEdit2} label={`Editar ${p.name}`} onClick={() => setEditing(p)} />
+                      <IconBtn icon={FiTrash2} label={`Eliminar ${p.name}`} onClick={() => remove(p)} className="hover:text-rose-700" />
                     </span>
-                    <span className="mt-0.5 block text-[13px] text-slate-600">
-                      <span className="fam-numeric text-slate-900">{money(p.target_amount)}</span> · {planPeriod(p)}{p.seller_name ? ` · ${p.seller_name}` : ""}
-                    </span>
+                  </div>
+                  <button type="button" onClick={() => onSelect(p.id)} className="mt-3 block w-full text-left" tabIndex={-1} aria-hidden="true">
+                    <PlanProgress plan={p} pace={pace} />
                   </button>
-                  <span className="flex shrink-0 gap-1">
-                    <Btn variant="ghost" size="sm" onClick={() => setEditing(p)}>Editar</Btn>
-                    <Btn variant="ghost" size="sm" onClick={() => remove(p)}>Eliminar</Btn>
-                  </span>
+                  {p.status === "active" && (
+                    <p className="mb-0 mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                      <span>Pipeline abierto: <span className="fam-numeric text-slate-900">{money(p.open_amount)}</span> · {number(p.open_count)} oportunidad{p.open_count === 1 ? "" : "es"}</span>
+                      <Btn variant="link" to={`/dashboard/crm-fam/opportunities?plan=${p.id}`} icon={FiExternalLink}>Ver en el embudo</Btn>
+                    </p>
+                  )}
                 </li>
               );
             })}
@@ -194,6 +230,12 @@ export default function AccountPlans({ accountId, plans, loading, selectedPlanId
       <Panel title="Proyección comercial" icon={FiBarChart2} hint={stats?.plan ? `${stats.plan.name} · ${planPeriod(stats.plan)}` : undefined}>
         <PlanProjection stats={stats} loading={statsLoading} />
       </Panel>
+
+      {activeId && (
+        <Panel className="lg:col-span-2" title="Oportunidades a través del tiempo" icon={FiClock} tone="bg-indigo-50 text-indigo-600" hint="Todas las de la cuenta, por año; las marcadas suman a la meta de este plan" flush>
+          <PlanOpportunities accountId={accountId} planId={activeId} />
+        </Panel>
+      )}
 
       {editing && (
         <PlanFormModal

@@ -14,6 +14,7 @@ const TONES = {
 };
 
 const SIZES = {
+  xs: { box: "h-14 w-14", icon: 22, accent: "h-6 w-6", accentIcon: 11 },
   sm: { box: "h-20 w-20", icon: 30, accent: "h-7 w-7", accentIcon: 13 },
   md: { box: "h-28 w-28", icon: 42, accent: "h-9 w-9", accentIcon: 16 },
   lg: { box: "h-36 w-36", icon: 56, accent: "h-11 w-11", accentIcon: 19 },
@@ -25,8 +26,9 @@ const ACCENT_POSITIONS = [
   "-right-3 bottom-0",
 ];
 
-export default function IconIllustration({ icon: Icon, accents = [], tone = "sky", size = "md", className = "" }) {
-  const reduce = useReducedMotion();
+// still: sin flotacion continua (para cuando ya hay otra ilustracion animada en la vista).
+export default function IconIllustration({ icon: Icon, accents = [], tone = "sky", size = "md", className = "", still = false }) {
+  const reduce = useReducedMotion() || still;
   const t = TONES[tone] || TONES.sky;
   const s = SIZES[size] || SIZES.md;
   return (

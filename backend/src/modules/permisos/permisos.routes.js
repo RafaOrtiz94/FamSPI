@@ -57,6 +57,30 @@ router.post("/compensatorios/:id/verificar", TH, wrap(async (req) => ({
   data: await comp.verificar({ id: Number(req.params.id), user: req.user, aprobar: req.body.aprobar !== false, motivo: req.body.motivo }),
 })));
 
+// Día libre por cumpleaños (antes de rutas /:id). "mio" = el usuario de la sesión.
+const cumple = require("./cumpleanos.service");
+const multer = require("multer");
+const cumpleUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024, files: 6 } });
+const cumpleAdmin = (req, res, next) =>
+  cumple.isBirthdayAdmin(req.user) ? next() : res.status(403).json({ ok: false, message: "Solo Talento Humano puede ver esto." });
+router.get("/cumpleanos/mio", wrap(async (req) => ({ data: await cumple.getSummary(req.user.id) })));
+router.post("/cumpleanos/mio/evidencia", uploadLimiter, cumpleUpload.array("files", 6), wrap(async (req) => ({
+  data: await cumple.uploadEvidence({ userId: req.user.id, actor: req.user, files: req.files || [] }),
+})));
+router.post("/cumpleanos/mio/canjear", createLimiter, wrap(async (req) => ({
+  data: await cumple.redeem({ userId: req.user.id, actor: req.user, redeemDate: req.body?.fecha }),
+})));
+router.post("/cumpleanos/mio/cancelar", createLimiter, wrap(async (req) => ({ data: await cumple.cancelRedeem({ userId: req.user.id, actor: req.user }) })));
+router.get("/cumpleanos/qr/:token", wrap(async (req) => ({ data: await cumple.resolveQrToken({ token: req.params.token, actor: req.user }) })));
+router.get("/cumpleanos", cumpleAdmin, wrap(async () => ({ data: await cumple.listForTalento() })));
+router.get("/cumpleanos/usuario/:userId", cumpleAdmin, wrap(async (req) => ({ data: await cumple.getSummary(Number(req.params.userId)) })));
+router.post("/cumpleanos/usuario/:userId/cancelar", cumpleAdmin, wrap(async (req) => ({
+  data: await cumple.cancelRedeem({ userId: Number(req.params.userId), actor: req.user }),
+})));
+router.post("/cumpleanos/usuario/:userId/regenerar-qr", cumpleAdmin, wrap(async (req) => ({
+  data: await cumple.regenerateQr({ userId: Number(req.params.userId), actor: req.user }),
+})));
+
 // Crear solicitud (permiso o vacación)
 router.post("/", createLimiter, (req, res, next) => {
   const contentType = String(req.headers["content-type"] || "").toLowerCase();

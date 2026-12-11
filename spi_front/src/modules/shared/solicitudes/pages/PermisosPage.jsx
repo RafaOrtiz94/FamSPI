@@ -15,6 +15,7 @@ const PermisosConsolidadoView = lazy(() => import("../components/PermisosConsoli
 const PermisosGlobalRequestsWidget = lazy(() => import("../components/PermisosGlobalRequestsWidget"));
 const PermisosColaboradoresAlbum = lazy(() => import("../components/PermisosColaboradoresAlbum"));
 const PermisosCompensatorios = lazy(() => import("../components/PermisosCompensatorios"));
+const PermisosCumpleanos = lazy(() => import("../components/PermisosCumpleanos"));
 const AprobacionPermisosView = lazy(() => import("../components/AprobacionPermisosView"));
 
 const SECTION_META = {
@@ -28,6 +29,12 @@ const SECTION_META = {
     title: "Feriados trabajados",
     subtitle: "Días compensatorios",
     description: "Registra los feriados que trabajaste y toma el día libre a cambio.",
+    icon: FiGift,
+  },
+  cumpleanos: {
+    title: "Cumpleaños",
+    subtitle: "Día libre",
+    description: "Tu día libre por cumpleaños: sube la coordinación y elige la fecha.",
     icon: FiGift,
   },
   consolidado: {
@@ -196,9 +203,9 @@ const PermisosPage = () => {
   }, [user]);
 
   const availableSections = useMemo(() => {
-    const sections = ["mine", "compensatorios"]; // Siempre incluir 'mis solicitudes'
+    const sections = ["mine", "compensatorios", "cumpleanos"]; // Siempre incluir 'mis solicitudes'
 
-    if (isGerenciaGeneral) return ["gerencia_album", "gerencia_approvals"];
+    if (isGerenciaGeneral) return ["gerencia_album", "gerencia_approvals", "cumpleanos"];
 
     if (isTalentRole) {
       sections.push("consolidado");
@@ -231,8 +238,8 @@ const PermisosPage = () => {
  const approvalTabs = new Set(["approve", "cancellation_requests", "study_enrollments", "waiting"]);
  if (approvalTabs.has(urlTab) && availableSections.includes("gerencia_approvals")) {
  setActiveSection("gerencia_approvals");
- } else if (urlTab === "mine" && availableSections.includes("mine")) {
- setActiveSection("mine");
+ } else if (["mine", "cumpleanos", "compensatorios"].includes(urlTab) && availableSections.includes(urlTab)) {
+ setActiveSection(urlTab);
  }
  }, [urlTab, availableSections]);
  const containerClass = "mx-auto flex w-full max-w-7xl flex-col gap-5";
@@ -249,6 +256,12 @@ const PermisosPage = () => {
         return (
           <Suspense fallback={<SectionLoader label="feriados trabajados" />}>
             <PermisosCompensatorios isTalentoHumano={isTalentRole} />
+          </Suspense>
+        );
+      case "cumpleanos":
+        return (
+          <Suspense fallback={<SectionLoader label="día libre por cumpleaños" />}>
+            <PermisosCumpleanos />
           </Suspense>
         );
       case "consolidado":

@@ -51,6 +51,7 @@ import commandCenterProfileSchema from "../schemas/commandCenterProfileSchema";
 const PersonnelProfile   = lazy(() => import("../components/workspace/PersonnelProfile"));
 const PersonnelChecklist = lazy(() => import("../components/workspace/PersonnelChecklist"));
 const PersonnelDocuments = lazy(() => import("../components/workspace/PersonnelDocuments"));
+const DocumentRequestsPanel = lazy(() => import("../components/workspace/DocumentRequestsPanel"));
 const PersonnelReports = lazy(() => import("../components/workspace/PersonnelReports"));
 const OffboardingWorkspace = lazy(() => import("../components/workspace/OffboardingWorkspace"));
 
@@ -184,7 +185,7 @@ const buildProfileSeedFromApplicant = (applicant, baseProfile = {}) => {
 const INLINE_LIST_COPY = {
   requests: { title: "Solicitudes de personal", subtitle: "Desde la aprobación hasta la contratación. Abre una para elegir postulante y completar su expediente." },
   collaborators: { title: "Colaboradores", subtitle: "Incorporación y expediente vigente. Desde aquí se inicia una desvinculación." },
-  offboarding: { title: "Salidas en curso y cerradas", subtitle: "Cada salida avanza por etapa operativa, financiera y cierre del usuario." },
+  offboarding: { title: "Salidas en curso y cerradas", subtitle: "Cada salida avanza por etapa operativa y cierre del usuario." },
 };
 
 const EmptyState = ({ currentView }) => (
@@ -223,6 +224,7 @@ const CollaboratorCommandCenter = ({ initialView = "requests" }) => {
   const [browserOpen, setBrowserOpen] = useState(false);
   const [personalReportOpen, setPersonalReportOpen] = useState(false);
   const [offboardingTarget, setOffboardingTarget] = useState(null);
+  const [directVacancy, setDirectVacancy] = useState(false);
   const [browserModalView, setBrowserModalView] = useState("requests");
   const [requestApplicantFilter, setRequestApplicantFilter] = useState("");
   const [requestApplicationDateFilter, setRequestApplicationDateFilter] = useState("");
@@ -816,6 +818,11 @@ const CollaboratorCommandCenter = ({ initialView = "requests" }) => {
         return (
           <WorkspaceErrorBoundary title="Error en documentos" message="El panel documental encontró un error.">
             <Suspense fallback={<div className="h-32 animate-pulse rounded-xl bg-slate-100" />}>
+              {(selectedCollaborator?.id || selectedCollaboratorId) ? (
+                <div className="mb-4">
+                  <DocumentRequestsPanel collaboratorId={selectedCollaborator?.id || selectedCollaboratorId} readOnly={!workspaceAccess.canEditProfile} />
+                </div>
+              ) : null}
               <PersonnelDocuments
                 documents={scopedDocuments}
                 qualifications={asArray(qualifications)}
@@ -931,7 +938,7 @@ const CollaboratorCommandCenter = ({ initialView = "requests" }) => {
   const primaryAction = profileData && workspaceAccess.canEditProfile
     ? { label: profileSaving ? "Guardando..." : "Guardar expediente", onClick: handleValidatedSave, disabled: profileSaving || profileLoading }
     : canRequestPersonnel && workspaceAccess.canCreateRequests
-      ? { label: "Nueva solicitud", onClick: handleCreateRequest }
+      ? { label: "Nueva solicitud", onClick: () => { setDirectVacancy(false); handleCreateRequest(); } }
       : null;
 
   const secondaryActions = [];
@@ -1117,8 +1124,11 @@ const CollaboratorCommandCenter = ({ initialView = "requests" }) => {
               {PERSONAL_REPORT_ROLES.has(String(currentUserRole || '').toLowerCase()) && (
                 <HeroButton icon={FiBarChart2} onClick={() => setPersonalReportOpen(true)}>Reporte de personal</HeroButton>
               )}
+              {canApprovePersonnel && (
+                <HeroButton icon={FiPlus} onClick={() => { setDirectVacancy(true); handleCreateRequest(); }}>Abrir vacante directa</HeroButton>
+              )}
               {canRequestPersonnel && (
-                <HeroButton primary icon={FiPlus} onClick={handleCreateRequest}>Nueva solicitud</HeroButton>
+                <HeroButton primary icon={FiPlus} onClick={() => { setDirectVacancy(false); handleCreateRequest(); }}>Nueva solicitud</HeroButton>
               )}
             </>
           }
@@ -1436,6 +1446,7 @@ const CollaboratorCommandCenter = ({ initialView = "requests" }) => {
       {/* Create / Review */}
       <ActionDrawersSection
         createDrawerOpen={createDrawerOpen}
+        directVacancy={directVacancy}
         onCloseCreateDrawer={handleCloseCreateRequest}
         onRequestCreated={handleRequestCreated}
         reviewModeOpen={reviewModeOpen}

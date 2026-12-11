@@ -9,8 +9,9 @@ import {
   reviewConsumableSwap,
   suggestConsumableSwap,
 } from "../../../../../core/api/consumableFilesApi";
+import { fmtQty } from "../../../consumables/UnitEquivalence";
 
-const fmt = (value) => Number(value || 0).toLocaleString("es-EC", { maximumFractionDigits: 3 });
+const fmt = fmtQty;
 const money = (value) => Number(value || 0).toLocaleString("es-EC", { style: "currency", currency: "USD" });
 const apiMessage = (error, fallback) => error?.response?.data?.message || fallback;
 const STATUS = {
@@ -185,7 +186,7 @@ const ConsumableSwapsPanel = ({ fileId, lines, canRequest, canReview, showMoney,
               <select value={targetId} onChange={(e) => { setTargetId(e.target.value); setSources([]); }} className={`${INPUT} w-full`}>
                 <option value="">Selecciona…</option>
                 {priced.map((line) => (
-                  <option key={line.id} value={line.id}>{line.item_name} (saldo {fmt(line.available_units)} u)</option>
+                  <option key={line.id} value={line.id}>{line.item_name} (saldo del contrato {fmt(line.available_units)} u)</option>
                 ))}
               </select>
             </label>
@@ -195,7 +196,7 @@ const ConsumableSwapsPanel = ({ fileId, lines, canRequest, canReview, showMoney,
             </label>
           </div>
           {lines.length > priced.length && (
-            <p className="text-[11px] text-warm-ash">Solo aparecen items con precio. Si falta alguno, pide a operaciones que lo fije.</p>
+            <p className="text-xs text-warm-ash">Solo aparecen items con precio. Si falta alguno, pide a operaciones que lo fije.</p>
           )}
 
           <div className="flex items-center justify-between">
@@ -257,7 +258,7 @@ const ConsumableSwapsPanel = ({ fileId, lines, canRequest, canReview, showMoney,
             </div>
             {showMoney && <p className="mt-1 text-xs">Necesario {money(targetValue)} · Cedido {money(givenValue)}</p>}
             {coverage > 100 && <p className="mt-1 text-xs">Lo que excede el 100 % no se aprovecha.</p>}
-            {invalidSource && sources.length > 0 && <p className="mt-1 text-xs text-red-700">Revisa los items cedidos: hay cantidades mayores al saldo libre o sin seleccionar.</p>}
+            {invalidSource && sources.length > 0 && <p className="mt-1 text-xs text-red-700">Revisa los items cedidos: hay cantidades mayores al saldo del contrato o sin seleccionar.</p>}
           </div>
 
           <label className="block space-y-1">

@@ -18,6 +18,7 @@ import {
 import { Link } from "react-router-dom";
 import { useUI } from "../../../../../core/ui/UIContext";
 import {
+  linkConsumableLineToCatalog,
   cancelConsumableFile,
   cancelConsumableOrder,
   requestConsumableOrderCancellation,
@@ -26,6 +27,7 @@ import {
   createConsumableFileSection,
   createConsumableOrder,
   dispatchConsumableOrder,
+  linkErpDispatch,
   downloadConsumableFileExport,
   setConsumableLinePrice,
   applyConsumableBusinessCasePrices,
@@ -47,17 +49,25 @@ import Modal from "../../../../../core/ui/components/Modal";
 import ConfirmDialog from "../../../../../core/ui/components/ConfirmDialog";
 import ConsumableDispatchModal from "../components/ConsumableDispatchModal";
 import ProductVersionsModal from "../components/ProductVersionsModal";
+import LinkCatalogModal from "../components/LinkCatalogModal";
 import ConsumableDispatchHistory from "../components/ConsumableDispatchHistory";
 import ConsumableControlPanel from "../components/ConsumableControlPanel";
 import ConsumableSwapsPanel from "../components/ConsumableSwapsPanel";
 import ConsumableTimeline from "../components/ConsumableTimeline";
 import { getStockByCatalog } from "../../../../../core/api/productInventoryApi";
 import { getConsumableStockStatus } from "../../../../../core/api/consumableFilesApi";
-import { KitSize, UnitEq, kitEquivalence, baseUnitShort } from "../../../consumables/UnitEquivalence";
+import { KitSize, UnitEq, kitEquivalence, baseUnitShort, fmtQty, packText, isWholePacks } from "../../../consumables/UnitEquivalence";
 import { useAuth } from "../../../../../core/auth/AuthContext";
 import { ContractTerm } from "../components/ConsumableControlPanel";
 import ConsumableEmptyState from "../../../consumables/ConsumableVisuals";
 
+const STOCK_ROLES = new Set([
+  "jefe_operaciones", "operaciones", "jefe_de_operaciones", "analista_operaciones",
+  "jefe_logistica", "logistica", "jefe_financiero",
+  "comercial", "jefe_comercial", "backoffice_comercial", "asesor_comercial", "analista_comercial", "acp_comercial", "backoffice",
+  "gerencia", "gerencia_general", "gerente_general", "director", "gerente",
+  "admin", "administrador",
+]);
 const ELEVATED_CARD = "rounded-3xl border border-slate-200 bg-white";
 
 // Documentos previos al Control de Consumibles: el proceso (oferta, contrato, inspeccion,
@@ -94,12 +104,24 @@ const ORDER_STATUS_BADGE = {
   cancelled: 'blocked',
 };
 
-const formatMoney = (value) => Number(value || 0).toLocaleString("es-EC", { style: "currency", currency: "USD" });
-const formatNumber = (value) => {
-  const number = Number(value || 0);
-  if (!Number.isFinite(number)) return "0";
-  return number % 1 === 0 ? String(number) : number.toFixed(3);
+// Stock de bodega (Silver) para lo pendiente del pedido; se recalcula en cada sincronizacion.
+const STOCK_BADGE = {
+  complete: { variant: 'done', label: 'Stock completo', title: 'La bodega cubre todo lo pendiente de este pedido' },
+  partial: { variant: 'pending', label: 'Stock parcial', title: 'La bodega cubre solo una parte de lo pendiente' },
+  none: { variant: 'blocked', label: 'Sin stock', title: 'No hay existencia en bodega para lo pendiente de este pedido' },
+  unknown: { variant: 'na', label: 'Stock sin verificar', title: 'Hay productos sin enlace al catalogo: no se sabe que codigo de Silver son' },
 };
+
+// Desde el flujo de egreso, "despachado" se marca al registrar el egreso; mientras logistica no lo envia se muestra asi.
+const orderBadge = (order) => {
+  const waiting = (order.dispatches || []).some((row) => Number(row.sent_units || 0) > 0 && row.shipment?.status === 'pending');
+  if (waiting && order.status === 'dispatched') return { variant: 'pending', label: 'egresado · por despachar' };
+  if (waiting && order.status === 'partially_dispatched') return { variant: 'pending', label: 'egreso parcial · por despachar' };
+  return { variant: ORDER_STATUS_BADGE[order.status] || 'na', label: formatStatus(order.status) };
+};
+
+const formatMoney = (value) => Number(value || 0).toLocaleString("es-EC", { style: "currency", currency: "USD" });
+const formatNumber = fmtQty;
 
 const STATUS_LABELS = {
   draft: "borrador",
@@ -184,6 +206,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
   const [excessUnits, setExcessUnits] = useState("");
   const [dispatchModalOrder, setDispatchModalOrder] = useState(null);
   const [versionsItem, setVersionsItem] = useState(null);
+  const [linkItem, setLinkItem] = useState(null);
   const [sectionLabelDraft, setSectionLabelDraft] = useState("");
   const [extraApprovalDrafts, setExtraApprovalDrafts] = useState({});
   const [standaloneDraft, setStandaloneDraft] = useState(() => buildStandaloneFormStateFromFile(null));
@@ -198,25 +221,44 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
     if (row.request_mode && !lastModeByLine.has(Number(row.consumable_file_line_id))) lastModeByLine.set(Number(row.consumable_file_line_id), row.request_mode);
   }));
   // Kit / Unidad no se preselecciona (es la confusion mas cara: 3 kits = 12 unidades); se usa la del ultimo pedido si existe.
+  // Calibradores, controles y materiales solo tienen Unidad (decision 2026-12-10): 1 = 1 frasco.
   // Kit / Determinaciones arranca en Kit, como el sugerido.
   const orderModeOf = (line) => {
     const options = line.order_units || [];
+    // Una sola presentacion (p. ej. calibradores/controles/materiales: solo Unidad) no se pregunta.
+    if (options.length === 1) return options[0];
     const chosen = orderModes[line.id] || lastModeByLine.get(Number(line.id));
     const hasUnit = options.some((option) => option.mode === "unit");
     return options.find((option) => option.mode === chosen) || (hasUnit ? null : options[0]) || null;
   };
   // Requerimiento 2026-12-02: el pedido no muestra determinaciones. Reactivos en kits; productos por unidad, en unidades.
   const inDet = (line) => (line?.base_unit_label || "det") !== "unidades" && Number(line?.units_per_box || 0) > 1;
+  // Cantidad en una sola linea de texto (notas y botones): "2 kits" o "600 det (= 2 kits)".
+  const qtyText = (line, units) => {
+    if (inDet(line)) {
+      const kits = Math.floor(Number(units || 0) / Number(line.units_per_box) + 1e-9);
+      return `${formatNumber(kits)} ${kits === 1 ? "kit" : "kits"}`;
+    }
+    const eq = kitEquivalence(units, line?.units_per_box, line?.base_unit_label);
+    return `${formatNumber(units)}${eq ? ` (= ${eq})` : ""}`;
+  };
+  // Estado de bodega (ultimo inventario del ERP) de un producto del pedido.
+  const stockChip = (line) => {
+    const chip = { ok: ["Hay en bodega", "bg-emerald-100 text-emerald-800"], low: ["Bodega no alcanza", "bg-amber-100 text-amber-800"], none: ["Sin stock en bodega", "bg-red-100 text-red-700"] }[stockLevels?.[line.id]];
+    return chip
+      ? <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${chip[1]}`}>{chip[0]}</span>
+      : <span className="text-xs text-warm-ash">{stockLevels ? "—" : "…"}</span>;
+  };
   const OrderQty = ({ line, units, color }) => {
     if (units === null || units === undefined) return <span className={color}>—</span>;
     if (!inDet(line)) {
-      return <span className={color}>{formatNumber(units)}<UnitEq units={units} perKit={line?.units_per_box} baseLabel={line?.base_unit_label} /></span>;
+      return <span className={`whitespace-nowrap ${color || ""}`}>{formatNumber(units)}<UnitEq units={units} perKit={line?.units_per_box} baseLabel={line?.base_unit_label} /></span>;
     }
     const perKit = Number(line.units_per_box);
     const kits = Math.floor(Number(units || 0) / perKit + 1e-9);
     const rest = Number(units || 0) - kits * perKit;
     return (
-      <span className={color}>
+      <span className={`whitespace-nowrap ${color || ""}`}>
         {formatNumber(kits)} {kits === 1 ? "kit" : "kits"}
         {rest > 0.0005 && <span className="block font-sans text-xs font-normal text-warm-ash">+ saldo que no completa un kit</span>}
       </span>
@@ -228,7 +270,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
   const presentationText = (line, baseUnits) => {
     const mode = orderModeOf(line);
     if (!mode || mode.mode === "det") return `${formatNumber(baseUnits)} ${baseUnitOf(line)}`;
-    return `${formatNumber(baseUnits / mode.factor)} ${mode.mode === "kit" ? "kit(s)" : "unidad(es)"}`;
+    return packText(baseUnits, mode.factor, baseUnitOf(line), mode.mode === "kit" ? ["kit", "kits"] : ["unidad", "unidades"]);
   };
   const [orderSection, setOrderSection] = useState("");
   const { user: authUser } = useAuth();
@@ -250,7 +292,8 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
   // jefe_financiero ve el expediente como jefe_operaciones (consulta, sin aprobar ni cancelar).
   const isFinanceViewer = userRoles.includes("jefe_financiero");
   // Existencia en bodega (inventario del ERP): mismos roles que el modulo de inventario.
-  const canSeeStock = userRoles.some((role) => ["jefe_operaciones", "operaciones", "jefe_financiero", "jefe_logistica", "logistica", "backoffice_comercial", "admin", "administrador"].includes(role));
+  // Mismo guard que GET /product-inventory/by-catalog: operaciones, logistica, comercial, finanzas y gerencia.
+  const canSeeStock = userRoles.some((role) => STOCK_ROLES.has(role));
   // Valores y precios: operaciones, gerencia y backoffice_comercial (factura en el ERP).
   const canSeeMoney = userRoles.some((role) => ["jefe_operaciones", "operaciones", "jefe_financiero", "gerencia", "gerencia_general", "backoffice_comercial", "admin", "administrador"].includes(role));
   const isBilling = userRoles.includes("backoffice_comercial");
@@ -567,6 +610,24 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
     }
   };
 
+  // Fase 2 ADR-005: vincular un egreso de Silver registra el egreso con los datos de Silver (sin digitar ni PDF).
+  const handleLinkSilver = async (doc) => {
+    if (!dispatchModalOrder || !doc) return;
+    setSubmitting(true);
+    try {
+      // Egreso que cubre varios pedidos del expediente: se reparte entre todos los del cotejo.
+      const split = (doc.match_candidates || []).find((c) => c.split && c.order_ids?.map(Number).includes(Number(dispatchModalOrder.id)));
+      const nextDetail = await linkErpDispatch(doc.id, split ? split.order_ids : dispatchModalOrder.id);
+      refreshDetailState(nextDetail);
+      setDispatchModalOrder(null);
+      showToast(`Egreso ${doc.number} de Silver vinculado: logistica ya puede despacharlo`, "success");
+    } catch (linkError) {
+      showToast(linkError?.response?.data?.message || linkError?.message || "No se pudo vincular el egreso de Silver", "error");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleUploadStandaloneDocument = async (docType, file) => {
     if (!detail?.file?.id || !file) return;
     setSubmitting(true);
@@ -670,6 +731,11 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
     "backoffice", "acp_comercial",
   ].includes(role));
   const canEditFile = fileStatus === "draft" && isFileEditor;
+  // jefe_comercial con clientes propios: pide solo en los expedientes que creó o donde es el asesor
+  // (mismo criterio que canOrderOnFile en el backend).
+  const isOwnFile = [detail?.file?.created_by, detail?.file?.metadata?.standalone?.advisor_user_id]
+    .some((id) => id != null && Number(id) === Number(authUser?.id));
+  const canOrder = isFileEditor || (userRoles.includes("jefe_comercial") && isOwnFile);
   // Migrados del Sheets: registrados con documentos previos pendientes que el asesor completa despues.
   const legacyImport = detail?.file?.metadata?.legacy_import || null;
   const canUploadDocs = canEditFile || (fileStatus === "registered" && Boolean(legacyImport) && isFileEditor);
@@ -732,6 +798,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
         const sourceLine = allLines.find((row) => row.id === line.consumable_file_line_id);
         return {
           order_id: order.id,
+          order_number: order.order_number ?? order.id,
           order_period: order.period,
           item_name: sourceLine?.item_name || `Linea ${line.consumable_file_line_id}`,
           section_label: sourceLine ? sectionById.get(sourceLine.section_id) || "Sin area" : "Sin area",
@@ -874,19 +941,19 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
             </div>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <div className="rounded-2xl border border-soft-border bg-white px-4 py-3">
-                <p className="text-[11px] uppercase tracking-[0.08em] text-warm-ash">Lineas</p>
+                <p className="text-xs uppercase tracking-[0.08em] text-warm-ash">Productos</p>
                 <p className="mt-1 text-lg font-semibold text-ink-slate">{formatNumber(linesWithMaxQuantityTotal)}</p>
               </div>
               <div className="rounded-2xl border border-soft-border bg-white px-4 py-3">
-                <p className="text-[11px] uppercase tracking-[0.08em] text-warm-ash">Pedidos</p>
+                <p className="text-xs uppercase tracking-[0.08em] text-warm-ash">Pedidos</p>
                 <p className="mt-1 text-lg font-semibold text-ink-slate">{formatNumber(detail.file.summary?.total_orders || 0)}</p>
               </div>
               <div className="rounded-2xl border border-soft-border bg-white px-4 py-3">
-                <p className="text-[11px] uppercase tracking-[0.08em] text-warm-ash">Pend. extra</p>
+                <p className="text-xs uppercase tracking-[0.08em] text-warm-ash" title="Pedidos con excedente esperando aprobacion de operaciones">Excedente por aprobar</p>
                 <p className="mt-1 text-lg font-semibold text-ink-slate">{formatNumber(detail.file.summary?.orders_pending_extra || 0)}</p>
               </div>
               <div className="rounded-2xl border border-soft-border bg-white px-4 py-3">
-                <p className="text-[11px] uppercase tracking-[0.08em] text-warm-ash">Parciales</p>
+                <p className="text-xs uppercase tracking-[0.08em] text-warm-ash" title="Pedidos enviados solo en parte">Pedidos a medio enviar</p>
                 <p className="mt-1 text-lg font-semibold text-ink-slate">{formatNumber(detail.file.summary?.orders_partial || 0)}</p>
               </div>
             </div>
@@ -1206,9 +1273,9 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
               <thead className="bg-paper-white text-warm-ash">
                 <tr>
                   <th className="px-4 py-3 text-left font-semibold">Item</th>
-                  <th className="px-4 py-3 text-right font-semibold">DET/KIT</th>
-                  <th className="px-4 py-3 text-right font-semibold">Cantidades maximas / caja</th>
-                  <th className="px-4 py-3 text-right font-semibold">Cantidades maximas / unidades</th>
+                  <th className="px-4 py-3 text-right font-semibold" title="Determinaciones o unidades por kit">Unid. por kit</th>
+                  <th className="px-4 py-3 text-right font-semibold" title="Maximo del contrato en cajas">Maximo (cajas)</th>
+                  <th className="px-4 py-3 text-right font-semibold" title="Maximo del contrato en unidades">Maximo (unidades)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-soft-border">
@@ -1283,6 +1350,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
           canEditPrice={isOpsReviewer}
           showStock={canSeeStock}
           onVersions={isOpsReviewer ? setVersionsItem : null}
+          onLinkCatalog={isOpsReviewer ? setLinkItem : null}
           showMoney={canSeeMoney}
           contractStart={detail.file.contract_start}
           contractEnd={detail.file.contract_end}
@@ -1374,7 +1442,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                 {operationalInsights.extraPendingOrders.length ? operationalInsights.extraPendingOrders.map((order) => (
                   <div key={order.id} className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-medium text-amber-900">Pedido #{order.id}</span>
+                      <span className="text-sm font-medium text-amber-900">Pedido #{order.order_number ?? order.id}</span>
                       <span className="text-xs text-amber-700">Periodo {order.period}</span>
                     </div>
                     <p className="mt-1 text-xs text-amber-900">
@@ -1397,7 +1465,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                       <span className="font-mono text-xs text-orange-700">{formatNumber(line.remaining_dispatch_units)}</span>
                     </div>
                     <p className="mt-1 text-xs text-orange-900">
-                      Pedido #{line.order_id} · {line.order_period} · {line.section_label}
+                      Pedido #{line.order_number ?? line.order_id} · {line.order_period} · {line.section_label}
                     </p>
                   </div>
                 )) : (
@@ -1416,7 +1484,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                       <span className="font-mono text-xs text-green-700">{formatNumber(line.max_units)}</span>
                     </div>
                     <p className="mt-1 text-xs text-green-800">
-                      {line.section_label} · disponible {formatNumber(line.available_units)} · pendiente {formatNumber(line.carryover_units)}
+                      {line.section_label} · saldo del contrato {formatNumber(line.available_units)} · faltante de pedidos anteriores {formatNumber(line.carryover_units)}
                     </p>
                   </div>
                 )) : (
@@ -1428,7 +1496,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
         </section>
       )}
 
-      {fileStatus === "registered" && isFileEditor && showView("pedidos") && (
+      {fileStatus === "registered" && canOrder && showView("pedidos") && (
         <section className={`${ELEVATED_CARD} flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between`}>
           <div className="flex items-center gap-2">
             <FiSend className="text-action-blue" size={16} />
@@ -1479,7 +1547,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
             </label>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-paper-white px-3 py-2 text-xs text-warm-ash">
-            <span>Sugerido = consumo de un mes (promedio de los ultimos meses, o maximo / meses del contrato si aun no hay historial), menos lo ya pedido este mes y lo pendiente de envio, redondeado a cajas completas.</span>
+            <span title="Promedio de los ultimos meses, o maximo / meses del contrato si aun no hay historial; menos lo ya pedido este mes y lo pendiente de envio; redondeado a cajas completas.">Sugerido = consumo de un mes, menos lo ya pedido y lo pendiente de envio.</span>
             <button
               type="button"
               onClick={() => setOrderDrafts(Object.fromEntries(orderableLines
@@ -1503,40 +1571,35 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
             )}
           </div>
           <div className="max-h-[55vh] overflow-auto rounded-2xl border border-soft-border">
-            <table className="w-full min-w-[760px] text-sm">
-              <thead className="sticky top-0 z-10 bg-paper-white text-warm-ash">
+            <table className="w-full text-sm sm:min-w-[620px]">
+              <thead className="sticky top-0 z-10 hidden bg-paper-white text-warm-ash sm:table-header-group">
                 <tr>
-                  <th className="min-w-[14rem] px-3 py-3 text-left font-semibold">Item</th>
-                  <th className="px-4 py-3 text-right font-semibold">Disponible</th>
-                  <th className="px-4 py-3 text-right font-semibold">Pendiente</th>
-                  <th className="px-4 py-3 text-right font-semibold">Sugerido</th>
-                  <th className="px-4 py-3 text-center font-semibold" title="Existencia en bodega segun el ultimo inventario del ERP">Bodega</th>
+                  <th className="px-3 py-3 text-left font-semibold sm:min-w-[14rem]">Producto</th>
+                  <th className="px-4 py-3 text-right font-semibold" title="Lo que aun se puede pedir dentro del maximo del contrato">Saldo del contrato</th>
+                  <th className="hidden px-4 py-3 text-center font-semibold sm:table-cell" title="Existencia en bodega segun el ultimo inventario del ERP">Bodega</th>
                   <th className="px-4 py-3 text-right font-semibold">Solicitar</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-soft-border">
                 {!visibleOrderLines.length && (
-                  <tr><td colSpan={6} className="px-4 py-6 text-center text-sm text-warm-ash">Ningun item coincide con la busqueda.</td></tr>
+                  <tr><td colSpan={4} className="px-4 py-6 text-center text-sm text-warm-ash">Ningun producto coincide con la busqueda.</td></tr>
                 )}
                 {visibleOrderLines.map((line) => (
-                  <tr key={line.id}>
-                    <td className="px-3 py-3">
+                  <tr key={line.id} className="grid grid-cols-[1fr_auto] items-start sm:table-row">
+                    <td className="col-span-2 px-[16px] pb-[4px] pt-[12px] sm:col-span-1 sm:py-4">
                       <div className="font-medium text-ink-slate">{line.item_name}</div>
                       <div className="text-xs text-warm-ash">{line.item_type}{line.section_label ? ` · ${line.section_label}` : ""} · {inDet(line) ? <span className="text-xs text-warm-ash">Se pide en kits completos</span> : <KitSize perKit={line.units_per_box} baseLabel={line.base_unit_label} />}</div>
+                      {/* En movil la columna Bodega se oculta: el estado va bajo el producto. */}
+                      {["ok", "low", "none"].includes(stockLevels?.[line.id]) && <div className="mt-1 sm:hidden">Bodega: {stockChip(line)}</div>}
+                      {Number(line.carryover_units || 0) > 0 && (
+                        <div className="mt-1 text-xs font-semibold text-caution-amber">
+                          Faltan {qtyText(line, line.carryover_units)} del pedido anterior: se agregan solos a este pedido
+                        </div>
+                      )}
                     </td>
-                    <td className="px-4 py-3 text-right font-mono"><OrderQty line={line} units={line.available_units} color="text-operative-green" /></td>
-                    <td className="px-4 py-3 text-right font-mono"><OrderQty line={line} units={line.carryover_units} color="text-caution-amber" /></td>
-                    <td className="px-4 py-3 text-right font-mono text-ink-slate" title={controlByLine.get(line.id)?.suggestion?.basis === "historico" ? "Segun historial de pedidos" : "Segun plan del contrato"}>
-                      <OrderQty line={line} units={controlByLine.get(line.id)?.suggestion ? controlByLine.get(line.id).suggestion.suggested_units : null} color="text-ink-slate" />
-                    </td>
-                    <td className="px-4 py-3 text-center">
-                      {(() => {
-                        const level = stockLevels?.[line.id];
-                        const chip = { ok: ["Disponible", "bg-emerald-100 text-emerald-800"], low: ["Parcial", "bg-amber-100 text-amber-800"], none: ["Sin stock", "bg-red-100 text-red-700"] }[level];
-                        return chip ? <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${chip[1]}`}>{chip[0]}</span> : <span className="text-xs text-warm-ash">{stockLevels ? "—" : "…"}</span>;
-                      })()}
-                    </td>
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-[16px] pb-[12px] text-left font-mono sm:px-6 sm:py-4 sm:text-right"><span className="block font-sans text-xs font-normal text-warm-ash sm:hidden">Saldo del contrato</span><OrderQty line={line} units={line.available_units} color="text-operative-green" /></td>
+                    <td className="hidden px-4 py-3 text-center sm:table-cell">{stockChip(line)}</td>
+                    <td className="px-[16px] pb-[12px] text-right sm:px-6 sm:py-4">
                       {(line.order_units || []).length > 1 && (
                         <select
                           value={orderModeOf(line)?.mode || ""}
@@ -1567,8 +1630,30 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                           setOrderDrafts((prev) => ({ ...prev, [line.id]: Number(value) > max ? String(max) : value }));
                         }}
                         aria-label={`Solicitar ${line.item_name}`}
-                        className="min-h-11 w-28 rounded-xl border border-slate-300 px-3 text-right font-mono text-sm text-ink-slate focus:border-action-blue focus:outline-none focus:ring-2 focus:ring-sky-signal/20"
+                        className="min-h-11 w-24 rounded-xl sm:w-28 border border-slate-300 px-3 text-right font-mono text-sm text-ink-slate focus:border-action-blue focus:outline-none focus:ring-2 focus:ring-sky-signal/20"
                       />
+                      {(line.order_units || []).length === 1 && (
+                        <span className="mt-0.5 block text-xs text-warm-ash">
+                          {line.order_units[0].mode === "unit" ? "en unidades" : "en kits"}
+                        </span>
+                      )}
+                      {(() => {
+                        // Sugerido: antes era una columna; ahora es una ayuda bajo la casilla que se aplica con un clic.
+                        const suggestion = controlByLine.get(line.id)?.suggestion;
+                        const units = toWholeBoxes(line, Math.min(Number(suggestion?.suggested_units || 0), Number(line.available_units || 0)));
+                        // Si el saldo no completa un kit, el sugerido seria "0 kits": no se muestra.
+                        if (!(units > 0) || Number(extraDrafts[line.id] || 0) > 0) return null;
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => setOrderDrafts((prev) => ({ ...prev, [line.id]: String(toWholeBoxes(line, units)) }))}
+                            title={suggestion.basis === "historico" ? "Segun el historial de pedidos" : "Segun el plan del contrato"}
+                            className="mt-1 block w-full text-right text-xs text-action-blue hover:underline"
+                          >
+                            Sugerido: {qtyText(line, units)} · usar
+                          </button>
+                        );
+                      })()}
                       {(() => {
                         const perBox = Number(line.units_per_box || 0);
                         const value = Number(orderDrafts[line.id] || 0);
@@ -1579,18 +1664,17 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                             <div className="mt-1 text-xs text-warm-ash">
                               {(() => {
                                 const unit = (line.order_units || []).find((option) => option.mode === "unit");
-                                if (unit && unit.factor === 1) return mode.mode === "kit" ? `${formatNumber(value / mode.factor)} kit(s) = ${formatNumber(value)} unidades` : `Kit de ${formatNumber(unit.per_kit)} unidades`;
-                                if (mode.mode === "kit") return inDet(line) ? `${formatNumber(value / mode.factor)} kit(s)` : `${formatNumber(value / mode.factor)} kit(s) = ${formatNumber(value)} ${baseUnitShort(line.base_unit_label)}`;
+                                if (unit && unit.factor === 1) return mode.mode === "kit" ? `${packText(value, mode.factor, "u", ["kit", "kits"])} = ${formatNumber(value)} unidades` : `Kit de ${formatNumber(unit.per_kit)} unidades`;
+                                if (mode.mode === "kit") return inDet(line) ? packText(value, mode.factor, line.base_unit_label, ["kit", "kits"]) : `${packText(value, mode.factor, line.base_unit_label, ["kit", "kits"])} = ${formatNumber(value)} ${baseUnitShort(line.base_unit_label)}`;
                                 return `= ${formatNumber(value)} det${unit ? ` · kit de ${formatNumber(unit.per_kit)} unidades` : ""}`;
                               })()}
                             </div>
                           );
                         }
-                        const boxes = value / perBox;
-                        const whole = Math.abs(boxes - Math.round(boxes)) < 1e-6;
+                        const whole = isWholePacks(value, perBox);
                         return (
                           <div className={`mt-1 text-xs ${whole ? "text-warm-ash" : "font-semibold text-caution-amber"}`}>
-                            = {formatNumber(boxes)} caja(s){whole ? "" : " · no es caja completa"}
+                            = {packText(value, perBox, line.base_unit_label)}{whole ? "" : " · no es caja completa"}
                             {!whole && <button type="button" className="ml-1 underline" onClick={() => setOrderDrafts((prev) => ({ ...prev, [line.id]: String(toWholeBoxes(line, value)) }))}>Redondear</button>}
                           </div>
                         );
@@ -1656,7 +1740,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
         {excessLine && (
           <div className="space-y-4">
             <p className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-              Disponible del contrato: <strong><OrderQty line={excessLine} units={excessLine.available_units} color="" /></strong>. El pedido llevara todo el disponible mas el excedente,
+              Saldo del contrato: <strong><OrderQty line={excessLine} units={excessLine.available_units} color="" /></strong>. El pedido llevara todo el saldo mas el excedente,
               y quedara en espera hasta que operaciones lo apruebe o lo rechace.
             </p>
             <label className="block space-y-2">
@@ -1704,7 +1788,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
       <Modal
         open={Boolean(cancellationRequestOrder)}
         onClose={() => { if (!submitting) setCancellationRequestOrder(null); }}
-        title={cancellationRequestOrder ? `${cancellationMode === "direct" ? "Cancelar" : "Solicitar cancelacion del"} pedido #${cancellationRequestOrder.id}` : "Solicitar cancelacion"}
+        title={cancellationRequestOrder ? `${cancellationMode === "direct" ? "Cancelar" : "Solicitar cancelacion del"} pedido #${cancellationRequestOrder.order_number ?? cancellationRequestOrder.id}` : "Solicitar cancelacion"}
         maxWidth="max-w-lg"
       >
         <div className="space-y-4">
@@ -1734,12 +1818,21 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
       </Modal>
 
       <ProductVersionsModal item={versionsItem} onClose={() => setVersionsItem(null)} showToast={showToast} />
+      <LinkCatalogModal
+        row={linkItem}
+        onClose={() => setLinkItem(null)}
+        onLink={async (row, item) => {
+          refreshDetailState(await linkConsumableLineToCatalog(row.file_line_id, item.id));
+          showToast(`${row.item_name} enlazado con ${item.name}${item.supplier_code ? ` (${item.supplier_code})` : ""}`, "success");
+        }}
+      />
       <ConsumableDispatchModal
         order={dispatchModalOrder}
         linesById={linesById}
         submitting={submitting}
         onClose={() => setDispatchModalOrder(null)}
         onSubmit={handleDispatch}
+        onLinkSilver={handleLinkSilver}
       />
 
       {fileStatus !== "draft" && showView("pedidos") && (
@@ -1760,13 +1853,25 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                 <div className="flex flex-col gap-3 border-b border-soft-border bg-paper-white px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-semibold text-ink-slate">Pedido #{order.id}</span>
-                      <TabBadge variant={ORDER_STATUS_BADGE[order.status] || 'na'} label={formatStatus(order.status)} />
+                      <span className="text-sm font-semibold text-ink-slate">Pedido #{order.order_number ?? order.id}</span>
+                      <TabBadge variant={orderBadge(order).variant} label={orderBadge(order).label} />
+                      {['approved', 'partially_dispatched'].includes(order.status) && STOCK_BADGE[order.stock_status] && (
+                        <span title={STOCK_BADGE[order.stock_status].title}>
+                          <TabBadge variant={STOCK_BADGE[order.stock_status].variant} label={STOCK_BADGE[order.stock_status].label} />
+                        </span>
+                      )}
                     </div>
                     <p className="mt-1 text-xs text-warm-ash">Periodo {order.period}</p>
-                    {order.notes && (
-                      <p className="mt-1 max-w-xl text-xs text-ink-slate">Nota del asesor: <span className="italic">“{order.notes}”</span></p>
-                    )}
+                    {order.notes && (() => {
+                      // El backend agrega la cancelacion al final de las notas: se muestra aparte de la nota del asesor.
+                      const [advisorNote, ...rest] = String(order.notes).split(/\n\n(?=Cancelado )/);
+                      return (
+                        <>
+                          {advisorNote.trim() && <p className="mt-1 max-w-xl text-xs text-ink-slate">Nota del asesor: <span className="italic">“{advisorNote.trim()}”</span></p>}
+                          {rest.map((text) => <p key={text} className="mt-1 max-w-xl text-xs font-semibold text-rose-700">{text.trim()}</p>)}
+                        </>
+                      );
+                    })()}
                     {order.status === "extra_pending" && (order.lines || []).some((line) => Number(line.extra_requested_units) > 0) && (
                       <div className="mt-2 max-w-xl rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
                         <p className="font-semibold">Excedente solicitado</p>
@@ -1801,7 +1906,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                         value={cancellationReviewNotes[order.id] || ""}
                         onChange={(event) => setCancellationReviewNotes((previous) => ({ ...previous, [order.id]: event.target.value }))}
                         placeholder="Motivo de la decision de cancelacion (obligatorio)"
-                        aria-label={`Motivo de la revision de cancelacion del pedido ${order.id}`}
+                        aria-label={`Motivo de la revision de cancelacion del pedido ${order.order_number ?? order.id}`}
                         className="mt-2 w-full min-w-[18rem] rounded-xl border border-fog px-3 py-2 text-xs text-ink-slate focus:border-action-blue focus:outline-none"
                       />
                     )}
@@ -1811,7 +1916,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                         value={extraReviewNotes[order.id] || ""}
                         onChange={(event) => setExtraReviewNotes((prev) => ({ ...prev, [order.id]: event.target.value }))}
                         placeholder="Motivo de la decision (obligatorio). Ej. campana de salud confirmada por el cliente"
-                        aria-label={`Motivo de la revision del pedido ${order.id}`}
+                        aria-label={`Motivo de la revision del pedido ${order.order_number ?? order.id}`}
                         className="mt-2 w-full min-w-[18rem] rounded-xl border border-fog px-3 py-2 text-xs text-ink-slate focus:border-action-blue focus:outline-none"
                       />
                     )}
@@ -1892,7 +1997,7 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                         Cancelar pedido
                       </button>
                     )}
-                    {(isFileEditor && Number(order.requested_by) === Number(authUser?.id))
+                    {(canOrder && Number(order.requested_by) === Number(authUser?.id))
                       && ["draft", "submitted", "extra_pending", "approved"].includes(order.status)
                       && order.cancellation_status !== "pending"
                       && !(order.dispatches || []).some((row) => Number(row.sent_units || 0) > 0) && (
@@ -1911,18 +2016,16 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                 {orderOpen && (<>
                 <div className="overflow-x-auto">
                   <table className="min-w-full text-sm">
-                    <thead className="text-warm-ash">
+                    <thead className="hidden text-warm-ash sm:table-header-group">
                       <tr>
-                        <th className="min-w-[16rem] px-4 py-3 text-left font-semibold">Linea</th>
-                        <th className="px-4 py-3 text-right font-semibold">Pendiente previo</th>
-                        <th className="px-4 py-3 text-right font-semibold">Nuevo</th>
-                        <th className="px-4 py-3 text-right font-semibold">Extra</th>
-                        <th className="px-4 py-3 text-right font-semibold">Aprobado</th>
-                        <th className="px-4 py-3 text-right font-semibold">Enviado</th>
-                        <th className="px-4 py-3 text-right font-semibold">Restante</th>
+                        <th className="min-w-[16rem] px-4 py-3 text-left font-semibold">Producto</th>
+                        <th className="px-4 py-3 text-right font-semibold" title="Lo pedido ahora + lo que faltaba del pedido anterior + el excedente aprobado">Pidió</th>
+                        <th className="px-4 py-3 text-right font-semibold" title="Lo que ya salió de bodega en Silver (egreso)">Egresó</th>
+                        <th className="px-4 py-3 text-right font-semibold" title="Lo que logística ya despachó al cliente">Despachado</th>
+                        <th className="px-4 py-3 text-right font-semibold" title="Ya egresado, esperando que logística lo despache">Por despachar</th>
+                        <th className="px-4 py-3 text-right font-semibold" title="Lo que aún no tiene egreso en Silver">Falta egresar</th>
                         {isBilling && <>
-                          <th className="px-4 py-3 text-right font-semibold">Precio unit.</th>
-                          <th className="px-4 py-3 text-right font-semibold" title="Enviado x precio unitario">Valor enviado</th>
+                          <th className="px-4 py-3 text-right font-semibold" title="Enviado x precio de lista. El precio es referencial">Valor ref.</th>
                           <th className="px-4 py-3 text-right font-semibold" title="Existencia del ultimo inventario del ERP, en empaques">Bodega</th>
                         </>}
                         {isOpsReviewer && order.status === "extra_pending" && <th className="px-4 py-3 text-right font-semibold">Aprobar extra</th>}
@@ -1931,33 +2034,54 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                     <tbody className="divide-y divide-soft-border">
                       {order.lines.map((line) => {
                         const sourceLine = allLines.find((row) => row.id === line.consumable_file_line_id);
+                        // Egresado en Silver pero logistica aun no lo despacha: no cuenta como enviado.
+                        const awaitingShip = (order.dispatches || [])
+                          .filter((row) => Number(row.consumable_order_line_id) === Number(line.id) && row.shipment?.status === "pending")
+                          .reduce((sum, row) => sum + Number(row.sent_units || 0), 0);
+                        const shippedUnits = Math.max(Number(line.dispatched_units || 0) - awaitingShip, 0);
                         return (
-                          <tr key={line.id}>
-                            <td className="px-4 py-3">
-                              <div className="font-medium text-ink-slate">{sourceLine?.item_name || `Linea ${line.consumable_file_line_id}`}</div>
+                          <tr key={line.id} className="grid grid-cols-2 gap-x-2 pb-[8px] sm:table-row sm:pb-0">
+                            <td className="col-span-2 px-[8px] pt-[12px] sm:col-span-1 sm:px-6 sm:py-4">
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-medium text-ink-slate">
+                                <span>{sourceLine?.item_name || `Linea ${line.consumable_file_line_id}`}</span>
+                                {sourceLine?.product_code && (
+                                  <span className="whitespace-nowrap rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-xs font-normal text-slate-600" title="Codigo Roche/ERP (el mismo de Silver)">
+                                    {sourceLine.product_code}
+                                  </span>
+                                )}
+                              </div>
                               <div className="text-xs text-warm-ash">{sourceLine?.item_type || "sin tipo"}{sourceLine?.section_label ? ` · ${sourceLine.section_label}` : ""} · <KitSize perKit={sourceLine?.units_per_box} baseLabel={sourceLine?.base_unit_label} /></div>
-                              {line.request_mode && line.request_qty > 0 && (
-                                <div className="text-xs font-semibold text-blue-700">Pidió: {formatNumber(line.request_qty)} {line.request_mode === "kit" ? "kit(s)" : line.request_mode === "unit" ? "unidad(es)" : "det"}</div>
-                              )}
                             </td>
-                            <td className="px-4 py-3 text-right font-mono text-caution-amber">{formatNumber(line.carryover_units)}<UnitEq units={line.carryover_units} perKit={sourceLine?.units_per_box} baseLabel={sourceLine?.base_unit_label} /></td>
-                            <td className="px-4 py-3 text-right font-mono text-ink-slate">
-                              {formatNumber(line.requested_new_units)}
-                              <UnitEq units={line.requested_new_units} perKit={sourceLine?.units_per_box} baseLabel={sourceLine?.base_unit_label} />
+                            {/* A entregar = nuevo + pendiente del pedido anterior + extra aprobado; el desglose va en notas solo si aplica. */}
+                            <td className="px-[8px] py-[6px] text-left font-mono text-ink-slate sm:px-6 sm:py-4 sm:text-right"><span className="block font-sans text-xs font-normal text-warm-ash sm:hidden">Pidió</span>
+                              <OrderQty line={sourceLine} units={line.approved_units} />
+                              {Number(line.carryover_units || 0) > 0 && (
+                                <div className="font-sans text-xs text-caution-amber">incluye {formatNumber(line.carryover_units)} del pedido anterior</div>
+                              )}
+                              {Number(line.extra_requested_units || 0) > 0 && (
+                                <div className={`font-sans text-xs font-semibold ${line.extra_status === "approved" ? "text-emerald-700" : line.extra_status === "rejected" ? "text-warm-ash line-through" : "text-alert-red"}`}>
+                                  {line.extra_status === "approved"
+                                    ? `incluye ${formatNumber(line.approved_extra_units)} de excedente aprobado`
+                                    : line.extra_status === "rejected"
+                                      ? `excedente de ${formatNumber(line.extra_requested_units)} rechazado`
+                                      : `+${formatNumber(line.extra_requested_units)} de excedente por aprobar`}
+                                </div>
+                              )}
                               {line.anomaly && (
-                                <div className="mt-0.5 inline-block rounded-full bg-amber-100 px-2 font-sans text-[11px] font-semibold text-amber-800" title={`Promedio previo: ${formatNumber(line.anomaly.average_units)}`}>
+                                <div className="mt-0.5 inline-block rounded-full bg-amber-100 px-2 font-sans text-xs font-semibold text-amber-800" title={`Promedio previo: ${formatNumber(line.anomaly.average_units)}`}>
                                   Inusual x{Number(line.anomaly.ratio).toFixed(1)}
                                 </div>
                               )}
                             </td>
-                            <td className="px-4 py-3 text-right font-mono text-alert-red">{formatNumber(line.extra_requested_units)}<UnitEq units={line.extra_requested_units} perKit={sourceLine?.units_per_box} baseLabel={sourceLine?.base_unit_label} /></td>
-                            <td className="px-4 py-3 text-right font-mono text-ink-slate">{formatNumber(line.approved_units)}<UnitEq units={line.approved_units} perKit={sourceLine?.units_per_box} baseLabel={sourceLine?.base_unit_label} /></td>
-                            <td className="px-4 py-3 text-right font-mono text-teal-700">{formatNumber(line.dispatched_units)}<UnitEq units={line.dispatched_units} perKit={sourceLine?.units_per_box} baseLabel={sourceLine?.base_unit_label} /></td>
-                            <td className="px-4 py-3 text-right font-mono text-caution-amber">
-                              {formatNumber(line.remaining_dispatch_units)}
-                              <UnitEq units={line.remaining_dispatch_units} perKit={sourceLine?.units_per_box} baseLabel={sourceLine?.base_unit_label} />
+                            <td className="px-[8px] py-[6px] text-left font-mono sm:px-6 sm:py-4 sm:text-right"><span className="block font-sans text-xs font-normal text-warm-ash sm:hidden">Egresó</span><OrderQty line={sourceLine} units={line.dispatched_units} color={"text-ink-slate"} /></td>
+                            <td className="px-[8px] py-[6px] text-left font-mono sm:px-6 sm:py-4 sm:text-right"><span className="block font-sans text-xs font-normal text-warm-ash sm:hidden">Despachado</span><OrderQty line={sourceLine} units={shippedUnits} color={"text-teal-700"} /></td>
+                            <td className="px-[8px] py-[6px] text-left font-mono sm:px-6 sm:py-4 sm:text-right"><span className="block font-sans text-xs font-normal text-warm-ash sm:hidden">Por despachar</span><OrderQty line={sourceLine} units={awaitingShip} color={awaitingShip > 0 ? "font-semibold text-caution-amber" : "text-warm-ash"} /></td>
+                            <td className="px-[8px] py-[6px] text-left font-mono sm:px-6 sm:py-4 sm:text-right"><span className="block font-sans text-xs font-normal text-warm-ash sm:hidden">Falta egresar</span>
+                              {order.status === "cancelled" ? (
+                                <span className="font-sans text-sm text-warm-ash" title="El pedido se cancelo: lo pendiente vuelve al saldo o pasa al siguiente pedido">Cancelado</span>
+                              ) : <OrderQty line={sourceLine} units={line.remaining_dispatch_units} color={Number(line.remaining_dispatch_units || 0) > 0 ? "font-semibold text-caution-amber" : "text-warm-ash"} />}
                               {Number(line.carried_forward_units || 0) > 0 && (
-                                <div className="text-[11px] font-sans text-warm-ash">{formatNumber(line.carried_forward_units)} trasladado</div>
+                                <div className="font-sans text-xs text-warm-ash">{formatNumber(line.carried_forward_units)} pasa al siguiente pedido</div>
                               )}
                             </td>
                             {isBilling && (() => {
@@ -1967,15 +2091,20 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                               // Falta stock si lo que queda por enviar supera la existencia (empaques x unidades por caja).
                               const short = stockRow ? stockRow.stock * (sourceLine?.units_per_box || 1) < Number(line.remaining_dispatch_units || 0) : Boolean(billingStock && catalogId);
                               return <>
-                                <td className="px-4 py-3 text-right font-mono text-ink-slate">{price !== null && price !== undefined ? formatMoney(price) : <span className="font-sans text-xs text-caution-amber">Sin precio</span>}</td>
-                                <td className="px-4 py-3 text-right font-mono text-ink-slate">{price !== null && price !== undefined ? formatMoney(line.dispatched_value) : "—"}</td>
-                                <td className={`px-4 py-3 text-right font-mono ${short ? "text-alert-red" : "text-ink-slate"}`}>
+                                <td className="px-[8px] py-[6px] text-left font-mono text-ink-slate sm:px-6 sm:py-4 sm:text-right"><span className="block font-sans text-xs font-normal text-warm-ash sm:hidden">Valor ref.</span>
+                                  {price !== null && price !== undefined ? (<>
+                                    {formatMoney(line.dispatched_value)}
+                                    <div className="font-sans text-xs text-warm-ash">{formatMoney(price)} c/u (lista)</div>
+                                  </>) : <span className="font-sans text-xs text-caution-amber">Sin precio</span>}
+                                </td>
+                                <td className={`px-[8px] py-[6px] text-left font-mono sm:px-6 sm:py-4 sm:text-right ${short ? "text-alert-red" : "text-ink-slate"}`}>
+                                  <span className="block font-sans text-xs font-normal text-warm-ash sm:hidden">Bodega</span>
                                   {!catalogId ? <span className="font-sans text-xs text-warm-ash">sin enlace</span> : !billingStock ? "…" : `${formatNumber(stockRow?.stock || 0)} emp.`}
                                 </td>
                               </>;
                             })()}
                             {isOpsReviewer && order.status === "extra_pending" && (
-                              <td className="px-4 py-3 text-right">
+                              <td className="px-[8px] py-[6px] text-left sm:px-6 sm:py-4 sm:text-right"><span className="block font-sans text-xs font-normal text-warm-ash sm:hidden">Aprobar extra</span>
                                 {Number(line.extra_requested_units || 0) > 0 ? (
                                   <input
                                     type="number"
@@ -1989,7 +2118,26 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                                     }))}
                                     className="min-h-11 w-28 rounded-xl border border-slate-300 px-3 text-right font-mono text-sm text-ink-slate focus:border-action-blue focus:outline-none focus:ring-2 focus:ring-sky-signal/20"
                                   />
-                                ) : (
+                                ) : null}
+                                {Number(line.extra_requested_units || 0) > 0 && (() => {
+                                  // El backend deja lo nuevo (base + extra) en kits completos, redondeando hacia abajo.
+                                  const perKit = Number(sourceLine?.units_per_box || 0);
+                                  if (perKit <= 1 || (sourceLine?.order_units || []).length > 1) return null;
+                                  const extra = Number(extraApprovalDrafts[`${order.id}:${line.id}`] ?? line.extra_requested_units) || 0;
+                                  const total = Number(line.base_requested_units || 0) + Math.min(extra, Number(line.extra_requested_units));
+                                  const kits = Math.floor(total / perKit + 1e-6);
+                                  // Se muestra como quedara "A entregar" (incluye lo pendiente del pedido anterior).
+                                  const carry = Number(line.carryover_units || 0);
+                                  if (Math.abs(total / perKit - Math.round(total / perKit)) < 1e-6) {
+                                    return <div className="mt-1 font-sans text-xs text-warm-ash">A entregar quedara en {formatNumber(carry + total)}</div>;
+                                  }
+                                  return (
+                                    <div className="mt-1 font-sans text-xs font-semibold text-caution-amber" title="Lo nuevo del pedido sale en kits completos: se redondea hacia abajo y lo sobrante vuelve al saldo">
+                                      No completa kit: a entregar quedara en {formatNumber(carry + kits * perKit)}
+                                    </div>
+                                  );
+                                })()}
+                                {Number(line.extra_requested_units || 0) > 0 ? null : (
                                   <span className="text-xs text-slate-400">No aplica</span>
                                 )}
                               </td>

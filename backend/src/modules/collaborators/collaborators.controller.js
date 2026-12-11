@@ -154,7 +154,25 @@ const generateDocumentsConsolidated = async (req, res) => {
   }
 };
 
+// Pedidos de TH sobre documentos del colaborador (migración 380).
+const docRequests = require('./collaboratorDocumentRequests.service');
+const sendJson = (res, promise, status = 200) => promise
+  .then((data) => res.status(status).json({ ok: true, data }))
+  .catch((err) => res.status(err.status || 500).json({ ok: false, message: err.status ? err.message : 'No se pudo completar la acción' }));
+const listDocumentRequests = (req, res) => sendJson(res, docRequests.listRequests(Number(req.params.id)));
+const getCollaboratorPendingDocuments = (req, res) => sendJson(res, docRequests.getPendingDocuments(Number(req.params.id)));
+const requestDocumentUpdate = (req, res) => sendJson(res, docRequests.requestUpdate(Number(req.params.id), req.body?.doc_type, req.body?.reason, req.user), 201);
+const sendDocumentForSignature = (req, res) => sendJson(res, docRequests.sendForSignature(
+  Number(req.params.id), req.body?.doc_type, req.file, { thSigns: String(req.body?.th_signs) === 'true' }, req.user,
+), 201);
+const cancelDocumentRequest = (req, res) => sendJson(res, docRequests.cancelRequest(Number(req.params.id), Number(req.params.requestId), req.user));
+
 module.exports = {
+  listDocumentRequests,
+  getCollaboratorPendingDocuments,
+  requestDocumentUpdate,
+  sendDocumentForSignature,
+  cancelDocumentRequest,
   listCollaborators,
   getCollaboratorProfile,
   updateCollaboratorProfile,

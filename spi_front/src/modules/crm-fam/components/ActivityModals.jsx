@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import Modal from "../../../core/ui/components/Modal";
 import FileUploadZone from "../../../core/ui/components/FileUploadZone";
+import VisitOutcomeFields, { emptyOutcome, outcomeError, outcomePayload } from "../../../core/ui/components/VisitOutcomeFields";
 import { completeActivity, createActivity, fetchAccounts, fetchOpportunities, uploadDocument } from "../../../core/api/crmFamApi";
 import { Btn, ErrorNote, Field, SelectInput, TextArea, TextInput } from "../ui/kit";
 import { errorMessage } from "../ui/format";
@@ -19,6 +20,8 @@ export function ActivityFormModal({ defaults = {}, onClose, onSaved }) {
     opportunity_id: defaults.opportunity_id || "",
     account_id: defaults.account_id || "",
   });
+  const [done, setDone] = useState(false);
+  const [result, setResult] = useState(emptyOutcome());
   const [opportunities, setOpportunities] = useState([]);
   const [accounts, setAccounts] = useState([]);
   const [saving, setSaving] = useState(false);
@@ -48,6 +51,10 @@ export function ActivityFormModal({ defaults = {}, onClose, onSaved }) {
     e.preventDefault();
     if (!form.activity_type) { setError("Elige el tipo de actividad."); return; }
     if (!form.subject.trim()) { setError("Escribe el asunto."); return; }
+    if (done) {
+      const msg = outcomeError(result);
+      if (msg) { setError(msg); return; }
+    }
     setSaving(true); setError("");
     try {
       const saved = await createActivity({
@@ -58,6 +65,7 @@ export function ActivityFormModal({ defaults = {}, onClose, onSaved }) {
         description: form.description.trim() || null,
         opportunity_id: form.opportunity_id || null,
         account_id: form.account_id || null,
+        ...(done ? { completed: true, ...outcomePayload(result) } : {}),
       });
       onSaved(saved);
     } catch (err) {
@@ -72,6 +80,14 @@ export function ActivityFormModal({ defaults = {}, onClose, onSaved }) {
       <form onSubmit={submit} noValidate>
         <ErrorNote message={error} className="mb-4" />
         {defaults.context && <p className="mb-4 text-sm text-slate-600">Para: <span className="text-slate-900">{defaults.context}</span></p>}
+        <div className="mb-4 grid grid-cols-2 gap-1 rounded-2xl bg-slate-100 p-1" role="tablist" aria-label="Momento de la actividad">
+          {[[false, "Por hacer"], [true, "Ya ocurrió"]].map(([v, l]) => (
+            <button key={l} type="button" role="tab" aria-selected={done === v} onClick={() => setDone(v)}
+              className={`min-h-[40px] rounded-xl text-sm font-medium transition ${done === v ? "bg-white text-blue-700 shadow-sm" : "text-slate-600 hover:text-slate-900"}`}>
+              {l}
+            </button>
+          ))}
+        </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Tipo">
             {(p) => (
@@ -81,7 +97,7 @@ export function ActivityFormModal({ defaults = {}, onClose, onSaved }) {
               </SelectInput>
             )}
           </Field>
-          <Field label="Fecha y hora" optional hint="Si la programas, se agenda en el calendario.">
+          <Field label={done ? "Cuándo fue" : "Fecha y hora"} optional hint={done ? "Si no la pones, cuenta como hoy." : "Si la programas, se agenda en el calendario."}>
             {(p) => <TextInput {...p} type="datetime-local" value={form.scheduled_at} onChange={set("scheduled_at")} />}
           </Field>
           <div className="sm:col-span-2">
@@ -114,6 +130,11 @@ export function ActivityFormModal({ defaults = {}, onClose, onSaved }) {
             <Field label="Descripción" optional>{(p) => <TextArea {...p} value={form.description} onChange={set("description")} />}</Field>
           </div>
         </div>
+        {done && (
+          <div className="mt-5 border-t border-slate-100 pt-5">
+            <VisitOutcomeFields value={result} onChange={setResult} showNotes={false} />
+          </div>
+        )}
         <div className="mt-6 flex flex-wrap justify-end gap-2">
           <Btn onClick={onClose} disabled={saving}>Cancelar</Btn>
           <Btn type="submit" variant="primary" loading={saving}>{saving ? "Guardando…" : "Registrar actividad"}</Btn>
@@ -125,10 +146,8 @@ export function ActivityFormModal({ defaults = {}, onClose, onSaved }) {
 
 // Cierre comercial: qué se logró, comentarios, próximo paso y evidencia opcional.
 export function ActivityCloseModal({ activity, onClose, onSaved }) {
+  const [result, setResult] = useState(() => emptyOutcome(activity));
   const [form, setForm] = useState({
-    outcome: activity?.outcome || "",
-    notes: activity?.outcome_notes || "",
-    nextStep: activity?.next_step || "",
     documentName: "",
     documentType: "evidencia_visita",
   });
@@ -138,15 +157,11 @@ export function ActivityCloseModal({ activity, onClose, onSaved }) {
   const set = (name) => (e) => setForm((f) => ({ ...f, [name]: e.target.value }));
 
   const save = async () => {
-    if (!form.outcome.trim()) { setError("Registra qué se logró."); return; }
-    if (!form.notes.trim()) { setError("Agrega los comentarios."); return; }
+    const msg = outcomeError(result);
+    if (msg) { setError(msg); return; }
     setSaving(true); setError("");
     try {
-      await completeActivity(activity.id, {
-        outcome: form.outcome.trim(),
-        outcome_notes: form.notes.trim(),
-        next_step: form.nextStep.trim() || null,
-      });
+      await completeActivity(activity.id, outcomePayload(result));
     } catch (err) {
       setError(errorMessage(err, "No se pudo guardar el cierre."));
       setSaving(false);
@@ -183,17 +198,9 @@ export function ActivityCloseModal({ activity, onClose, onSaved }) {
         )}
         <ErrorNote message={error} className="mb-4" />
         <div className="space-y-4">
-          <Field label="Qué se logró">
-            {(p) => <TextArea {...p} value={form.outcome} onChange={set("outcome")} autoFocus placeholder="Se validó la necesidad, hay compromiso de compra, se levantó el requerimiento técnico…" />}
-          </Field>
-          <Field label="Comentarios">
-            {(p) => <TextArea {...p} rows={4} value={form.notes} onChange={set("notes")} placeholder="Acuerdos, objeciones, personas contactadas y contexto relevante." />}
-          </Field>
-          <Field label="Próximo paso" optional>
-            {(p) => <TextArea {...p} rows={2} value={form.nextStep} onChange={set("nextStep")} placeholder="Enviar cotización, coordinar demo, levantar Business Case…" />}
-          </Field>
+          <VisitOutcomeFields value={result} onChange={setResult} autoFocus />
           <fieldset className="rounded-xl border border-slate-200 p-4">
-            <legend className="px-1 text-[13px] font-medium text-slate-900">Evidencia <span className="font-normal text-slate-600">(opcional)</span></legend>
+            <legend className="px-1 text-sm font-medium text-slate-900">Evidencia <span className="font-normal text-slate-600">(opcional)</span></legend>
             <div className="mb-3 grid gap-4 sm:grid-cols-2">
               <Field label="Nombre del documento" optional>
                 {(p) => <TextInput {...p} value={form.documentName} onChange={set("documentName")} placeholder={file?.name || "Acta de visita"} />}

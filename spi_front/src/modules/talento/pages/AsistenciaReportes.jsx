@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   FiAlertCircle,
@@ -9,29 +10,23 @@ import {
   FiDownload,
   FiEdit2,
   FiExternalLink,
-  FiGift,
   FiMapPin,
-  FiMaximize2,
-  FiPrinter,
   FiRefreshCw,
   FiSearch,
   FiSlash,
-  FiUpload,
   FiUser,
   FiUsers,
   FiX,
 } from "react-icons/fi";
-import QRCode from "qrcode";
 import toast from "react-hot-toast";
 import { useAuth } from "../../../core/auth/AuthContext";
+import { useDebounce } from "../../../core/hooks/useDebounce";
 
 import {
   applyEntryRegularization,
   downloadAttendanceBulkPDF,
   downloadAttendanceMonthlyReport,
   downloadAttendancePDF,
-  generateCollaboratorBirthdayBenefitQr,
-  getCollaboratorBirthdayBenefit,
   getAttendanceWorkspaceCollaborator,
   getAttendanceWorkspaceOverview,
   getAttendanceWorkspaceOperationalExits,
@@ -53,7 +48,6 @@ import GeneralRegularizationsModal from "../components/attendance-reports/Genera
 import { motion, useReducedMotion } from "framer-motion";
 import { EmptyIllustrated, HeroButton, PageHero, fadeUp } from "../components/ui/ThKit";
 import { parseCoordinatePair } from "../utils/attendanceGeo";
-import famLogo from "../../../assets/famproject_logo.png";
 
 // ─── Period modes ─────────────────────────────────────────────────────────────
 
@@ -703,342 +697,6 @@ const SectionDivider = ({ label, count }) => (
 );
 
 // ─── Marks table ──────────────────────────────────────────────────────────────
-
-const BIRTHDAY_STATUS_LABEL = {
-  not_generated: "Sin generar",
-  qr_generated: "QR generado",
-  evidence_uploaded: "Evidencia cargada",
-  redeemed: "Canjeado",
-  expired: "Vencido",
-  cancelled: "Cancelado",
-};
-
-const BIRTHDAY_STATUS_TONE = {
-  not_generated: "neutral",
-  qr_generated: "blue",
-  evidence_uploaded: "amber",
-  redeemed: "green",
-  expired: "red",
-  cancelled: "red",
-};
-
-const BirthdayBenefitQrModal = ({ benefit, onClose }) => {
-  const canvasRef = useRef(null);
-  const logoUrlRef = useRef(null);
-
-  useEffect(() => {
-    if (!benefit?.qr_url || !canvasRef.current) return;
-    QRCode.toCanvas(canvasRef.current, benefit.qr_url, {
-      width: 260,
-      margin: 1,
-      color: { dark: "#0F172A", light: "#FFFFFF" },
-    }).catch(() => {});
-  }, [benefit]);
-
-  useEffect(() => {
-    logoUrlRef.current = famLogo;
-  }, []);
-
-  const handlePrint = () => {
-    if (!benefit?.qr_url || !canvasRef.current) return;
-    const qrDataUrl = canvasRef.current.toDataURL("image/png");
-    const printWindow = window.open("", "_blank", "width=860,height=720");
-    if (!printWindow) return;
-    printWindow.document.write(`
-      <html>
-        <head>
-          <title>Tarjeta de cumpleaños</title>
-          <style>
-            body { font-family: Geist, Arial, sans-serif; margin: 0; padding: 32px; color: #1F2937; background: linear-gradient(180deg, #F8FAFC 0%, #FFF7ED 100%); }
-            .card { max-width: 780px; margin: 0 auto; background: #FFFFFF; border: 1px solid #E5E7EB; border-radius: 28px; padding: 0; box-shadow: 0 18px 40px rgba(15,23,42,0.10); overflow: hidden; }
-            .hero { position: relative; padding: 28px 32px; background:
-              radial-gradient(circle at top left, rgba(14,165,233,0.18), transparent 30%),
-              radial-gradient(circle at top right, rgba(249,115,22,0.16), transparent 34%),
-              linear-gradient(135deg, #0F172A 0%, #1E293B 62%, #334155 100%);
-              color: #FFFFFF; }
-            .confetti-a, .confetti-b, .confetti-c { position: absolute; border-radius: 999px; opacity: 0.95; }
-            .confetti-a { width: 14px; height: 14px; background: #FDBA74; top: 22px; right: 118px; }
-            .confetti-b { width: 10px; height: 10px; background: #7DD3FC; top: 58px; right: 72px; }
-            .confetti-c { width: 18px; height: 18px; background: #FDE68A; top: 90px; right: 142px; }
-            .hero-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
-            .brand { display: flex; align-items: center; gap: 14px; }
-            .brand img { width: 56px; height: 56px; border-radius: 16px; background: #FFFFFF; padding: 8px; }
-            .eyebrow { color: #BAE6FD; font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
-            h1 { margin: 10px 0 6px; font-size: 30px; line-height: 1.05; }
-            .hero p { margin: 0; line-height: 1.6; color: rgba(255,255,255,0.82); max-width: 520px; }
-            .body { padding: 32px; }
-            .grid { display: grid; grid-template-columns: 280px 1fr; gap: 28px; align-items: center; }
-            .meta { display: grid; gap: 12px; }
-            .qr-shell { padding: 18px; border-radius: 24px; background: linear-gradient(180deg, #FFF7ED 0%, #FFFFFF 100%); border: 1px solid #FED7AA; }
-            .qr-shell img { width: 100%; height: auto; display: block; border-radius: 18px; border: 1px solid #E5E7EB; background: #FFFFFF; }
-            .pill { display: inline-flex; padding: 6px 12px; border-radius: 999px; background: #DBEAFE; color: #1D4ED8; font-size: 12px; font-weight: 700; }
-            .headline { font-size: 18px; font-weight: 700; color: #1F2937; }
-            .sub { color: #6B7280; line-height: 1.6; }
-            .meta-card { border: 1px solid #E5E7EB; border-radius: 18px; padding: 16px; background: #F9FAFB; }
-            .link { margin-top: 10px; font-size: 12px; word-break: break-all; color: #334155; }
-          </style>
-        </head>
-        <body>
-          <div class="card">
-            <div class="hero">
-              <span class="confetti-a"></span>
-              <span class="confetti-b"></span>
-              <span class="confetti-c"></span>
-              <div class="hero-row">
-                <div class="brand">
-                  <img src="${logoUrlRef.current || famLogo}" alt="Logo FAM" />
-                  <div>
-                    <div class="eyebrow">FamSPI · Beneficio interno</div>
-                    <h1>Tu día libre de cumpleaños</h1>
-                    <p>Una tarjeta pensada para coordinar tu canje con orden, trazabilidad y un mensaje más humano para esta fecha especial.</p>
-                  </div>
-                </div>
-              </div>
-            </div>
-            <div class="body">
-              <div class="grid">
-                <div class="qr-shell">
-                  <img src="${qrDataUrl}" alt="QR cumpleaños" />
-                </div>
-                <div class="meta">
-                  <span class="pill">${benefit.user_fullname || benefit.user_email || "Colaborador"}</span>
-                  <div class="headline">Feliz cumpleaños de parte de FAM</div>
-                  <div class="sub">Escanea esta tarjeta, sube tu evidencia de coordinación y elige el día en que vas a disfrutar tu beneficio.</div>
-                  <div class="meta-card"><strong>Vigencia</strong><br />${fmtDate(benefit.cycle_start)} al ${fmtDate(benefit.cycle_end)}</div>
-                  <div class="meta-card"><strong>Estado actual</strong><br />${BIRTHDAY_STATUS_LABEL[benefit.status] || benefit.status}</div>
-                  <div class="meta-card">
-                    <strong>Enlace directo</strong>
-                    <div class="link">${benefit.qr_url || ""}</div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </body>
-      </html>
-    `);
-    printWindow.document.close();
-    printWindow.focus();
-    printWindow.print();
-  };
-
-  return (
-    <Modal open onClose={onClose} title="Tarjeta imprimible de cumpleaños" maxWidth="max-w-3xl">
-      <div className="overflow-hidden rounded-[24px] border border-[#E5E7EB] bg-white shadow-[0_15px_35px_rgba(15,23,42,0.08)]">
-        <div className="relative overflow-hidden bg-[linear-gradient(135deg,#0F172A_0%,#1E293B_62%,#334155_100%)] px-6 py-6 text-white">
-          <div className="absolute right-8 top-6 h-4 w-4 rounded-full bg-[#FDBA74]" />
-          <div className="absolute right-16 top-16 h-3 w-3 rounded-full bg-[#7DD3FC]" />
-          <div className="absolute right-28 top-10 h-5 w-5 rounded-full bg-[#FDE68A]" />
-          <div className="flex items-start gap-4">
-            <div className="rounded-[16px] bg-white/95 p-2 shadow-[0_4px_16px_rgba(15,23,42,0.18)]">
-              <img src={famLogo} alt="Logo FAM" className="h-12 w-12 object-contain" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#BAE6FD]">FamSPI · Beneficio interno</p>
-              <h3 className="mt-2 text-[28px] font-semibold leading-none tracking-[-0.02em] text-white">Tu día libre de cumpleaños</h3>
-              <p className="mt-3 max-w-[560px] text-sm leading-relaxed text-white/80">
-                Una tarjeta especial para coordinar el canje de tu beneficio, mantener la trazabilidad y celebrar esta fecha con una experiencia más cuidada.
-              </p>
-            </div>
-          </div>
-        </div>
-        <div className="grid gap-6 p-6 lg:grid-cols-[280px_minmax(0,1fr)]">
-          <div className="rounded-[24px] border border-[#FED7AA] bg-[linear-gradient(180deg,#FFF7ED_0%,#FFFFFF_100%)] p-4 shadow-[0_2px_10px_rgba(0,0,0,0.06)]">
-            <canvas ref={canvasRef} className="mx-auto h-auto w-full max-w-[260px] rounded-[18px] bg-white" />
-          </div>
-          <div className="space-y-4">
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#2563EB]">Canje por cumpleaños</p>
-              <h3 className="mt-1 text-xl font-semibold text-[#1F2937]">{benefit?.user_fullname || benefit?.user_email || "Colaborador"}</h3>
-              <p className="mt-2 text-sm leading-relaxed text-[#6B7280]">
-                Feliz cumpleaños de parte de FAM. Escanea esta tarjeta para subir la coordinación y registrar el día en que vas a usar tu beneficio.
-              </p>
-            </div>
-            <div className="grid gap-3 rounded-[18px] border border-[#E5E7EB] bg-[#F9FAFB] p-4 text-sm text-[#1F2937]">
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-[#6B7280]">Estado</span>
-                <Badge tone={BIRTHDAY_STATUS_TONE[benefit?.status] || "neutral"}>{BIRTHDAY_STATUS_LABEL[benefit?.status] || benefit?.status}</Badge>
-              </div>
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-[#6B7280]">Vigencia</span>
-                <span className="font-mono text-xs">{fmtDate(benefit?.cycle_start)} - {fmtDate(benefit?.cycle_end)}</span>
-              </div>
-              <div className="rounded-[14px] bg-white px-3 py-2">
-                <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#6B7280]">Enlace directo</span>
-                <div className="mt-1 break-all text-[12px] text-[#334155]">{benefit?.qr_url || "QR no disponible"}</div>
-              </div>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <button type="button" onClick={handlePrint} className="cursor-pointer rounded-[16px] bg-[#2563EB] px-4 py-2.5 text-sm font-semibold text-white transition active:scale-[0.97]">
-                <FiPrinter className="mr-2 inline" size={15} />
-                Imprimir tarjeta
-              </button>
-              <button
-                type="button"
-                onClick={() => window.open(benefit?.qr_url, "_blank", "noopener,noreferrer")}
-                className="cursor-pointer rounded-[16px] border border-[#E5E7EB] px-4 py-2.5 text-sm font-semibold text-[#1F2937] transition hover:bg-[#F9FAFB] active:scale-[0.97]"
-              >
-                <FiMaximize2 className="mr-2 inline" size={14} />
-                Abrir enlace
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </Modal>
-  );
-};
-
-const BirthdayBenefitPanel = ({ userId }) => {
-  const [benefit, setBenefit] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [qrModalOpen, setQrModalOpen] = useState(false);
-
-  const loadBenefit = useCallback(async () => {
-    if (!userId) return;
-    setLoading(true);
-    try {
-      const res = await getCollaboratorBirthdayBenefit(userId);
-      setBenefit(res?.data || null);
-    } catch (error) {
-      toast.error(error?.response?.data?.message || "No se pudo cargar el beneficio de cumpleaños.");
-    } finally {
-      setLoading(false);
-    }
-  }, [userId]);
-
-  useEffect(() => {
-    loadBenefit();
-  }, [loadBenefit]);
-
-  const handleGenerateQr = async () => {
-    setBusy(true);
-    try {
-      const res = await generateCollaboratorBirthdayBenefitQr(userId);
-      setBenefit(res?.data || null);
-      setQrModalOpen(true);
-      toast.success("Tarjeta QR generada correctamente.");
-    } catch (error) {
-      toast.error(error?.response?.data?.message || "No se pudo generar la tarjeta QR.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  if (loading && !benefit) {
-    return (
-      <div className="flex h-40 items-center justify-center">
-        <FiRefreshCw className="animate-spin text-[#D1D5DB]" size={20} />
-      </div>
-    );
-  }
-
-  const status = benefit?.status || "not_generated";
-
-  return (
-    <div className="space-y-4 p-4">
-      <div className="rounded-[20px] border border-[#E5E7EB] bg-white p-5 shadow-[0_2px_10px_rgba(0,0,0,0.06)]">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-          <div className="space-y-2">
-            <div className="flex items-center gap-2">
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#DBEAFE] text-[#1D4ED8]">
-                <FiGift size={18} />
-              </div>
-              <div>
-                <h3 className="text-lg font-semibold text-[#1F2937]">Día libre por cumpleaños</h3>
-                <p className="text-sm text-[#6B7280]">Tarjeta imprimible con QR para que el colaborador gestione su canje.</p>
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge tone={BIRTHDAY_STATUS_TONE[status] || "neutral"}>{BIRTHDAY_STATUS_LABEL[status] || status}</Badge>
-              {benefit?.birth_date ? <span className="font-mono text-xs text-[#6B7280]">Cumpleaños: {fmtDate(benefit.birth_date)}</span> : null}
-              {benefit?.cycle_start && benefit?.cycle_end ? <span className="font-mono text-xs text-[#6B7280]">Vigencia: {fmtDate(benefit.cycle_start)} - {fmtDate(benefit.cycle_end)}</span> : null}
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={loadBenefit} className="cursor-pointer rounded-[16px] border border-[#E5E7EB] px-3.5 py-2 text-sm font-semibold text-[#6B7280] transition hover:bg-[#F9FAFB] active:scale-[0.97]">
-              <FiRefreshCw className="mr-2 inline" size={14} />
-              Actualizar
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={handleGenerateQr}
-              className="cursor-pointer rounded-[16px] bg-[#2563EB] px-4 py-2 text-sm font-semibold text-white transition active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {busy ? <FiRefreshCw className="mr-2 inline animate-spin" size={14} /> : <FiGift className="mr-2 inline" size={14} />}
-              {benefit?.qr_token ? "Regenerar tarjeta" : "Generar tarjeta"}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {!benefit || status === "not_generated" ? (
-        <EmptySection icon={FiGift} title="Sin tarjeta generada" description="Genera el QR para que el colaborador cargue la coordinación y seleccione la fecha de su día libre." />
-      ) : (
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_280px]">
-          <div className="rounded-[20px] border border-[#E5E7EB] bg-white p-5 shadow-[0_2px_10px_rgba(0,0,0,0.06)]">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#6B7280]">Estado</p>
-                <p className="mt-2 text-sm font-semibold text-[#1F2937]">{BIRTHDAY_STATUS_LABEL[status] || status}</p>
-              </div>
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#6B7280]">Fecha canjeada</p>
-                <p className="mt-2 text-sm font-semibold text-[#1F2937]">{benefit?.redeem_date ? fmtDate(benefit.redeem_date) : "--"}</p>
-              </div>
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#6B7280]">Evidencia cargada</p>
-                <p className="mt-2 text-sm font-semibold text-[#1F2937]">{benefit?.coordination_uploaded_at ? fmtDate(benefit.coordination_uploaded_at) : "--"}</p>
-              </div>
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#6B7280]">Regularización F-RH-09</p>
-                <p className="mt-2 text-sm font-semibold text-[#1F2937]">{benefit?.attendance_regularized_at ? "Aplicada" : "Pendiente"}</p>
-              </div>
-            </div>
-            {!!benefit?.coordination_evidence_urls?.length && (
-              <>
-                <SectionDivider label="Evidencias" count={benefit.coordination_evidence_urls.length} />
-                <div className="flex flex-wrap gap-2">
-                  {benefit.coordination_evidence_urls.map((url, index) => (
-                    <a
-                      key={`${url}-${index}`}
-                      href={url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex cursor-pointer items-center rounded-full border border-[#E5E7EB] px-3 py-1.5 text-xs font-semibold text-[#1F2937] transition hover:bg-[#F9FAFB]"
-                    >
-                      <FiUpload className="mr-2" size={12} />
-                      Evidencia {index + 1}
-                    </a>
-                  ))}
-                </div>
-              </>
-            )}
-          </div>
-
-          <div className="rounded-[20px] border border-[#E5E7EB] bg-[#F9FAFB] p-5">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#6B7280]">Acceso del colaborador</p>
-            <div className="mt-3 break-all rounded-[16px] bg-white px-4 py-3 text-xs leading-relaxed text-[#334155]">
-              {benefit?.qr_url || "Sin enlace generado"}
-            </div>
-            <button
-              type="button"
-              onClick={() => setQrModalOpen(true)}
-              className="mt-4 w-full cursor-pointer rounded-[16px] border border-[#E5E7EB] px-4 py-2.5 text-sm font-semibold text-[#1F2937] transition hover:bg-white active:scale-[0.97]"
-            >
-              <FiPrinter className="mr-2 inline" size={14} />
-              Ver tarjeta imprimible
-            </button>
-          </div>
-        </div>
-      )}
-
-      {qrModalOpen && benefit?.qr_token ? <BirthdayBenefitQrModal benefit={benefit} onClose={() => setQrModalOpen(false)} /> : null}
-    </div>
-  );
-};
 
 const STATUS_MAP = {
   completed:  { tone: "green", label: "Jornada cerrada" },
@@ -1986,9 +1644,13 @@ const GestionTab = ({ userId, rows, range, periodLabel, canManageTelework = fals
         <TabBtn active={subTab === "kilometraje"} onClick={() => setSubTab("kilometraje")}>
           Kilometraje
         </TabBtn>
-        <TabBtn active={subTab === "cumpleanos"} onClick={() => setSubTab("cumpleanos")}>
-          Cumpleaños
-        </TabBtn>
+        {/* El día libre por cumpleaños vive en Permisos y vacaciones (una sola pantalla). */}
+        <Link
+          to="/dashboard/talento-humano/permisos?tab=cumpleanos"
+          className="whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-semibold text-[#6B7280] transition hover:bg-[#F3F4F6] hover:text-[#1F2937]"
+        >
+          Cumpleaños ↗
+        </Link>
         <button
           type="button"
           onClick={load}
@@ -2051,7 +1713,6 @@ const GestionTab = ({ userId, rows, range, periodLabel, canManageTelework = fals
         </div>
       )}
 
-      {subTab === "cumpleanos" && <BirthdayBenefitPanel userId={userId} />}
 
       {subTab === "kilometraje" && <MileageTab rows={rows} periodLabel={periodLabel} />}
       {subTab === "teletrabajo" && canManageTelework && <TeleworkRequestsPanel />}
@@ -2636,6 +2297,9 @@ const AsistenciaReportes = () => {
   const [monthValue, setMonthValue] = useState(currentMonth());
   const [yearValue, setYearValue] = useState(currentYear());
   const [search, setSearch] = useState("");
+  // Espera a que deje de escribir: cada consulta recalcula la asistencia de todo el personal.
+  const debouncedSearch = useDebounce(search.trim(), 400);
+  const detailRequestRef = useRef(0);
 
   const [overview, setOverview] = useState(null);
   const [detail, setDetail] = useState(null);
@@ -2666,7 +2330,7 @@ const AsistenciaReportes = () => {
       const res = await getAttendanceWorkspaceOverview({
         startDate: range.startDate,
         endDate: range.endDate,
-        search,
+        search: debouncedSearch,
       });
       setOverview(res);
     } catch (err) {
@@ -2675,25 +2339,28 @@ const AsistenciaReportes = () => {
     } finally {
       setLoadingOverview(false);
     }
-  }, [range?.startDate, range?.endDate, search]);
+  }, [range?.startDate, range?.endDate, debouncedSearch]);
 
   const loadDetail = useCallback(async () => {
     if (!selectedId || !range?.startDate || !range?.endDate) {
       setDetail(null);
       return;
     }
+    // Si cambia de colaborador antes de que responda, se descarta la respuesta vieja.
+    const requestId = ++detailRequestRef.current;
     setLoadingDetail(true);
     try {
       const res = await getAttendanceWorkspaceCollaborator(selectedId, {
         startDate: range.startDate,
         endDate: range.endDate,
       });
-      setDetail(res);
+      if (requestId === detailRequestRef.current) setDetail(res);
     } catch (err) {
+      if (requestId !== detailRequestRef.current) return;
       toast.error(err?.response?.data?.message || "No se pudo cargar el expediente.");
       setDetail(null);
     } finally {
-      setLoadingDetail(false);
+      if (requestId === detailRequestRef.current) setLoadingDetail(false);
     }
   }, [selectedId, range?.startDate, range?.endDate]);
 

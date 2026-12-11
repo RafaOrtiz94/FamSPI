@@ -697,11 +697,11 @@ const ProductInventoryPage = () => {
   }, [status, params, setParams]);
 
   return (
-    <div className="mx-auto max-w-[1400px] space-y-5 p-4 sm:p-6">
+    <div className="mx-auto max-w-[1400px] space-y-5">
       <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-ink-slate">Inventario de producto</h1>
-          <p className="text-sm text-warm-ash">Existencias por lote segun el ERP. Se actualiza subiendo el CSV del dia.</p>
+          <p className="text-sm text-warm-ash">Existencias por lote según el ERP. {status?.source === "oracle_sync" ? "Se sincroniza solo desde Silver cada pocos minutos." : "Se actualiza subiendo el CSV del día."}</p>
         </div>
         <div className="flex flex-wrap gap-2 self-start">
           {tab !== "imports" && (

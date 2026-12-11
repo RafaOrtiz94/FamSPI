@@ -1,8 +1,11 @@
 // src/modules/shared/pages/AttendanceAction.jsx
 import React, { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
-import { motion, AnimatePresence } from "framer-motion";
-import { FiClock, FiCheckCircle, FiAlertCircle, FiLoader, FiMapPin } from "react-icons/fi";
+import { motion, useReducedMotion } from "framer-motion";
+import {
+  FiAlertCircle, FiArrowRight, FiBriefcase, FiCalendar, FiCheckCircle, FiClock, FiCornerDownLeft, FiEdit3, FiFlag,
+  FiHome, FiLoader, FiLogOut, FiMapPin, FiNavigation, FiRefreshCw, FiSend, FiTruck, FiUser, FiUserPlus, FiUsers,
+} from "react-icons/fi";
 import { useAuth } from "../../../core/auth/AuthContext";
 import { useUI } from "../../../core/ui/UIContext";
 import {
@@ -33,8 +36,10 @@ import { getLocationForAction, readCachedLocation, startLocationPrewarm, stopLoc
 import { fetchClients } from "../../../core/api/clientsApi";
 import ECUADOR_LOCATIONS from "../../../data/ecuadorGeography";
 import IconIllustration from "../../../core/ui/components/IconIllustration";
-import Card from "../../../core/ui/components/Card";
-import Button from "../../../core/ui/components/Button";
+import SearchableSelect from "../../../core/ui/components/SearchableSelect";
+import QuickChoiceChips from "../../../core/ui/components/QuickChoiceChips";
+import ChoiceCard from "../../../core/ui/components/ChoiceCard";
+import { PageHero, SectionCard, fadeUp } from "../../../core/ui/components/PageKit";
 import CameraCaptureField from "../../../core/ui/components/CameraCaptureField";
 import VehicleFuelFields from "../../../core/ui/components/VehicleFuelFields";
 import { getAttendanceErrorInfo } from "../../../core/ui/attendanceErrorUtils";
@@ -55,6 +60,10 @@ import {
   resolveAttendanceIntentKey,
   resolveAttendanceFlowStep,
   resolveAttendanceShortcutIntent,
+  recentEntryOptions,
+  buildCityOptions,
+  rememberRecentEntry,
+  QUICK_VISIT_REASONS,
 } from "../../../core/ui/attendanceFlowUtils";
 
 const TODAY_CONTEXT_CACHE_KEY = "attendance-shortcuts:today-context";
@@ -89,7 +98,7 @@ const describeGpsSignal = (accuracy) => {
     return {
       label: "Senal alta",
       toneClass: "bg-emerald-100 text-emerald-700",
-      helper: "La precision es solida para completar la marcacion.",
+      helper: "La precisión es sólida para completar la marcación.",
     };
   }
 
@@ -97,7 +106,7 @@ const describeGpsSignal = (accuracy) => {
     return {
       label: "Senal estable",
       toneClass: "bg-sky-100 text-sky-700",
-      helper: "La lectura va mejorando y suele resolver la marcacion.",
+      helper: "La lectura va mejorando y suele resolver la marcación.",
     };
   }
 
@@ -223,25 +232,6 @@ const normalizeText = (value) =>
     .toLowerCase()
     .trim();
 
-const buildClientDisplayLabel = (client = {}) => {
-  const rawName = String(
-    client?.commercial_name ||
-    client?.business_name ||
-    client?.name ||
-    client?.nombre ||
-    client?.razon_social ||
-    ""
-  ).trim();
-  const safeName = rawName.length >= 3 ? rawName : `Cliente #${client?.id || ""}`;
-  const city = getClientCity(client);
-  const scheduleInfo = client?.scheduled_info || {};
-  const isScheduledToday = Boolean(
-    scheduleInfo?.is_planned_commercial || scheduleInfo?.is_planned_technical || scheduleInfo?.is_planned
-  );
-  const base = city ? `${safeName} - ${city} (#${client?.id})` : `${safeName} (#${client?.id})`;
-  return isScheduledToday ? `${base} · Programado hoy` : base;
-};
-
 function getClientCity(client = {}) {
   return String(client?.city || client?.ciudad || client?.shipping_city || "").trim();
 }
@@ -249,7 +239,7 @@ function getClientCity(client = {}) {
 const withTimeout = (promise, ms, timeoutMessage) =>
   new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
-      reject(new Error(timeoutMessage || "Operacion agotada por tiempo"));
+      reject(new Error(timeoutMessage || "Operación agotada por tiempo"));
     }, ms);
     Promise.resolve(promise)
       .then((value) => {
@@ -263,15 +253,101 @@ const withTimeout = (promise, ms, timeoutMessage) =>
   });
 
 const OPERATIONAL_CATEGORY_OPTIONS = [
-  { value: "operacional", label: "Salida operacional", helper: "Gestion laboral fuera de la oficina" },
-  { value: "teletrabajo", label: "Teletrabajo", helper: "Jornada laboral desde ubicacion remota" },
+  { value: "operacional", label: "Salida operacional", helper: "Gestión laboral fuera de la oficina" },
+  { value: "teletrabajo", label: "Teletrabajo", helper: "Jornada laboral desde ubicación remota" },
 ];
 
 const OPERATIONAL_VISIT_TYPE_OPTIONS = [
-  { value: "cronograma", label: "Cliente de cronograma", helper: "Visita planificada del dia" },
-  { value: "prospecto", label: "Prospecto", helper: "Gestion comercial nueva" },
-  { value: "otra", label: "Otra gestion", helper: "Banco, ministerio, proveedor u otro destino" },
+  { value: "cronograma", label: "Cliente de cronograma", helper: "Visita planificada del día" },
+  { value: "prospecto", label: "Prospecto", helper: "Gestión comercial nueva" },
+  { value: "otra", label: "Otra gestión", helper: "Banco, ministerio, proveedor u otro destino" },
 ];
+
+// --- Piezas visuales de la pantalla de marcación (skill diseno-ui-spi, esqueleto E).
+// Se marca casi siempre desde el celular: barra de acción fija abajo, campos de
+// 16 px (evita el zoom de iOS al enfocar) y objetivos táctiles de 48 px.
+const INPUT_CLASS =
+  "min-h-[48px] w-full rounded-2xl border border-slate-300 bg-white px-3 py-2 text-base text-slate-800 placeholder:text-slate-400 focus-visible:border-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-200 disabled:bg-slate-50 sm:text-sm";
+const LABEL_CLASS = "text-xs font-semibold uppercase tracking-[0.08em] text-slate-600";
+const PRIMARY_BTN_CLASS =
+  "inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-base font-semibold text-white shadow-sm transition hover:bg-blue-700 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-60 sm:text-sm";
+const SECONDARY_BTN_CLASS =
+  "inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-base font-semibold text-slate-700 transition hover:bg-slate-50 active:scale-[0.97] sm:text-sm";
+
+const CATEGORY_ICONS = { operacional: FiBriefcase, teletrabajo: FiHome };
+const VISIT_TYPE_ICONS = { cronograma: FiCalendar, prospecto: FiUserPlus, otra: FiMapPin };
+
+function ActionScreen({ eyebrow = "Asistencia", title, subtitle, icon, accents = [], chips = [], footer, children }) {
+  const reduce = useReducedMotion();
+  return (
+    <div className="min-h-[100dvh] overflow-x-hidden bg-gradient-to-b from-sky-50/70 via-white to-white">
+      <div className={`mx-auto flex w-full max-w-2xl flex-col gap-4 px-4 pt-[max(1rem,env(safe-area-inset-top))] sm:pt-8 ${footer ? "pb-48" : "pb-10"}`}>
+        <PageHero eyebrow={eyebrow} title={title} subtitle={subtitle} icon={icon} accents={accents} chips={chips} />
+        <motion.div {...fadeUp(reduce, 1)} className="flex flex-col gap-4">
+          {children}
+        </motion.div>
+      </div>
+      {footer ? (
+        <div className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 shadow-[0_-8px_24px_rgba(15,23,42,0.06)] backdrop-blur">
+          <div className="mx-auto w-full max-w-2xl px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">{footer}</div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function ActionFooter({ error, primaryLabel, onPrimary, primaryDisabled = false, primaryIcon: PrimaryIcon = FiCheckCircle, onCancel, cancelLabel = "Cancelar" }) {
+  return (
+    <div className="flex flex-col gap-2">
+      {error ? (
+        <p role="alert" className="flex items-start gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700">
+          <FiAlertCircle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+          <span>{error}</span>
+        </p>
+      ) : null}
+      <div className={`grid gap-2 ${onCancel ? "grid-cols-[1fr_2fr]" : "grid-cols-1"}`}>
+        {onCancel ? (
+          <button type="button" onClick={onCancel} className={SECONDARY_BTN_CLASS}>{cancelLabel}</button>
+        ) : null}
+        <button type="button" onClick={onPrimary} disabled={primaryDisabled} className={PRIMARY_BTN_CLASS}>
+          {PrimaryIcon ? <PrimaryIcon size={16} aria-hidden="true" /> : null}
+          {primaryLabel}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function StepCard({ icon, tone, title, subtitle, index = 0, children }) {
+  return (
+    <SectionCard icon={icon} tone={tone} title={title} subtitle={subtitle} index={index}>
+      <div className="space-y-3 p-4 sm:p-5">{children}</div>
+    </SectionCard>
+  );
+}
+
+function Field({ label, hint, children }) {
+  return (
+    <label className="flex flex-col gap-1.5">
+      <span className={LABEL_CLASS}>{label}</span>
+      {children}
+      {hint ? <span className="text-xs text-slate-600">{hint}</span> : null}
+    </label>
+  );
+}
+
+function CenteredState({ icon, tone = "sky", title, children }) {
+  const reduce = useReducedMotion();
+  return (
+    <div className="flex min-h-[100dvh] items-center justify-center bg-gradient-to-b from-sky-50/70 via-white to-white px-4 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+      <motion.div {...fadeUp(reduce)} className="w-full max-w-md rounded-3xl border border-slate-200 bg-white px-5 py-8 text-center shadow-sm sm:px-8">
+        <div className="mb-4 flex justify-center"><IconIllustration icon={icon} tone={tone} size="md" /></div>
+        <h1 className="text-xl font-semibold text-slate-900">{title}</h1>
+        {children}
+      </motion.div>
+    </div>
+  );
+}
 
 const AttendanceAction = () => {
   const { action } = useParams();
@@ -286,7 +362,6 @@ const AttendanceAction = () => {
   const [availableClients, setAvailableClients] = useState([]);
   const [loadingClients, setLoadingClients] = useState(false);
   const [manualClientId, setManualClientId] = useState("");
-  const [manualClientSearch, setManualClientSearch] = useState("");
   const [manualProspectName, setManualProspectName] = useState("");
   const [manualReason, setManualReason] = useState("");
   const [manualPostVisitAction, setManualPostVisitAction] = useState("");
@@ -350,7 +425,7 @@ const AttendanceAction = () => {
     }
 
     if (!activeException) {
-      throw new Error("La marcacion solicitada ya no esta disponible en la interfaz.");
+      throw new Error("La marcación solicitada ya no está disponible en la interfaz.");
     }
     if (operationalFlow) {
       throw new Error("La salida activa actual es operacional. Usa el flujo operacional para continuar.");
@@ -685,15 +760,6 @@ const AttendanceAction = () => {
     isClientExitAction && actionParams.returnToOffice === null && !manualPostVisitAction
   );
 
-  const filteredClients = useMemo(() => {
-    const term = normalizeText(manualClientSearch);
-    if (!term) return availableClients.slice(0, 80);
-    return availableClients.filter((client) => {
-      const label = normalizeText(buildClientDisplayLabel(client));
-      const idText = String(client?.id || "");
-      return label.includes(term) || idText.includes(term);
-    }).slice(0, 120);
-  }, [availableClients, manualClientSearch]);
   const selectedOperationalClient = useMemo(
     () => availableClients.find((client) => String(client.id) === String(actionParams.clientId || manualClientId)) || null,
     [actionParams.clientId, availableClients, manualClientId],
@@ -717,12 +783,10 @@ const AttendanceAction = () => {
     [approvedTeleworkRequests, selectedTeleworkRequestId],
   );
   const operationalCityOptions = useMemo(() => {
-    const cities = availableClients
-      .map((client) => String(client?.city || client?.ciudad || client?.shipping_city || "").trim())
-      .filter((city) => city && normalizeText(city) !== "sin ciudad");
-    const ecuadorCities = ECUADOR_LOCATIONS.map((location) => location?.canton).filter(Boolean);
-    return [...new Map([...ecuadorCities, ...cities].map((city) => [normalizeText(city), city])).values()]
-      .sort((a, b) => a.localeCompare(b, "es", { sensitivity: "base" }));
+    return buildCityOptions(
+      ECUADOR_LOCATIONS.map((location) => location?.canton),
+      availableClients.map((client) => client?.city || client?.ciudad || client?.shipping_city),
+    );
   }, [availableClients]);
   const resolvedOperationalDestination = useMemo(() => {
     if (isOperationalExitCategory(operationalCategory)) {
@@ -736,7 +800,7 @@ const AttendanceAction = () => {
             || selectedOperationalClient?.razon_social
             || ""
           ).trim(),
-          city: String(selectedOperationalClient?.city || selectedOperationalClient?.ciudad || selectedOperationalClient?.shipping_city || "").trim(),
+          city: String(selectedOperationalClient?.city || selectedOperationalClient?.ciudad || selectedOperationalClient?.shipping_city || operationalDestinationCity || "").trim(),
         };
       }
       if (operationalVisitType === "prospecto") {
@@ -779,19 +843,16 @@ const AttendanceAction = () => {
     ) || "";
 
     return (
-      <label className="flex flex-col gap-2">
-        <span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Ciudad</span>
-        <select
-          value={selectedCity}
-          onChange={(event) => onChange(event.target.value)}
-          className="min-h-[44px] w-full rounded-2xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus-visible:border-[#2563EB] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-200"
-          aria-label="Ciudad de la salida"
-        >
-          <option value="">Selecciona una ciudad</option>
-          {operationalCityOptions.map((city) => <option key={city} value={city}>{city}</option>)}
-        </select>
-        <span className="text-xs text-slate-500">Selecciona una ciudad estandarizada del listado.</span>
-      </label>
+      <SearchableSelect
+        label="Ciudad"
+        ariaLabel="Ciudad de la salida"
+        options={operationalCityOptions.map((city) => ({ value: city, label: city }))}
+        value={selectedCity}
+        onChange={(city) => onChange(city)}
+        placeholder="Escribe la ciudad, por ejemplo Ambato"
+        emptyText="No encontramos esa ciudad. Revisa cómo la escribiste."
+        hint={selectedCity ? null : "Escribe las primeras letras y toca la ciudad."}
+      />
     );
   };
   const effectiveActionParams = useMemo(
@@ -863,22 +924,6 @@ const AttendanceAction = () => {
       }),
     [availableClients],
   );
-
-  const resolveClientIdFromSearch = (value) => {
-    const raw = String(value || "").trim();
-    if (!raw) return "";
-    if (/^\d+$/.test(raw)) return raw;
-
-    const normalized = normalizeText(raw);
-    const exact = availableClients.find((client) => normalizeText(buildClientDisplayLabel(client)) === normalized);
-    if (exact?.id) return String(exact.id);
-
-    const startsWith = availableClients.find((client) =>
-      normalizeText(buildClientDisplayLabel(client)).startsWith(normalized)
-    );
-    if (startsWith?.id) return String(startsWith.id);
-    return "";
-  };
 
   const needsSharedClientCatalog = needsManualClientStep || (requiresOperationalStep && operationalPhase === "start" && Boolean(operationalCategory));
 
@@ -998,7 +1043,7 @@ const AttendanceAction = () => {
           if (!resolution.isAvailable || !resolution.resolvedActionKey) {
             setStatus("error");
             setMessage("Este atajo no esta disponible ahora.");
-            setErrorDetails(resolution.reason || "No existe una accion valida para el estado actual de asistencia.");
+            setErrorDetails(resolution.reason || "No existe una acción válida para el estado actual de asistencia.");
             return;
           }
           setResolvedShortcutAction(resolution.resolvedActionKey);
@@ -1020,7 +1065,7 @@ const AttendanceAction = () => {
           setCompatibilityPrompt({
             originalAction: canonicalLegacyAction,
             remappedAction: compatibilityTarget,
-            message: "Este atajo ya no corresponde al paso actual de hoy. Puedes continuar con la accion permitida.",
+            message: "Este atajo ya no corresponde al paso actual de hoy. Puedes continuar con la acción permitida.",
           });
           return;
         }
@@ -1032,13 +1077,13 @@ const AttendanceAction = () => {
         if (!shortcutIntentKey && !canonicalLegacyAction) {
           setStatus("error");
           setMessage("La ruta de asistencia no existe.");
-          setErrorDetails("No se reconocio la accion solicitada.");
+          setErrorDetails("No se reconoció la acción solicitada.");
         }
       } catch (err) {
         if (cancelled) return;
         const info = getAttendanceErrorInfo(err, "No se pudo resolver el atajo.", "error");
         setStatus("error");
-        setMessage("No se pudo preparar la marcacion.");
+        setMessage("No se pudo preparar la marcación.");
         setErrorDetails(info.message || "Error desconocido");
       }
     };
@@ -1211,7 +1256,7 @@ const AttendanceAction = () => {
             request?.status === "REJECTED"
               ? "La solicitud anterior fue rechazada. Puedes volver a solicitar teletrabajo."
               : requestIsForToday
-                ? "Solicitud enviada a Talento Humano. Podras marcar cuando sea aprobada."
+                ? "Solicitud enviada a Talento Humano. Podrás marcar cuando sea aprobada."
                 : `Solicitud registrada para el ${request?.request_date}. Marca teletrabajo ese dia cuando este aprobada.`,
           );
           setErrorDetails("");
@@ -1237,7 +1282,7 @@ const AttendanceAction = () => {
         const persistedEndKm = response?.data?.odometer_end_km;
         const persistedEndPhoto = response?.data?.odometer_end_photo_drive_url || response?.data?.odometer_end_photo_drive_file_id;
         if (isOperationalClosure && activeOperationalUsesPersonalVehicle && (persistedEndKm === null || persistedEndKm === undefined || !persistedEndPhoto)) {
-          throw new Error("El cierre no confirmo el kilometraje o la fotografia final. Intenta nuevamente.");
+          throw new Error("El cierre no confirmó el kilometraje o la fotografía final. Intenta nuevamente.");
         }
         setStatus("success");
         setMessage(response.message || `${config.label} registrada correctamente.`);
@@ -1261,14 +1306,14 @@ const AttendanceAction = () => {
       if (backendCode === "LOCATION_ACCURACY_LOW" && !lowAccuracyRecoveryAttemptedRef.current) {
         lowAccuracyRecoveryAttemptedRef.current = true;
         setStatus("geolocating");
-        setMessage("La precision GPS fue insuficiente. Buscando una lectura mas precisa.");
+        setMessage("La precisión GPS fue insuficiente. Buscando una lectura más precisa.");
         setErrorDetails(backendMessage || "Reintentando con una nueva lectura GPS sin usar cache reciente.");
 
         try {
           const refreshedLoc = await withTimeout(
             getLocationForAction({ forceRefresh: true }),
             30000,
-            "El GPS no logro mejorar la precision a tiempo. Reintenta en una zona con mejor senal."
+            "El GPS no logró mejorar la precisión a tiempo. Reintenta en una zona con mejor señal."
           );
 
           if (refreshedLoc?.accuracy && currentLoc?.accuracy && refreshedLoc.accuracy >= currentLoc.accuracy) {
@@ -1278,7 +1323,7 @@ const AttendanceAction = () => {
           }
 
           setStatus("processing");
-          setMessage("Ubicacion actualizada. Reintentando marcacion.");
+          setMessage("Ubicación actualizada. Reintentando marcación.");
           setErrorDetails("");
           const retryResponse = await config.fn(
             refreshedLoc,
@@ -1339,7 +1384,7 @@ const AttendanceAction = () => {
         return;
       }
 
-      const info = getAttendanceErrorInfo(finalError, "No se pudo completar la marcacion.", "error");
+      const info = getAttendanceErrorInfo(finalError, "No se pudo completar la marcación.", "error");
       setStatus("error");
       setMessage(`No se pudo registrar la ${config.label.toLowerCase()}.`);
       setErrorDetails(info.message || "Error desconocido");
@@ -1387,7 +1432,7 @@ const AttendanceAction = () => {
         await handleConfirmMark(currentLoc, intentAt);
       } catch (err) {
         if (!cancelled) {
-          const info = getAttendanceErrorInfo(err, "No se pudo obtener la ubicacion.", "error");
+          const info = getAttendanceErrorInfo(err, "No se pudo obtener la ubicación.", "error");
           setStatus("error");
           setMessage("No se pudo obtener tu ubicación.");
           setErrorDetails(info.message || "Error desconocido");
@@ -1509,6 +1554,11 @@ const AttendanceAction = () => {
   }, [actionParams.returnUrl, lateJustificationReason, navigate, showToast, todayAttendance?.date]);
 
 
+  const rememberTypedEntries = () => {
+    if (operationalVisitType === "otra") rememberRecentEntry("destination", operationalDestination);
+    if (!manualClientId) rememberRecentEntry("prospect", manualProspectName);
+  };
+
   const handleManualClientSubmit = () => {
     setManualStepError("");
     if (requiresOperationalStep) {
@@ -1554,6 +1604,7 @@ const AttendanceAction = () => {
           setManualStepError(destinationCheck.error);
           return;
         }
+        rememberTypedEntries();
       }
       if (operationalPhase === "end" || operationalPhase === "close") {
         const vehicleClosureCheck = validateOperationalVehicleClosure({
@@ -1579,9 +1630,10 @@ const AttendanceAction = () => {
       return;
     }
     if (!manualReason.trim()) {
-      setManualStepError("El motivo es obligatorio para registrar esta marcacion.");
+      setManualStepError("El motivo es obligatorio para registrar esta marcación.");
       return;
     }
+    rememberTypedEntries();
     setManualSubmitNonce(Date.now());
   };
 
@@ -1590,848 +1642,683 @@ const AttendanceAction = () => {
     setManualPostVisitAction(nextAction);
   };
 
+  const goHome = () => navigate("/dashboard");
+
   if (shortcutIntentKey && !effectiveActionKey && status !== "error") {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-sky-50 to-white p-4">
-        <Card className="max-w-md w-full text-center py-10">
-          <FiLoader className="mx-auto text-sky-500 text-5xl mb-4 animate-spin" />
-          <h2 className="text-xl font-bold text-gray-800 mb-2">Preparando atajo</h2>
-          <p className="text-gray-600">
-            Validando el siguiente paso correcto de tu asistencia.
-          </p>
-        </Card>
-      </div>
+      <CenteredState icon={FiLoader} tone="sky" title="Preparando atajo">
+        <p className="mt-2 text-sm text-slate-600">Validando el siguiente paso correcto de tu asistencia.</p>
+      </CenteredState>
     );
   }
 
   if (compatibilityPrompt && config) {
+    const originalLabel = ACTION_MAP[compatibilityPrompt.originalAction]?.label || "Otro paso";
+    const remappedLabel = ACTION_MAP[compatibilityPrompt.remappedAction]?.label || config.label;
     return (
-      <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-sky-50 to-white p-4">
-        <Card className="max-w-xl w-full py-8 px-6">
-          <h2 className="text-xl font-bold text-gray-800 mb-2">Atajo actualizado</h2>
-          <p className="text-sm text-gray-600 mb-3">{compatibilityPrompt.message}</p>
-          <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 mb-6">
-            Atajo solicitado: <strong>{compatibilityPrompt.originalAction}</strong><br />
-            Paso correcto de hoy: <strong>{compatibilityPrompt.remappedAction}</strong>
+      <ActionScreen
+        title="Atajo actualizado"
+        subtitle={compatibilityPrompt.message}
+        icon={FiRefreshCw}
+        footer={(
+          <ActionFooter
+            primaryLabel={`Continuar con ${remappedLabel}`}
+            primaryIcon={FiArrowRight}
+            onPrimary={() => setCompatibilityPrompt(null)}
+            onCancel={goHome}
+          />
+        )}
+      >
+        <StepCard icon={FiRefreshCw} tone="bg-amber-50 text-amber-600" title="Tu paso de hoy cambió">
+          <div className="grid gap-2 text-sm">
+            <p className="flex flex-col gap-0.5 rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 sm:flex-row sm:justify-between">
+              <span className="text-slate-600">Atajo que abriste</span>
+              <span className="font-semibold text-slate-800">{originalLabel}</span>
+            </p>
+            <p className="flex flex-col gap-0.5 rounded-2xl border border-blue-200 bg-blue-50 px-3.5 py-2.5 sm:flex-row sm:justify-between">
+              <span className="text-blue-800">Paso correcto ahora</span>
+              <span className="font-semibold text-blue-900">{remappedLabel}</span>
+            </p>
           </div>
-          <div className="flex gap-3">
-            <Button
-              onClick={() => setCompatibilityPrompt(null)}
-              variant="primary"
-            >
-              Continuar con el paso correcto
-            </Button>
-            <Button onClick={() => navigate("/dashboard")} variant="ghost">
-              Cancelar
-            </Button>
-          </div>
-        </Card>
-      </div>
+        </StepCard>
+      </ActionScreen>
     );
   }
 
   if (shouldPromptExitConfirmation) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-sky-50 to-white p-4">
-        <Card className="max-w-md w-full py-8 px-6">
-          <h2 className="text-xl font-bold text-gray-800 mb-2">Confirmar salida</h2>
-          <p className="text-sm text-gray-600 mb-6">
-            ¿Confirmas que deseas registrar tu <strong>salida final</strong> de hoy? Esta acción cerrará tu jornada.
+      <ActionScreen
+        title="Confirmar salida final"
+        subtitle="Esta marcación cierra tu jornada de hoy."
+        icon={FiLogOut}
+        footer={(
+          <ActionFooter
+            primaryLabel="Sí, registrar salida"
+            primaryIcon={FiLogOut}
+            onPrimary={() => setExitConfirmAccepted(true)}
+            onCancel={goHome}
+          />
+        )}
+      >
+        <StepCard icon={FiClock} tone="bg-amber-50 text-amber-600" title="Antes de salir">
+          <p className="text-sm text-slate-600">
+            Si todavía tienes una visita o una salida operacional abierta, ciérrala primero desde tu asistencia.
+            Después de registrar la salida final ya no podrás marcar otra acción hoy.
           </p>
-          <div className="flex gap-3">
-            <Button onClick={() => setExitConfirmAccepted(true)} variant="danger">
-              Sí, registrar salida
-            </Button>
-            <Button onClick={() => navigate("/dashboard")} variant="ghost">
-              Cancelar
-            </Button>
-          </div>
-        </Card>
-      </div>
+        </StepCard>
+      </ActionScreen>
     );
   }
 
   if (shouldShowPendingEntryRegularization) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-sky-50 to-white p-4">
-        <Card className="max-w-lg w-full py-8 px-6">
-          <h2 className="text-xl font-bold text-gray-800 mb-2">Entrada pendiente de regularización</h2>
-          <p className="text-sm text-gray-600 mb-6">
-            Tu entrada de hoy ya fue enviada a Talento Humano para revisión. No necesitas registrar otra acción desde este atajo.
-          </p>
-          <Button onClick={() => navigate("/dashboard")} variant="primary">
-            Volver al dashboard
-          </Button>
-        </Card>
-      </div>
+      <CenteredState icon={FiClock} tone="amber" title="Entrada en revisión">
+        <p className="mt-2 text-sm text-slate-600">
+          Tu entrada de hoy ya fue enviada a Talento Humano. No necesitas registrar otra acción desde este atajo.
+        </p>
+        <button type="button" onClick={goHome} className={`${PRIMARY_BTN_CLASS} mt-6`}>Volver al inicio</button>
+      </CenteredState>
     );
   }
 
-  if (shouldOfferEntryRegularization) {
+  if (shouldOfferEntryRegularization || shouldOfferLateJustification) {
+    const isRegularization = shouldOfferEntryRegularization;
+    const value = isRegularization ? entryRegularizationReason : lateJustificationReason;
+    const loading = isRegularization ? entryRegularizationLoading : lateJustificationLoading;
+    const remaining = Math.max(0, 8 - value.trim().length);
     return (
-      <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-sky-50 to-white p-4">
-        <Card className="max-w-lg w-full py-8 px-6">
-          <h2 className="text-xl font-bold text-gray-800 mb-2">Solicitar regularización de entrada</h2>
-          <p className="text-sm text-gray-600 mb-4">
-            La hora límite para marcar entrada hoy ya pasó. Desde aquí puedes enviar la solicitud formal a Talento Humano.
-          </p>
-          <textarea
-            value={entryRegularizationReason}
-            onChange={(e) => setEntryRegularizationReason(e.target.value)}
-            placeholder="Describe el motivo con al menos 8 caracteres"
-            className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 mb-4 min-h-[110px]"
+      <ActionScreen
+        title={isRegularization ? "Solicitar regularización de entrada" : "Justificar atraso"}
+        subtitle={isRegularization
+          ? "La hora límite para marcar entrada hoy ya pasó. Envía el motivo a Talento Humano."
+          : "Tu entrada se registró con atraso. Envía la justificación de hoy."}
+        icon={FiEdit3}
+        footer={(
+          <ActionFooter
+            error={manualStepError}
+            primaryLabel={loading ? "Enviando…" : (isRegularization ? "Enviar a Talento Humano" : "Registrar justificación")}
+            primaryIcon={FiSend}
+            primaryDisabled={loading}
+            onPrimary={isRegularization ? handleEntryRegularizationSubmit : handleLateJustificationSubmit}
+            onCancel={goHome}
           />
-          {manualStepError ? (
-            <p className="text-sm text-red-600 mb-4">{manualStepError}</p>
-          ) : null}
-          <div className="flex gap-3">
-            <Button onClick={handleEntryRegularizationSubmit} variant="primary" disabled={entryRegularizationLoading}>
-              {entryRegularizationLoading ? "Enviando..." : "Enviar a Talento Humano"}
-            </Button>
-            <Button onClick={() => navigate("/dashboard")} variant="ghost">
-              Cancelar
-            </Button>
-          </div>
-        </Card>
-      </div>
-    );
-  }
-
-  if (shouldOfferLateJustification) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-sky-50 to-white p-4">
-        <Card className="max-w-lg w-full py-8 px-6">
-          <h2 className="text-xl font-bold text-gray-800 mb-2">Justificar atraso</h2>
-          <p className="text-sm text-gray-600 mb-4">
-            Tu entrada ya fue registrada con atraso. Desde este atajo puedes enviar la justificación formal de hoy.
-          </p>
-          <textarea
-            value={lateJustificationReason}
-            onChange={(e) => setLateJustificationReason(e.target.value)}
-            placeholder="Describe la justificación con al menos 8 caracteres"
-            className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 mb-4 min-h-[110px]"
-          />
-          {manualStepError ? (
-            <p className="text-sm text-red-600 mb-4">{manualStepError}</p>
-          ) : null}
-          <div className="flex gap-3">
-            <Button onClick={handleLateJustificationSubmit} variant="primary" disabled={lateJustificationLoading}>
-              {lateJustificationLoading ? "Enviando..." : "Registrar justificación"}
-            </Button>
-            <Button onClick={() => navigate("/dashboard")} variant="ghost">
-              Cancelar
-            </Button>
-          </div>
-        </Card>
-      </div>
+        )}
+      >
+        <StepCard icon={FiEdit3} tone="bg-indigo-50 text-indigo-600" title="Motivo">
+          <Field label="Describe lo ocurrido" hint={remaining > 0 ? `Faltan ${remaining} caracteres como mínimo.` : "Listo para enviar."}>
+            <textarea
+              value={value}
+              onChange={(e) => (isRegularization ? setEntryRegularizationReason : setLateJustificationReason)(e.target.value)}
+              rows={4}
+              placeholder="Ejemplo: tráfico por cierre de vía en la panamericana"
+              className={`${INPUT_CLASS} min-h-[120px]`}
+            />
+          </Field>
+        </StepCard>
+      </ActionScreen>
     );
   }
 
   if (!config && status !== "error") {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-sky-50 to-white p-4">
-        <Card className="max-w-md w-full text-center py-10">
-          <FiAlertCircle className="mx-auto text-red-500 text-5xl mb-4" />
-          <h2 className="text-xl font-bold text-gray-800 mb-2">Acción no válida</h2>
-          <p className="text-gray-600 mb-6">La ruta de asistencia solicitada no existe.</p>
-          <Button onClick={() => navigate("/dashboard")} variant="primary">Volver al Dashboard</Button>
-        </Card>
-      </div>
+      <CenteredState icon={FiAlertCircle} tone="rose" title="Acción no válida">
+        <p className="mt-2 text-sm text-slate-600">El atajo de asistencia que abriste no existe. Vuelve al inicio y marca desde tu asistencia.</p>
+        <button type="button" onClick={goHome} className={`${PRIMARY_BTN_CLASS} mt-6`}>Volver al inicio</button>
+      </CenteredState>
     );
   }
 
   if (needsPostVisitDecisionStep) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-sky-50 to-white p-4">
-        <Card className="max-w-xl w-full py-8 px-6">
-          <h2 className="text-xl font-bold text-gray-800 mb-2">
-            Salida cliente: siguiente paso
-          </h2>
-          <p className="text-sm text-gray-500 mb-6">
-            Selecciona que ocurrira despues de cerrar la visita.
-          </p>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Button
+      <ActionScreen title="Salida del cliente" subtitle="Elige qué sigue después de cerrar la visita." icon={FiLogOut}>
+        <StepCard icon={FiArrowRight} tone="bg-blue-50 text-blue-600" title="¿Qué haces ahora?">
+          <div className="grid gap-2">
+            <ChoiceCard
+              icon={FiNavigation}
+              title="Continuar operación"
+              helper="Mantiene la salida abierta para visitar otro cliente o destino."
               onClick={() => handlePostVisitDecision("continue_operation")}
-              variant="primary"
-              className="min-h-[96px] flex-col items-start justify-center text-left"
-            >
-              <span className="font-semibold">Continuar operacion</span>
-              <span className="text-xs opacity-90">Mantiene el viaje abierto para otro cliente.</span>
-            </Button>
-            <Button
+            />
+            <ChoiceCard
+              icon={FiCornerDownLeft}
+              title="Iniciar retorno"
+              helper="Pasa la salida a regreso hacia la oficina."
               onClick={() => handlePostVisitDecision("return_to_office")}
-              variant="secondary"
-              className="min-h-[96px] flex-col items-start justify-center text-left"
-            >
-              <span className="font-semibold">Iniciar retorno</span>
-              <span className="text-xs opacity-90">Cambia el viaje a estado de regreso.</span>
-            </Button>
+            />
           </div>
-          <p className="mt-3 text-xs text-slate-500">
-            ¿Ya terminaste la jornada aqui? Usa el atajo "Cierre viaje" por separado cuando estes listo para cerrar.
+          <p className="text-xs text-slate-600">
+            ¿Terminaste la jornada aquí? Usa el atajo "Cierre de viaje" cuando estés listo para cerrar.
           </p>
-
-          <Button onClick={() => navigate("/dashboard")} variant="ghost" className="mt-6">
-            Cancelar
-          </Button>
-        </Card>
-      </div>
+        </StepCard>
+        <button type="button" onClick={goHome} className={SECONDARY_BTN_CLASS}>Cancelar</button>
+      </ActionScreen>
     );
   }
 
+  const renderScheduledClientCards = () => (
+    <div className="grid gap-2">
+      {scheduledClientsToday.map((client) => {
+        const active = String(manualClientId) === String(client.id);
+        const name = String(
+          client?.commercial_name || client?.business_name || client?.name || client?.nombre || `Cliente #${client.id}`
+        ).trim();
+        const city = String(client?.city || client?.ciudad || "").trim();
+        const isVisitedToday = String(client?.visit_status || "").trim().toLowerCase() === "visited";
+        return (
+          <ChoiceCard
+            key={client.id}
+            active={active}
+            muted={isVisitedToday}
+            icon={FiCalendar}
+            title={name}
+            helper={isVisitedToday ? `${city ? `${city} · ` : ""}Ya visitado hoy: elígelo solo si es una re-visita.` : (city || "Sin ciudad registrada")}
+            badge={isVisitedToday ? (
+              <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-700">Visitado</span>
+            ) : null}
+            onClick={() => {
+              setManualClientId(String(client.id));
+              setManualProspectName("");
+              setOperationalDestinationCity(getClientCity(client));
+              setManualStepError("");
+            }}
+          />
+        );
+      })}
+    </div>
+  );
+
+  const renderClientSearch = () => (
+    <SearchableSelect
+      label="Buscar cliente"
+      ariaLabel="Buscar cliente"
+      loading={loadingClients}
+      disabled={loadingClients}
+      options={availableClients.map((client) => ({
+        value: String(client.id),
+        label: String(client?.commercial_name || client?.business_name || client?.name || client?.nombre || client?.razon_social || `Cliente #${client.id}`).trim(),
+        description: [
+          getClientCity(client),
+          `N.º ${client.id}`,
+          (client?.scheduled_info?.is_planned_commercial || client?.scheduled_info?.is_planned_technical || client?.scheduled_info?.is_planned) ? "Programado hoy" : "",
+        ].filter(Boolean).join(" · "),
+        keywords: String(client?.razon_social || client?.business_name || ""),
+      }))}
+      value={manualClientId}
+      onChange={(id) => {
+        setManualClientId(id);
+        setManualStepError("");
+        if (id) {
+          const resolvedClient = availableClients.find((client) => String(client.id) === String(id));
+          setManualProspectName("");
+          setOperationalDestinationCity(getClientCity(resolvedClient));
+        } else {
+          setOperationalDestinationCity("");
+        }
+      }}
+      placeholder="Nombre, ciudad o número del cliente"
+      emptyText="No hay clientes con ese nombre. Usa Prospecto si es nuevo."
+    />
+  );
+
+  const renderLoadingClients = () => (
+    <div className="grid gap-2" aria-hidden="true">
+      {[0, 1, 2].map((i) => <div key={i} className="h-14 animate-pulse rounded-2xl bg-slate-100" />)}
+    </div>
+  );
+
   if (needsManualClientStep && manualSubmitNonce === 0) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-sky-50 to-white p-4">
-        <Card className="max-w-xl w-full py-8 px-6">
-          <h2 className="text-xl font-bold text-gray-800 mb-2">
-            {config?.label}: selecciona cliente y motivo
-          </h2>
-          <p className="text-sm text-gray-500 mb-6">
-            Este atajo requiere identificar el cliente para completar la marcacion.
-          </p>
-
-          {!loadingClients && scheduledClientsToday.length > 0 ? (
-            <>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Cliente de tu cronograma
-              </label>
-              {/* Tarjetas tocables en vez de un <select> nativo -- mas visual
-                  e interactivo en movil (mismo criterio que AttendanceWidget). */}
-              <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {scheduledClientsToday.map((client) => {
-                  const active = String(manualClientId) === String(client.id);
-                  const name = String(
-                    client?.commercial_name || client?.business_name || client?.name || client?.nombre || `Cliente #${client.id}`
-                  ).trim();
-                  const city = String(client?.city || client?.ciudad || "").trim();
-                  const isVisitedToday = String(client?.visit_status || "").trim().toLowerCase() === "visited";
-                  return (
-                    <button
-                      key={client.id}
-                      type="button"
-                      onClick={() => {
-                        setManualClientId(String(client.id));
-                        setManualProspectName("");
-                        setOperationalDestinationCity(getClientCity(client));
-                      }}
-                      aria-pressed={active}
-                      className={`rounded-md border px-3 py-2.5 text-left transition ${
-                        active
-                          ? "border-primary bg-primary/10"
-                          : isVisitedToday
-                            ? "border-gray-200 bg-gray-50 opacity-70 hover:opacity-100"
-                            : "border-gray-300 bg-white hover:border-primary/60"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="truncate text-sm font-semibold text-gray-800">{name}</p>
-                        {isVisitedToday ? (
-                          <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-700">
-                            Visitado
-                          </span>
-                        ) : null}
-                      </div>
-                      {city ? <p className="mt-0.5 text-xs text-gray-500">{city}</p> : null}
-                      {isVisitedToday ? (
-                        <p className="mt-1.5 text-xs font-medium text-emerald-600">
-                          Ya visitado hoy. Selecciona si necesitas una re-visita.
-                        </p>
-                      ) : null}
-                    </button>
-                  );
-                })}
-              </div>
-            </>
-          ) : (
-            <>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Buscar cliente por coincidencia
-              </label>
-              <input
-                type="text"
-                value={manualClientSearch}
-                list="attendance-shortcut-clients-list"
-                onChange={(e) => {
-                  const value = e.target.value;
-                  setManualClientSearch(value);
-                  const resolvedId = resolveClientIdFromSearch(value);
-                  setManualClientId(resolvedId);
-                  if (resolvedId) {
-                    const resolvedClient = availableClients.find((client) => String(client.id) === String(resolvedId));
-                    setManualProspectName("");
-                    setOperationalDestinationCity(getClientCity(resolvedClient));
-                  } else if (!value.trim()) {
-                    setOperationalDestinationCity("");
-                  }
-                }}
-                placeholder={loadingClients ? "Cargando clientes..." : "Escribe nombre, ciudad o ID del cliente"}
-                className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 mb-2"
-                disabled={loadingClients}
-              />
-              <datalist id="attendance-shortcut-clients-list">
-                {filteredClients.map((client) => (
-                  <option key={client.id} value={buildClientDisplayLabel(client)}>{buildClientDisplayLabel(client)}</option>
-                ))}
-              </datalist>
-              {manualClientId ? (
-                <p className="mb-4 text-xs font-medium text-emerald-700">
-                  Cliente seleccionado: #{manualClientId}
-                </p>
-              ) : (
-                <p className="mb-4 text-xs text-gray-500">
-                  {loadingClients ? "Cargando clientes..." : "Selecciona una coincidencia de la lista sugerida."}
-                </p>
-              )}
-            </>
-          )}
-
-          <label className="block text-sm font-medium text-gray-700 mb-2">
-            O prospecto manual (si no existe en la lista)
-          </label>
-          <input
-            type="text"
-            value={manualProspectName}
-            onChange={(e) => {
-              setManualProspectName(e.target.value);
-              if (e.target.value.trim()) {
+      <ActionScreen
+        title={config?.label || "Visita a cliente"}
+        subtitle="Indica a qué cliente vas y el motivo de la visita."
+        icon={FiUsers}
+        footer={(
+          <ActionFooter
+            error={manualStepError}
+            primaryLabel="Registrar visita"
+            onPrimary={handleManualClientSubmit}
+            onCancel={goHome}
+          />
+        )}
+      >
+        <StepCard icon={FiCalendar} tone="bg-blue-50 text-blue-600" title="Cliente" subtitle="Paso 1">
+          {loadingClients ? renderLoadingClients() : scheduledClientsToday.length > 0 ? renderScheduledClientCards() : renderClientSearch()}
+          <SearchableSelect
+            label="¿No está en la lista? Escribe el prospecto"
+            options={recentEntryOptions("prospect")}
+            inputValue={manualProspectName}
+            onInputChange={(text) => {
+              setManualProspectName(text);
+              if (text.trim()) {
                 setManualClientId("");
-                setManualClientSearch("");
               }
             }}
-            placeholder="Nombre de prospecto"
-            className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 mb-4"
+            onSelect={(option) => {
+              setManualProspectName(option.value);
+              setManualClientId("");
+            }}
+            placeholder="Nombre del prospecto"
           />
+        </StepCard>
 
-          <div className="mb-4">
-            {renderOperationalCityField({ value: operationalDestinationCity, onChange: setOperationalDestinationCity })}
-            {manualClientId ? (
-              <p className="mt-1 text-xs text-gray-500">
-                Puedes mantener la ciudad del cliente o cambiarla si la visita continua en otra ciudad.
-              </p>
-            ) : null}
-          </div>
-
-          <label className="block text-sm font-medium text-gray-700 mb-2">
-            Motivo (obligatorio)
-          </label>
-          <input
-            type="text"
-            value={manualReason}
-            onChange={(e) => setManualReason(e.target.value)}
-            placeholder="Ejemplo: visita por emergencia"
-            className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 mb-4"
-          />
-
-          {manualStepError ? (
-            <p className="text-sm text-red-600 mb-4">{manualStepError}</p>
+        <StepCard icon={FiMapPin} tone="bg-sky-50 text-sky-600" title="Ciudad y motivo" subtitle="Paso 2">
+          {renderOperationalCityField({ value: operationalDestinationCity, onChange: setOperationalDestinationCity })}
+          {manualClientId ? (
+            <p className="-mt-1 text-xs text-slate-600">Puedes cambiar la ciudad si la visita es en otra sede.</p>
           ) : null}
-
-          <div className="flex gap-3">
-            <Button onClick={handleManualClientSubmit} variant="primary">
-              Continuar y registrar
-            </Button>
-            <Button onClick={() => navigate("/dashboard")} variant="ghost">
-              Cancelar
-            </Button>
-          </div>
-        </Card>
-      </div>
+          <Field label="Motivo (obligatorio)" hint="Toca una opción o escribe el motivo.">
+            <QuickChoiceChips ariaLabel="Motivos frecuentes" options={QUICK_VISIT_REASONS} value={manualReason} onPick={setManualReason} />
+            <input
+              type="text"
+              value={manualReason}
+              enterKeyHint="done"
+              autoCapitalize="sentences"
+              onChange={(e) => setManualReason(e.target.value)}
+              placeholder="Otro motivo"
+              className={`${INPUT_CLASS} mt-1`}
+            />
+          </Field>
+        </StepCard>
+      </ActionScreen>
     );
   }
 
   if (requiresOperationalStep && manualSubmitNonce === 0) {
     const requiresVehicleClosure = operationalPhase !== "start" && activeOperationalUsesPersonalVehicle;
-    const vehicleBadgeText = operationalPhase === "start"
-      ? "Define si la salida sera en vehiculo personal."
-      : (requiresVehicleClosure ? "Esta salida activa requiere kilometraje final y foto." : "Esta salida no requiere control de kilometraje.");
+    const isStart = operationalPhase === "start";
+    const isTeleworkStart = isStart && isTeleworkCategory(operationalCategory);
+    const isExitStart = isStart && isOperationalExitCategory(operationalCategory);
+    const selectedClientLacksCity = operationalVisitType === "cronograma" && Boolean(manualClientId)
+      && !String(selectedOperationalClient?.city || selectedOperationalClient?.ciudad || selectedOperationalClient?.shipping_city || "").trim();
+    const title = isStart
+      ? (isTeleworkStart ? "Registrar teletrabajo" : "Registrar salida")
+      : (activeOperationalIsTelework ? "Finalizar teletrabajo" : "Cerrar salida operacional");
+    const subtitle = isStart
+      ? (isTeleworkStart
+        ? "Registra tu jornada remota con la ciudad desde la que trabajas."
+        : "Elige el tipo de salida, el destino y cómo te movilizas.")
+      : (activeOperationalIsTelework
+        ? "Confirma el cierre de tu jornada remota."
+        : "Completa el cierre de la salida operacional activa.");
+    const primaryLabel = activeOperationalIsTelework
+      ? "Finalizar teletrabajo"
+      : isTeleworkStart
+        ? (teleworkRequestMode === "approved" && selectedTeleworkRequest ? "Registrar teletrabajo" : "Solicitar teletrabajo")
+        : isStart ? "Registrar salida" : "Registrar cierre";
+    let stepNumber = 0;
+    const nextStep = () => `Paso ${++stepNumber}`;
 
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#F9FAFB] p-4">
-        <Card className="w-full max-w-2xl overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white p-0 shadow-[0_15px_35px_rgba(15,23,42,0.08)]">
-          <div className="border-b border-sky-100 bg-gradient-to-br from-sky-50 via-white to-indigo-50 px-4 py-5 sm:px-6">
-            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-sky-700">Asistencia</p>
-            <h2 className="mt-1 text-xl font-semibold text-slate-900 sm:text-2xl">
-              {operationalPhase === "start"
-                ? (isTeleworkCategory(operationalCategory) ? "Registrar teletrabajo" : "Registrar salida o visita")
-                : (activeOperationalIsTelework ? "Finalizar teletrabajo" : "Cerrar salida o visita")}
-            </h2>
-            <p className="mt-2 text-sm leading-6 text-slate-600">
-              {operationalPhase === "start"
-                ? (isTeleworkCategory(operationalCategory)
-                  ? "Registra una jornada remota con la ciudad desde la que trabajaras."
-                  : "Selecciona si iniciaras una salida operacional o una jornada de teletrabajo.")
-                : (activeOperationalIsTelework
-                  ? "Confirma el cierre de tu jornada remota."
-                  : "Completa el cierre de la salida operacional activa.")}
-            </p>
-          </div>
+      <ActionScreen
+        title={title}
+        subtitle={subtitle}
+        icon={isTeleworkStart || activeOperationalIsTelework ? FiHome : FiNavigation}
+        accents={[FiMapPin]}
+        footer={(
+          <ActionFooter
+            error={manualStepError}
+            primaryLabel={primaryLabel}
+            primaryIcon={isTeleworkStart && teleworkRequestMode !== "approved" ? FiSend : FiCheckCircle}
+            onPrimary={handleManualClientSubmit}
+            onCancel={goHome}
+          />
+        )}
+      >
+        {isStart ? (
+          <>
+            <StepCard icon={FiBriefcase} tone="bg-blue-50 text-blue-600" title="Tipo de salida" subtitle={nextStep()}>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {OPERATIONAL_CATEGORY_OPTIONS.map((option) => (
+                  <ChoiceCard
+                    key={option.value}
+                    icon={CATEGORY_ICONS[option.value] || FiBriefcase}
+                    active={operationalCategory === option.value}
+                    title={option.label}
+                    helper={option.helper}
+                    onClick={() => {
+                      setOperationalCategory(option.value);
+                      setManualStepError("");
+                      if (option.value === "teletrabajo") {
+                        setUsesPersonalVehicle("no");
+                      } else {
+                        setSelectedTeleworkRequestId("");
+                      }
+                    }}
+                  />
+                ))}
+              </div>
+            </StepCard>
 
-          <div className="space-y-5 px-4 py-5 sm:px-6 sm:py-6">
-            {operationalPhase === "start" ? (
-              <>
-                <div className="flex flex-col gap-2">
-                  <span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Tipo de salida</span>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    {OPERATIONAL_CATEGORY_OPTIONS.map((option) => (
-                      <button
-                        key={option.value}
-                        type="button"
-                        onClick={() => {
-                          setOperationalCategory(option.value);
-                          setManualStepError("");
-                          if (option.value === "teletrabajo") {
-                            setUsesPersonalVehicle("no");
-                          } else {
-                            setSelectedTeleworkRequestId("");
-                          }
-                        }}
-                        aria-pressed={operationalCategory === option.value}
-                        className={`min-h-[64px] rounded-2xl border px-3 py-2.5 text-left transition active:scale-[0.97] ${operationalCategory === option.value ? "border-[#2563EB] bg-[#DBEAFE] text-[#1D4ED8]" : "border-slate-200 bg-white text-slate-700 hover:border-slate-300"}`}
-                      >
-                        <span className="block text-sm font-semibold">{option.label}</span>
-                        <span className="mt-0.5 block text-xs font-normal opacity-75">{option.helper}</span>
-                      </button>
-                    ))}
-                  </div>
+            {isExitStart ? (
+              <StepCard icon={FiMapPin} tone="bg-sky-50 text-sky-600" title="¿A dónde vas?" subtitle={nextStep()}>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  {OPERATIONAL_VISIT_TYPE_OPTIONS.map((option) => (
+                    <ChoiceCard
+                      key={option.value}
+                      icon={VISIT_TYPE_ICONS[option.value] || FiMapPin}
+                      active={operationalVisitType === option.value}
+                      title={option.label}
+                      helper={option.helper}
+                      onClick={() => {
+                        setOperationalVisitType(option.value);
+                        setManualStepError("");
+                      }}
+                    />
+                  ))}
                 </div>
 
-                {isOperationalExitCategory(operationalCategory) ? (
-                  <div className="grid gap-4 rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                    <div>
-                      <p className="mb-2 text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Tipo de visita</p>
-                      <div className="grid gap-2 sm:grid-cols-3">
-                        {OPERATIONAL_VISIT_TYPE_OPTIONS.map((option) => (
-                          <button
-                            key={option.value}
-                            type="button"
-                            onClick={() => setOperationalVisitType(option.value)}
-                            aria-pressed={operationalVisitType === option.value}
-                            className={`rounded-xl border px-3 py-2 text-left transition ${operationalVisitType === option.value ? "border-sky-500 bg-sky-50 text-sky-900" : "border-slate-200 bg-white text-slate-700 hover:border-sky-300"}`}
-                          >
-                            <p className="text-xs font-semibold">{option.label}</p>
-                            <p className="text-xs text-slate-500">{option.helper}</p>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    {operationalVisitType === "cronograma" ? (
+                {operationalVisitType === "cronograma" ? (
+                  <div className="space-y-3 border-t border-slate-100 pt-3">
+                    {loadingClients ? renderLoadingClients() : scheduledClientsToday.length > 0 ? (
                       <>
-                        <label className="flex flex-col gap-2">
-                          <span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Cliente de cronograma</span>
-                          <input
-                            type="text"
-                            value={manualClientSearch}
-                            list="attendance-operational-clients-list"
-                            onChange={(e) => {
-                              const value = e.target.value;
-                              setManualClientSearch(value);
-                              setManualClientId(resolveClientIdFromSearch(value));
-                              setManualProspectName("");
-                            }}
-                            placeholder={loadingClients ? "Cargando clientes..." : "Busca nombre, ciudad o ID"}
-                            className="min-h-[44px] rounded-2xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus-visible:border-[#2563EB] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-200"
-                            disabled={loadingClients}
-                          />
-                          <datalist id="attendance-operational-clients-list">
-                            {filteredClients.map((client) => (
-                              <option key={client.id} value={buildClientDisplayLabel(client)}>{buildClientDisplayLabel(client)}</option>
-                            ))}
-                          </datalist>
-                        </label>
+                        <p className={LABEL_CLASS}>Clientes de tu cronograma de hoy</p>
+                        {renderScheduledClientCards()}
                       </>
-                    ) : null}
-
-                    {operationalVisitType === "prospecto" ? (
+                    ) : (
                       <>
-                        <label className="flex flex-col gap-2">
-                          <span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Prospecto</span>
-                          <input
-                            type="text"
-                            value={manualProspectName}
-                            onChange={(e) => {
-                              setManualProspectName(e.target.value);
-                              setManualClientId("");
-                            }}
-                            placeholder="Nombre del prospecto"
-                            className="min-h-[44px] rounded-2xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus-visible:border-[#2563EB] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-200"
-                          />
-                        </label>
-                        {renderOperationalCityField({ value: operationalDestinationCity, onChange: setOperationalDestinationCity })}
+                        <p className="rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800">
+                          No tienes clientes planificados hoy. Busca el cliente o usa "Prospecto" u "Otra gestión".
+                        </p>
+                        {renderClientSearch()}
                       </>
-                    ) : null}
-
-                    {operationalVisitType === "otra" ? (
-                      <>
-                        <label className="flex flex-col gap-2">
-                          <span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Destino</span>
-                          <input
-                            type="text"
-                            value={operationalDestination}
-                            onChange={(e) => setOperationalDestination(e.target.value)}
-                            placeholder="Banco Pichincha matriz, Ministerio de Trabajo o Proveedor ABC"
-                            className="min-h-[44px] rounded-2xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus-visible:border-[#2563EB] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-200"
-                          />
-                        </label>
-                        {renderOperationalCityField({ value: operationalDestinationCity, onChange: setOperationalDestinationCity })}
-                      </>
-                    ) : null}
-
+                    )}
+                    {selectedClientLacksCity
+                      ? renderOperationalCityField({ value: operationalDestinationCity, onChange: setOperationalDestinationCity })
+                      : null}
                   </div>
                 ) : null}
 
-                {operationalCategory === "teletrabajo" ? (
-                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4">
-                    <p className="mb-1 text-sm font-semibold text-emerald-900">Jornada remota</p>
-                    <p className="mb-4 text-xs leading-5 text-emerald-800">Primero elige una solicitud aprobada para hoy. Si aun no tienes una, puedes crear la solicitud en la parte inferior.</p>
+                {operationalVisitType === "prospecto" ? (
+                  <div className="space-y-3 border-t border-slate-100 pt-3">
+                    <SearchableSelect
+                      label="Prospecto"
+                      options={recentEntryOptions("prospect")}
+                      inputValue={manualProspectName}
+                      onInputChange={(text) => {
+                        setManualProspectName(text);
+                        setManualClientId("");
+                      }}
+                      onSelect={(option) => {
+                        setManualProspectName(option.value);
+                        setManualClientId("");
+                      }}
+                      placeholder="Nombre del prospecto"
+                    />
+                    {renderOperationalCityField({ value: operationalDestinationCity, onChange: setOperationalDestinationCity })}
+                  </div>
+                ) : null}
 
-                    {teleworkRequestsLoading ? (
-                      <div className="rounded-xl border border-white/80 bg-white/80 px-3 py-3 text-sm text-emerald-900">
-                        Cargando solicitudes aprobadas...
-                      </div>
-                    ) : null}
+                {operationalVisitType === "otra" ? (
+                  <div className="space-y-3 border-t border-slate-100 pt-3">
+                    <SearchableSelect
+                      label="Destino"
+                      options={recentEntryOptions("destination")}
+                      inputValue={operationalDestination}
+                      onInputChange={setOperationalDestination}
+                      onSelect={(option) => setOperationalDestination(option.value)}
+                      placeholder="Banco Pichincha matriz, Ministerio de Trabajo…"
+                      hint="Te sugerimos los destinos que ya usaste en este teléfono."
+                    />
+                    {renderOperationalCityField({ value: operationalDestinationCity, onChange: setOperationalDestinationCity })}
+                  </div>
+                ) : null}
+              </StepCard>
+            ) : null}
 
-                    {!teleworkRequestsLoading && markableTeleworkRequests.length > 0 ? (
-                      <div className="mb-4 grid gap-2">
-                        <p className="text-xs font-semibold uppercase tracking-[0.08em] text-emerald-800">Aprobadas para marcar hoy</p>
-                        {markableTeleworkRequests.map((request) => {
-                          const active = teleworkRequestMode === "approved" && String(selectedTeleworkRequestId) === String(request.id);
-                          return (
-                            <button
-                              key={request.id}
-                              type="button"
-                              onClick={() => {
-                                setSelectedTeleworkRequestId(String(request.id));
-                                setTeleworkRequestMode("approved");
-                                setTeleworkRequestDate(String(request.request_date || "").slice(0, 10));
-                                setOperationalDestinationCity(String(request.city || ""));
-                                setOperationalDetail(String(request.reason || ""));
-                                setManualStepError("");
-                              }}
-                              className={`rounded-xl border px-4 py-3 text-left transition ${active ? "border-emerald-500 bg-white text-emerald-950 shadow-sm" : "border-emerald-100 bg-white/70 text-slate-700 hover:border-emerald-300"}`}
-                              aria-pressed={active}
-                            >
-                              <span className="block text-sm font-semibold">Teletrabajo · {request.city || "Sin ciudad"}</span>
-                              <span className="mt-1 block text-xs text-slate-500">Fecha: {String(request.request_date || "").slice(0, 10)}</span>
-                              {request.reason ? <span className="mt-1 block text-xs text-slate-500">Motivo: {request.reason}</span> : null}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    ) : null}
+            {isTeleworkStart ? (
+              <StepCard icon={FiHome} tone="bg-emerald-50 text-emerald-600" title="Jornada remota" subtitle={nextStep()}>
+                {teleworkRequestsLoading ? renderLoadingClients() : null}
 
-                    {!teleworkRequestsLoading && markableTeleworkRequests.length === 0 ? (
-                      <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-800">
-                        No tienes solicitudes aprobadas para marcar hoy.
-                      </div>
-                    ) : null}
-
-                    {!teleworkRequestsLoading && approvedTeleworkRequests.some((request) => String(request?.request_date || "").slice(0, 10) !== todayKey) ? (
-                      <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-800">
-                        Tienes solicitudes aprobadas para otra fecha. Solo se puede marcar la aprobada para hoy.
-                      </div>
-                    ) : null}
-
-                    <div className="mt-5 border-t border-emerald-200 pt-4">
-                      <button
-                        type="button"
+                {!teleworkRequestsLoading && markableTeleworkRequests.length > 0 ? (
+                  <div className="space-y-2">
+                    <p className={LABEL_CLASS}>Aprobadas para hoy</p>
+                    {markableTeleworkRequests.map((request) => (
+                      <ChoiceCard
+                        key={request.id}
+                        icon={FiCheckCircle}
+                        active={teleworkRequestMode === "approved" && String(selectedTeleworkRequestId) === String(request.id)}
+                        title={`Teletrabajo · ${request.city || "Sin ciudad"}`}
+                        helper={request.reason ? `Motivo: ${request.reason}` : `Fecha: ${String(request.request_date || "").slice(0, 10)}`}
                         onClick={() => {
-                          setTeleworkRequestMode("request");
-                          setSelectedTeleworkRequestId("");
-                          setOperationalDetail("");
+                          setSelectedTeleworkRequestId(String(request.id));
+                          setTeleworkRequestMode("approved");
+                          setTeleworkRequestDate(String(request.request_date || "").slice(0, 10));
+                          setOperationalDestinationCity(String(request.city || ""));
+                          setOperationalDetail(String(request.reason || ""));
                           setManualStepError("");
                         }}
-                        className={`mb-4 w-full rounded-xl border px-4 py-3 text-left transition ${teleworkRequestMode === "request" ? "border-emerald-500 bg-white text-emerald-950 shadow-sm" : "border-emerald-100 bg-white/70 text-slate-700 hover:border-emerald-300"}`}
-                        aria-pressed={teleworkRequestMode === "request"}
-                      >
-                        <span className="block text-sm font-semibold">Solicitar teletrabajo</span>
-                        <span className="mt-1 block text-xs text-slate-500">Usa esta opcion si todavia no tienes una solicitud aprobada para hoy.</span>
-                      </button>
-
-                      {teleworkRequestMode === "request" ? (
-                        <>
-                        <label className="mb-4 flex flex-col gap-2">
-                          <span className="text-xs font-semibold uppercase tracking-[0.08em] text-emerald-800">Fecha del teletrabajo</span>
-                          <input
-                            type="date"
-                            min={getLocalDateKey()}
-                            value={teleworkRequestDate}
-                            onChange={(event) => setTeleworkRequestDate(event.target.value)}
-                            className="min-h-[44px] rounded-2xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus-visible:border-[#2563EB] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-200"
-                          />
-                        </label>
-                        {renderOperationalCityField({ value: operationalDestinationCity, onChange: setOperationalDestinationCity })}
-                        <label className="mt-4 flex flex-col gap-2">
-                          <span className="text-xs font-semibold uppercase tracking-[0.08em] text-emerald-800">Motivo de la solicitud <span className="font-normal normal-case">(opcional)</span></span>
-                          <textarea
-                            value={operationalDetail}
-                            onChange={(event) => setOperationalDetail(event.target.value)}
-                            rows={2}
-                            placeholder="Indica el motivo de la jornada remota"
-                            className="rounded-2xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus-visible:border-[#2563EB] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-200"
-                          />
-                        </label>
-                        </>
-                      ) : null}
-                    </div>
-
-                    {teleworkRequestMode === "approved" && selectedTeleworkRequest ? (
-                      <div className="rounded-xl border border-white/80 bg-white/80 px-3 py-2 text-sm text-slate-700">
-                        Se usara la solicitud aprobada de {selectedTeleworkRequest.city || "Sin ciudad"} para registrar la marcacion.
-                      </div>
-                    ) : null}
+                      />
+                    ))}
                   </div>
                 ) : null}
-                {operationalCategory !== "teletrabajo" ? <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                  <p className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Movilidad</p>
-                  <p className="mt-1 text-sm text-slate-600">{vehicleBadgeText}</p>
-                  <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                    <button
-                      type="button"
-                      onClick={() => setUsesPersonalVehicle("no")}
-                      className={`min-h-[52px] rounded-2xl border px-4 py-3 text-left text-sm font-semibold transition active:scale-[0.97] ${usesPersonalVehicle === "no" ? "border-[#2563EB] bg-[#DBEAFE] text-[#1D4ED8]" : "border-slate-200 bg-white text-slate-700"}`}
-                    >
-                      Sin vehiculo personal
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setUsesPersonalVehicle("si")}
-                      className={`min-h-[52px] rounded-2xl border px-4 py-3 text-left text-sm font-semibold transition active:scale-[0.97] ${usesPersonalVehicle === "si" ? "border-[#2563EB] bg-[#DBEAFE] text-[#1D4ED8]" : "border-slate-200 bg-white text-slate-700"}`}
-                    >
-                      Con vehiculo personal
-                    </button>
-                  </div>
-                </div> : null}
 
-                {operationalCategory !== "teletrabajo" && usesPersonalVehicle === "si" ? (
-                  <div className="grid gap-5">
-                    <label className="flex flex-col gap-2">
-                      <span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Kilometraje inicial</span>
+                {!teleworkRequestsLoading && markableTeleworkRequests.length === 0 ? (
+                  <p className="rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800">
+                    No tienes solicitudes aprobadas para hoy. Puedes enviar una nueva abajo.
+                  </p>
+                ) : null}
+
+                {!teleworkRequestsLoading && approvedTeleworkRequests.some((request) => String(request?.request_date || "").slice(0, 10) !== todayKey) ? (
+                  <p className="rounded-2xl border border-sky-100 bg-sky-50 px-3.5 py-2.5 text-xs text-sky-800">
+                    Tienes solicitudes aprobadas para otra fecha. Solo se marca la aprobada para hoy.
+                  </p>
+                ) : null}
+
+                <div className="space-y-3 border-t border-slate-100 pt-3">
+                  <ChoiceCard
+                    icon={FiSend}
+                    active={teleworkRequestMode === "request"}
+                    title="Solicitar teletrabajo"
+                    helper="Si todavía no tienes una solicitud aprobada."
+                    onClick={() => {
+                      setTeleworkRequestMode("request");
+                      setSelectedTeleworkRequestId("");
+                      setOperationalDetail("");
+                      setManualStepError("");
+                    }}
+                  />
+                  {teleworkRequestMode === "request" ? (
+                    <>
+                      <Field label="Fecha del teletrabajo">
+                        <input
+                          type="date"
+                          min={getLocalDateKey()}
+                          value={teleworkRequestDate}
+                          onChange={(event) => setTeleworkRequestDate(event.target.value)}
+                          className={INPUT_CLASS}
+                        />
+                      </Field>
+                      {renderOperationalCityField({ value: operationalDestinationCity, onChange: setOperationalDestinationCity })}
+                      <Field label="Motivo (opcional)">
+                        <textarea
+                          value={operationalDetail}
+                          onChange={(event) => setOperationalDetail(event.target.value)}
+                          rows={2}
+                          placeholder="Indica el motivo de la jornada remota"
+                          className={INPUT_CLASS}
+                        />
+                      </Field>
+                    </>
+                  ) : null}
+                </div>
+              </StepCard>
+            ) : null}
+
+            {!isTeleworkStart && operationalCategory ? (
+              <StepCard icon={FiTruck} tone="bg-indigo-50 text-indigo-600" title="Movilidad" subtitle={nextStep()}>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <ChoiceCard
+                    icon={FiUser}
+                    active={usesPersonalVehicle === "no"}
+                    title="Sin vehículo personal"
+                    helper="Transporte de la empresa, taxi o a pie."
+                    onClick={() => setUsesPersonalVehicle("no")}
+                  />
+                  <ChoiceCard
+                    icon={FiTruck}
+                    active={usesPersonalVehicle === "si"}
+                    title="Con vehículo personal"
+                    helper="Pide kilometraje y foto para el viático."
+                    onClick={() => setUsesPersonalVehicle("si")}
+                  />
+                </div>
+                {usesPersonalVehicle === "si" ? (
+                  <div className="space-y-3 border-t border-slate-100 pt-3">
+                    <Field label="Kilometraje inicial">
                       <input
                         type="number"
+                        inputMode="decimal"
                         min="0"
                         step="0.01"
                         value={startOdometerKm}
                         onChange={(e) => setStartOdometerKm(e.target.value)}
-                        className="min-h-[44px] rounded-2xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus-visible:border-[#2563EB] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-200"
+                        className={INPUT_CLASS}
                         placeholder="Ejemplo: 152340"
                       />
-                    </label>
+                    </Field>
                     <CameraCaptureField
-                      label="Foto de kilometraje inicial"
-                      hint="La foto debe tomarse en el momento de la salida."
+                      label="Foto del kilometraje inicial"
+                      hint="Tómala ahora, al momento de salir."
                       value={startOdometerPhoto}
                       onChange={setStartOdometerPhoto}
                       fileNamePrefix="odometro_inicio"
                     />
                   </div>
                 ) : null}
-              </>
+              </StepCard>
+            ) : null}
+          </>
+        ) : (
+          <>
+            {activeOperationalIsTelework ? (
+              <StepCard icon={FiHome} tone="bg-emerald-50 text-emerald-600" title="Jornada remota activa">
+                <p className="text-sm text-slate-600">Confirma el cierre cuando termines tu jornada de teletrabajo. No se pide destino ni kilometraje.</p>
+                <p className="rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-semibold text-slate-700">
+                  Ciudad: {activeOperationalException?.operational_destination_city || "Sin ciudad registrada"}
+                </p>
+              </StepCard>
             ) : (
-              <div className="grid gap-5">
-                {activeOperationalIsTelework ? (
-                  <div className="space-y-3 rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4">
-                    <div>
-                      <p className="text-sm font-semibold text-emerald-900">Jornada remota activa</p>
-                      <p className="mt-1 text-xs leading-5 text-emerald-800">Confirma el cierre cuando termines tu jornada de teletrabajo.</p>
-                    </div>
-                    <div className="rounded-xl border border-white/80 bg-white/80 px-3 py-2 text-sm font-semibold text-slate-700">
-                      Ciudad: {activeOperationalException?.operational_destination_city || "Sin ciudad registrada"}
-                    </div>
-                    <p className="text-xs text-emerald-800">No se requiere observacion, destino ni kilometraje para finalizar.</p>
-                  </div>
-                ) : (
-                  <>
-                    <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                      <p className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Estado del cierre</p>
-                      <p className="mt-1 text-sm text-slate-600">{vehicleBadgeText}</p>
-                    </div>
-
-                    <label className="flex flex-col gap-2">
-                      <span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">
-                        {operationalPhase === "close" ? "Motivo del cierre fuera de oficina" : "Observacion de cierre"}
-                      </span>
-                      <textarea
-                        value={operationalDetail}
-                        onChange={(e) => setOperationalDetail(e.target.value)}
-                        rows={3}
-                        placeholder="Detalle final de la salida operacional"
-                        className="rounded-2xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus-visible:border-[#2563EB] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-200"
-                      />
-                    </label>
-                  </>
-                )}
-
-                {requiresVehicleClosure ? (
-                  <>
-                    <label className="flex flex-col gap-2">
-                      <span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Kilometraje final</span>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={endOdometerKm}
-                        onChange={(e) => setEndOdometerKm(e.target.value)}
-                        className="min-h-[44px] rounded-2xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus-visible:border-[#2563EB] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-200"
-                        placeholder="Ejemplo: 152380"
-                      />
-                    </label>
-                    <CameraCaptureField
-                      label="Foto de kilometraje final"
-                      hint="La foto debe tomarse en el momento del cierre."
-                      value={endOdometerPhoto}
-                      onChange={setEndOdometerPhoto}
-                      fileNamePrefix="odometro_fin"
-                    />
-                    <VehicleFuelFields
-                      inputClassName="min-h-[44px] w-full rounded-2xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus-visible:border-[#2563EB] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-200"
-                      labelClassName="mb-2 block text-xs font-semibold uppercase tracking-[0.08em] text-slate-500"
-                    />
-                  </>
+              <StepCard
+                icon={FiFlag}
+                tone="bg-blue-50 text-blue-600"
+                title={operationalPhase === "close" ? "Cierre fuera de oficina" : "Cierre de la salida"}
+                subtitle={requiresVehicleClosure ? "Requiere kilometraje final y foto." : "Sin control de kilometraje."}
+              >
+                {activeOperationalException?.operational_destination_label ? (
+                  <p className="rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-700">
+                    Destino: <span className="font-semibold">{activeOperationalException.operational_destination_label}</span>
+                    {activeOperationalException?.operational_destination_city ? ` · ${activeOperationalException.operational_destination_city}` : ""}
+                  </p>
                 ) : null}
-              </div>
+                <Field label={operationalPhase === "close" ? "Motivo del cierre fuera de oficina" : "Observación de cierre"}>
+                  <textarea
+                    value={operationalDetail}
+                    onChange={(e) => setOperationalDetail(e.target.value)}
+                    rows={3}
+                    placeholder="Qué se hizo en la salida"
+                    className={INPUT_CLASS}
+                  />
+                </Field>
+              </StepCard>
             )}
 
-            {manualStepError ? <p className="text-sm text-[#DC2626]">{manualStepError}</p> : null}
+            {requiresVehicleClosure ? (
+              <StepCard icon={FiTruck} tone="bg-indigo-50 text-indigo-600" title="Vehículo personal" subtitle="Datos para el viático">
+                <Field label="Kilometraje final">
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="0.01"
+                    value={endOdometerKm}
+                    onChange={(e) => setEndOdometerKm(e.target.value)}
+                    className={INPUT_CLASS}
+                    placeholder="Ejemplo: 152380"
+                  />
+                </Field>
+                <CameraCaptureField
+                  label="Foto del kilometraje final"
+                  hint="Tómala ahora, al momento del cierre."
+                  value={endOdometerPhoto}
+                  onChange={setEndOdometerPhoto}
+                  fileNamePrefix="odometro_fin"
+                />
+                <VehicleFuelFields
+                  inputClassName={INPUT_CLASS}
+                  labelClassName={`mb-1.5 block ${LABEL_CLASS}`}
+                />
+              </StepCard>
+            ) : null}
+          </>
+        )}
+      </ActionScreen>
+    );
+  }
 
-            <div className="flex flex-col gap-3 sm:flex-row">
-              <Button onClick={handleManualClientSubmit} variant="primary">
-                {activeOperationalIsTelework
-                  ? "Finalizar teletrabajo"
-                  : isTeleworkCategory(operationalCategory) && operationalPhase === "start"
-                    ? (teleworkRequestMode === "approved" && selectedTeleworkRequest ? "Registrar teletrabajo aprobado" : "Solicitar teletrabajo")
-                    : "Continuar con la marcacion"}
-              </Button>
-              <Button onClick={() => navigate("/dashboard")} variant="ghost">
-                Cancelar
-              </Button>
-            </div>
+  if (status === "success") {
+    return (
+      <CenteredState icon={FiCheckCircle} tone="emerald" title="¡Listo!">
+        <p className="mt-2 text-base font-medium text-emerald-700">{message}</p>
+        <p className="mt-4 text-sm text-slate-600">Te llevamos al inicio en unos segundos.</p>
+        <button type="button" onClick={goHome} className={`${SECONDARY_BTN_CLASS} mt-6`}>Ir ahora</button>
+      </CenteredState>
+    );
+  }
+
+  if (status === "error") {
+    return (
+      <CenteredState icon={FiAlertCircle} tone="rose" title="No se pudo registrar">
+        <p className="mt-2 text-base font-medium text-rose-700">{message}</p>
+        {errorDetails ? (
+          <p className="mt-4 rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-left text-sm text-slate-600">{errorDetails}</p>
+        ) : null}
+        <div className="mt-6 grid gap-2">
+          <button type="button" onClick={handleRetry} className={PRIMARY_BTN_CLASS}>
+            <FiRefreshCw size={16} aria-hidden="true" /> Reintentar
+          </button>
+          <button type="button" onClick={goHome} className={SECONDARY_BTN_CLASS}>Ir al inicio</button>
+        </div>
+      </CenteredState>
+    );
+  }
+
+  if (status === "geolocating") {
+    return (
+      <CenteredState icon={FiMapPin} tone="sky" title="Obteniendo ubicación">
+        <p className="mt-2 text-sm text-slate-600">Mantén el teléfono quieto unos segundos, mejor cerca de una ventana o al aire libre.</p>
+        <div className="mt-5 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-left">
+          <div className="flex items-center justify-between gap-3">
+            <span className={LABEL_CLASS}>Señal GPS</span>
+            <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${gpsSignal.toneClass}`}>{gpsSignal.label}</span>
           </div>
-        </Card>
-      </div>
+          <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <p className="text-2xl font-semibold text-slate-900">{formatGpsAccuracy(liveGpsReading?.accuracy)}</p>
+              <p className="mt-0.5 text-xs text-slate-600">{gpsSourceLabel}</p>
+            </div>
+            <p className="text-xs leading-5 text-slate-600 sm:max-w-[12rem] sm:text-right">{gpsSignal.helper}</p>
+          </div>
+          <p className="mt-3 border-t border-slate-200 pt-3 text-xs text-slate-600">
+            Se acepta una precisión de hasta {GPS_ACCURACY_LIMIT_METERS} m.
+          </p>
+        </div>
+        {helpHint ? <p className="mt-4 text-xs text-slate-600">{helpHint}</p> : null}
+      </CenteredState>
+    );
+  }
+
+  if (status === "processing") {
+    return (
+      <CenteredState icon={FiLoader} tone="sky" title={`Registrando ${String(config?.label || "marcación").toLowerCase()}`}>
+        <p className="mt-2 text-sm text-slate-600">No cierres esta pantalla, estamos guardando tu marcación.</p>
+      </CenteredState>
     );
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-sky-50 to-white p-4">
-      <motion.div
-        initial={{ opacity: 0, scale: 0.9 }}
-        animate={{ opacity: 1, scale: 1 }}
-        className="max-w-md w-full"
-      >
-        <Card className="relative overflow-hidden rounded-3xl px-5 py-10 text-center sm:px-8">
-          <AnimatePresence mode="wait">
-            {(status === "initializing") && (
-              <motion.div
-                key="initializing"
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -20 }}
-                className="flex flex-col items-center"
-              >
-                <div className="mb-5"><IconIllustration icon={FiLoader} tone="slate" size="md" /></div>
-                <h2 className="text-2xl font-bold text-gray-800 mb-2">Verificando sesión</h2>
-                <p className="text-gray-500">Un momento...</p>
-              </motion.div>
-            )}
-
-            {status === "geolocating" && (
-              <motion.div
-                key="geolocating"
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -20 }}
-                className="flex flex-col items-center"
-              >
-                <div className="mb-5"><IconIllustration icon={FiMapPin} tone="sky" size="md" /></div>
-                <h2 className="text-2xl font-bold text-gray-800 mb-2">Obteniendo ubicación</h2>
-                <p className="text-gray-500">Un momento, por favor...</p>
-                <div className="mt-5 w-full max-w-sm rounded-2xl border border-slate-200 bg-slate-50 p-4 text-left shadow-sm">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">
-                      Señal GPS
-                    </span>
-                    <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${gpsSignal.toneClass}`}>
-                      {gpsSignal.label}
-                    </span>
-                  </div>
-                  <div className="mt-3 flex items-end justify-between gap-4">
-                    <div>
-                      <p className="text-2xl font-semibold text-slate-900">
-                        {formatGpsAccuracy(liveGpsReading?.accuracy)}
-                      </p>
-                      <p className="mt-1 text-xs text-slate-500">
-                        {gpsSourceLabel}
-                      </p>
-                    </div>
-                    <p className="max-w-[11rem] text-right text-xs leading-5 text-slate-500">
-                      {gpsSignal.helper}
-                    </p>
-                  </div>
-                  <div className="mt-3 border-t border-slate-200 pt-3 text-xs text-slate-500">
-                    Limite actual de marcacion: hasta {GPS_ACCURACY_LIMIT_METERS} m de precision.
-                  </div>
-                </div>
-                {helpHint && (
-                  <p className="mt-4 max-w-xs text-xs text-slate-500">{helpHint}</p>
-                )}
-              </motion.div>
-            )}
-
-            {status === "processing" && (
-              <motion.div
-                key="processing"
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -20 }}
-                className="flex flex-col items-center"
-              >
-                <div className="mb-5"><IconIllustration icon={FiLoader} tone="sky" size="md" /></div>
-                <h2 className="text-2xl font-bold text-gray-800 mb-2">Registrando {config.label}</h2>
-                <p className="text-gray-500">Comunicando con el servidor...</p>
-              </motion.div>
-            )}
-
-            {status === "success" && (
-              <motion.div
-                key="success"
-                initial={{ opacity: 0, scale: 0.8 }}
-                animate={{ opacity: 1, scale: 1 }}
-                className="flex flex-col items-center"
-              >
-                <div className="mb-5"><IconIllustration icon={FiCheckCircle} tone="emerald" size="md" /></div>
-                <h2 className="text-2xl font-bold text-gray-800 mb-2">¡Listo!</h2>
-                <p className="text-green-600 font-medium mb-8">{message}</p>
-                <p className="text-sm text-slate-500 mb-6">Redirigiendo al portal...</p>
-                <Button onClick={() => navigate("/dashboard")} variant="secondary" size="sm">Ir ahora</Button>
-              </motion.div>
-            )}
-
-            {status === "error" && (
-              <motion.div
-                key="error"
-                initial={{ opacity: 0, scale: 0.8 }}
-                animate={{ opacity: 1, scale: 1 }}
-                className="flex flex-col items-center"
-              >
-                <div className="mb-5"><IconIllustration icon={FiAlertCircle} tone="rose" size="md" /></div>
-                <h2 className="text-2xl font-bold text-gray-800 mb-2">No se pudo registrar</h2>
-                <p className="text-red-600 font-medium mb-4">{message}</p>
-                <div className="bg-gray-100 p-3 rounded-lg text-xs text-gray-500 mb-8 w-full">
-                  {errorDetails}
-                </div>
-                <div className="grid w-full grid-cols-2 gap-3">
-                  <Button onClick={handleRetry} variant="primary" className="min-h-[44px]">Reintentar</Button>
-                  <Button onClick={() => navigate("/dashboard")} variant="secondary" className="min-h-[44px]">Ir al inicio</Button>
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </Card>
-      </motion.div>
-    </div>
+    <CenteredState icon={FiLoader} tone="slate" title="Verificando sesión">
+      <p className="mt-2 text-sm text-slate-600">Un momento…</p>
+    </CenteredState>
   );
 };
 

@@ -46,6 +46,8 @@ comercial, asesor_comercial, asesor, ejecutivo_comercial,
 acp_comercial, backoffice, backoffice_comercial
 ```
 
+`ASSIGNABLE_ADVISOR_ROLES` (backend y `Clientes.jsx`) además incluye `jefe_comercial` desde 2026-12-08: el jefe comercial (Alex Fariño) también lleva cartera propia y no aparecía en el modal de asignación.
+
 `GET /`, `GET /:id`, `POST /prospect-visit` y `POST /:id/visit-status` **no** tienen `requireRole` — solo `verifyToken`. Cualquier usuario autenticado puede listar/ver detalle/registrar visitas; el filtrado real de qué clientes ve cada quien ocurre dentro del service (ver sección 5).
 
 ### 2.1 Mecanismo `extra_roles` (capacidad puntual sin cambiar el rol principal)

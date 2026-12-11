@@ -1,5 +1,7 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useRef } from "react";
 import { FiX } from "react-icons/fi";
+
+const openModals = [];
 
 const Modal = ({
   open,
@@ -14,18 +16,27 @@ const Modal = ({
 }) => {
   const visible = typeof open !== "undefined" ? open : isOpen;
 
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     if (!visible || disableClose) return undefined;
 
+    // Solo el modal de arriba responde a Escape (modales anidados).
+    const token = {};
+    openModals.push(token);
     const handleKeyDown = (event) => {
-      if (event.key === "Escape") {
-        onClose?.();
+      if (event.key === "Escape" && openModals[openModals.length - 1] === token) {
+        onCloseRef.current?.();
       }
     };
 
     window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [disableClose, onClose, visible]);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      openModals.splice(openModals.indexOf(token), 1);
+    };
+  }, [disableClose, visible]);
 
   if (!visible) return null;
 
@@ -61,7 +72,8 @@ const Modal = ({
               type="button"
               onClick={() => !disableClose && onClose?.()}
               disabled={disableClose}
-              className="ml-auto cursor-pointer rounded-2xl p-2 text-slate-400 transition duration-150 ease-out hover:bg-slate-100 hover:text-slate-700 active:scale-[0.97] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0EA5E9] disabled:cursor-not-allowed disabled:opacity-50"
+              aria-label="Cerrar"
+              className="ml-auto cursor-pointer rounded-2xl p-2.5 text-slate-400 transition duration-150 ease-out hover:bg-slate-100 hover:text-slate-700 active:scale-[0.97] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0EA5E9] disabled:cursor-not-allowed disabled:opacity-50"
             >
               <FiX className="h-5 w-5" />
             </button>

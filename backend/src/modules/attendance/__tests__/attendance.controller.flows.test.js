@@ -702,21 +702,18 @@ describe("attendance flow separation", () => {
     );
   });
 
-  test("blocks field visit entry for users without field role", async () => {
+  test("does not block field visit entry by role (any collaborator can open an operational exit)", async () => {
     const req = {
-      user: { id: 25, email: "norole@fam.com", role: "finanzas" },
+      user: { id: 25, email: "norole@fam.com", role: "jefe_operaciones" },
       body: { location: "-2.170998,-79.922359", location_accuracy: 20, prospect_name: "Prospecto X" },
     };
     const res = createRes();
 
     await controller.clockInField(req, res);
 
-    expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith(
-      expect.objectContaining({
-        ok: false,
-        message: expect.stringContaining("Solo personal de campo"),
-      }),
+    expect(res.status).not.toHaveBeenCalledWith(403);
+    expect(res.json).not.toHaveBeenCalledWith(
+      expect.objectContaining({ message: expect.stringContaining("Solo personal de campo") }),
     );
   });
 
@@ -830,14 +827,14 @@ describe("attendance flow separation", () => {
     );
   });
 
-  test("falls back when client_assignments table is missing and still registers client visit entry", async () => {
+  test("registers a visit to any approved client without assignment (non-commercial role)", async () => {
     // Fijamos "now" a las 10:00 America/Guayaquil (ver nota en "registers
     // operational exit successfully" sobre syncNormalEntryFromFieldOp).
     jest.useFakeTimers();
     jest.setSystemTime(new Date("2026-07-08T15:00:00.000Z"));
     try {
       const req = {
-        user: { id: 27, email: "fallback-assignments@fam.com", role: "comercial" },
+        user: { id: 27, email: "fallback-assignments@fam.com", role: "jefe_operaciones" },
         body: { location: "-2.170998,-79.922359", location_accuracy: 20, client_id: 150 },
       };
       const res = createRes();
@@ -849,8 +846,7 @@ describe("attendance flow separation", () => {
         .mockResolvedValueOnce({ rows: [existingEntry2701] }) // ensureDailyClockIn SELECT
         .mockResolvedValueOnce({ rows: [] })                  // getActiveOp (auto-sync)
         .mockResolvedValueOnce({ rows: [existingEntry2701] }) // syncNormalEntry: ensureDailyClockIn SELECT
-        .mockRejectedValueOnce({ code: "42P01" })             // client_access with client_assignments fails
-        .mockResolvedValueOnce({ rows: [{ id: 150 }] })       // fallback client_access
+        .mockResolvedValueOnce({ rows: [{ id: 150 }] })       // client approved
         .mockResolvedValueOnce({ rows: [] })                  // no schedule match
         .mockResolvedValueOnce({ rows: [{ id: 700, status: "in_visit" }] }) // insert/update visit
         .mockResolvedValueOnce({ rows: [] });                 // getActiveOp (final)

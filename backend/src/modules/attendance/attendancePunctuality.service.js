@@ -313,4 +313,6 @@ async function getMonthlyPunctualitySummary(currentUserId) {
 
 module.exports = {
   getMonthlyPunctualitySummary,
+  PUNCTUALITY_BASE_MINUTES,
+  PUNCTUALITY_TOLERANCE_MINUTES,
 };

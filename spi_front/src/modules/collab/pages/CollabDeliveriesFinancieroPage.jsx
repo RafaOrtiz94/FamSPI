@@ -4328,7 +4328,7 @@ const CollabDeliveriesFinancieroPage = () => {
   ];
 
   return (
-    <div className="flex min-w-0 flex-col space-y-5 p-4 sm:p-6">
+    <div className="flex min-w-0 flex-col space-y-5">
 
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
