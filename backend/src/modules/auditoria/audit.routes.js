@@ -35,6 +35,8 @@ router.get("/", requireRole(allowedRoles), ctrl.listAudits);
 // 🔍 Obtener detalle individual de un log
 // GET /api/auditoria/:id
 // ============================================================
+// Resumen del período para gerencia (antes de /:id para que no lo capture).
+router.get("/summary", requireRole(allowedRoles), ctrl.getSummary);
 router.get("/:id", requireRole(allowedRoles), ctrl.getDetail);
 
 module.exports = router;

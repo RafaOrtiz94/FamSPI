@@ -1,6 +1,5 @@
 import React, { useEffect, useCallback } from "react";
 import { motion } from "framer-motion";
-import DashboardLayout from "../core/layout/DashboardLayout";
 import Button from "../core/ui/components/Button";
 import Card from "../core/ui/components/Card";
 import { FiPlus, FiRefreshCw, FiFileText, FiCheckCircle } from "react-icons/fi";
@@ -8,7 +7,6 @@ import { useApi } from "../core/hooks/useApi";
 import { useUI } from "../core/ui/UIContext";
 import {
  getMantenimientos,
- createMantenimiento,
  exportMantenimientoPDF,
 } from "../core/api/mantenimientosApi";
 
@@ -46,12 +44,11 @@ const MantenimientosPage = () => {
  };
 
  return (
- <DashboardLayout>
  <motion.div
  initial={{ opacity: 0 }}
  animate={{ opacity: 1 }}
  transition={{ duration: 0.3 }}
- className="p-6"
+ className="mx-auto w-full max-w-7xl"
  >
  <div className="flex flex-col md:flex-row justify-between items-center mb-6 gap-3">
  <h1 className="text-2xl font-bold text-gray-900 dark:text-white">
@@ -120,7 +117,6 @@ const MantenimientosPage = () => {
  </p>
  )}
  </motion.div>
- </DashboardLayout>
  );
 };
 

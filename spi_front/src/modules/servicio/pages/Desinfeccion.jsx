@@ -1,8 +1,6 @@
 import React from "react";
-import DesinfeccionStepper from "../components/DesinfeccionStepper";
+import FieldFormPage from "../workspace/FieldFormPage";
 
-const Desinfeccion = () => {
-  return <DesinfeccionStepper />;
-};
+const DesinfeccionPage = () => <FieldFormPage formKey="desinfeccion" />;
 
-export default Desinfeccion;
+export default DesinfeccionPage;

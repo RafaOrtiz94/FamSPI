@@ -1,313 +1,222 @@
-import React from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import React, { useMemo } from "react";
+import { useNavigate } from "react-router-dom";
+import { motion, useReducedMotion } from "framer-motion";
 import {
- FiClipboard,
- FiUsers,
- FiCalendar,
- FiFileText,
- FiCheckCircle,
- FiLayers,
- FiShoppingCart,
- FiShield,
- FiRefreshCw,
- FiX,
+  FiAlertTriangle,
+  FiBarChart2,
+  FiCalendar,
+  FiCheckCircle,
+  FiClipboard,
+  FiFileText,
+  FiGrid,
+  FiMap,
+  FiMapPin,
+  FiRefreshCw,
+  FiShield,
+  FiShoppingCart,
+  FiSun,
+  FiTarget,
+  FiUsers,
 } from "react-icons/fi";
-import Card from "../../../../core/ui/components/Card";
-import Button from "../../../../core/ui/components/Button";
-import { DashboardHeader } from "../../../../core/ui/layouts/DashboardLayout";
-import StatsCard from "../shared/StatsCard";
+import { useAuth } from "../../../../core/auth/useAuth";
+import { EmptyIllustrated, HeroButton, PageHero, fadeUp } from "../../../../core/ui/components/PageKit";
+import BusinessCasePendingWidget from "../../../../core/ui/widgets/BusinessCasePendingWidget";
+import ScheduleStatusBadge from "../schedules/ScheduleStatusBadge";
+import { CoverageBar } from "../schedules/scheduleCoverage";
+import { QuickLinks, StatTile, firstName, greeting, monthName, todayLabel, useCommercialHome } from "./homeKit";
 
-const quickAccessLinks = [
- {
- label: "Solicitudes",
- description: "Historial comercial",
- icon: FiClipboard,
- path: "/dashboard/comercial/solicitudes",
- gradient: "from-sky-500 to-sky-700",
- color: "blue",
- },
- {
- label: "Clientes",
- description: "Gestión comercial",
- icon: FiUsers,
- path: "/dashboard/comercial/clientes",
- gradient: "from-emerald-500 to-emerald-700",
- color: "emerald",
- },
- {
- label: "Planificación",
- description: "Cronograma",
- icon: FiCalendar,
- path: "/dashboard/comercial/planificacion",
- gradient: "from-purple-500 to-purple-700",
- color: "indigo",
- },
- {
- label: "Aprobaciones",
- description: "Planes mensuales",
- icon: FiCheckCircle,
- path: "/dashboard/comercial/aprobaciones-planificacion",
- gradient: "from-amber-500 to-amber-700",
- color: "amber",
- },
- {
- label: "Workspace",
- description: "Compras",
- icon: FiShoppingCart,
- path: "/dashboard/purchases/workspace",
- gradient: "from-indigo-500 to-indigo-700",
- color: "indigo",
- },
- {
- label: "Business Case",
- description: "Seguimiento",
- icon: FiFileText,
- path: "/dashboard/business-case",
- gradient: "from-orange-500 to-orange-700",
- color: "orange",
- },
- {
- label: "Auditoría",
- description: "Preparación",
- icon: FiShield,
- path: "/dashboard/auditoria/preparacion",
- gradient: "from-slate-500 to-slate-700",
- color: "slate",
- },
- {
- label: "Compras Privadas",
- description: "Supervisión",
- icon: FiLayers,
- path: "/dashboard/backoffice/private-purchases",
- gradient: "from-fuchsia-500 to-fuchsia-700",
- color: "fuchsia",
- },
+// Solo rutas que jefe_comercial puede abrir (se quito Analytics, que no existe).
+const LINKS = [
+  { label: "Aprobaciones", description: "Cronogramas del equipo", icon: FiCheckCircle, path: "/dashboard/comercial/aprobaciones-planificacion", tone: "bg-amber-50 text-amber-600" },
+  { label: "Mapa del equipo", description: "Ubicación en vivo", icon: FiMap, path: "/dashboard/comercial/mapa-equipo", tone: "bg-emerald-50 text-emerald-600" },
+  { label: "Clientes", description: "Cartera y asignaciones", icon: FiUsers, path: "/dashboard/comercial/clientes", tone: "bg-teal-50 text-teal-600" },
+  { label: "Solicitudes", description: "Historial comercial", icon: FiClipboard, path: "/dashboard/comercial/solicitudes", tone: "bg-sky-50 text-sky-600" },
+  { label: "Business Case", description: "Seguimiento", icon: FiFileText, path: "/dashboard/business-case", tone: "bg-orange-50 text-orange-600" },
+  { label: "Compras", description: "Públicas y privadas", icon: FiShoppingCart, path: "/dashboard/purchases/workspace", tone: "bg-blue-50 text-blue-600" },
+  { label: "FamSheets", description: "Oportunidades", icon: FiGrid, path: "/dashboard/comercial/famsheets", tone: "bg-violet-50 text-violet-600" },
+  { label: "CRM", description: "Reportes y leads", icon: FiTarget, path: "/dashboard/crm-fam", tone: "bg-rose-50 text-rose-500" },
+  { label: "Auditoría", description: "Preparación", icon: FiShield, path: "/dashboard/auditoria/preparacion", tone: "bg-slate-100 text-slate-600" },
 ];
 
-const tabLinks = [
- { label: "Solicitudes", path: "/dashboard/comercial/solicitudes" },
- { label: "Clientes", path: "/dashboard/comercial/clientes" },
- { label: "Workspace", path: "/dashboard/purchases/workspace" },
- { label: "Business Case", path: "/dashboard/business-case" },
- { label: "Permisos", path: "/dashboard/talento-humano/permisos" },
-];
+const initials = (name = "") => name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() || "").join("");
+const pct = (r) => Math.round((r || 0) * 100);
 
-const fallbackData = {
- kpis: {
- totalBC: 0,
- bcActivos: 0,
- bcCompletados: 0,
- solicitudesPendientes: 0,
- clientesNuevos30d: 0,
- },
-};
+function TeamTable({ team, loading, nextMonth }) {
+  const navigate = useNavigate();
+  const reduce = useReducedMotion();
+  if (loading) {
+    return <div className="space-y-2 p-5">{[1, 2, 3, 4].map((i) => <div key={i} className="h-14 animate-pulse rounded-2xl bg-slate-100" />)}</div>;
+  }
+  if (!team?.length) {
+    return <EmptyIllustrated icon={FiUsers} accents={[FiCalendar]} tone="slate" title="Sin asesores activos" />;
+  }
+  return (
+    <div className="divide-y divide-slate-100">
+      {team.map((m, i) => {
+        const ratio = m.targets_count ? m.targets_visited / m.targets_count : null;
+        return (
+          <motion.button
+            key={m.email}
+            type="button"
+            {...fadeUp(reduce, Math.min(i, 8))}
+            onClick={() => navigate("/dashboard/comercial/aprobaciones-planificacion")}
+            className="grid w-full grid-cols-1 items-center gap-3 px-5 py-3 text-left transition-colors hover:bg-sky-50/50 sm:grid-cols-[minmax(0,1.6fr)_minmax(0,1.2fr)_minmax(0,1.4fr)_auto]"
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-sky-100 to-indigo-100 text-xs font-bold text-blue-700">
+                {initials(m.name) || "?"}
+              </span>
+              <span className="truncate text-sm font-semibold text-slate-800">{m.name}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              {m.status ? <ScheduleStatusBadge status={m.status} size="xs" /> : (
+                <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-medium text-rose-600"><FiAlertTriangle size={10} /> Sin cronograma</span>
+              )}
+            </div>
+            <div className="min-w-0">
+              {m.status === "approved" && m.targets_count ? (
+                <>
+                  <div className="mb-1 flex justify-between text-[10px] text-slate-500">
+                    <span>{m.targets_visited}/{m.targets_count} clientes</span>
+                    <span className="font-semibold text-slate-700">{pct(ratio)}%</span>
+                  </div>
+                  <CoverageBar ratio={ratio} />
+                </>
+              ) : (
+                <span className="text-[11px] text-slate-400">—</span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] sm:justify-end">
+              <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 ${m.today_planned ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-500"}`} title="Visitas de hoy: hechas / planificadas">
+                <FiSun size={10} /> {m.today_visited}/{m.today_planned}
+              </span>
+              <span className={`rounded-full px-2 py-0.5 ${m.next_status === "approved" ? "bg-emerald-50 text-emerald-700" : m.next_status === "pending_approval" ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-500"}`} title={`Cronograma de ${nextMonth}`}>
+                {nextMonth}: {m.next_status === "approved" ? "aprobado" : m.next_status === "pending_approval" ? "por revisar" : m.next_status ? "borrador" : "sin crear"}
+              </span>
+            </div>
+          </motion.button>
+        );
+      })}
+    </div>
+  );
+}
 
 const JefeComercialView = ({ onRefresh, summaryData, summaryLoading, summaryError }) => {
- const navigate = useNavigate();
- const location = useLocation();
- const data = summaryData?.data || fallbackData;
- const isLoading = summaryLoading && !summaryError;
- const kpis = data?.kpis || fallbackData.kpis;
- const alerts = data?.alerts || [];
+  const navigate = useNavigate();
+  const reduce = useReducedMotion();
+  const { user } = useAuth();
+  const { data: home, isLoading, isFetching, refetch } = useCommercialHome();
+  const kpis = summaryData?.data?.kpis || {};
+  const alerts = summaryData?.data?.alerts || [];
+  const team = useMemo(() => home?.team || [], [home]);
+  const name = firstName(user);
+  const month = monthName(home?.today?.month);
+  const nextMonth = home?.today ? monthName((home.today.month % 12) + 1) : "";
 
- const stats = [
- {
- title: "Solicitudes",
- value: isLoading ? "..." : (kpis.solicitudesPendientes ?? 0),
- subtitle: "Pendientes de revisión",
- icon: FiClipboard,
- colors: "from-blue-50 via-blue-100 to-blue-200",
- borderColor: "border-blue-500/30",
- shadowColor: "shadow-blue-100/30",
- iconBg: "bg-gradient-to-br from-blue-500 to-blue-600",
- textColor: "text-blue-800",
- valueColor: "text-blue-900",
- },
- {
- title: "Business Case",
- value: isLoading ? "..." : (kpis.totalBC ?? 0),
- subtitle: "Total en portafolio",
- icon: FiFileText,
- colors: "from-emerald-50 via-emerald-100 to-emerald-200",
- borderColor: "border-emerald-500/30",
- shadowColor: "shadow-emerald-100/30",
- iconBg: "bg-gradient-to-br from-emerald-500 to-emerald-600",
- textColor: "text-emerald-800",
- valueColor: "text-emerald-900",
- },
- {
- title: "BC activos",
- value: isLoading ? "..." : (kpis.bcActivos ?? 0),
- subtitle: "En progreso",
- icon: FiLayers,
- colors: "from-amber-50 via-amber-100 to-amber-200",
- borderColor: "border-amber-500/30",
- shadowColor: "shadow-amber-100/30",
- iconBg: "bg-gradient-to-br from-amber-500 to-amber-600",
- textColor: "text-amber-800",
- valueColor: "text-amber-900",
- },
- {
- title: "Cumplimiento",
- value: isLoading ? "..." : `${kpis.avgCompliance ?? 0}%`,
- subtitle: "Eficacia de visitas",
- icon: FiCheckCircle,
- colors: "from-purple-50 via-purple-100 to-purple-200",
- borderColor: "border-purple-500/30",
- shadowColor: "shadow-purple-100/30",
- iconBg: "bg-gradient-to-br from-purple-500 to-purple-600",
- textColor: "text-purple-800",
- valueColor: "text-purple-900",
- },
- {
- title: "Clientes",
- value: isLoading ? "..." : (kpis.clientesNuevos30d ?? 0),
- subtitle: "Nuevos 30 días",
- icon: FiUsers,
- colors: "from-indigo-50 via-indigo-100 to-indigo-200",
- borderColor: "border-indigo-500/30",
- shadowColor: "shadow-indigo-100/30",
- iconBg: "bg-gradient-to-br from-indigo-500 to-indigo-600",
- textColor: "text-indigo-800",
- valueColor: "text-indigo-900",
- },
- ];
+  const teamStats = useMemo(() => {
+    const withSchedule = team.filter((m) => m.status === "approved");
+    const visited = withSchedule.reduce((a, m) => a + m.targets_visited, 0);
+    const targets = withSchedule.reduce((a, m) => a + m.targets_count, 0);
+    return {
+      approved: withSchedule.length,
+      missing: team.filter((m) => !m.status).length,
+      coverage: targets ? Math.round((visited / targets) * 100) : 0,
+      todayPlanned: team.reduce((a, m) => a + m.today_planned, 0),
+      todayVisited: team.reduce((a, m) => a + m.today_visited, 0),
+    };
+  }, [team]);
 
- return (
- <>
- <DashboardHeader
- title="Dashboard Gerencia Comercial"
- subtitle="Visión ejecutiva y accesos rápidos"
- actions={
- <Button variant="secondary" icon={FiRefreshCw} onClick={onRefresh}>
- Actualizar
- </Button>
- }
- />
+  const refreshAll = () => { refetch(); onRefresh?.(); };
 
- <section className="rounded-3xl bg-gradient-to-br from-blue-600 via-indigo-600 to-indigo-700 px-4 py-6 sm:px-6 sm:py-8 text-white shadow-[0_20px_45px_-20px_rgba(30,64,175,0.7)] mb-6 border border-white/20">
- <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
- <div>
- <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight">
- Panel Ejecutivo Comercial
- </h2>
- <p className="text-sm sm:text-base text-blue-100 mt-1">
- Supervisa accesos clave y coordinación del equipo.
- </p>
- </div>
- <div className="flex items-center gap-3">
- <span className="text-xs sm:text-sm bg-white/20 backdrop-blur px-3 py-1 rounded-full">
- {new Date().toLocaleDateString("es-EC", { day: "numeric", month: "short" })}
- </span>
- </div>
- </div>
- </section>
+  return (
+    <div className="flex flex-col gap-5">
+      <PageHero
+        eyebrow="Gerencia comercial"
+        title={`${greeting()}${name ? `, ${name}` : ""}`}
+        subtitle={`Hoy es ${todayLabel()}. Así va tu equipo en ${month} y lo que espera tu aprobación.`}
+        icon={FiBarChart2}
+        accents={[FiUsers, FiMapPin, FiCheckCircle]}
+        chips={[
+          home?.approvals_pending ? { label: `${home.approvals_pending} cronograma(s) por aprobar`, icon: FiCalendar } : null,
+          teamStats.missing ? { label: `${teamStats.missing} asesor(es) sin cronograma de ${month}`, icon: FiAlertTriangle } : null,
+        ]}
+        actions={(
+          <>
+            <HeroButton icon={FiRefreshCw} onClick={refreshAll} disabled={isFetching || summaryLoading}>
+              {isFetching || summaryLoading ? "Actualizando…" : "Actualizar"}
+            </HeroButton>
+            <HeroButton primary icon={FiCheckCircle} onClick={() => navigate("/dashboard/comercial/aprobaciones-planificacion")}>
+              Revisar cronogramas
+            </HeroButton>
+          </>
+        )}
+      />
 
- {summaryError && (
- <div className="mb-6 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700 shadow-sm">
- No se pudieron cargar los KPIs en este momento. Reintenta con “Actualizar”.
- </div>
- )}
+      {summaryError && (
+        <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          No se pudieron cargar los indicadores generales. Intenta con “Actualizar”.
+        </div>
+      )}
 
- <section className="mb-6">
- <div className="flex items-center gap-3 overflow-x-auto pb-2">
- {tabLinks.map((tab) => (
- <button
- key={tab.path}
- type="button"
- onClick={() => navigate(tab.path)}
- className={`shrink-0 rounded-xl border px-4 py-2 text-xs sm:text-sm font-semibold transition-all duration-200 ${location.pathname.startsWith(tab.path)
- ? "border-blue-200 bg-gradient-to-r from-blue-500 to-blue-600 text-white shadow-md shadow-blue-500/20"
- : "border-gray-200/70 bg-white text-gray-600 hover:bg-gray-50 hover:text-gray-900"
- }`}
- >
- {tab.label}
- </button>
- ))}
- </div>
- </section>
+      <BusinessCasePendingWidget />
 
- <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4 mb-6">
- {stats.map((item) => (
- <StatsCard key={item.title} {...item} className="rounded-2xl border-0 shadow-lg" />
- ))}
- </section>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatTile index={0} loading={isLoading} icon={FiCalendar} tone="bg-amber-50 text-amber-600" label="Por aprobar" value={home?.approvals_pending ?? 0} hint="Cronogramas enviados" onClick={() => navigate("/dashboard/comercial/aprobaciones-planificacion")} />
+        <StatTile index={1} loading={isLoading} icon={FiCheckCircle} tone="bg-emerald-50 text-emerald-600" label="Cumplimiento" value={`${teamStats.coverage}%`} hint={`Clientes visitados en ${month}`} />
+        <StatTile index={2} loading={isLoading} icon={FiSun} tone="bg-sky-50 text-sky-600" label="Visitas de hoy" value={`${teamStats.todayVisited}/${teamStats.todayPlanned}`} hint="Hechas / planificadas" onClick={() => navigate("/dashboard/comercial/mapa-equipo")} />
+        <StatTile index={3} loading={summaryLoading} icon={FiClipboard} tone="bg-indigo-50 text-indigo-600" label="Solicitudes" value={kpis.solicitudesPendientes ?? 0} hint="Pendientes de revisión" onClick={() => navigate("/dashboard/comercial/solicitudes")} />
+      </div>
 
- {alerts.length > 0 && (
- <section className="mb-8">
- <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 shadow-sm">
- <div className="flex items-center gap-2 mb-4">
- <FiShield className="text-amber-600" size={20} />
- <h3 className="text-lg font-bold text-amber-900">Alertas de Talento Humano</h3>
- </div>
- <div className="grid gap-3 grid-cols-1 md:grid-cols-2 lg:grid-cols-3">
- {alerts.map((alert) => (
- <div key={alert.email} className="flex flex-col p-3 rounded-xl bg-white border border-amber-100 shadow-sm">
- <p className="font-semibold text-gray-900">{alert.name}</p>
- <p className="text-xs text-gray-500 mb-2">{alert.email}</p>
- {alert.status !== "activo" && (
- <span className="inline-flex items-center gap-1 text-xs font-bold text-rose-600 uppercase mb-1">
- <FiX size={12} /> {alert.status}
- </span>
- )}
- {alert.permit && (
- <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-600 uppercase">
- <FiCalendar size={12} /> {alert.permit.tipo} (hasta {new Date(alert.permit.hasta).toLocaleDateString()})
- </span>
- )}
- <div className="mt-3 pt-3 border-t border-gray-50">
- <p className="text-[10px] text-gray-400 uppercase font-bold mb-2">Acción sugerida</p>
- <Button
- size="xs"
- variant="secondary"
- className="w-full text-[10px]"
- onClick={() => navigate("/dashboard/comercial/clientes")}
- >
- Reasignar Clientes
- </Button>
- </div>
- </div>
- ))}
- </div>
- </div>
- </section>
- )}
+      <motion.section {...fadeUp(reduce, 2)} className="overflow-hidden rounded-3xl border border-slate-200 bg-white">
+        <header className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-5 py-4">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-50 text-sky-600"><FiUsers size={18} /></span>
+          <div className="min-w-0 flex-1">
+            <h2 className="text-base font-semibold text-slate-900">Mi equipo en {month}</h2>
+            <p className="text-xs text-slate-500">{teamStats.approved} de {team.length} con cronograma aprobado · cumplimiento por cliente del mes</p>
+          </div>
+        </header>
+        <TeamTable team={team} loading={isLoading} nextMonth={nextMonth} />
+      </motion.section>
 
- <section className="mb-8">
- <Card className="p-4 border-0 shadow-lg shadow-gray-100/50 rounded-2xl bg-white">
- <div className="flex items-center justify-between mb-4">
- <div>
- <h3 className="text-lg font-bold text-gray-900 tracking-tight">Accesos rápidos</h3>
- <p className="text-gray-600 mt-0.5 text-sm">
- Herramientas clave para la gerencia comercial
- </p>
- </div>
- <span className="text-xs text-gray-500">Disponible en móvil</span>
- </div>
+      {alerts.length > 0 && (
+        <motion.section {...fadeUp(reduce, 3)} className="rounded-3xl border border-amber-100 bg-amber-50/50 p-5">
+          <div className="mb-4 flex items-center gap-2">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white text-amber-600 ring-1 ring-amber-100"><FiShield size={17} /></span>
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">Novedades de Talento Humano</h2>
+              <p className="text-xs text-slate-500">Asesores con permiso o fuera de servicio: revisa su cartera</p>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+            {alerts.map((alert) => (
+              <div key={alert.email} className="flex flex-col rounded-2xl border border-amber-100 bg-white p-3">
+                <p className="font-semibold text-slate-800">{alert.name}</p>
+                <div className="mt-1 flex flex-wrap gap-1.5">
+                  {alert.status !== "activo" && (
+                    <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold capitalize text-rose-600">{alert.status}</span>
+                  )}
+                  {alert.permit && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">
+                      <FiCalendar size={10} /> {alert.permit.tipo} hasta {new Date(alert.permit.hasta).toLocaleDateString("es-EC")}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigate("/dashboard/comercial/clientes")}
+                  className="mt-3 self-start rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-sky-50"
+                >
+                  Reasignar clientes
+                </button>
+              </div>
+            ))}
+          </div>
+        </motion.section>
+      )}
 
- <div className="grid gap-2 grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
- {quickAccessLinks.map((link) => (
- <Button
- key={link.path}
- onClick={() => navigate(link.path)}
- className={`p-3 h-14 transition-all duration-200 rounded-xl border-0 shadow-sm hover:shadow-md active:scale-95 bg-gradient-to-br ${link.gradient}`}
- >
- <div className="flex items-center gap-2 w-full">
- <div className="p-1.5 bg-white/20 rounded-lg backdrop-blur-sm">
- <link.icon size={14} className="text-white" />
- </div>
- <div className="text-left flex-1 min-w-0">
- <div className="font-semibold text-white text-xs leading-tight truncate">{link.label}</div>
- <div className="text-white/80 text-[11px] leading-tight truncate">{link.description}</div>
- </div>
- </div>
- </Button>
- ))}
- </div>
- </Card>
- </section>
- </>
- );
+      <QuickLinks links={LINKS} />
+    </div>
+  );
 };
 
 export default JefeComercialView;

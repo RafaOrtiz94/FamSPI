@@ -1,0 +1,17 @@
+FAM LabControl. Una solución digital para que cada cliente de Famproject controle sus consumibles, y para que Famproject se adelante a su pedido.
+Hoy sabemos qué despachamos, pero no cuánto consume realmente el cliente. El laboratorio controla sus reactivos con hojas de cálculo o de memoria, y descubre el faltante cuando ya ocurrió.
+Imagine que cada laboratorio tiene su inventario en la palma de la mano: sus tareas del día, los días de cobertura de cada producto y sus avisos, para todas las marcas.
+El primer día, el laboratorio queda listo en minutos: sus áreas, equipos, contratos y techos llegan precargados desde el SPI.
+Cada despacho de Famproject aparece solo, con su lote y vencimiento. El laboratorio lo confirma en tres toques, y Famproject recibe el aviso.
+Al abrir cada kit, se escanea el envase. Si hay un lote que vence antes, la aplicación lo sugiere, y controla la estabilidad del kit abierto.
+El inventario está siempre exacto: por lote, vencimiento y ubicación, con conteos rápidos, en el teléfono y en la computadora.
+Las alertas llegan antes del problema: cobertura baja, lotes por vencer o saldo de contrato, como notificación en el teléfono, aunque la aplicación esté cerrada.
+El pedido se arma solo, con el consumo real, sin superar el saldo del contrato, y explica cada cantidad. Lo aprueba el administrador del contrato y llega directo a Famproject.
+En la computadora, la misma experiencia: la cobertura de todo el laboratorio, el pedido en detalle, y el crédito del cliente revisado al enviarlo.
+Y una tablet junto al refrigerador muestra la cobertura, los kits abiertos y el pedido pendiente de aprobar.
+El asesor comercial ve toda su cartera en tiempo real: el pedido del mes, la cobertura más baja y el saldo de cada contrato, y puede hacer un pedido asistido con un toque.
+Se instala como una aplicación en iPhone y Android, sin pasar por una tienda, con doble factor en cada ingreso, y nunca recibe datos de pacientes.
+Roche, Abbott, Siemens y Beckman Coulter ya entregan herramientas así a sus clientes. FAM LabControl lo hace para todas las marcas que distribuimos, conectado a nuestros contratos.
+Con consumo real, la predicción mejora: la meta es pasar a más del sesenta por ciento de los productos a los tres meses, setenta y cinco a los seis, y ochenta y cinco al año. Y cero quiebres evitables.
+El plan tiene tres fases para tenerlo en manos del primer cliente, con una entrega en uso en cada fase, y una cuarta fase de validación antes de llegar a más clientes.
+Con su firma, FAM LabControl empieza el próximo mes. El servicio digital que fideliza a nuestros clientes.

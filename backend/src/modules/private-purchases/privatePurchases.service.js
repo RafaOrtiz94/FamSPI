@@ -1,8 +1,8 @@
-/**
+﻿/**
  * Private Purchases Service
  *
- * Servicio principal para gestiรณn de compras privadas.
- * Maneja creaciรณn, transiciones de estado y operaciones del workflow.
+ * Servicio principal para gestion de compras privadas.
+ * Maneja creacion, transiciones de estado y operaciones del workflow.
  */
 
 const db = require("../../config/db");
@@ -13,31 +13,50 @@ const { createDeliveryEvents } = require('../calendar/calendar.service');
 const { createAllDayEvent } = require("../../utils/calendar");
 const { uploadBase64File, ensureFolder, drive } = require("../../utils/drive");
 const { resolveExternalDriveIntegrity } = require("../../utils/documentHash");
-const { sendAndArchive } = require("../../utils/emailArchive");
-const { generateDeliveryActPdf } = require("./privatePurchases.acta");
+const { sendAndArchive: sendAndArchiveEmail } = require("../../utils/emailArchive");
+const processNotesService = require("../process-notes/processNotes.service");
+
+// Todo correo del expediente queda tambien como nota del proceso (best-effort, nunca lanza).
+const sendAndArchive = async (args) => {
+  const result = await sendAndArchiveEmail(args);
+  await processNotesService.recordOutboundEmail({
+    entityType: "private_purchase",
+    entityId: args.request?.id,
+    author: args.user,
+    to: args.to,
+    cc: args.cc,
+    subject: args.subject,
+    html: args.html,
+  });
+  return result;
+};
+const { renderProviderEmail } = require("../../utils/emailTemplate");
 const businessCaseService = require('../business-case/businessCase.service');
-const { enqueuePurchaseStatusChangedEvent } = require("../integrations/hooks");
+const { getPurchaseBusinessCaseGate } = require('../business-case/businessCasePurchaseGate.service');
 const {
   SITE_INSPECTION_RESULT,
   SITE_INSPECTION_STATUS,
   normalizeDateOnlyInput,
   normalizeInspectionResult,
-  normalizeFst07Checklist,
   getSiteInspectionState,
   createSiteInspectionError,
   assertFollowUpDateConsistency,
+  buildFst07Visit,
+  fst07DocumentArgs,
 } = require("../servicio/siteInspectionRules.service");
-const { generateFst07PdfBuffer, buildFst07FileName } = require("../servicio/fst07Pdf.service");
+const { generateFst07PdfBuffer, buildFst07FileName, resolveSignedFst07Upload } = require("../servicio/fst07Pdf.service");
 const { trackFst07WorkflowDocument } = require("../servicio/fst07.service");
-const { generateFst14PdfBuffer, buildFst14FileName } = require("../servicio/fst14Pdf.service");
+const { generateFst14PdfBuffer, buildFst14FileName, uploadFst14Photos } = require("../servicio/fst14Pdf.service");
 const { trackFst14WorkflowDocument, trackFst10WorkflowDocument } = require("../servicio/fst14.service");
 const {
   normalizeInstallationWorkflowState,
   buildDispatchRequestPatch,
   buildLogisticsValidationPatch,
   buildVisualReceptionPatch,
+  buildInstallationCompletionPatch,
   buildVerificationDecisionPatch,
   buildVerificationRemediationPatch,
+  appendVerificationAttempt,
   buildCuProviderReportPatch,
   computeInstallationClosureGate,
   enrichInstallationWorkflowWithGate,
@@ -46,10 +65,16 @@ const {
 const {
   createRequest: createServiceRequest,
   addDriveAttachment,
+  markRequestCompleted,
 } = require("../requests/requests.service");
+const crmPurchaseSyncService = require("../crm-fam/crmPurchaseSync.service");
+const { renderFst10Draft } = require("../servicio/fst10Document.service");
 
 const driveLink = (fileId) => (fileId ? `https://drive.google.com/file/d/${fileId}/view` : null);
-const RESERVATION_REMINDER_OFFSET_DAYS = 55;
+
+const RESERVATION_VALIDITY_DAYS        = 15;
+const RESERVATION_REMINDER_DAYS_BEFORE = 3;
+const RESERVATION_REMINDER_OFFSET_DAYS = RESERVATION_VALIDITY_DAYS - RESERVATION_REMINDER_DAYS_BEFORE; // = 12
 const PRIVATE_OFFER_KIND_CANONICAL_MAP = Object.freeze({
   venta: "venta",
   comodato: "comodato",
@@ -89,7 +114,7 @@ const PRIVATE_CHECKLIST_ITEM_LABELS = {
 const formatEquipmentList = (equipment = []) => {
   return equipment
     .map((item) => {
-      const typeLabel = item.type === "cu" ? " (CU)" : item.type === "new_import" ? " (Nuevo para importación)" : item.type === "installed_client" ? " (Instalado en cliente)" : " (Nuevo disponible)";
+      const typeLabel = item.type === "cu" ? " (CU)" : item.type === "new_import" ? " (Nuevo para importación)" : item.type === "installed_client" ? " (Instalado en cliente)" : " (Nuevo)";
       const name = item.name || item.sku || "Equipo";
       return `- ${name}${typeLabel}`;
     })
@@ -112,6 +137,26 @@ const addDaysIso = (days = 0) => {
 const TECHNICAL_DAILY_CAPACITY = Number.parseInt(process.env.TECHNICAL_DAILY_CAPACITY || "3", 10);
 let privateSiteInspectionColumnsReady = false;
 let privateInstallationWorkflowColumnsReady = false;
+// BC-17: paused_reason column
+let privatePausedReasonColumnReady = false;
+// extra JSONB column (metadata auxiliar)
+let privateExtraColumnReady = false;
+// provider contract columns (188)
+let privateProviderContractColumnsReady = false;
+
+const ensurePrivatePausedReasonColumn = async () => {
+  if (privatePausedReasonColumnReady) return;
+  await db.query(`
+    ALTER TABLE private_purchase_requests
+      ADD COLUMN IF NOT EXISTS paused_reason TEXT DEFAULT NULL
+  `);
+  await db.query(
+    `CREATE INDEX IF NOT EXISTS idx_private_purchase_paused_reason
+      ON private_purchase_requests (paused_reason)
+      WHERE paused_reason IS NOT NULL`,
+  );
+  privatePausedReasonColumnReady = true;
+};
 
 const ensurePrivateSiteInspectionColumns = async () => {
   if (privateSiteInspectionColumnsReady) return;
@@ -150,7 +195,124 @@ const ensurePrivateInstallationWorkflowColumns = async () => {
   privateInstallationWorkflowColumnsReady = true;
 };
 
+const ensurePrivateExtraColumn = async () => {
+  if (privateExtraColumnReady) return;
+  await db.query(`
+    ALTER TABLE private_purchase_requests
+      ADD COLUMN IF NOT EXISTS extra JSONB NOT NULL DEFAULT '{}'::jsonb
+  `);
+  privateExtraColumnReady = true;
+};
+
+const ensurePrivateProviderContractColumns = async () => {
+  if (privateProviderContractColumnsReady) return;
+  await db.query(`
+    ALTER TABLE private_purchase_requests
+      ADD COLUMN IF NOT EXISTS provider_contract_received_at  TIMESTAMPTZ,
+      ADD COLUMN IF NOT EXISTS provider_contract_received_by  INTEGER,
+      ADD COLUMN IF NOT EXISTS provider_contract_document_id  TEXT,
+      ADD COLUMN IF NOT EXISTS provider_contract_uploaded_at  TIMESTAMPTZ,
+      ADD COLUMN IF NOT EXISTS provider_contract_uploaded_by  INTEGER
+  `);
+  privateProviderContractColumnsReady = true;
+};
+
 class PrivatePurchasesService {
+  _normalizeAvailabilityType(value) {
+    const raw = String(value || '').trim().toLowerCase();
+    if (!raw) return null;
+    if (['new', 'new_available', 'nuevo', 'disponible_nuevo'].includes(raw)) return 'new_available';
+    if (['cu', 'cu_available', 'condicion_uso', 'used'].includes(raw)) return 'cu_available';
+    if (['import_new', 'new_import', 'import_available', 'importacion'].includes(raw)) return 'import_available';
+    if (['none', 'not_available', 'unavailable', 'reject'].includes(raw)) return 'not_available';
+    return raw;
+  }
+
+  _isRequestedTypeEquivalent(requestedType, availableType) {
+    const requested = this._normalizeAvailabilityType(requestedType);
+    const available = this._normalizeAvailabilityType(availableType);
+    if (!available || available === 'not_available') return false;
+    if (!requested) return true;
+    return requested === available;
+  }
+
+  async _ensureReservationForPurchase(purchaseId, user, purchase, acceptedItems = []) {
+    if (!purchase?.provider_email) return;
+    if (purchase?.reservation_email_sent_at) return;
+    if (!Array.isArray(acceptedItems) || acceptedItems.length === 0) return;
+
+    const folderId = await this._ensureDriveFolder(purchaseId, purchase.client_snapshot, purchase.drive_folder_id);
+    const reservationClientName = purchase.client_snapshot?.commercial_name || purchase.client_snapshot?.name || "Cliente pendiente";
+    const reservationHtml = renderProviderEmail({
+      title: "Confirmación de reserva de equipos",
+      bodyHtml: `
+        <p>Solicitamos reservar los equipos cotizados para ${reservationClientName}.</p>
+        <p>Confirmamos reserva para:</p>
+        ${formatEquipmentList(acceptedItems)}
+      `,
+      user,
+    });
+    const { fileId: reservationFileId, threadId, lastMessageId } = await sendAndArchive({
+      user,
+      to: purchase.provider_email,
+      subject: `${purchase.provider_email_thread_id ? "Re: " : ""}Solicitud de disponibilidad - ${reservationClientName}`,
+      html: reservationHtml,
+      folderId,
+      prefix: 'reserva',
+      request: {
+        id: purchaseId,
+        client_name: purchase.client_snapshot?.commercial_name || purchase.client_snapshot?.name || 'Cliente',
+        provider_email: purchase.provider_email,
+        equipment: acceptedItems,
+      },
+      actionLabel: 'Confirmacion de reserva',
+      threadContext: {
+        threadId: purchase.provider_email_thread_id,
+        lastMessageId: purchase.provider_email_last_message_id,
+      },
+    });
+
+    const reservationExpiresAt = new Date();
+    reservationExpiresAt.setDate(reservationExpiresAt.getDate() + RESERVATION_VALIDITY_DAYS);
+    const reminderDate = new Date();
+    reminderDate.setDate(reminderDate.getDate() + RESERVATION_REMINDER_OFFSET_DAYS); // dia 12
+
+    const acpEmail = purchase?.provider_response?.actor?.email || user?.email || null;
+    let calendarEvent = {};
+    try {
+      calendarEvent = await createAllDayEvent({
+        summary: `⚠️ Reserva por vencer — ${purchase.client_snapshot?.commercial_name || purchase.client_snapshot?.name || 'Cliente'}`,
+        description: `La reserva vence el ${reservationExpiresAt.toLocaleDateString('es-EC')}. Confirma proforma firmada o renueva la reserva.`,
+        date: reminderDate,
+        attendees: [acpEmail].filter(Boolean),
+      });
+    } catch (calendarError) {
+      logger.warn('[FLOW_PRIVADA][BE][ACP][RESERVATION][CALENDAR_WARN]', calendarError.message);
+    }
+
+    await db.query(
+      `UPDATE private_purchase_requests
+          SET reservation_email_sent_at     = NOW(),
+              reservation_expires_at        = $2,
+              reservation_email_file_id     = $3,
+              reservation_calendar_event_id = $4,
+              reservation_calendar_event_link = $5,
+              provider_email_thread_id = $6,
+              provider_email_last_message_id = $7,
+              updated_at = NOW()
+        WHERE id = $1`,
+      [
+        purchaseId,
+        reservationExpiresAt,
+        reservationFileId,
+        calendarEvent?.id || null,
+        calendarEvent?.htmlLink || null,
+        threadId,
+        lastMessageId,
+      ],
+    );
+  }
+
   _normalizeStatusFilter(rawStatus) {
     const normalized = String(rawStatus || "").trim().toLowerCase();
     if (!normalized) return null;
@@ -181,6 +343,10 @@ class PrivatePurchasesService {
       if (!row || typeof row !== "object") return;
       row.offer_kind = this._normalizeOfferKind(row.offer_kind, { allowLegacyAlias: true }) || row.offer_kind;
     });
+  }
+
+  _inspectionHandledByBusinessCase(_row = {}) {
+    return false;
   }
 
   _getUserRoles(user) {
@@ -214,6 +380,89 @@ class PrivatePurchasesService {
 
   _hasAnyRoleToken(user, tokens = []) {
     return tokens.some((token) => this._hasRoleToken(user, token));
+  }
+
+  // BC-17: lanza 423 si el expediente está pausado por apelación de factibilidad
+  async _assertNotPaused(purchaseId) {
+    await ensurePrivatePausedReasonColumn();
+    const { rows } = await db.query(
+      `SELECT paused_reason FROM private_purchase_requests WHERE id = $1`,
+      [purchaseId],
+    );
+    const reason = rows[0]?.paused_reason;
+    if (reason) {
+      const err = new Error(
+        reason === 'feasibility_appeal_pending'
+          ? 'El expediente está pausado mientras se resuelve la apelación de factibilidad del Business Case vinculado.'
+          : `El expediente está pausado: ${reason}`,
+      );
+      err.status = 423; // Locked
+      err.code = 'EXPEDIENT_PAUSED';
+      err.pausedReason = reason;
+      throw err;
+    }
+  }
+
+  // PR-01: auto-dispara solicitud de inspección al subir oferta firmada (fire-and-forget)
+  async _autoTriggerInspectionOnSignedOffer(purchaseId, user) {
+    try {
+      const { rows } = await db.query(
+        `SELECT inspection_request_id FROM private_purchase_requests WHERE id = $1`,
+        [purchaseId],
+      );
+      if (rows[0]?.inspection_request_id) {
+        logger.debug(`[PR-01][AUTO_INSPECTION] Ya existe inspection_request_id para ${purchaseId}, saltando`);
+        return;
+      }
+      const purchase = rows[0];
+      // Crear solicitud en el sistema externo (createServiceRequest ya importado en top-level)
+      const inspectionRequest = await createServiceRequest({
+        requester_id: user?.id,
+        requester_email: user?.email || null,
+        requester_name: user?.fullname || user?.name || null,
+        request_type_id: 'F.ST-20',
+        payload: { purchase_id: purchaseId, auto_triggered: true, trigger: 'signed_offer_uploaded' },
+      });
+      const resolvedRequestId =
+        inspectionRequest?.request?.id ||
+        inspectionRequest?.request_id ||
+        inspectionRequest?.id ||
+        null;
+      if (!resolvedRequestId) {
+        logger.warn({ purchaseId }, '[PR-01][AUTO_INSPECTION] No se pudo obtener inspection_request_id del servicio externo');
+        return;
+      }
+      await db.query(
+        `UPDATE private_purchase_requests
+            SET inspection_request_id = $1,
+                inspection_requested_at = NOW(),
+                updated_at = NOW()
+          WHERE id = $2 AND inspection_request_id IS NULL`,
+        [resolvedRequestId, purchaseId],
+      );
+      // Notificar a jefes de servicio
+      const { rows: jefesTecnico } = await db.query(
+        `SELECT id FROM users WHERE active = true AND lower(role) = ANY($1::text[])`,
+        [['jefe_tecnico', 'jefe_servicio', 'jefe_servicio_tecnico']],
+      );
+      for (const jefe of jefesTecnico) {
+        notificationManager.sendNotification({
+          userId: jefe.id,
+          customTitle: 'Nueva solicitud de inspección',
+          customMessage: `Se generó automáticamente una solicitud de inspección de ambiente al subir la oferta firmada del expediente ${purchaseId}.`,
+          type: 'task',
+          source: 'private_purchase.inspection.auto_triggered',
+          priority: 2,
+          email: true,
+          chat: true,
+          meta: { purchaseId, inspectionRequestId: resolvedRequestId },
+        });
+      }
+      logger.info({ purchaseId, resolvedRequestId }, '[PR-01][AUTO_INSPECTION] Inspección auto-disparada al subir oferta firmada');
+    } catch (autoErr) {
+      // No fallamos el upload por error en auto-trigger
+      logger.warn({ autoErr, purchaseId }, '[PR-01][AUTO_INSPECTION] Error al auto-disparar inspección — el comercial puede solicitarla manualmente');
+    }
   }
 
   _getInspectionResponsibleName(user) {
@@ -255,6 +504,7 @@ class PrivatePurchasesService {
     row.site_inspection_follow_up_date = state.follow_up_date || null;
     row.site_inspection_report_document_id = state.report_file_id;
     row.site_inspection_report_link = state.report_link;
+    row.site_inspection_client_signed_report_link = state.client_signed_report_link || null;
     row.site_inspection_report_generated_at = state.report_generated_at || null;
     row.site_inspection_ready_for_installation = Boolean(state.ready_for_installation);
     row.site_inspection_requires_reinspection = Boolean(state.requires_reinspection);
@@ -340,17 +590,20 @@ class PrivatePurchasesService {
     return list;
   }
 
-  _assertInstallationClosureReady(row = {}) {
+  _assertInstallationClosureReady(row = {}, { ignoreReasons = [] } = {}) {
     const state = this._parseInstallationWorkflowState(row);
     const gate = state?.closure_gate || {};
-    if (gate.can_close) return state;
+    const ignored = new Set(ignoreReasons);
+    const blockedReasons = (Array.isArray(gate.blocked_reasons) ? gate.blocked_reasons : [])
+      .filter((reason) => !ignored.has(reason));
+    if (blockedReasons.length === 0) return state;
     const error = createInstallationWorkflowError(
       "No se puede cerrar la instalacion: existen prerequisitos pendientes",
       {
         status: 409,
         code: "INSTALLATION_CLOSURE_BLOCKED",
         details: {
-          blocked_reasons: Array.isArray(gate.blocked_reasons) ? gate.blocked_reasons : [],
+          blocked_reasons: blockedReasons,
         },
       },
     );
@@ -434,6 +687,80 @@ class PrivatePurchasesService {
     );
   }
 
+  async _getUserById(userId) {
+    const parsed = Number.parseInt(String(userId || ""), 10);
+    if (!Number.isFinite(parsed) || parsed < 1) return null;
+    const { rows } = await db.query(
+      `SELECT id, email, fullname, name, role
+         FROM users
+        WHERE id = $1
+          AND active = true
+        LIMIT 1`,
+      [parsed],
+    );
+    return rows[0] || null;
+  }
+
+  async _upsertPrivateInspectionTechnicalActivity({ purchase, inspectionDate, assignedTechnician, chiefUser }) {
+    if (!purchase?.id || !inspectionDate) return;
+    const sourceType = "private_purchase_inspection";
+    const sourceId = String(purchase.id);
+    const clientName =
+      purchase?.client_snapshot?.commercial_name ||
+      purchase?.client_snapshot?.name ||
+      purchase?.client_snapshot?.client_name ||
+      "cliente";
+    const techLabel =
+      assignedTechnician?.fullname ||
+      assignedTechnician?.name ||
+      assignedTechnician?.email ||
+      "Tecnico por definir";
+    const title = `Inspeccion de ambiente - ${clientName}`;
+    const notes = `Compra privada #${purchase.id} - Tecnico: ${techLabel}`;
+
+    const { rows } = await db.query(
+      `SELECT id
+         FROM servicio.cronograma_actividades_tecnicas
+        WHERE source_type = $1
+          AND source_id = $2
+        ORDER BY id DESC
+        LIMIT 1`,
+      [sourceType, sourceId],
+    );
+
+    if (rows[0]?.id) {
+      await db.query(
+        `UPDATE servicio.cronograma_actividades_tecnicas
+            SET user_id = $1,
+                activity_date = $2,
+                title = $3,
+                notes = $4,
+                status = 'programado',
+                updated_at = now()
+          WHERE id = $5`,
+        [assignedTechnician?.id || null, inspectionDate, title, notes, rows[0].id],
+      );
+      return;
+    }
+
+    await db.query(
+      `INSERT INTO servicio.cronograma_actividades_tecnicas (
+          user_id, activity_date, title, notes, status, source_type, source_id, created_by, created_by_email, created_at, updated_at
+        )
+        VALUES ($1, $2, $3, $4, 'programado', $5, $6, $7, $8, now(), now())`,
+      [
+        assignedTechnician?.id || null,
+        inspectionDate,
+        title,
+        notes,
+        sourceType,
+        sourceId,
+        Number.isFinite(Number(chiefUser?.id)) ? Number(chiefUser.id) : null,
+        chiefUser?.email || null,
+      ],
+    );
+  }
+
   async _listTechnicalScheduleByDate({ date, excludePrivatePurchaseId = null, excludeInspectionRequestId = null }) {
     const dateKey = String(date || "").slice(0, 10);
     if (!dateKey) return [];
@@ -484,11 +811,15 @@ class PrivatePurchasesService {
           SELECT
             ppr.inspection_scheduled_date::date AS activity_date,
             'inspeccion_compra_privada'::text AS source_type,
-            COALESCE(ppr.client_name, 'Inspección compra privada') AS summary
+            COALESCE(
+              ppr.client_snapshot->>'commercial_name',
+              ppr.client_snapshot->>'name',
+              'Inspección compra privada'
+            ) AS summary
           FROM private_purchase_requests ppr
           WHERE ppr.inspection_scheduled_date = $1::date
             AND ($2::uuid IS NULL OR ppr.id <> $2::uuid)
-            AND (ppr.status IS NULL OR ppr.status::text NOT IN ('completed', 'cancelled'))
+            AND (ppr.status IS NULL OR ppr.status::text NOT IN ('delivered_signed', 'rejected'))
 
           UNION ALL
 
@@ -517,6 +848,8 @@ class PrivatePurchasesService {
     if (role === "comercial" && userRoles.includes("jefe_comercial")) return true;
     if (role === "backoffice_comercial" && userRoles.includes("jefe_comercial")) return true;
     if (role === "gerencia_general" && userRoles.includes("gerente_general")) return true;
+    // ing_servicio reemplaza a tecnico: la bandeja de servicio pide la vista "tecnico".
+    if (role === "tecnico" && userRoles.includes("ing_servicio")) return true;
     return false;
   }
 
@@ -598,6 +931,31 @@ class PrivatePurchasesService {
         'UPDATE private_purchase_requests SET business_case_id = $1, updated_at = NOW() WHERE id = $2',
         [bcId, purchaseId]
       );
+
+      // Notificar al creador que se ha generado el Business Case
+      setImmediate(async () => {
+        try {
+          await notificationManager.sendNotification({
+            userId: row.created_by,
+            template: 'bc_created',
+            data: {
+              business_case_id: bcId,
+              client_name: row.client_snapshot?.commercial_name || row.client_snapshot?.name || 'Cliente no especificado'
+            },
+            email: false,
+            chat: false,
+            priority: 1,
+            source: 'business_case.created',
+            meta: {
+              businessCaseId: bcId,
+              createdBy: row.created_by,
+              clientName: row.client_snapshot?.commercial_name || row.client_snapshot?.name
+            }
+          });
+        } catch (notificationError) {
+          logger.warn({ notificationError, businessCaseId: bcId }, 'Error enviando notificación de creación BC');
+        }
+      });
 
       try {
         if (row.status !== PRIVATE_PURCHASE_STATES.BUSINESS_CASE_IN_PROGRESS) {
@@ -690,15 +1048,15 @@ class PrivatePurchasesService {
     }
 
     if (!clientData || typeof clientData !== 'object') {
-      throw new Error('Datos del cliente requeridos');
+      throw Object.assign(new Error('Datos del cliente requeridos'), { status: 400 });
     }
 
     if (!clientData.name || clientData.name.trim().length === 0) {
-      throw new Error('Nombre del cliente es requerido');
+      throw Object.assign(new Error('Nombre del cliente es requerido'), { status: 400 });
     }
 
     if (!equipment || !Array.isArray(equipment) || equipment.length === 0) {
-      throw new Error('Al menos un equipo es requerido');
+      throw Object.assign(new Error('Al menos un equipo es requerido'), { status: 400 });
     }
 
     const invalidEquipment = equipment.find((eq) => {
@@ -706,12 +1064,12 @@ class PrivatePurchasesService {
       return !name;
     });
     if (invalidEquipment) {
-      throw new Error('Todos los equipos deben tener al menos nombre o SKU');
+      throw Object.assign(new Error('Todos los equipos deben tener al menos nombre o SKU'), { status: 400 });
     }
 
     const normalizedOfferKind = this._normalizeOfferKind(offerKind, { allowLegacyAlias: true });
     if (!normalizedOfferKind) {
-      throw new Error(`Tipo de oferta invรกlido. Valores permitidos: ${PRIVATE_OFFER_KIND_ALLOWED.join(', ')}`);
+      throw Object.assign(new Error(`Tipo de oferta inválido. Valores permitidos: ${PRIVATE_OFFER_KIND_ALLOWED.join(', ')}`), { status: 400 });
     }
 
     const client = await db.getClient();
@@ -794,7 +1152,7 @@ class PrivatePurchasesService {
       const creatorSubject = `Compra privada - ${clientDisplayName} - Solicitud ${purchaseId}`;
       const backofficeSubject = `Nueva solicitud privada - ${clientDisplayName} - ${normalizedOfferKind}`;
 
-      // Enviar notificaciรณn de creaciรณn (síncrono para Cloud Run)
+      // Enviar notificacion de creacion (síncrono para Cloud Run)
       try {
         await notificationManager.sendNotification({
           userId: user.id,
@@ -816,14 +1174,20 @@ class PrivatePurchasesService {
           },
         });
       } catch (error) {
-        logger.error('[PRIVATE_PURCHASE] Error enviando notificaciรณn de creaciรณn:', error);
+        logger.error('[PRIVATE_PURCHASE] Error enviando notificacion de creacion:', error);
       }
 
-      // Notificar a backoffice (síncrono para Cloud Run)
+      // Notificar a Jefe de Operaciones y jefe_comercial: la disponibilidad la gestiona Operaciones
       try {
-        const recipients = await PrivatePurchaseStateMachine._getUsersByRole('backoffice_comercial');
+        const recipientGroups = await Promise.all(
+          ['jefe_operaciones', 'jefe_comercial'].map((role) =>
+            PrivatePurchaseStateMachine._getUsersByRole(role)),
+        );
+        const recipients = Array.from(
+          new Map(recipientGroups.flat().map((recipient) => [recipient.id, recipient])).values(),
+        );
         if (!recipients.length) {
-          logger.info({ purchaseId }, '[PRIVATE_PURCHASE] Sin destinatarios backoffice para notificación inicial');
+          logger.info({ purchaseId }, '[PRIVATE_PURCHASE] Sin destinatarios backoffice/jefe_comercial para notificación inicial');
         }
         const payload = {
           purchase_id: purchaseId,
@@ -837,8 +1201,9 @@ class PrivatePurchasesService {
             template: 'private_purchase_request_submitted',
             customTitle: backofficeSubject,
             data: payload,
-            email: !isComodato,
-            chat: !isComodato,
+            // Comodato tambien: la disponibilidad arranca al crear (proveedor hasta 90 dias).
+            email: true,
+            chat: true,
             source: 'private_purchase.request',
             meta: {
               purchase_id: purchaseId,
@@ -851,19 +1216,50 @@ class PrivatePurchasesService {
         logger.warn({ error, purchaseId }, 'No se pudo notificar a backoffice de nueva solicitud');
       }
 
-      if (normalizedOfferKind === 'comodato' && !businessCaseId) {
-        await this.ensureBusinessCaseForComodato(purchaseId, user, {
-          business_case_id: null,
-          offer_kind: normalizedOfferKind,
-          client_snapshot: clientData,
-          drive_folder_id: null,
-          status: PRIVATE_PURCHASE_STATES.PENDING_BACKOFFICE
-        });
+      // La solicitud va directo a ACP (backoffice ya no interviene en disponibilidad).
+      // Con businessCaseId el handoff del BC maneja el estado, asi que no se reenvia.
+      if (!businessCaseId) {
+        if (normalizedOfferKind === 'comodato') {
+          await this.ensureBusinessCaseForComodato(purchaseId, user, {
+            business_case_id: null,
+            offer_kind: normalizedOfferKind,
+            client_snapshot: clientData,
+            drive_folder_id: null,
+            status: PRIVATE_PURCHASE_STATES.PENDING_BACKOFFICE
+          });
+        }
 
         try {
-          await this.forwardToAcp(purchaseId, user);
+          // Comodato: primero el stock interno. Solo se envia solo al ACP si no hay unidades
+          // internas que coincidan; si las hay, el comercial reserva una o pide al proveedor.
+          const internalCandidates = normalizedOfferKind === 'comodato'
+            ? await this.findInternalStockCandidates({ equipment: normalizedEquipment }).catch(() => [])
+            : [];
+          if (internalCandidates.length) {
+            logger.info({ purchaseId, candidates: internalCandidates.length }, '[FLOW_PRIVADA][STOCK_INTERNO] Hay stock interno: no se envia automaticamente al ACP');
+          } else {
+            await this.forwardToAcp(purchaseId, user);
+          }
         } catch (forwardError) {
-          logger.warn({ forwardError, purchaseId }, 'No se pudo enviar automáticamente a ACP para comodato');
+          logger.warn({ forwardError, purchaseId }, 'No se pudo enviar automáticamente a ACP');
+        }
+      }
+
+      try {
+        await crmPurchaseSyncService.syncPrivatePurchaseCreated(purchaseId, user);
+      } catch (crmSyncError) {
+        logger.warn({ crmSyncError, purchaseId }, 'No se pudo sincronizar creacion de compra privada con CRM');
+      }
+
+      // F.ST-19: venta/alquiler al crear; comodato espera a que el comercial suba el documento estadistico
+      // del BC (si ya estaba subido, se genera ahora).
+      if (!isComodato) {
+        await this.generateFst19(purchaseId, { reason: 'created' });
+      } else if (businessCaseId) {
+        try {
+          await require('../servicio/fst19Document.service').generateForBusinessCaseDeterminations(businessCaseId, { requireStatistics: true });
+        } catch (fst19Error) {
+          logger.warn({ error: fst19Error.message, purchaseId, businessCaseId }, '[F.ST-19] No se pudo generar para comodato con documento estadistico ya subido');
         }
       }
 
@@ -885,6 +1281,21 @@ class PrivatePurchasesService {
   /**
    * Obtener solicitud por ID con permisos
    */
+
+  // Nunca tumba el flujo que lo llama: si Drive falla queda un warning.
+  async generateFst19(purchaseId, { reason = 'created', businessCase = null } = {}) {
+    try {
+      const { generateForPrivatePurchase } = require('../servicio/fst19Document.service');
+      return await generateForPrivatePurchase(purchaseId, {
+        ensureFolder: (id, snapshot, folderId) => this._ensureDriveFolder(id, snapshot, folderId),
+        businessCase,
+        reason,
+      });
+    } catch (error) {
+      logger.warn({ error: error.message, purchaseId, reason }, '[F.ST-19] No se pudo generar el requerimiento de proceso de compra');
+      return null;
+    }
+  }
 
   async _getPurchaseRow(purchaseId) {
     const { rows } = await db.query(
@@ -939,6 +1350,7 @@ class PrivatePurchasesService {
   async getById(id, user) {
     await ensurePrivateSiteInspectionColumns();
     await ensurePrivateInstallationWorkflowColumns();
+    await ensurePrivateExtraColumn();
     const query = `
       SELECT * FROM private_purchase_requests
       WHERE id = $1
@@ -955,10 +1367,28 @@ class PrivatePurchasesService {
     this._attachSiteInspectionState([purchase]);
     this._attachInstallationWorkflowState([purchase]);
     await this._attachClientRequestSnapshot(purchase);
+    // Auto-resolver registro de cliente: si el cliente fue aprobado en client_requests
+    // desde la ultima vez que se cargo esta compra, actualiza client_registered_at.
+    await this._autoResolveClientRegistration([purchase], user);
     await this._ensureArrivalStates([purchase], user);
     await this._attachChecklistState([purchase]);
+    purchase.business_case_gate = await getPurchaseBusinessCaseGate({ purchaseId: id, type: 'private' });
+    // Etapa efectiva de disponibilidad (status o pista paralela del comodato con BC) para la UI.
+    purchase.availability_stage = this._effectiveAvailabilityStage(purchase);
+    purchase.availability_parallel = this._usesParallelAvailability(purchase);
+    // Inspeccion de ambiente hecha en el BC (F.ST-07 conforme): sirve para continuar el flujo.
+    purchase.business_case_inspection = await this._getBusinessCaseInspection(purchase.business_case_id);
+    purchase.inspection_covered_by_bc = purchase.business_case_inspection?.status === 'completed';
+    // Lo que gerencia exige y aun falta (misma regla que la transicion), para avisar antes de subir el contrato.
+    try {
+      const docsCheck = await PrivatePurchaseStateMachine._checkRequiredDocumentsForGerencia(id);
+      purchase.gerencia_missing_docs = docsCheck.missingDocs || [];
+    } catch (error) {
+      logger.warn({ err: error, purchaseId: id }, '[FLOW_PRIVADA] No se pudo calcular documentos faltantes para gerencia');
+      purchase.gerencia_missing_docs = [];
+    }
 
-    // Verificar permisos bรกsicos (por ahora todos pueden ver, pero se puede restringir)
+    // Verificar permisos básicos (por ahora todos pueden ver, pero se puede restringir)
     return purchase;
   }
 
@@ -971,7 +1401,8 @@ class PrivatePurchasesService {
               site_inspection_report_document_id,
               site_inspection_report_link,
               availability_email_file_id, reservation_email_file_id, reservation_calendar_event_link,
-              client_snapshot, client_request_id, installation_workflow
+              client_snapshot, client_request_id, installation_workflow, extra,
+              provider_contract_document_id, provider_contract_received_at, provider_contract_uploaded_at
          FROM private_purchase_requests
         WHERE id = $1`,
       [purchaseId]
@@ -1065,6 +1496,7 @@ class PrivatePurchasesService {
         addDocLink('F.ST-10_CLIENT_COPY', installationWorkflow?.delivery_act?.legal_client_copy_link);
       }
       addDoc('COMODATO', row.comodato_document_id);
+      addDoc('F.ST-19', row.extra?.fst19?.file_id);
       addDoc('AVAILABILITY_EMAIL', row.availability_email_file_id);
       addDoc('RESERVATION_EMAIL', row.reservation_email_file_id);
       addDocLink('RESERVATION_EVENT', row.reservation_calendar_event_link);
@@ -1116,6 +1548,10 @@ class PrivatePurchasesService {
         contract_document_id,
         contract_client_signed_document_id,
         contract_signed_document_id,
+        manager_contract_decision,
+        manager_contract_decision_at,
+        manager_contract_decision_by,
+        manager_contract_decision_reason,
         delivery_act_document_id,
         delivery_act_draft_document_id,
         delivery_act_logistics_signed_document_id,
@@ -1139,7 +1575,7 @@ class PrivatePurchasesService {
         provider_response_at,\n        reservation_email_sent_at,\n        reservation_email_file_id,\n        reservation_calendar_event_id,\n        reservation_calendar_event_link,\n        includes_starter_kit,\n        operations_notes,\n        estimated_arrival_at,\n        estimated_arrival_updated_at,\n        equipment_arrived_at,\n        equipment_arrived_by,
         dispatch_items_json,
         dispatch_notes,
-        inspection_request_id,\n        inspection_acta_document_id,\n        inspection_requested_at,\n        inspection_min_date,\n        inspection_max_date,\n        inspection_proposed_date,\n        inspection_proposed_notes,\n        inspection_proposed_at,\n        inspection_proposed_by,\n        inspection_proposed_by_email,\n        inspection_coordination_status,\n        inspection_review_notes,\n        inspection_reviewed_at,\n        inspection_reviewed_by,\n        inspection_reviewed_by_email,\n        inspection_scheduled_date,\n        inspection_coordination_notes,\n        inspection_coordinated_at,\n        inspection_coordinated_by,\n        inspection_coordinated_by_email,\n        site_inspection,\n        site_inspection_status,\n        site_inspection_result,\n        site_inspection_follow_up_date,\n        site_inspection_report_document_id,\n        site_inspection_report_link,\n        site_inspection_report_generated_at,\n        site_inspection_ready_for_installation,\n        site_inspection_requires_reinspection,\n        site_inspection_updated_at,\n        site_inspection_updated_by,\n        site_inspection_updated_by_email,\n        installation_workflow\n      FROM private_purchase_requests
+        inspection_request_id,\n        inspection_acta_document_id,\n        inspection_requested_at,\n        inspection_min_date,\n        inspection_max_date,\n        inspection_proposed_date,\n        inspection_proposed_notes,\n        inspection_proposed_at,\n        inspection_proposed_by,\n        inspection_proposed_by_email,\n        inspection_coordination_status,\n        inspection_review_notes,\n        inspection_reviewed_at,\n        inspection_reviewed_by,\n        inspection_reviewed_by_email,\n        inspection_scheduled_date,\n        inspection_coordination_notes,\n        inspection_coordinated_at,\n        inspection_coordinated_by,\n        inspection_coordinated_by_email,\n        site_inspection,\n        site_inspection_status,\n        site_inspection_result,\n        site_inspection_follow_up_date,\n        site_inspection_report_document_id,\n        site_inspection_report_link,\n        site_inspection_report_generated_at,\n        site_inspection_ready_for_installation,\n        site_inspection_requires_reinspection,\n        site_inspection_updated_at,\n        site_inspection_updated_by,\n        site_inspection_updated_by_email,\n        installation_workflow,\n        provider_contract_received_at,\n        provider_contract_received_by,\n        provider_contract_document_id,\n        provider_contract_uploaded_at,\n        provider_contract_uploaded_by\n      FROM private_purchase_requests
       WHERE created_by = $1
       ORDER BY created_at DESC
     `;
@@ -1237,13 +1673,19 @@ class PrivatePurchasesService {
         break;
 
       case 'acp_comercial':
-        whereClause = 'status IN ($1, $2, $3, $4)';
-        params = [
+        // Por status (flujo previo a la oferta) o por la pista paralela del comodato con BC
+        // (extra.availability_stage): pendientes, rechazadas y confirmadas aun sin reserva.
+        whereClause = `(status::text = ANY($1)
+          OR (extra->>'availability_stage' = ANY($2))
+          OR (extra->>'availability_stage' = 'confirmed' AND reservation_email_sent_at IS NULL))`;
+        params = [[
           PRIVATE_PURCHASE_STATES.ACP_AVAILABILITY_REQUESTED,
+          PRIVATE_PURCHASE_STATES.ACP_AVAILABILITY_CU_PENDING,
+          PRIVATE_PURCHASE_STATES.ACP_AVAILABILITY_IMPORT_PENDING,
           PRIVATE_PURCHASE_STATES.ACP_AVAILABILITY_CONFIRMED,
           PRIVATE_PURCHASE_STATES.ACP_AVAILABILITY_REJECTED,
           PRIVATE_PURCHASE_STATES.PRICE_IMPROVEMENT_REQUESTED,
-        ];
+        ], ['requested', 'cu_pending', 'import_pending', 'rejected']];
         break;
 
       case 'gerencia_general':
@@ -1252,7 +1694,10 @@ class PrivatePurchasesService {
         break;
 
       case 'jefe_operaciones':
-        whereClause = 'status = ANY($1)';
+        // Entregas + disponibilidad (desde 2026-11-28 la gestiona Operaciones en lugar de ACP).
+        whereClause = `(status::text = ANY($1) OR status::text = ANY($2)
+          OR (extra->>'availability_stage' = ANY($3))
+          OR (extra->>'availability_stage' = 'confirmed' AND reservation_email_sent_at IS NULL))`;
         params = [[
           PRIVATE_PURCHASE_STATES.CONTRACT_AVAILABLE,
           PRIVATE_PURCHASE_STATES.DELIVERY_DATES_REQUESTED,
@@ -1264,7 +1709,13 @@ class PrivatePurchasesService {
           PRIVATE_PURCHASE_STATES.DELIVERY_ACT_DRAFT_READY,
           PRIVATE_PURCHASE_STATES.DELIVERY_ACT_TECH_ASSIGNED,
           PRIVATE_PURCHASE_STATES.DELIVERY_ACT_LOGISTICS_SIGNED
-        ]];
+        ], [
+          PRIVATE_PURCHASE_STATES.ACP_AVAILABILITY_REQUESTED,
+          PRIVATE_PURCHASE_STATES.ACP_AVAILABILITY_CU_PENDING,
+          PRIVATE_PURCHASE_STATES.ACP_AVAILABILITY_IMPORT_PENDING,
+          PRIVATE_PURCHASE_STATES.ACP_AVAILABILITY_CONFIRMED,
+          PRIVATE_PURCHASE_STATES.ACP_AVAILABILITY_REJECTED,
+        ], ['requested', 'cu_pending', 'import_pending', 'rejected']];
         break;
 
       case 'jefe_logistica':
@@ -1281,6 +1732,7 @@ class PrivatePurchasesService {
         break;
 
       case 'jefe_tecnico':
+      case 'jefe_servicio':
       case 'jefe_servicio_tecnico':
         whereClause = 'status = ANY($1)';
         params = [[
@@ -1295,6 +1747,7 @@ class PrivatePurchasesService {
         break;
 
       case 'tecnico':
+      case 'ing_servicio':
         whereClause = 'status = ANY($1)';
         params = [[
           PRIVATE_PURCHASE_STATES.INSPECTION_REQUESTED,
@@ -1329,6 +1782,10 @@ class PrivatePurchasesService {
         contract_document_id,
         contract_client_signed_document_id,
         contract_signed_document_id,
+        manager_contract_decision,
+        manager_contract_decision_at,
+        manager_contract_decision_by,
+        manager_contract_decision_reason,
         delivery_act_document_id,
         delivery_act_draft_document_id,
         delivery_act_number,
@@ -1359,7 +1816,8 @@ class PrivatePurchasesService {
         dispatch_items_json,
         dispatch_notes,
         delivery_act_observations_json,
-        inspection_request_id,\n        inspection_acta_document_id,\n        inspection_requested_at,\n        inspection_min_date,\n        inspection_max_date,\n        inspection_proposed_date,\n        inspection_proposed_notes,\n        inspection_proposed_at,\n        inspection_proposed_by,\n        inspection_proposed_by_email,\n        inspection_coordination_status,\n        inspection_review_notes,\n        inspection_reviewed_at,\n        inspection_reviewed_by,\n        inspection_reviewed_by_email,\n        inspection_scheduled_date,\n        inspection_coordination_notes,\n        inspection_coordinated_at,\n        inspection_coordinated_by,\n        inspection_coordinated_by_email,\n        site_inspection,\n        site_inspection_status,\n        site_inspection_result,\n        site_inspection_follow_up_date,\n        site_inspection_report_document_id,\n        site_inspection_report_link,\n        site_inspection_report_generated_at,\n        site_inspection_ready_for_installation,\n        site_inspection_requires_reinspection,\n        site_inspection_updated_at,\n        site_inspection_updated_by,\n        site_inspection_updated_by_email,\n        installation_workflow\n      FROM private_purchase_requests
+        inspection_request_id,\n        inspection_acta_document_id,\n        inspection_requested_at,\n        inspection_min_date,\n        inspection_max_date,\n        inspection_proposed_date,\n        inspection_proposed_notes,\n        inspection_proposed_at,\n        inspection_proposed_by,\n        inspection_proposed_by_email,\n        inspection_coordination_status,\n        inspection_review_notes,\n        inspection_reviewed_at,\n        inspection_reviewed_by,\n        inspection_reviewed_by_email,\n        inspection_scheduled_date,\n        inspection_coordination_notes,\n        inspection_coordinated_at,\n        inspection_coordinated_by,\n        inspection_coordinated_by_email,\n        site_inspection,\n        site_inspection_status,\n        site_inspection_result,\n        site_inspection_follow_up_date,\n        site_inspection_report_document_id,\n        site_inspection_report_link,\n        site_inspection_report_generated_at,\n        site_inspection_ready_for_installation,\n        site_inspection_requires_reinspection,\n        site_inspection_updated_at,\n        site_inspection_updated_by,\n        site_inspection_updated_by_email,\n        installation_workflow,\n        provider_contract_received_at,\n        provider_contract_received_by,\n        provider_contract_document_id,\n        provider_contract_uploaded_at,\n        provider_contract_uploaded_by,
+        extra\n      FROM private_purchase_requests
       WHERE ${whereClause}
       ORDER BY
         CASE
@@ -1395,13 +1853,30 @@ class PrivatePurchasesService {
     await this._autoResolveClientRegistration(rows, user);
     await this._attachClientRequestSnapshot(rows);
     await this._attachChecklistState(rows);
+    rows.forEach((row) => {
+      row.availability_stage = this._effectiveAvailabilityStage(row);
+      row.availability_parallel = this._usesParallelAvailability(row);
+    });
     return rows;
   }
 
   /**
-   * Transiciรณn de estado con validaciรณn - FASE 6: auditoría contrato errores
+   * Transicion de estado con validacion - FASE 6: auditoría contrato errores
    */
-  async transitionState(purchaseId, toState, user, reason = '') {
+  // Respuesta del cliente registrada en compras -> la oferta enviada del BC vinculado queda igual.
+  // fromBusinessCase evita el eco cuando la decision ya nacio en el BC.
+  async _syncOfferDecisionToBusinessCase(purchaseId, decision, reason, user) {
+    try {
+      const { rows } = await db.query('SELECT business_case_id FROM private_purchase_requests WHERE id = $1', [purchaseId]);
+      if (!rows[0]?.business_case_id) return;
+      const { applyPurchaseOfferDecisionToBusinessCase } = require('../business-case/businessCaseOffer.service');
+      await applyPurchaseOfferDecisionToBusinessCase({ businessCaseId: rows[0].business_case_id, decision, reason, user });
+    } catch (error) {
+      logger.warn({ purchaseId, decision, error: error?.message || String(error) }, 'No se pudo reflejar la respuesta del cliente en el Business Case');
+    }
+  }
+
+  async transitionState(purchaseId, toState, user, reason = '', { fromBusinessCase = false } = {}) {
     logger.debug(`[FLOW_PRIVADA][BE][FASE6][ERROR_CONTRACT][MISMATCH] Verificando contrato error para transitionState`);
 
     const { rows } = await db.query(
@@ -1413,6 +1888,21 @@ class PrivatePurchasesService {
       const error = new Error('Solicitud no encontrada');
       error.status = 404;
       throw error;
+    }
+
+    // Confirmar/rechazar disponibilidad en la pista paralela (comodato con BC): no mueve el status.
+    if ([PRIVATE_PURCHASE_STATES.ACP_AVAILABILITY_CONFIRMED, PRIVATE_PURCHASE_STATES.ACP_AVAILABILITY_REJECTED].includes(toState)) {
+      const ctx = await this._getAvailabilityContext(purchaseId);
+      if (ctx && this._usesParallelAvailability(ctx)) {
+        if (this._effectiveAvailabilityStage(ctx) !== 'requested') {
+          const error = new Error('La disponibilidad no esta pendiente de confirmacion');
+          error.status = 409;
+          error.code = 'INVALID_STATE';
+          throw error;
+        }
+        const stage = toState === PRIVATE_PURCHASE_STATES.ACP_AVAILABILITY_CONFIRMED ? 'confirmed' : 'rejected';
+        return this._advanceAvailability(ctx, stage, user, reason);
+      }
     }
 
     // FASE 6: Validar contrato de errores consistente
@@ -1443,7 +1933,7 @@ class PrivatePurchasesService {
     }
 
     if (toState === PRIVATE_PURCHASE_STATES.PRICE_IMPROVEMENT_REQUESTED) {
-      const isJefeComercial = this._hasRoleToken(user, 'jefe_comercial');
+      const isJefeComercial = this._hasAnyRoleToken(user, ['jefe_comercial']);
       if (!isJefeComercial) {
         const error = new Error('Solo jefe comercial puede solicitar mejora de precios');
         error.status = 403;
@@ -1459,7 +1949,7 @@ class PrivatePurchasesService {
     }
 
     if (toState === PRIVATE_PURCHASE_STATES.REJECTED && currentState === PRIVATE_PURCHASE_STATES.OFFER_REJECTED_BY_COMMERCIAL) {
-      const isJefeComercial = this._hasRoleToken(user, 'jefe_comercial');
+      const isJefeComercial = this._hasAnyRoleToken(user, ['jefe_comercial']);
       if (!isJefeComercial) {
         const error = new Error('Solo jefe comercial puede confirmar el rechazo final');
         error.status = 403;
@@ -1472,16 +1962,35 @@ class PrivatePurchasesService {
 
     const transitionResult = await PrivatePurchaseStateMachine.transition(purchaseId, toState, user.id, reason, {
       user_role: user.role,
-      user_name: user.fullname || user.name
+      user_name: user.fullname || user.name,
+      user_email: user.email
     });
 
-    // REQ-SPI-013: no await externo en el request path.
-    enqueuePurchaseStatusChangedEvent({
-      purchaseType: "private_purchase",
-      id: purchaseId,
-      status: toState,
-      businessCaseId: null,
-    });
+    // Embudo CRM: estados de la negociacion de la oferta que no tienen su propia llamada de
+    // sincronizacion. No bloquea el flujo de compras si el CRM falla.
+    const crmStage = {
+      [PRIVATE_PURCHASE_STATES.PRICE_IMPROVEMENT_REQUESTED]: [crmPurchaseSyncService.STAGE_NAMES.NEGOTIATION, null],
+      [PRIVATE_PURCHASE_STATES.PENDING_CLIENT_SIGNATURE]: [crmPurchaseSyncService.STAGE_NAMES.ACCEPTANCE, null],
+      [PRIVATE_PURCHASE_STATES.REJECTED]: [crmPurchaseSyncService.STAGE_NAMES.CLOSED_LOST, 'lost'],
+      // Contrato cerrado: la oportunidad pasa a la fase de entrega apenas el contrato queda firmado
+      // por ambas partes (antes esperaba a que operaciones pidiera fechas y quedaba en "Contratos").
+      [PRIVATE_PURCHASE_STATES.CONTRACT_AVAILABLE]: [crmPurchaseSyncService.STAGE_NAMES.DELIVERY, null],
+      [PRIVATE_PURCHASE_STATES.DELIVERY_DATES_REQUESTED]: [crmPurchaseSyncService.STAGE_NAMES.DELIVERY, null],
+      [PRIVATE_PURCHASE_STATES.WAITING_DISPATCH]: [crmPurchaseSyncService.STAGE_NAMES.DELIVERY, null],
+      [PRIVATE_PURCHASE_STATES.DISPATCH_READY]: [crmPurchaseSyncService.STAGE_NAMES.DELIVERY, null],
+      [PRIVATE_PURCHASE_STATES.DELIVERY_ACT_GENERATED]: [crmPurchaseSyncService.STAGE_NAMES.DELIVERY, null],
+    }[toState];
+    if (crmStage) {
+      try {
+        await crmPurchaseSyncService.syncPrivatePurchaseStage(purchaseId, crmStage[0], user, crmStage[1]);
+      } catch (crmSyncError) {
+        logger.warn({ crmSyncError, purchaseId, toState }, 'No se pudo sincronizar el estado de la compra privada con CRM');
+      }
+    }
+
+    if (toState === PRIVATE_PURCHASE_STATES.OFFER_REJECTED_BY_COMMERCIAL && !fromBusinessCase) {
+      await this._syncOfferDecisionToBusinessCase(purchaseId, 'rejected', reason, user);
+    }
 
     return transitionResult;
   }
@@ -1548,6 +2057,11 @@ class PrivatePurchasesService {
       ? 'Oferta mejorada enviada por ACP Comercial'
       : 'Oferta enviada';
     await this.transitionState(purchaseId, PRIVATE_PURCHASE_STATES.OFFER_SENT, user, transitionReason);
+    try {
+      await crmPurchaseSyncService.syncPrivatePurchaseStage(purchaseId, crmPurchaseSyncService.STAGE_NAMES.PROPOSAL_PRESENTATION, user);
+    } catch (crmSyncError) {
+      logger.warn({ crmSyncError, purchaseId }, 'No se pudo sincronizar envio de oferta privada con CRM');
+    }
 
     return {
       ...updatedRows[0],
@@ -1569,7 +2083,10 @@ class PrivatePurchasesService {
               site_inspection_status,
               site_inspection_result,
               site_inspection_follow_up_date,
-              site_inspection_ready_for_installation
+              site_inspection_ready_for_installation,
+              offer_kind,
+              business_case_id,
+              extra
          FROM private_purchase_requests
         WHERE id = $1`,
       [purchaseId]
@@ -1597,14 +2114,26 @@ class PrivatePurchasesService {
       throw error;
     }
 
-    if (!rows[0].equipment_arrived_at) {
-      const error = new Error('Debe marcar la llegada del equipo antes de solicitar fecha de entrega');
-      error.status = 409;
-      error.code = 'EQUIPMENT_NOT_ARRIVED';
-      throw error;
-    }
+    // No se exige equipment_arrived_at: operaciones puede coordinar/solicitar
+    // fecha de entrega con el cliente usando la fecha tentativa del proveedor
+    // (registrada por ACP en Disponibilidad) sin esperar a que el equipo
+    // llegue fisicamente -- son dos acciones independientes.
+    //
+    // La inspeccion de ambiente (F.ST-07) si es obligatoria: antes esta funcion
+    // solo validaba el sitio SI ya se habia solicitado una inspeccion, permitiendo
+    // solicitar fecha de entrega sin haber inspeccionado nunca. Excepcion: comodato
+    // con Business Case vinculado usa su propio mecanismo de inspeccion (no F.ST-07).
+    const inspectionHandledByBusinessCase =
+      String(rows[0]?.offer_kind || '').toLowerCase() === 'comodato' &&
+      Boolean(rows[0]?.business_case_id);
 
-    if (rows[0]?.inspection_request_id || rows[0]?.inspection_scheduled_date) {
+    if (!inspectionHandledByBusinessCase) {
+      if (!rows[0]?.inspection_request_id) {
+        const error = new Error('Falta solicitar la inspeccion de ambiente antes de solicitar fecha de entrega');
+        error.status = 409;
+        error.code = 'SITE_INSPECTION_MISSING';
+        throw error;
+      }
       this._assertSiteReadyForInstallation(rows[0]);
     }
 
@@ -1615,21 +2144,8 @@ class PrivatePurchasesService {
       'Solicitar fechas de entrega'
     );
 
-    const purchase = rows[0];
-    if (purchase.created_by) {
-      await notificationManager.sendNotification({
-        userId: purchase.created_by,
-        template: 'private_purchase_delivery_date_requested',
-        data: {
-          client_name: purchase.client_snapshot?.commercial_name || purchase.client_snapshot?.name || 'Cliente',
-          purchase_id: purchaseId
-        },
-        source: 'private_purchase.delivery_date_requested',
-        email: true,
-        chat: false
-      });
-    }
-
+    // El creador ya recibe aviso de este cambio de estado via el
+    // private_purchase_state_transition generico que dispara transitionState.
     return { ok: true };
   }
 
@@ -1699,7 +2215,7 @@ class PrivatePurchasesService {
   /**
    * FASE 2: Upload signed offer with idempotency check
    */
-  async uploadSignedOffer(purchaseId, { fileId, signedOfferBase64, fileName, mimeType } = {}, user) {
+  async uploadSignedOffer(purchaseId, { fileId, signedOfferBase64, fileName, mimeType } = {}, user, { fromBusinessCase = false } = {}) {
     logger.debug(`[FLOW_PRIVADA][BE][FASE2][IDEMPOTENCY][CHECK] Verificando duplicado signed offer para purchase ${purchaseId}`);
 
     const { rows: existingRows } = await db.query(
@@ -1740,6 +2256,14 @@ class PrivatePurchasesService {
     );
 
     await this.transitionState(purchaseId, PRIVATE_PURCHASE_STATES.OFFER_SIGNED, user, 'Oferta firmada recibida');
+    if (!fromBusinessCase) await this._syncOfferDecisionToBusinessCase(purchaseId, 'accepted', null, user);
+    try {
+      // Oferta firmada por el cliente = aceptada: la oportunidad pasa a Contratos.
+      await crmPurchaseSyncService.syncPrivatePurchaseStage(purchaseId, crmPurchaseSyncService.STAGE_NAMES.CONTRACTS, user);
+    } catch (crmSyncError) {
+      logger.warn({ crmSyncError, purchaseId }, 'No se pudo sincronizar oferta firmada privada con CRM');
+    }
+
 
     return rows[0];
   }
@@ -1747,11 +2271,14 @@ class PrivatePurchasesService {
   /**
    * FASE 2: Upload contract with idempotency check
    */
-  async uploadContract(purchaseId, { fileId, contractBase64, fileName, mimeType, decisionReason } = {}, user) {
-    logger.debug(`[FLOW_PRIVADA][BE][FASE2][IDEMPOTENCY][CHECK] Verificando duplicado contract para purchase ${purchaseId}`);
+  async uploadContract(purchaseId, { fileId, contractBase64, fileName, mimeType } = {}, user) {
+    // Solo backoffice/comercial sube el contrato borrador.
+    // La aprobación de gerencia y la firma de ACP tienen sus propios endpoints.
+    await ensurePrivateExtraColumn();
+    await this._assertNotPaused(purchaseId);
 
     const { rows: existingRows } = await db.query(
-      'SELECT contract_document_id, contract_client_signed_document_id, contract_signed_document_id, inspection_request_id, inspection_acta_document_id, inspection_scheduled_date, client_snapshot, drive_folder_id FROM private_purchase_requests WHERE id = $1',
+      'SELECT status, contract_document_id, inspection_request_id, offer_kind, business_case_id, extra, client_snapshot, drive_folder_id FROM private_purchase_requests WHERE id = $1',
       [purchaseId]
     );
 
@@ -1759,106 +2286,216 @@ class PrivatePurchasesService {
       throw new Error('Solicitud no encontrada');
     }
 
-    const isManagerRole = this._hasAnyRoleToken(user, ['gerencia', 'gerente']);
     const isBackofficeRole = this._hasRoleToken(user, 'backoffice');
+    const isComercialRole  = this._hasAnyRoleToken(user, ['comercial', 'asesor', 'analista', 'jefe_comercial', 'gerencia', 'acp_comercial']);
 
-    if (!isManagerRole && !isBackofficeRole) {
-      const error = new Error('Acceso denegado para subir contrato');
+    if (!isBackofficeRole && !isComercialRole) {
+      const error = new Error('Acceso denegado para subir contrato borrador');
       error.status = 403;
       error.code = 'ROLE_NOT_ALLOWED';
       throw error;
     }
 
-    if (!isManagerRole && !existingRows[0].inspection_request_id) {
-      const error = new Error('Debe solicitar inspeccion de ambiente antes de subir el contrato');
+    // Comodato con BC: la disponibilidad corre en paralelo a la oferta y debe cerrar (proforma
+    // firmada) antes del contrato. Antes solo lo exigia la UI.
+    const isBcComodato = Boolean(existingRows[0].business_case_id)
+      && String(existingRows[0].offer_kind || '').toLowerCase() === 'comodato';
+    // Con stock interno reservado no hay proforma del proveedor: la reserva vale como disponibilidad.
+    const hasInternalReservation = Boolean(existingRows[0].extra?.internal_reservation?.unit_id)
+      && !existingRows[0].extra?.internal_reservation?.released_at;
+    if (isBcComodato && !existingRows[0].extra?.proforma_signed_file_id && !hasInternalReservation) {
+      const error = new Error('Antes del contrato se debe confirmar la disponibilidad y subir la proforma firmada');
       error.status = 409;
-      error.code = 'INSPECTION_REQUIRED';
+      error.code = 'AVAILABILITY_REQUIRED_BEFORE_CONTRACT';
+      throw error;
+    }
+    if (isBcComodato && !existingRows[0].inspection_request_id) {
+      const bcInspection = await this._getBusinessCaseInspection(existingRows[0].business_case_id);
+      if (bcInspection?.status !== 'completed') {
+        const error = new Error('Antes del contrato se necesita la inspeccion de ambiente del Business Case completada o una inspeccion operativa solicitada');
+        error.status = 409;
+        error.code = 'INSPECTION_REQUIRED_BEFORE_CONTRACT';
+        throw error;
+      }
+    }
+
+    // Validar el estado ANTES de guardar: antes se guardaba el documento y luego fallaba la
+    // transición (p. ej. con el registro del cliente en curso), y el reintento decía "ya fue subido".
+    if (!existingRows[0].contract_document_id
+      && !PrivatePurchaseStateMachine.canTransition(existingRows[0].status, PRIVATE_PURCHASE_STATES.PENDING_CONTRACT_CLIENT_SIGNATURE)) {
+      const error = new Error('El contrato se genera cuando el cliente ya está registrado en el sistema');
+      error.status = 409;
+      error.code = 'INVALID_STATUS_FOR_CONTRACT';
+      error.details = { currentStatus: existingRows[0].status };
       throw error;
     }
 
-    if (!isManagerRole && !existingRows[0].inspection_scheduled_date) {
-      const error = new Error('Debe coordinar la fecha de inspección antes de subir el contrato');
-      error.status = 409;
-      error.code = 'INSPECTION_COORDINATION_REQUIRED';
-      throw error;
-    }
-
-    if (!isManagerRole && existingRows[0].contract_document_id) {
-      logger.debug(`[FLOW_PRIVADA][BE][FASE2][IDEMPOTENCY][BLOCKED] Contract draft ya existe para purchase ${purchaseId}`);
-      const error = new Error('Contrato ya fue subido anteriormente');
+    if (existingRows[0].contract_document_id) {
+      const error = new Error('Contrato borrador ya fue subido anteriormente');
       error.status = 409;
       error.code = 'DOC_ALREADY_EXISTS';
       error.details = { docType: 'CONTRACT_DRAFT', existingRef: existingRows[0].contract_document_id };
       throw error;
     }
 
-    if (isManagerRole && existingRows[0].contract_signed_document_id) {
-      logger.debug(`[FLOW_PRIVADA][BE][FASE2][IDEMPOTENCY][BLOCKED] Contract signed ya existe para purchase ${purchaseId}`);
-      const error = new Error('Contrato firmado ya fue subido anteriormente');
-      error.status = 409;
-      error.code = 'DOC_ALREADY_EXISTS';
-      error.details = { docType: 'CONTRACT_SIGNED', existingRef: existingRows[0].contract_signed_document_id };
-      throw error;
+    let resolvedFileId = fileId;
+    if (!resolvedFileId) {
+      if (!contractBase64 || !fileName) {
+        throw Object.assign(new Error('Archivo de contrato requerido'), { status: 400 });
+      }
+      const baseFolderId = await this._ensureDriveFolder(purchaseId, existingRows[0].client_snapshot, existingRows[0].drive_folder_id);
+      const targetFolder = await ensureFolder('Contrato borrador', baseFolderId);
+      const stored = await uploadBase64File(fileName, contractBase64, mimeType || 'application/pdf', targetFolder?.id || baseFolderId);
+      resolvedFileId = stored.id;
     }
 
-    if (isManagerRole && !existingRows[0].contract_client_signed_document_id) {
-      const error = new Error('Debe subir el contrato firmado por el cliente antes de gerencia');
-      error.status = 409;
-      error.code = 'CLIENT_SIGNATURE_REQUIRED';
-      throw error;
+    const { rows } = await db.query(
+      `UPDATE private_purchase_requests
+           SET contract_document_id = $1,
+               updated_at = NOW()
+         WHERE id = $2
+         RETURNING *`,
+      [resolvedFileId, purchaseId]
+    );
+
+    await this.transitionState(
+      purchaseId,
+      PRIVATE_PURCHASE_STATES.PENDING_CONTRACT_CLIENT_SIGNATURE,
+      user,
+      'Contrato borrador cargado, pendiente firma cliente'
+    );
+    try {
+      await crmPurchaseSyncService.syncPrivatePurchaseStage(purchaseId, crmPurchaseSyncService.STAGE_NAMES.CONTRACTS, user);
+    } catch (crmSyncError) {
+      logger.warn({ crmSyncError, purchaseId }, 'No se pudo sincronizar contrato privado con CRM');
+    }
+
+    return rows[0];
+  }
+
+  /**
+   * Gerencia General aprueba o rechaza el contrato.
+   * Aprobado → permanece en pending_contract_approval (ACP deberá subir el firmado).
+   * Rechazado → transiciona a contract_rejected.
+   */
+  async registerManagerContractDecision(purchaseId, { decision, reason } = {}, user) {
+    const isGerencia = this._hasAnyRoleToken(user, ['gerencia', 'gerencia_general', 'jefe_comercial']);
+    if (!isGerencia) {
+      throw Object.assign(new Error('Solo gerencia puede aprobar o rechazar el contrato'), { status: 403, code: 'ROLE_NOT_ALLOWED' });
+    }
+
+    if (!['approved', 'rejected'].includes(decision)) {
+      throw Object.assign(new Error('Decisión inválida: debe ser approved o rejected'), { status: 400 });
+    }
+
+    const { rows } = await db.query(
+      'SELECT id, status, manager_contract_decision FROM private_purchase_requests WHERE id = $1',
+      [purchaseId]
+    );
+
+    if (!rows.length) {
+      throw Object.assign(new Error('Solicitud no encontrada'), { status: 404 });
+    }
+
+    const purchase = rows[0];
+
+    if (purchase.status !== PRIVATE_PURCHASE_STATES.PENDING_CONTRACT_APPROVAL) {
+      throw Object.assign(
+        new Error(`El expediente no está en estado pendiente de aprobación (estado actual: ${purchase.status})`),
+        { status: 409, code: 'INVALID_STATUS' }
+      );
+    }
+
+    if (purchase.manager_contract_decision) {
+      // Idempotente: ya tiene decisión
+      const { rows: current } = await db.query('SELECT * FROM private_purchase_requests WHERE id = $1', [purchaseId]);
+      return current[0];
+    }
+
+    const { rows: updated } = await db.query(
+      `UPDATE private_purchase_requests
+           SET manager_contract_decision        = $1,
+               manager_contract_decision_reason = $2,
+               manager_contract_decision_at     = NOW(),
+               manager_contract_decision_by     = $3,
+               updated_at = NOW()
+         WHERE id = $4
+         RETURNING *`,
+      [decision, reason || null, user?.id || null, purchaseId]
+    );
+
+    if (decision === 'rejected') {
+      await this.transitionState(
+        purchaseId,
+        PRIVATE_PURCHASE_STATES.CONTRACT_REJECTED,
+        user,
+        reason ? `Contrato rechazado por gerencia: ${reason}` : 'Contrato rechazado por gerencia'
+      );
+    }
+
+    logger.info(`[CONTRACT_DECISION] purchase=${purchaseId} decision=${decision} by=${user?.id}`);
+    return updated[0];
+  }
+
+  /**
+   * ACP Comercial sube el contrato firmado, una vez que gerencia lo aprobó.
+   */
+  async uploadAcpSignedContract(purchaseId, { fileId, contractBase64, fileName, mimeType } = {}, user) {
+    const { rows } = await db.query(
+      'SELECT id, status, manager_contract_decision, contract_signed_document_id, client_snapshot, drive_folder_id FROM private_purchase_requests WHERE id = $1',
+      [purchaseId]
+    );
+
+    if (!rows.length) {
+      throw Object.assign(new Error('Solicitud no encontrada'), { status: 404 });
+    }
+
+    const purchase = rows[0];
+
+    if (purchase.manager_contract_decision !== 'approved') {
+      throw Object.assign(
+        new Error('Gerencia debe aprobar el contrato antes de que ACP pueda subir el firmado'),
+        { status: 409, code: 'GERENCIA_APPROVAL_REQUIRED' }
+      );
+    }
+
+    if (purchase.contract_signed_document_id) {
+      const err = new Error('Contrato firmado ya fue subido anteriormente');
+      err.status = 409;
+      err.code = 'DOC_ALREADY_EXISTS';
+      err.details = { docType: 'CONTRACT_SIGNED', existingRef: purchase.contract_signed_document_id };
+      throw err;
     }
 
     let resolvedFileId = fileId;
     if (!resolvedFileId) {
       if (!contractBase64 || !fileName) {
-        const error = new Error('Archivo de contrato requerido');
-        error.status = 400;
-        throw error;
+        throw Object.assign(new Error('Archivo de contrato firmado requerido'), { status: 400 });
       }
-      const baseFolderId = await this._ensureDriveFolder(purchaseId, existingRows[0].client_snapshot, existingRows[0].drive_folder_id);
-      const subfolderName = isManagerRole ? 'Contrato firmado gerencia' : 'Contrato borrador';
-      const targetFolder = await ensureFolder(subfolderName, baseFolderId);
+      const baseFolderId = await this._ensureDriveFolder(purchaseId, purchase.client_snapshot, purchase.drive_folder_id);
+      const targetFolder = await ensureFolder('Contrato firmado ACP', baseFolderId);
       const stored = await uploadBase64File(fileName, contractBase64, mimeType || 'application/pdf', targetFolder?.id || baseFolderId);
       resolvedFileId = stored.id;
     }
 
-    logger.debug(`[FLOW_PRIVADA][BE][FASE2][IDEMPOTENCY][OK] Contract no existe, permitiendo upload para purchase ${purchaseId}`);
-
-    const updateQuery = isManagerRole
-      ? `UPDATE private_purchase_requests
+    const { rows: updated } = await db.query(
+      `UPDATE private_purchase_requests
            SET contract_signed_document_id = $1,
-               contract_signed_uploaded_at = NOW(),
-               manager_contract_decision = 'approved',
-               manager_contract_decision_reason = $3,
-               manager_contract_decision_at = NOW(),
-               manager_contract_decision_by = $4,
+               contract_signed_uploaded_at  = NOW(),
                updated_at = NOW()
          WHERE id = $2
-         RETURNING *`
-      : `UPDATE private_purchase_requests
-           SET contract_document_id = $1,
-               updated_at = NOW()
-         WHERE id = $2
-         RETURNING *`;
-
-    const updateParams = isManagerRole
-      ? [resolvedFileId, purchaseId, decisionReason || null, user?.id || null]
-      : [resolvedFileId, purchaseId];
-
-    const { rows } = await db.query(updateQuery, updateParams);
-
-    const nextState = isManagerRole
-      ? PRIVATE_PURCHASE_STATES.CONTRACT_AVAILABLE
-      : PRIVATE_PURCHASE_STATES.PENDING_CONTRACT_CLIENT_SIGNATURE;
+         RETURNING *`,
+      [resolvedFileId, purchaseId]
+    );
 
     await this.transitionState(
       purchaseId,
-      nextState,
+      PRIVATE_PURCHASE_STATES.CONTRACT_AVAILABLE,
       user,
-      isManagerRole ? 'Contrato firmado por gerencia' : 'Contrato borrador cargado, pendiente firma cliente'
+      'Contrato firmado por ACP — disponible para entrega'
     );
 
-    return rows[0];
+    return updated[0];
   }
 
   /**
@@ -1903,12 +2540,37 @@ class PrivatePurchasesService {
       throw error;
     }
 
-    if (purchase.contract_client_signed_document_id) {
-      const error = new Error('Contrato firmado por cliente ya fue subido anteriormente');
+    // Validar el resto de documentos de gerencia ANTES de guardar el archivo: si la transicion
+    // falla despues de guardarlo, el reintento choca con DOC_ALREADY_EXISTS y la compra se traba.
+    const docsCheck = await PrivatePurchaseStateMachine._checkRequiredDocumentsForGerencia(purchaseId);
+    const missingDocs = (docsCheck.missingDocs || []).filter((doc) => doc !== 'CONTRACT_CLIENT_SIGNED');
+    if (missingDocs.length) {
+      const docLabels = {
+        CLIENT_REGISTRATION: 'registro del cliente',
+        LOPDP_APPROVAL: 'consentimiento LOPDP',
+        CLIENT_ID: 'documento de identidad del cliente',
+        ACP_RESPONSE: 'respuesta de disponibilidad del ACP',
+        OFFER_DOCUMENT: 'oferta',
+        SIGNED_OFFER: 'oferta firmada por el cliente',
+        CONTRACT_DRAFT: 'contrato borrador',
+      };
+      const error = new Error(`Faltan documentos para enviar a gerencia: ${missingDocs.map((doc) => docLabels[doc] || doc).join(', ')}`);
       error.status = 409;
-      error.code = 'DOC_ALREADY_EXISTS';
-      error.details = { docType: 'CONTRACT_CLIENT_SIGNED', existingRef: purchase.contract_client_signed_document_id };
+      error.code = 'DOCS_INCOMPLETE_FOR_GERENCIA';
+      error.details = { missingDocs };
       throw error;
+    }
+
+    // Compras trabadas por el error anterior: el archivo ya esta, solo falta pasar a gerencia.
+    if (purchase.contract_client_signed_document_id) {
+      await this.transitionState(
+        purchaseId,
+        PRIVATE_PURCHASE_STATES.PENDING_CONTRACT_APPROVAL,
+        user,
+        'Contrato firmado por cliente ya cargado, reenviado a aprobacion de gerencia'
+      );
+      const { rows: resumedRows } = await db.query('SELECT * FROM private_purchase_requests WHERE id = $1', [purchaseId]);
+      return resumedRows[0];
     }
 
     let resolvedFileId = fileId;
@@ -1951,6 +2613,519 @@ class PrivatePurchasesService {
     return updatedRows[0];
   }
 
+  /**
+   * Documento de identidad del cliente (CLIENT_ID), exigido por gerencia para clientes privados.
+   * Los clientes que ya estaban aprobados casi nunca lo tienen y el registro automatico no lo pide,
+   * asi que se sube desde la compra: queda en client_snapshot.id_file_id y, si el cliente aprobado
+   * no lo tenia, tambien en client_requests para reutilizarlo en las siguientes compras.
+   * Si la compra estaba trabada esperando ese documento, la reenvia a gerencia.
+   */
+  async uploadClientIdDocument(purchaseId, { fileBase64, fileName, mimeType } = {}, user) {
+    if (!fileBase64 || !fileName) {
+      throw Object.assign(new Error('Archivo del documento de identidad requerido'), { status: 400 });
+    }
+    const { rows } = await db.query(
+      `SELECT id, status, client_snapshot, client_request_id, drive_folder_id, contract_client_signed_document_id
+         FROM private_purchase_requests WHERE id = $1`,
+      [purchaseId]
+    );
+    const purchase = rows[0];
+    if (!purchase) throw Object.assign(new Error('Solicitud no encontrada'), { status: 404 });
+
+    const baseFolderId = await this._ensureDriveFolder(purchaseId, purchase.client_snapshot, purchase.drive_folder_id);
+    const targetFolder = await ensureFolder('Documentos cliente', baseFolderId);
+    const stored = await uploadBase64File(fileName, fileBase64, mimeType || 'application/pdf', targetFolder?.id || baseFolderId);
+
+    await db.query(
+      `UPDATE private_purchase_requests
+          SET client_snapshot = jsonb_set(COALESCE(client_snapshot, '{}'::jsonb), '{id_file_id}', to_jsonb($2::text)),
+              updated_at = NOW()
+        WHERE id = $1`,
+      [purchaseId, stored.id]
+    );
+
+    const clientRequestId = purchase.client_request_id
+      || purchase.client_snapshot?.registered_client_id
+      || purchase.client_snapshot?.client_request_id
+      || null;
+    if (clientRequestId) {
+      await db.query(
+        `UPDATE client_requests SET id_file_id = $1, updated_at = NOW()
+          WHERE id::text = $2::text AND id_file_id IS NULL`,
+        [stored.id, String(clientRequestId)]
+      );
+    }
+
+    let resumed = false;
+    if (purchase.status === PRIVATE_PURCHASE_STATES.PENDING_CONTRACT_CLIENT_SIGNATURE && purchase.contract_client_signed_document_id) {
+      try {
+        await this.transitionState(purchaseId, PRIVATE_PURCHASE_STATES.PENDING_CONTRACT_APPROVAL, user,
+          'Documento de identidad del cliente cargado, contrato enviado a aprobacion de gerencia');
+        resumed = true;
+      } catch (error) {
+        if (error.code !== 'DOCS_INCOMPLETE_FOR_GERENCIA') throw error;
+      }
+    }
+
+    return { id_file_id: stored.id, resumed };
+  }
+
+
+  /**
+   * ACP marca que el contrato físico del proveedor ha llegado.
+   * Operación idempotente — si ya está marcado devuelve el estado actual.
+   */
+  async markProviderContractReceived(purchaseId, user) {
+    await ensurePrivateProviderContractColumns();
+
+    const { rows } = await db.query(
+      'SELECT id, provider_contract_received_at FROM private_purchase_requests WHERE id = $1',
+      [purchaseId]
+    );
+
+    if (!rows.length) {
+      throw Object.assign(new Error('Solicitud no encontrada'), { status: 404 });
+    }
+
+    if (rows[0].provider_contract_received_at) {
+      // Ya marcado — idempotente
+      const { rows: current } = await db.query(
+        'SELECT * FROM private_purchase_requests WHERE id = $1',
+        [purchaseId]
+      );
+      return current[0];
+    }
+
+    const { rows: updated } = await db.query(
+      `UPDATE private_purchase_requests
+           SET provider_contract_received_at = NOW(),
+               provider_contract_received_by  = $2,
+               updated_at = NOW()
+         WHERE id = $1
+         RETURNING *`,
+      [purchaseId, user?.id || null]
+    );
+
+    logger.info(`[PROVIDER_CONTRACT][RECEIVED] purchase=${purchaseId} by=${user?.id}`);
+    return updated[0];
+  }
+
+  /**
+   * ACP sube el contrato del proveedor ya firmado a Drive.
+   * Requiere que provider_contract_received_at esté definido.
+   */
+  async uploadProviderContract(purchaseId, { contractBase64, fileName, mimeType } = {}, user) {
+    await ensurePrivateProviderContractColumns();
+
+    const { rows } = await db.query(
+      'SELECT id, provider_contract_received_at, provider_contract_document_id, client_snapshot, drive_folder_id FROM private_purchase_requests WHERE id = $1',
+      [purchaseId]
+    );
+
+    if (!rows.length) {
+      throw Object.assign(new Error('Solicitud no encontrada'), { status: 404 });
+    }
+
+    const purchase = rows[0];
+
+    if (!purchase.provider_contract_received_at) {
+      throw Object.assign(
+        new Error('Debe marcar primero que el contrato del proveedor ha llegado'),
+        { status: 409, code: 'PROVIDER_CONTRACT_NOT_RECEIVED' }
+      );
+    }
+
+    if (purchase.provider_contract_document_id) {
+      const err = new Error('Contrato del proveedor ya fue subido anteriormente');
+      err.status = 409;
+      err.code = 'DOC_ALREADY_EXISTS';
+      err.details = { docType: 'PROVIDER_CONTRACT', existingRef: purchase.provider_contract_document_id };
+      throw err;
+    }
+
+    if (!contractBase64 || !fileName) {
+      throw Object.assign(new Error('Archivo de contrato del proveedor requerido'), { status: 400 });
+    }
+
+    const baseFolderId = await this._ensureDriveFolder(purchaseId, purchase.client_snapshot, purchase.drive_folder_id);
+    const targetFolder = await ensureFolder('Contrato proveedor firmado', baseFolderId);
+    const stored = await uploadBase64File(
+      fileName,
+      contractBase64,
+      mimeType || 'application/pdf',
+      targetFolder?.id || baseFolderId
+    );
+
+    const { rows: updated } = await db.query(
+      `UPDATE private_purchase_requests
+           SET provider_contract_document_id = $1,
+               provider_contract_uploaded_at  = NOW(),
+               provider_contract_uploaded_by   = $3,
+               updated_at = NOW()
+         WHERE id = $2
+         RETURNING *`,
+      [stored.id, purchaseId, user?.id || null]
+    );
+
+    logger.info(`[PROVIDER_CONTRACT][UPLOADED] purchase=${purchaseId} fileId=${stored.id} by=${user?.id}`);
+    return updated[0];
+  }
+
+  /**
+   * Reinicia el flujo de contrato tras un rechazo de gerencia.
+   * Limpia todos los campos del contrato y vuelve al estado donde
+   * backoffice puede subir un nuevo borrador.
+   */
+  async restartContractAfterRejection(purchaseId, user) {
+    const { rows } = await db.query(
+      `SELECT id, status, offer_kind, inspection_request_id, business_case_id, extra
+         FROM private_purchase_requests WHERE id = $1`,
+      [purchaseId]
+    );
+
+    if (!rows.length) {
+      throw Object.assign(new Error('Solicitud no encontrada'), { status: 404 });
+    }
+
+    const purchase = rows[0];
+
+    if (purchase.status !== PRIVATE_PURCHASE_STATES.CONTRACT_REJECTED) {
+      throw Object.assign(
+        new Error(`Solo se puede reiniciar el contrato cuando está rechazado (estado actual: ${purchase.status})`),
+        { status: 409, code: 'INVALID_STATUS' }
+      );
+    }
+
+    // Limpiar todos los campos de contrato para empezar desde cero
+    await db.query(
+      `UPDATE private_purchase_requests
+           SET contract_document_id             = NULL,
+               contract_client_signed_document_id = NULL,
+               contract_client_signed_uploaded_at = NULL,
+               contract_client_signed_by          = NULL,
+               contract_signed_document_id       = NULL,
+               contract_signed_uploaded_at       = NULL,
+               manager_contract_decision         = NULL,
+               manager_contract_decision_reason  = NULL,
+               manager_contract_decision_at      = NULL,
+               manager_contract_decision_by      = NULL,
+               updated_at = NOW()
+         WHERE id = $1`,
+      [purchaseId]
+    );
+
+    // Determinar estado de reinicio según el tipo de compra
+    const isComodato = String(purchase.offer_kind || '').toLowerCase() === 'comodato';
+    const hasInspection = Boolean(purchase.inspection_request_id);
+    const restartState = (isComodato && !hasInspection)
+      ? PRIVATE_PURCHASE_STATES.CLIENT_REGISTERED
+      : PRIVATE_PURCHASE_STATES.INSPECTION_REQUESTED;
+
+    await this.transitionState(
+      purchaseId,
+      restartState,
+      user,
+      'Contrato reiniciado tras rechazo — backoffice debe subir nuevo borrador'
+    );
+
+    logger.info(`[CONTRACT_RESTART] purchase=${purchaseId} → ${restartState} by=${user?.id}`);
+
+    const { rows: updated } = await db.query(
+      'SELECT * FROM private_purchase_requests WHERE id = $1',
+      [purchaseId]
+    );
+    return updated[0];
+  }
+
+  // ----------------------------------------------------------
+  // Disponibilidad ACP: pista paralela para comodato con Business Case
+  // ----------------------------------------------------------
+  // El status de la compra privada es lineal y en un comodato con BC lo ocupa el flujo de
+  // oferta/registro/contrato. La disponibilidad se puede pedir apenas el BC es factible, en
+  // paralelo a la oferta, y debe estar confirmada antes del contrato: se guarda en
+  // extra.availability_stage sin mover el status. Las compras que ya estan en un status de
+  // disponibilidad (flujo previo a la oferta) siguen usando el status como siempre.
+  static AVAILABILITY_STAGE_BY_STATUS = {
+    [PRIVATE_PURCHASE_STATES.ACP_AVAILABILITY_REQUESTED]: 'requested',
+    [PRIVATE_PURCHASE_STATES.ACP_AVAILABILITY_CU_PENDING]: 'cu_pending',
+    [PRIVATE_PURCHASE_STATES.ACP_AVAILABILITY_IMPORT_PENDING]: 'import_pending',
+    [PRIVATE_PURCHASE_STATES.ACP_AVAILABILITY_CONFIRMED]: 'confirmed',
+    [PRIVATE_PURCHASE_STATES.ACP_AVAILABILITY_REJECTED]: 'rejected',
+  };
+
+  static AVAILABILITY_STATUS_BY_STAGE = Object.fromEntries(
+    Object.entries(PrivatePurchasesService.AVAILABILITY_STAGE_BY_STATUS).map(([status, stage]) => [stage, status])
+  );
+
+  _usesParallelAvailability(purchase = {}) {
+    if (PrivatePurchasesService.AVAILABILITY_STAGE_BY_STATUS[purchase.status]) return false;
+    return Boolean(purchase.business_case_id) && String(purchase.offer_kind || '').toLowerCase() === 'comodato';
+  }
+
+  // Estados posteriores a la disponibilidad y anteriores al contrato (venta/alquiler sin pista paralela).
+  static POST_AVAILABILITY_PRE_CONTRACT = new Set([
+    PRIVATE_PURCHASE_STATES.OFFER_SENT,
+    PRIVATE_PURCHASE_STATES.PENDING_MANAGER_SIGNATURE,
+    PRIVATE_PURCHASE_STATES.PENDING_CLIENT_SIGNATURE,
+    PRIVATE_PURCHASE_STATES.OFFER_SIGNED,
+    PRIVATE_PURCHASE_STATES.PRICE_IMPROVEMENT_REQUESTED,
+    PRIVATE_PURCHASE_STATES.CLIENT_REGISTRATION_REQUESTED,
+    PRIVATE_PURCHASE_STATES.CLIENT_REGISTERED,
+    PRIVATE_PURCHASE_STATES.INSPECTION_REQUESTED,
+    'inspection_coordinated',
+  ].filter(Boolean));
+
+  _effectiveAvailabilityStage(purchase = {}) {
+    const byStatus = PrivatePurchasesService.AVAILABILITY_STAGE_BY_STATUS[purchase.status];
+    if (byStatus) return byStatus;
+    if (this._usesParallelAvailability(purchase)) return purchase.extra?.availability_stage || null;
+    // Venta/alquiler: enviar la oferta saca el status de acp_availability_confirmed, pero la
+    // disponibilidad sigue confirmada hasta el contrato. Antes la proforma (que el contrato exige)
+    // quedaba bloqueada si backoffice enviaba la oferta antes de que ACP la gestionara.
+    if ((purchase.provider_response_at || purchase.provider_response)
+      && PrivatePurchasesService.POST_AVAILABILITY_PRE_CONTRACT.has(purchase.status)) return 'confirmed';
+    return null;
+  }
+
+  _isContractStageOrLater(status) {
+    return [
+      PRIVATE_PURCHASE_STATES.PENDING_CONTRACT_CLIENT_SIGNATURE,
+      PRIVATE_PURCHASE_STATES.PENDING_CONTRACT_APPROVAL,
+      PRIVATE_PURCHASE_STATES.CONTRACT_AVAILABLE,
+      PRIVATE_PURCHASE_STATES.DELIVERY_DATES_REQUESTED,
+      PRIVATE_PURCHASE_STATES.DELIVERY_DATES_SUBMITTED,
+      PRIVATE_PURCHASE_STATES.CALENDAR_EVENTS_CREATED,
+      PRIVATE_PURCHASE_STATES.WAITING_DISPATCH,
+      PRIVATE_PURCHASE_STATES.DISPATCH_READY,
+      PRIVATE_PURCHASE_STATES.DELIVERY_ACT_DRAFT_READY,
+      PRIVATE_PURCHASE_STATES.DELIVERY_ACT_TECH_ASSIGNED,
+      PRIVATE_PURCHASE_STATES.DELIVERY_ACT_LOGISTICS_SIGNED,
+      PRIVATE_PURCHASE_STATES.DELIVERY_ACT_GENERATED,
+    ].includes(status);
+  }
+
+  async _getBusinessCaseInspection(businessCaseId) {
+    if (!businessCaseId) return null;
+    const { rows } = await db.query(
+      `SELECT modern_bc_metadata->'environment_inspection_request' AS inspection
+         FROM equipment_purchase_requests
+        WHERE id = $1`,
+      [businessCaseId]
+    );
+    const inspection = rows[0]?.inspection;
+    if (!inspection || typeof inspection !== 'object') return null;
+    return {
+      status: inspection.status || 'requested',
+      result: inspection.result || null,
+      inspection_date: inspection.inspection_date || null,
+      report_link: inspection.report_link || null,
+      acta_document_link: inspection.acta_document_link || null,
+      requested_at: inspection.requested_at || null,
+      result_registered_at: inspection.result_registered_at || null,
+    };
+  }
+
+  async _getAvailabilityContext(purchaseId) {
+    const { rows } = await db.query(
+      'SELECT id, status, business_case_id, offer_kind, extra FROM private_purchase_requests WHERE id = $1',
+      [purchaseId]
+    );
+    return rows[0] || null;
+  }
+
+  async _advanceAvailability(purchase, stage, user, reason) {
+    if (!this._usesParallelAvailability(purchase)) {
+      return this.transitionState(purchase.id, PrivatePurchasesService.AVAILABILITY_STATUS_BY_STAGE[stage], user, reason);
+    }
+    await db.query(
+      `UPDATE private_purchase_requests
+          SET extra = COALESCE(extra, '{}'::jsonb) || jsonb_build_object(
+                'availability_stage', $2::text,
+                'availability_stage_at', NOW()::text,
+                'availability_stage_by', $3::integer,
+                'availability_stage_reason', $4::text
+              ),
+              updated_at = NOW()
+        WHERE id = $1`,
+      [purchase.id, stage, Number(user?.id) || null, reason || null]
+    );
+    logger.info({ purchaseId: purchase.id, stage, userId: user?.id }, '[FLOW_PRIVADA][ACP][PARALELO] Disponibilidad avanzada sin mover el status');
+    return { parallel: true, availability_stage: stage };
+  }
+
+  // ── Stock interno (comodato con BC) ─────────────────────────────────────────
+  // Mismo criterio que la pestaña Disponibilidad (AvailabilityTab#matchesAnyModel):
+  // unidades no_asignado cuyo modelo/nombre contiene (o esta contenido en) el
+  // modelo/nombre de algun equipo de la compra.
+  async findInternalStockCandidates(purchase) {
+    const models = (Array.isArray(purchase?.equipment) ? purchase.equipment : [])
+      .map((e) => String(e?.model || e?.name || e?.equipment_name || e?.label || '').toLowerCase().trim())
+      .filter(Boolean);
+    if (!models.length) return [];
+    const inventarioService = require('../inventario/inventario.service');
+    const rows = await inventarioService.getAllInventario({ estado: 'no_asignado' });
+    return (rows || [])
+      .map((row) => ({
+        unidad_id: row.unidad_id || row.id || null,
+        label: row.modelo || row.model || row.item_name || row.nombre || row.name || row.tipo || '',
+        serial: row.serial || row.serial_number || null,
+      }))
+      .filter((unit) => {
+        const label = String(unit.label).toLowerCase();
+        return unit.unidad_id && label && models.some((m) => label.includes(m) || m.includes(label));
+      });
+  }
+
+  // Arranca la pista de disponibilidad de un comodato con BC: primero stock interno; si no hay
+  // unidades que coincidan, envia la solicitud al ACP (proveedor). Idempotente y sin lanzar.
+  async startAvailabilityTrack(purchaseId, user) {
+    try {
+      const { rows } = await db.query(
+        'SELECT id, status, business_case_id, offer_kind, equipment, extra, forwarded_to_acp_at FROM private_purchase_requests WHERE id = $1',
+        [purchaseId]
+      );
+      const row = rows[0];
+      if (!row || !this._usesParallelAvailability(row) || row.forwarded_to_acp_at) return { skipped: true };
+      if (row.extra?.internal_reservation?.unit_id && !row.extra.internal_reservation.released_at) return { skipped: true };
+      const candidates = await this.findInternalStockCandidates(row).catch(() => []);
+      if (candidates.length) {
+        logger.info({ purchaseId, candidates: candidates.length }, '[FLOW_PRIVADA][STOCK_INTERNO] Hay stock interno: espera decision del asesor');
+        return { internalStock: candidates.length };
+      }
+      await this.forwardToAcp(purchaseId, user);
+      return { forwarded: true };
+    } catch (error) {
+      logger.warn({ error, purchaseId }, 'No se pudo iniciar la disponibilidad del comodato');
+      return { error: error.message };
+    }
+  }
+
+  async _notifyInternalReservation(purchaseRow, title, message) {
+    try {
+      const roles = ['jefe_operaciones', 'jefe_comercial'];
+      const groups = await Promise.all(roles.map((role) => this._getUsersByRole(role)));
+      const recipients = new Set();
+      if (purchaseRow?.created_by) recipients.add(Number(purchaseRow.created_by));
+      groups.flat().forEach((u) => { if (u?.id) recipients.add(Number(u.id)); });
+      for (const userId of recipients) {
+        await notificationManager.sendNotification({
+          userId,
+          customTitle: title,
+          customMessage: message,
+          type: 'info',
+          source: 'private_purchase.internal_reservation',
+          priority: 2,
+          email: true,
+          chat: true,
+          meta: { purchase_id: purchaseRow?.id, business_case_id: purchaseRow?.business_case_id || null },
+        });
+      }
+    } catch (error) {
+      logger.warn({ error, purchaseId: purchaseRow?.id }, 'No se pudo notificar la reserva interna');
+    }
+  }
+
+  // Reserva una unidad del stock interno para el BC: la unidad pasa a "reservado" en
+  // inventario (queda en su historial) y la disponibilidad se da por confirmada sin proveedor.
+  async reserveInternalUnit(purchaseId, unitId, user) {
+    await ensurePrivateExtraColumn();
+    const { rows } = await db.query(
+      'SELECT id, status, business_case_id, offer_kind, extra, equipment, created_by, client_snapshot FROM private_purchase_requests WHERE id = $1',
+      [purchaseId]
+    );
+    const purchase = rows[0];
+    const fail = (status, message, code) => { const e = new Error(message); e.status = status; if (code) e.code = code; return e; };
+    if (!purchase) throw fail(404, 'Solicitud no encontrada');
+    const isManager = this._hasAnyRoleToken(user, ['jefe_operaciones', 'jefe_comercial', 'gerencia', 'gerencia_general']);
+    if (!isManager && String(purchase.created_by) !== String(user?.id)) {
+      throw fail(403, 'Solo el asesor del expediente puede reservar stock interno', 'ROLE_NOT_ALLOWED');
+    }
+    if (!this._usesParallelAvailability(purchase)) throw fail(409, 'La reserva de stock interno aplica a comodatos con Business Case', 'INVALID_STATE');
+    if (['rejected', 'delivered_signed', 'business_case_rejected'].includes(purchase.status)) {
+      throw fail(409, 'El expediente ya no admite reservas', 'INVALID_STATE');
+    }
+    if (purchase.extra?.internal_reservation && !purchase.extra.internal_reservation.released_at) {
+      throw fail(409, 'Ya hay una unidad interna reservada para este expediente', 'ALREADY_RESERVED');
+    }
+    const { rows: unitRows } = await db.query('SELECT id, estado, serial FROM public.equipos_unidad WHERE id = $1', [unitId]);
+    const unit = unitRows[0];
+    if (!unit) throw fail(404, 'Unidad no encontrada');
+    if (String(unit.estado || '').toLowerCase() !== 'no_asignado') {
+      throw fail(409, 'La unidad ya no esta disponible (otro expediente la reservo o asigno)', 'UNIT_NOT_AVAILABLE');
+    }
+    const candidate = (await this.findInternalStockCandidates(purchase)).find((u) => String(u.unidad_id) === String(unitId));
+    if (!candidate) throw fail(409, 'La unidad no coincide con el equipo del expediente', 'UNIT_NOT_MATCHING');
+    const label = candidate.label || 'Equipo';
+    const serialText = unit.serial ? ` (serie ${unit.serial})` : '';
+    const clientName = purchase.client_snapshot?.commercial_name || purchase.client_snapshot?.name || 'Cliente';
+
+    const inventarioService = require('../inventario/inventario.service');
+    await inventarioService.cambiarEstadoUnidad({
+      unidad_id: unit.id,
+      estado: 'reservado',
+      detalle: `Reservado para Business Case ${purchase.business_case_id} (compra privada ${purchase.id}, ${clientName})`,
+      user_id: Number(user?.id) || null,
+    });
+    const reservation = {
+      unit_id: unit.id,
+      serial: unit.serial || null,
+      label,
+      reserved_at: new Date().toISOString(),
+      reserved_by: Number(user?.id) || null,
+      reserved_by_email: user?.email || null,
+    };
+    await db.query(
+      `UPDATE private_purchase_requests
+          SET extra = COALESCE(extra, '{}'::jsonb) || jsonb_build_object('internal_reservation', $2::jsonb),
+              updated_at = NOW()
+        WHERE id = $1`,
+      [purchase.id, JSON.stringify(reservation)]
+    );
+    await this._advanceAvailability(purchase, 'confirmed', user, `Unidad interna reservada: ${label}${serialText}`);
+    await this._notifyInternalReservation(
+      purchase,
+      'Equipo reservado para Business Case',
+      `${label}${serialText} quedó reservado del stock interno para el Business Case de ${clientName}. Si el Business Case no es factible, la unidad se liberará automáticamente.`
+    );
+    return { reserved: true, reservation };
+  }
+
+  // Libera la unidad interna reservada (BC no factible). Idempotente.
+  async releaseInternalReservation(purchaseId, user, reason = 'Business Case no factible') {
+    await ensurePrivateExtraColumn();
+    const { rows } = await db.query(
+      'SELECT id, business_case_id, extra, created_by, client_snapshot FROM private_purchase_requests WHERE id = $1',
+      [purchaseId]
+    );
+    const purchase = rows[0];
+    const reservation = purchase?.extra?.internal_reservation;
+    if (!reservation?.unit_id || reservation.released_at) return { released: false };
+    const { rows: unitRows } = await db.query('SELECT estado FROM public.equipos_unidad WHERE id = $1', [reservation.unit_id]);
+    if (String(unitRows[0]?.estado || '').toLowerCase() === 'reservado') {
+      const inventarioService = require('../inventario/inventario.service');
+      await inventarioService.cambiarEstadoUnidad({
+        unidad_id: reservation.unit_id,
+        estado: 'no_asignado',
+        detalle: `Reserva liberada (${reason}) - compra privada ${purchase.id}`,
+        user_id: Number(user?.id) || null,
+      });
+    }
+    await db.query(
+      `UPDATE private_purchase_requests
+          SET extra = jsonb_set(extra, '{internal_reservation}', (extra->'internal_reservation') || jsonb_build_object('released_at', NOW()::text, 'release_reason', $2::text)),
+              updated_at = NOW()
+        WHERE id = $1`,
+      [purchase.id, reason]
+    );
+    const clientName = purchase.client_snapshot?.commercial_name || purchase.client_snapshot?.name || 'Cliente';
+    const serialText = reservation.serial ? ` (serie ${reservation.serial})` : '';
+    await this._notifyInternalReservation(
+      purchase,
+      'Reserva de equipo liberada',
+      `${reservation.label || 'El equipo'}${serialText} reservado para el Business Case de ${clientName} volvió al stock interno: ${reason}.`
+    );
+    return { released: true };
+  }
 
   async forwardToAcp(purchaseId, user) {
     logger.debug('[FLOW_PRIVADA][BE][ACP_FORWARD][REQUEST]', {
@@ -1958,12 +3133,42 @@ class PrivatePurchasesService {
       userId: user?.id
     });
     const { rows } = await db.query(
-      'SELECT forwarded_to_acp_at FROM private_purchase_requests WHERE id = $1',
+      `SELECT id, status, business_case_id, offer_kind, extra, forwarded_to_acp_at,
+              availability_email_sent_at, provider_response, provider_response_at
+         FROM private_purchase_requests WHERE id = $1`,
       [purchaseId]
     );
 
     if (!rows.length) {
       throw new Error('Solicitud no encontrada');
+    }
+
+    // Pista paralela: si el ACP rechazo la disponibilidad, el comercial puede volver a pedirla
+    // (otro proveedor/modelo). El intento anterior queda en extra.availability_history.
+    const isParallelRetry = this._usesParallelAvailability(rows[0])
+      && this._effectiveAvailabilityStage(rows[0]) === 'rejected';
+    if (isParallelRetry) {
+      const previous = {
+        forwarded_to_acp_at: rows[0].forwarded_to_acp_at,
+        availability_email_sent_at: rows[0].availability_email_sent_at,
+        provider_response: rows[0].provider_response,
+        provider_response_at: rows[0].provider_response_at,
+        rejected_at: rows[0].extra?.availability_stage_at || null,
+        rejected_reason: rows[0].extra?.availability_stage_reason || null,
+      };
+      await db.query(
+        `UPDATE private_purchase_requests
+            SET forwarded_to_acp_at = NULL,
+                availability_email_sent_at = NULL,
+                provider_response = NULL,
+                provider_response_at = NULL,
+                extra = jsonb_set(COALESCE(extra, '{}'::jsonb), '{availability_history}',
+                  COALESCE(extra->'availability_history', '[]'::jsonb) || jsonb_build_array($2::jsonb)),
+                updated_at = NOW()
+          WHERE id = $1`,
+        [purchaseId, JSON.stringify(previous)]
+      );
+      rows[0].forwarded_to_acp_at = null;
     }
 
     if (rows[0].forwarded_to_acp_at) {
@@ -1973,12 +3178,27 @@ class PrivatePurchasesService {
       throw error;
     }
 
+    const parallel = this._usesParallelAvailability(rows[0]);
+    // Pista paralela: desde la creacion del expediente hasta antes del contrato, sin esperar
+    // la factibilidad del BC (el proveedor tarda hasta 90 dias y el plazo es contexto de negociacion).
+    const terminal = [
+      PRIVATE_PURCHASE_STATES.REJECTED,
+      PRIVATE_PURCHASE_STATES.DELIVERED,
+      PRIVATE_PURCHASE_STATES.BUSINESS_CASE_REJECTED,
+    ].includes(rows[0].status);
+    if (parallel && (terminal || this._isContractStageOrLater(rows[0].status))) {
+      const error = new Error('La disponibilidad se solicita antes del contrato');
+      error.status = 409;
+      error.code = 'INVALID_STATE';
+      throw error;
+    }
+
     await db.query(
       'UPDATE private_purchase_requests SET forwarded_to_acp_at = NOW(), updated_at = NOW() WHERE id = $1',
       [purchaseId]
     );
 
-    await this.transitionState(purchaseId, PRIVATE_PURCHASE_STATES.ACP_AVAILABILITY_REQUESTED, user, 'Solicitud enviada a ACP');
+    await this._advanceAvailability(rows[0], 'requested', user, 'Solicitud enviada a ACP');
 
     const { rows: statusRows } = await db.query(
       'SELECT status FROM private_purchase_requests WHERE id = $1',
@@ -1995,20 +3215,43 @@ class PrivatePurchasesService {
     return { forwarded: true };
   }
 
-  async startAvailabilityRequest(purchaseId, user, providerEmail, notes = '') {
+  // CC fija en todo correo de disponibilidad, sin importar quien lo envie.
+  static AVAILABILITY_FIXED_CC = 'pamela.altamirano@fam-project.com';
+
+  // Acepta string ("a@x.com, b@y.com") o array -- normaliza a array de
+  // correos unicos y validos (formato basico), sin depender del formato
+  // que use el caller (backend viejo mandaba un solo string).
+  _normalizeEmailList(value) {
+    const raw = Array.isArray(value) ? value : String(value || '').split(',');
+    const seen = new Set();
+    const out = [];
+    for (const item of raw) {
+      const email = String(item || '').trim();
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) continue;
+      const key = email.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(email);
+    }
+    return out;
+  }
+
+  async startAvailabilityRequest(purchaseId, user, providerEmails, notes = '', ccEmails = []) {
+    const toEmails = this._normalizeEmailList(providerEmails);
     logger.debug('[FLOW_PRIVADA][BE][ACP][EMAIL][START]', {
       requestId: purchaseId,
       userId: user?.id,
-      providerEmail
+      toEmails
     });
-    if (!providerEmail) {
+    if (!toEmails.length) {
       const error = new Error('El correo del proveedor es obligatorio');
       error.status = 400;
       throw error;
     }
 
     const { rows } = await db.query(
-      `SELECT id, status, equipment, notes, client_snapshot, drive_folder_id, created_at, availability_email_sent_at
+      `SELECT id, status, equipment, notes, client_snapshot, drive_folder_id, created_at, availability_email_sent_at,
+              business_case_id, offer_kind, extra
          FROM private_purchase_requests
         WHERE id = $1`,
       [purchaseId]
@@ -2019,7 +3262,7 @@ class PrivatePurchasesService {
     }
 
     const purchase = rows[0];
-    if (purchase.status !== PRIVATE_PURCHASE_STATES.ACP_AVAILABILITY_REQUESTED) {
+    if (this._effectiveAvailabilityStage(purchase) !== 'requested') {
       const error = new Error('La solicitud no esta en disponibilidad ACP');
       error.status = 409;
       throw error;
@@ -2039,55 +3282,157 @@ class PrivatePurchasesService {
       throw error;
     }
 
-    const equipmentList = formatEquipmentList(equipment);
-    const html = `
-      <h2>Solicitud de disponibilidad</h2>
-      <p>Equipos requeridos para la solicitud #${purchaseId}:</p>
-      <p>${equipmentList}</p>
-      ${notes ? `<p>Notas: ${notes}</p>` : purchase.notes ? `<p>Notas: ${purchase.notes}</p>` : ""}
-    `;
+    // pamela.altamirano siempre va en copia, sin duplicar si ya la pusieron
+    // explicitamente y sin duplicar contra los destinatarios principales.
+    const ccList = this._normalizeEmailList([
+      ...this._normalizeEmailList(ccEmails),
+      PrivatePurchasesService.AVAILABILITY_FIXED_CC,
+    ]).filter((email) => !toEmails.some((to) => to.toLowerCase() === email.toLowerCase()));
 
-    const folderId = await this._ensureDriveFolder(purchaseId, purchase.client_snapshot, purchase.drive_folder_id);
     const clientName =
       purchase.client_snapshot?.commercial_name ||
       purchase.client_snapshot?.name ||
       'Cliente';
+    const equipmentNames = equipment.map((item) => item.name || item.sku || 'Equipo');
+    const isPlural = equipment.length > 1;
+    const equipmentLines = equipment
+      .map((item) => {
+        const typeLabel = item.type === 'cu' ? 'CU' : item.type === 'new_import' ? 'Nuevo para importación' : item.type === 'installed_client' ? 'Instalado en cliente' : 'Nuevo';
+        const name = item.name || item.sku || 'Equipo';
+        return `<p>${name}&nbsp;&nbsp;&nbsp;${typeLabel}</p>`;
+      })
+      .join('');
+    const observation = notes || purchase.notes || '';
 
-    const emailFileId = await sendAndArchive({
+    const html = renderProviderEmail({
+      title: `Disponibilidad de Equipo ${equipmentNames.join(', ')}`,
+      greeting: 'Estimados,',
+      bodyHtml: `
+        <p>Reciban un cordial saludo</p>
+        <p>Por medio de la presente solicito su gentil ayuda con la disponibilidad de${isPlural ? ' los equipos' : 'l equipo'}.</p>
+        ${equipmentLines}
+        ${observation ? `<p><strong>Observación</strong></p><p>${observation}</p>` : ''}
+        <p>Cualquier novedad me quedo al pendiente</p>
+      `,
       user,
-      to: providerEmail,
-      subject: `Disponibilidad de equipos - Solicitud #${purchaseId}`,
+    });
+
+    const folderId = await this._ensureDriveFolder(purchaseId, purchase.client_snapshot, purchase.drive_folder_id);
+
+    const { fileId: emailFileId, threadId, lastMessageId } = await sendAndArchive({
+      user,
+      to: toEmails,
+      cc: ccList,
+      subject: `Disponibilidad de Equipo ${equipmentNames.join(', ')}`,
       html,
       folderId,
       prefix: 'disponibilidad',
       request: {
         id: purchaseId,
         client_name: clientName,
-        provider_email: providerEmail,
+        provider_email: toEmails.join(', '),
         equipment,
         created_at: purchase.created_at,
-        notes: notes || purchase.notes
+        notes: observation
       },
       actionLabel: 'Informe de disponibilidad de equipos'
     });
 
+    const providerEmailValue = toEmails.join(', ');
     const { rows: updatedRows } = await db.query(
       `UPDATE private_purchase_requests
           SET provider_email = $1,
               availability_request_notes = $2,
               availability_email_sent_at = NOW(),
               availability_email_file_id = $3,
+              provider_email_thread_id = $5,
+              provider_email_last_message_id = $6,
               updated_at = NOW()
         WHERE id = $4
         RETURNING *`,
-      [providerEmail, notes || null, emailFileId, purchaseId]
+      [providerEmailValue, notes || null, emailFileId, purchaseId, threadId, lastMessageId]
     );
 
     logger.debug('[FLOW_PRIVADA][BE][ACP][EMAIL][SUCCESS]', {
       requestId: purchaseId,
-      providerEmail
+      toEmails,
+      ccList
     });
+    try {
+      await crmPurchaseSyncService.syncPrivatePurchaseStage(purchaseId, crmPurchaseSyncService.STAGE_NAMES.NEEDS_ANALYSIS, user);
+    } catch (crmSyncError) {
+      logger.warn({ crmSyncError, purchaseId }, 'No se pudo sincronizar inicio de disponibilidad privada con CRM');
+    }
     return updatedRows[0];
+  }
+
+  // ----------------------------------------------------------
+  // Correo de disponibilidad enviado por el ACP desde el chat del proceso (process-notes)
+  // ----------------------------------------------------------
+  // El ACP redacta y envia el correo al proveedor desde las notas del BC/expediente (mismo hilo).
+  // process-notes valida con assert* ANTES de enviar y registra con register* DESPUES, dejando la
+  // compra igual que el envio fijo de startAvailabilityRequest (fecha, destinatarios, hilo Gmail).
+  async assertAvailabilityEmailAllowed(purchaseId, user) {
+    if (!this._hasAnyRoleToken(user, ['jefe_operaciones', 'jefe_comercial', 'gerencia'])) {
+      throw Object.assign(new Error('Solo Jefe de Operaciones o jefatura pueden enviar el correo de disponibilidad'), { status: 403, code: 'ROLE_NOT_ALLOWED' });
+    }
+    const { rows } = await db.query(
+      `SELECT id, status, business_case_id, offer_kind, extra, equipment, availability_email_sent_at
+         FROM private_purchase_requests WHERE id = $1`,
+      [purchaseId]
+    );
+    const purchase = rows[0];
+    if (!purchase) throw Object.assign(new Error('Solicitud no encontrada'), { status: 404 });
+    if (this._effectiveAvailabilityStage(purchase) !== 'requested') {
+      throw Object.assign(new Error('El comercial aun no ha solicitado la disponibilidad al ACP'), { status: 409, code: 'AVAILABILITY_NOT_REQUESTED' });
+    }
+    if (purchase.availability_email_sent_at) {
+      throw Object.assign(new Error('El correo de disponibilidad ya fue enviado'), { status: 409, code: 'DOC_ALREADY_EXISTS' });
+    }
+    if (!Array.isArray(purchase.equipment) || !purchase.equipment.length) {
+      throw Object.assign(new Error('No hay equipos registrados para solicitar disponibilidad'), { status: 400 });
+    }
+    return purchase;
+  }
+
+  // Correos al proveedor enviados desde el chat (process-notes): validar antes, registrar despues.
+  async validateNotesEmail(purpose, purchaseId, user) {
+    if (purpose === 'availability_request') return this.assertAvailabilityEmailAllowed(purchaseId, user);
+    if (purpose === 'proforma_request') {
+      if (!this._hasAnyRoleToken(user, ['jefe_operaciones', 'jefe_comercial', 'gerencia'])) {
+        throw Object.assign(new Error('Solo Jefe de Operaciones o jefatura pueden solicitar la proforma'), { status: 403, code: 'ROLE_NOT_ALLOWED' });
+      }
+      return this.requestProformaFromProvider(purchaseId, user, { dryRun: true });
+    }
+    throw Object.assign(new Error('Este correo no aplica a una compra privada'), { status: 400 });
+  }
+
+  async completeNotesEmail(purpose, purchaseId, user, sentEmail) {
+    if (purpose === 'availability_request') return this.registerAvailabilityEmailFromNotes(purchaseId, user, sentEmail);
+    if (purpose === 'proforma_request') return this.requestProformaFromProvider(purchaseId, user, { sentEmail });
+    return null;
+  }
+
+  async registerAvailabilityEmailFromNotes(purchaseId, user, { to = [], body = '', threadId = null, messageId = null, noteId = null } = {}) {
+    const { rows } = await db.query(
+      `UPDATE private_purchase_requests
+          SET provider_email = $2,
+              availability_request_notes = $3,
+              availability_email_sent_at = NOW(),
+              provider_email_thread_id = COALESCE($4, provider_email_thread_id),
+              provider_email_last_message_id = COALESCE($5, provider_email_last_message_id),
+              extra = COALESCE(extra, '{}'::jsonb) || jsonb_build_object('availability_email_note_id', $6::bigint),
+              updated_at = NOW()
+        WHERE id = $1
+        RETURNING id`,
+      [purchaseId, to.join(', '), body || null, threadId, messageId, noteId]
+    );
+    try {
+      await crmPurchaseSyncService.syncPrivatePurchaseStage(purchaseId, crmPurchaseSyncService.STAGE_NAMES.NEEDS_ANALYSIS, user);
+    } catch (crmSyncError) {
+      logger.warn({ crmSyncError, purchaseId }, 'No se pudo sincronizar inicio de disponibilidad privada con CRM');
+    }
+    return rows[0] || null;
   }
 
   async saveProviderResponse({ id, user, outcome, items, notes }) {
@@ -2100,7 +3445,9 @@ class PrivatePurchasesService {
 
     const { rows } = await db.query(
       `SELECT id, status, provider_response_at, equipment, provider_email, reservation_email_sent_at,
-              availability_email_sent_at, client_snapshot, drive_folder_id
+              availability_email_sent_at, client_snapshot, drive_folder_id,
+              provider_email_thread_id, provider_email_last_message_id,
+              business_case_id, offer_kind, extra
          FROM private_purchase_requests
         WHERE id = $1`,
       [id]
@@ -2111,7 +3458,7 @@ class PrivatePurchasesService {
     }
 
     const purchase = rows[0];
-    if (purchase.status !== PRIVATE_PURCHASE_STATES.ACP_AVAILABILITY_REQUESTED) {
+    if (this._effectiveAvailabilityStage(purchase) !== 'requested') {
       const error = new Error('La solicitud no está en disponibilidad ACP');
       error.status = 409;
       throw error;
@@ -2177,11 +3524,32 @@ class PrivatePurchasesService {
       })
       : [];
 
-    // Calcular outcome basado en items aceptados
+    // Calcular outcome por equivalencia solicitada vs respuesta de proveedor.
+    // Si todo lo aceptado coincide con lo solicitado => flujo directo a oferta (backoffice).
+    // Si difiere => requiere aceptación/rechazo comercial (CU/import).
     const acceptedItems = normalizedItems.filter(
       (item) => item.available_type !== "none" && item.decision !== "reject"
     );
-    const normalizedOutcome = acceptedItems.length > 0 ? "new" : "none";
+    const hasAvailabilityDifference = acceptedItems.some(
+      (item) => !this._isRequestedTypeEquivalent(item.requested_type, item.available_type),
+    );
+    const hasCuAvailable = acceptedItems.some(
+      (item) => this._normalizeAvailabilityType(item.available_type) === 'cu_available',
+    );
+    const hasImportAvailable = acceptedItems.some(
+      (item) => this._normalizeAvailabilityType(item.available_type) === 'import_available',
+    );
+
+    const isCuOnly = hasAvailabilityDifference && hasCuAvailable && !hasImportAvailable;
+    const isImportNew = hasAvailabilityDifference && hasImportAvailable;
+
+    const normalizedOutcome = acceptedItems.length === 0
+      ? "none"
+      : isImportNew
+        ? 'import_new'
+        : isCuOnly
+          ? 'cu_only'
+          : 'new';
 
     logger.debug('[FLOW_PRIVADA][BE][ACP][RESPONSE][NORMALIZED]', {
       requestId: id,
@@ -2194,7 +3562,8 @@ class PrivatePurchasesService {
     const actor = {
       id: user?.id || null,
       name: user?.fullname || user?.name || user?.email || 'Usuario',
-      role: user?.role || null
+      role: user?.role || null,
+      email: user?.email || null,
     };
 
     const { rows: updatedRows } = await db.query(
@@ -2212,82 +3581,47 @@ class PrivatePurchasesService {
       finalOutcome: normalizedOutcome
     });
 
-    // La respuesta queda registrada y se mantiene en disponibilidad ACP
-    // para que backoffice apruebe o rechace.
-    logger.debug('[FLOW_PRIVADA][BE][ACP][RESPONSE][PENDING_BACKOFFICE_DECISION]', {
-      requestId: id,
-      state: purchase.status,
-      outcome: normalizedOutcome
-    });
+    // Auto-transición para CU e importación: requieren aprobación explícita del cliente
+    if (isCuOnly) {
+      try {
+        await this._advanceAvailability(purchase, 'cu_pending', user,
+          'Proveedor respondió: solo disponible en condición de uso. Esperando aprobación del cliente.');
+        logger.debug('[FLOW_PRIVADA][BE][ACP][RESPONSE][CU_PENDING]', { requestId: id });
+      } catch (transErr) {
+        logger.warn('[FLOW_PRIVADA][BE][ACP][RESPONSE][CU_TRANSITION_WARN]', transErr.message);
+      }
+    } else if (isImportNew) {
+      try {
+        await this._advanceAvailability(purchase, 'import_pending', user,
+          'Proveedor respondió: solo disponible vía importación. Esperando aprobación vinculante del cliente.');
+        logger.debug('[FLOW_PRIVADA][BE][ACP][RESPONSE][IMPORT_PENDING]', { requestId: id });
+      } catch (transErr) {
+        logger.warn('[FLOW_PRIVADA][BE][ACP][RESPONSE][IMPORT_TRANSITION_WARN]', transErr.message);
+      }
+    } else {
+      // Legacy: la respuesta queda registrada y se mantiene en disponibilidad ACP
+      // para que backoffice/comercial tome la decision de confirmar o rechazar.
+      logger.debug('[FLOW_PRIVADA][BE][ACP][RESPONSE][PENDING_BACKOFFICE_DECISION]', {
+        requestId: id,
+        state: purchase.status,
+        outcome: normalizedOutcome
+      });
+    }
 
-    // Solicitar reserva al proveedor cuando hay equipos aceptados
-    const hasReservation = Boolean(purchase.reservation_email_sent_at);
-    const hasProviderEmail = Boolean(purchase.provider_email);
+    // Solicitar reserva al proveedor automáticamente cuando la disponibilidad es equivalente.
     const acceptedForReservation = acceptedItems || [];
-    if (!hasReservation && hasProviderEmail && acceptedForReservation.length > 0) {
+    if (!hasAvailabilityDifference) {
       logger.debug('[FLOW_PRIVADA][BE][ACP][RESERVATION][START]', {
         requestId: id,
         providerEmail: purchase.provider_email,
         itemsCount: acceptedForReservation.length
       });
       try {
-        const folderId = await this._ensureDriveFolder(id, purchase.client_snapshot, purchase.drive_folder_id);
-        const reservationHtml = `
-          <p>Solicitamos reservar los equipos cotizados para la solicitud #${id}.</p>
-          <p>Confirmamos reserva para:</p>
-          ${formatEquipmentList(acceptedForReservation)}
-        `;
-        const reservationFileId = await sendAndArchive({
-          user,
-          to: purchase.provider_email,
-          subject: `Reserva de equipos - Solicitud #${id}`,
-          html: reservationHtml,
-          folderId,
-          prefix: 'reserva',
-          request: {
-            id,
-            client_name: purchase.client_snapshot?.commercial_name || purchase.client_snapshot?.name || 'Cliente',
-            provider_email: purchase.provider_email,
-            equipment: acceptedForReservation
-          },
-          actionLabel: 'Confirmacion de reserva'
-        });
-
-        const reminderDate = new Date();
-        reminderDate.setDate(reminderDate.getDate() + RESERVATION_REMINDER_OFFSET_DAYS);
-        let calendarEvent = {};
-        try {
-          calendarEvent = await createAllDayEvent({
-            summary: `Recordatorio de reserva - ${purchase.client_snapshot?.commercial_name || purchase.client_snapshot?.name || 'Cliente'}`,
-            description: 'La reserva caduca en 60 dias. Confirma cierre o renovacion.',
-            date: reminderDate,
-            attendees: [user?.email].filter(Boolean)
-          });
-        } catch (calendarError) {
-          logger.warn('[FLOW_PRIVADA][BE][ACP][RESERVATION][CALENDAR_WARN]', calendarError.message);
-        }
-
-        await db.query(
-          `UPDATE private_purchase_requests
-              SET reservation_email_sent_at = NOW(),
-                  reservation_email_file_id = $2,
-                  reservation_calendar_event_id = $3,
-                  reservation_calendar_event_link = $4,
-                  updated_at = NOW()
-            WHERE id = $1`,
-          [
-            id,
-            reservationFileId,
-            calendarEvent?.id || null,
-            calendarEvent?.htmlLink || null
-          ]
-        );
-
-        logger.debug('[FLOW_PRIVADA][BE][ACP][RESERVATION][SUCCESS]', {
-          requestId: id,
-          reservationFileId,
-          calendarEventId: calendarEvent?.id || null
-        });
+        await this._ensureReservationForPurchase(id, user, {
+          ...purchase,
+          provider_response: { outcome: normalizedOutcome, items: normalizedItems, notes, actor },
+        }, acceptedForReservation);
+        logger.debug('[FLOW_PRIVADA][BE][ACP][RESERVATION][SUCCESS]', { requestId: id });
       } catch (reservationError) {
         logger.warn('[FLOW_PRIVADA][BE][ACP][RESERVATION][ERROR]', {
           requestId: id,
@@ -2296,9 +3630,621 @@ class PrivatePurchasesService {
       }
     }
 
+    if (normalizedOutcome !== 'none' && normalizedOutcome !== 'unavailable') {
+      try {
+        await crmPurchaseSyncService.syncPrivatePurchaseStage(id, crmPurchaseSyncService.STAGE_NAMES.OFFER_DEVELOPMENT, user);
+      } catch (crmSyncError) {
+        logger.warn({ crmSyncError, purchaseId: id }, 'No se pudo sincronizar respuesta de disponibilidad privada con CRM');
+      }
+    }
+
     return updatedRows[0];
   }
 
+  /**
+   * Fecha tentativa de entrega informada por el proveedor. Se acumula como
+   * historial (no se sobreescribe) porque el proveedor puede dar nuevas fechas
+   * a lo largo del proceso. acp_comercial la registra; acp_comercial o
+   * jefe_operaciones pueden agregar una nueva version; jefe_logistica y el
+   * resto solo la consultan (gate de lectura vive en el frontend, esta ruta
+   * solo permite escritura a esos dos roles).
+   */
+  async registerProviderDeliveryDate(purchaseId, { date, notes } = {}, user) {
+    const canRegister = this._hasAnyRoleToken(user, ['jefe_operaciones', 'gerencia', 'gerencia_general', 'jefe_comercial']);
+    if (!canRegister) {
+      const error = new Error('Solo Jefe de Operaciones o jefatura pueden registrar la fecha tentativa de entrega del proveedor');
+      error.status = 403;
+      error.code = 'ROLE_NOT_ALLOWED';
+      throw error;
+    }
+
+    if (!date) {
+      const error = new Error('Fecha tentativa de entrega requerida');
+      error.status = 400;
+      throw error;
+    }
+
+    // YYYY-MM-DD = fecha de Ecuador (UTC-5); new Date("YYYY-MM-DD") es medianoche UTC y se veia un dia antes.
+    const parsedDate = new Date(/^\d{4}-\d{2}-\d{2}$/.test(String(date)) ? `${date}T00:00:00-05:00` : date);
+    if (Number.isNaN(parsedDate.getTime())) {
+      const error = new Error('Fecha tentativa de entrega invalida');
+      error.status = 400;
+      throw error;
+    }
+
+    const { rows: existingRows } = await db.query(
+      'SELECT provider_delivery_dates_history FROM private_purchase_requests WHERE id = $1',
+      [purchaseId]
+    );
+    if (!existingRows.length) {
+      throw Object.assign(new Error('Solicitud no encontrada'), { status: 404 });
+    }
+
+    const history = Array.isArray(existingRows[0].provider_delivery_dates_history)
+      ? existingRows[0].provider_delivery_dates_history
+      : [];
+
+    const entry = {
+      date: parsedDate.toISOString(),
+      notes: notes || null,
+      registered_by: user?.id || null,
+      registered_by_email: user?.email || null,
+      registered_at: new Date().toISOString(),
+    };
+
+    const nextHistory = [...history, entry];
+
+    const { rows } = await db.query(
+      `UPDATE private_purchase_requests
+          SET provider_delivery_dates_history = $1,
+              updated_at = NOW()
+        WHERE id = $2
+        RETURNING *`,
+      [JSON.stringify(nextHistory), purchaseId]
+    );
+
+    return rows[0];
+  }
+
+  /**
+   * El usuario comercial registra la decisión del cliente sobre disponibilidad en CU.
+   *   decision === 'approve' → ACP_AVAILABILITY_CONFIRMED (flujo continúa)
+   *   decision === 'reject'  → REJECTED (flujo termina — cliente no acepta CU)
+   */
+  async confirmClientCuApproval(purchaseId, user, decision) {
+    await ensurePrivateExtraColumn();
+    const { rows } = await db.query(
+      `SELECT id, status, extra, client_snapshot, provider_email, provider_response, reservation_email_sent_at, drive_folder_id,
+              provider_email_thread_id, provider_email_last_message_id, business_case_id, offer_kind
+         FROM private_purchase_requests
+        WHERE id = $1`,
+      [purchaseId]
+    );
+    if (!rows.length) throw Object.assign(new Error('Solicitud no encontrada'), { status: 404 });
+    const purchase = rows[0];
+    if (this._effectiveAvailabilityStage(purchase) !== 'cu_pending') {
+      const err = new Error('La solicitud no está en estado de aprobación CU del cliente');
+      err.status = 409;
+      err.code = 'INVALID_STATE';
+      throw err;
+    }
+    const approved = String(decision || '').toLowerCase() === 'approve';
+    const nextState = approved
+      ? PRIVATE_PURCHASE_STATES.ACP_AVAILABILITY_CONFIRMED
+      : PRIVATE_PURCHASE_STATES.REJECTED;
+    const reason = approved
+      ? 'Cliente aceptó disponibilidad en condición de uso.'
+      : 'Cliente rechazó disponibilidad en condición de uso. Flujo cerrado.';
+
+    const nextExtra = {
+      ...(purchase.extra || {}),
+      cu_approval_decision: approved ? 'approve' : 'reject',
+      cu_approved_at: new Date().toISOString(),
+      cu_approved_by_email: user?.email || null,
+    };
+    await db.query(
+      `UPDATE private_purchase_requests SET extra = $1::jsonb, updated_at = NOW() WHERE id = $2`,
+      [JSON.stringify(nextExtra), purchaseId]
+    );
+
+    const result = approved
+      ? await this._advanceAvailability(purchase, 'confirmed', user, reason)
+      : await this.transitionState(purchaseId, nextState, user, reason);
+
+    if (approved) {
+      try {
+        const acceptedItems = (purchase.provider_response?.items || []).filter(
+          (item) => item?.available_type !== 'none' && item?.decision !== 'reject',
+        );
+        await this._ensureReservationForPurchase(purchaseId, user, purchase, acceptedItems);
+      } catch (reservationError) {
+        logger.warn('[FLOW_PRIVADA][BE][ACP][RESERVATION][CU_APPROVAL_WARN]', reservationError.message);
+      }
+    }
+
+    return result;
+  }
+
+  /**
+   * El usuario comercial registra la decisión vinculante del cliente sobre importación nueva.
+   * ADVERTENCIA: si el cliente aprueba, la importación queda comprometida — no se puede revertir.
+   *   decision === 'approve' → ACP_AVAILABILITY_CONFIRMED + flag extra.import_approved = true
+   *   decision === 'reject'  → REJECTED
+   */
+  async confirmClientImportApproval(purchaseId, user, decision) {
+    await ensurePrivateExtraColumn();
+    const { rows } = await db.query(
+      `SELECT id, status, extra, client_snapshot, provider_email, provider_response, reservation_email_sent_at, drive_folder_id,
+              provider_email_thread_id, provider_email_last_message_id, business_case_id, offer_kind
+         FROM private_purchase_requests
+        WHERE id = $1`,
+      [purchaseId]
+    );
+    if (!rows.length) throw Object.assign(new Error('Solicitud no encontrada'), { status: 404 });
+    const purchase = rows[0];
+    if (this._effectiveAvailabilityStage(purchase) !== 'import_pending') {
+      const err = new Error('La solicitud no está en estado de aprobación de importación');
+      err.status = 409;
+      err.code = 'INVALID_STATE';
+      throw err;
+    }
+    const approved = String(decision || '').toLowerCase() === 'approve';
+    const nextState = approved
+      ? PRIVATE_PURCHASE_STATES.ACP_AVAILABILITY_CONFIRMED
+      : PRIVATE_PURCHASE_STATES.REJECTED;
+    const reason = approved
+      ? 'Cliente aprobó importación nueva (compromiso vinculante). Flujo continúa.'
+      : 'Cliente rechazó importación nueva. Flujo cerrado.';
+
+    const nextExtra = {
+      ...(purchase.extra || {}),
+      import_approval_decision: approved ? 'approve' : 'reject',
+      import_approved_at: new Date().toISOString(),
+      import_approved_by_email: user?.email || null,
+      ...(approved && { import_is_binding: true }),
+    };
+    await db.query(
+      `UPDATE private_purchase_requests SET extra = $1::jsonb, updated_at = NOW() WHERE id = $2`,
+      [JSON.stringify(nextExtra), purchaseId]
+    );
+
+    const result = approved
+      ? await this._advanceAvailability(purchase, 'confirmed', user, reason)
+      : await this.transitionState(purchaseId, nextState, user, reason);
+
+    if (approved) {
+      try {
+        const acceptedItems = (purchase.provider_response?.items || []).filter(
+          (item) => item?.available_type !== 'none' && item?.decision !== 'reject',
+        );
+        await this._ensureReservationForPurchase(purchaseId, user, purchase, acceptedItems);
+      } catch (reservationError) {
+        logger.warn('[FLOW_PRIVADA][BE][ACP][RESERVATION][IMPORT_APPROVAL_WARN]', reservationError.message);
+      }
+    }
+
+    return result;
+  }
+
+  async renewReservation(purchaseId, user) {
+    const { rows } = await db.query(
+      `SELECT id, provider_response, client_snapshot, reservation_email_sent_at, reservation_expires_at
+         FROM private_purchase_requests
+        WHERE id = $1`,
+      [purchaseId],
+    );
+    if (!rows.length) {
+      const err = new Error('Solicitud no encontrada');
+      err.status = 404;
+      throw err;
+    }
+    const purchase = rows[0];
+    if (!purchase.reservation_email_sent_at) {
+      const err = new Error('No existe una reserva activa para renovar');
+      err.status = 409;
+      err.code = 'RESERVATION_NOT_FOUND';
+      throw err;
+    }
+
+    const currentExpiry = purchase.reservation_expires_at ? new Date(purchase.reservation_expires_at) : new Date();
+    const baseDate = currentExpiry > new Date() ? currentExpiry : new Date();
+    const nextExpiry = new Date(baseDate);
+    nextExpiry.setDate(nextExpiry.getDate() + RESERVATION_VALIDITY_DAYS);
+    const reminderDate = new Date(baseDate);
+    reminderDate.setDate(reminderDate.getDate() + RESERVATION_REMINDER_OFFSET_DAYS);
+
+    const acpEmail = purchase?.provider_response?.actor?.email || user?.email || null;
+    let calendarEvent = {};
+    try {
+      calendarEvent = await createAllDayEvent({
+        summary: `⚠️ Reserva por vencer — ${purchase.client_snapshot?.commercial_name || purchase.client_snapshot?.name || 'Cliente'}`,
+        description: `Reserva renovada. Nuevo vencimiento: ${nextExpiry.toLocaleDateString('es-EC')}.`,
+        date: reminderDate,
+        attendees: [acpEmail].filter(Boolean),
+      });
+    } catch (calendarError) {
+      logger.warn('[FLOW_PRIVADA][BE][ACP][RESERVATION_RENEW][CALENDAR_WARN]', calendarError.message);
+    }
+
+    const { rows: updated } = await db.query(
+      `UPDATE private_purchase_requests
+          SET reservation_expires_at = $2,
+              reservation_calendar_event_id = $3,
+              reservation_calendar_event_link = $4,
+              updated_at = NOW()
+        WHERE id = $1
+      RETURNING *`,
+      [purchaseId, nextExpiry, calendarEvent?.id || null, calendarEvent?.htmlLink || null],
+    );
+    return updated[0];
+  }
+
+  /**
+   * Solicitar proforma al proveedor.
+   * Aplica cuando ACP ya confirmó disponibilidad con el cliente y necesita pedirle al
+   * proveedor que envíe la proforma para reservar el equipo.
+   *
+   * viaEmail=false cubre el caso donde ACP ya solicitó la proforma respondiendo
+   * manualmente el hilo de Gmail (no por SPI) y solo necesita registrar el paso
+   * como hecho, sin disparar un correo nuevo.
+   */
+  // dryRun: solo valida (antes de enviar desde el chat). sentEmail: el correo ya salio por el
+  // chat del proceso; se registra con sus datos y no se envia el correo fijo.
+  async requestProformaFromProvider(purchaseId, user, { providerEmail, notes = '', viaEmail = true, dryRun = false, sentEmail = null } = {}) {
+    await ensurePrivateExtraColumn();
+    if (viaEmail && !providerEmail && !dryRun && !sentEmail) {
+      const error = new Error('El correo del proveedor es obligatorio');
+      error.status = 400;
+      throw error;
+    }
+
+    const { rows } = await db.query(
+      `SELECT id, status, equipment, notes, client_snapshot, drive_folder_id, provider_email,
+              provider_response, extra, provider_email_thread_id, provider_email_last_message_id,
+              business_case_id, offer_kind
+         FROM private_purchase_requests
+        WHERE id = $1`,
+      [purchaseId],
+    );
+    if (!rows.length) {
+      const error = new Error('Solicitud no encontrada');
+      error.status = 404;
+      throw error;
+    }
+    const purchase = rows[0];
+
+    if (this._effectiveAvailabilityStage(purchase) !== 'confirmed') {
+      const error = new Error('La proforma solo puede solicitarse cuando la disponibilidad está confirmada');
+      error.status = 409;
+      error.code = 'INVALID_STATUS';
+      error.details = { currentStatus: purchase.status };
+      throw error;
+    }
+
+    if (purchase.extra?.proforma_request_sent_at) {
+      const error = new Error('La proforma ya fue solicitada al proveedor');
+      error.status = 409;
+      error.code = 'DOC_ALREADY_EXISTS';
+      throw error;
+    }
+    if (dryRun) return { ok: true };
+
+    const acceptedItems = Array.isArray(purchase.provider_response?.items)
+      ? purchase.provider_response.items.filter(
+          (item) => item?.available_type !== 'none' && item?.decision !== 'reject',
+        )
+      : [];
+    const itemsForProforma = acceptedItems.length > 0
+      ? acceptedItems
+      : (Array.isArray(purchase.equipment) ? purchase.equipment : []);
+
+    let emailFileId = null;
+    let threadId = sentEmail?.threadId || purchase.provider_email_thread_id || null;
+    let lastMessageId = sentEmail?.messageId || purchase.provider_email_last_message_id || null;
+    const resolvedProviderEmail = (sentEmail?.to || []).join(', ') || providerEmail || purchase.provider_email || null;
+
+    if (viaEmail && !sentEmail) {
+      const clientName =
+        purchase.client_snapshot?.commercial_name ||
+        purchase.client_snapshot?.name ||
+        'Cliente';
+      const equipmentList = formatEquipmentList(itemsForProforma);
+      const html = renderProviderEmail({
+        title: "Solicitud de proforma",
+        bodyHtml: `
+          <p>Solicitamos por favor proforma para los siguientes equipos de ${clientName}:</p>
+          <p>${equipmentList}</p>
+          ${notes ? `<p><strong>Notas:</strong> ${notes}</p>` : ''}
+          <p>Quedamos atentos a su respuesta.</p>
+        `,
+        user,
+      });
+
+      const folderId = await this._ensureDriveFolder(purchaseId, purchase.client_snapshot, purchase.drive_folder_id);
+
+      const sendResult = await sendAndArchive({
+        user,
+        to: providerEmail,
+        subject: `${purchase.provider_email_thread_id ? "Re: " : ""}Solicitud de proforma - ${clientName}`,
+        html,
+        folderId,
+        prefix: 'solicitud_proforma',
+        request: {
+          id: purchaseId,
+          client_name: clientName,
+          provider_email: providerEmail,
+          equipment: itemsForProforma,
+          notes,
+        },
+        actionLabel: 'Solicitud de proforma',
+        threadContext: {
+          threadId: purchase.provider_email_thread_id,
+          lastMessageId: purchase.provider_email_last_message_id,
+        },
+      });
+      emailFileId = sendResult.fileId;
+      threadId = sendResult.threadId;
+      lastMessageId = sendResult.lastMessageId;
+    }
+
+    await db.query(
+      `UPDATE private_purchase_requests
+          SET provider_email = COALESCE(provider_email, $1),
+              extra = extra || $2::jsonb,
+              provider_email_thread_id = $4,
+              provider_email_last_message_id = $5,
+              updated_at = NOW()
+        WHERE id = $3`,
+      [
+        resolvedProviderEmail,
+        JSON.stringify({
+          proforma_request_sent_at: new Date().toISOString(),
+          proforma_request_email_file_id: emailFileId || null,
+          proforma_request_provider_email: resolvedProviderEmail,
+          proforma_request_notes: sentEmail?.body || notes || null,
+          proforma_request_channel: sentEmail ? 'process_notes' : viaEmail ? 'spi_email' : 'manual_thread',
+          ...(sentEmail?.noteId ? { proforma_request_note_id: sentEmail.noteId } : {}),
+        }),
+        purchaseId,
+        threadId,
+        lastMessageId,
+      ],
+    );
+
+    const { rows: updated } = await db.query(
+      'SELECT * FROM private_purchase_requests WHERE id = $1',
+      [purchaseId],
+    );
+    return updated[0];
+  }
+
+  /**
+   * Subir proforma firmada por el proveedor. Habilita la gestión del contrato.
+   * Requiere que primero se haya subido la proforma sin firmar.
+   */
+  async uploadSignedProforma(purchaseId, { proformaBase64, fileName, mimeType } = {}, user) {
+    await ensurePrivateExtraColumn();
+
+    if (!proformaBase64 || !fileName) {
+      const error = new Error('Archivo de proforma firmada requerido');
+      error.status = 400;
+      throw error;
+    }
+
+    const { rows } = await db.query(
+      `SELECT id, status, client_snapshot, drive_folder_id, extra
+         FROM private_purchase_requests WHERE id = $1`,
+      [purchaseId],
+    );
+    if (!rows.length) {
+      const error = new Error('Solicitud no encontrada');
+      error.status = 404;
+      throw error;
+    }
+    const purchase = rows[0];
+
+    if (!purchase.extra?.proforma_file_id) {
+      const error = new Error('Debe subir primero la proforma sin firmar');
+      error.status = 409;
+      error.code = 'UNSIGNED_PROFORMA_REQUIRED';
+      throw error;
+    }
+
+    if (purchase.extra?.proforma_signed_file_id) {
+      const error = new Error('La proforma firmada ya fue subida');
+      error.status = 409;
+      error.code = 'DOC_ALREADY_EXISTS';
+      throw error;
+    }
+
+    const folderId = await this._ensureDriveFolder(purchaseId, purchase.client_snapshot, purchase.drive_folder_id);
+    const stored = await uploadBase64File(fileName, proformaBase64, mimeType || 'application/pdf', folderId);
+
+    await db.query(
+      `UPDATE private_purchase_requests
+          SET extra = extra || $2::jsonb,
+              updated_at = NOW()
+        WHERE id = $1`,
+      [
+        purchaseId,
+        JSON.stringify({
+          proforma_signed_file_id: stored.id,
+          proforma_signed_file_link: stored.webViewLink || null,
+          proforma_signed_uploaded_at: new Date().toISOString(),
+        }),
+      ],
+    );
+
+    const { rows: updatedRows } = await db.query(
+      'SELECT * FROM private_purchase_requests WHERE id = $1',
+      [purchaseId],
+    );
+    return updatedRows[0];
+  }
+
+  /**
+   * Subir proforma sin firmar y activar reserva del equipo.
+   * Condiciones de reserva:
+   *  - NEW/CU: reserva automática al subir la proforma
+   *  - IMPORTACIÓN: reserva solo si el usuario marcó reserveImport=true (compromiso 100%)
+   */
+  async uploadProformaAndReserve(purchaseId, { proformaBase64, fileName, mimeType, reserveImport = false } = {}, user) {
+    await ensurePrivateExtraColumn();
+
+    if (!proformaBase64 || !fileName) {
+      const error = new Error('Archivo de proforma requerido');
+      error.status = 400;
+      throw error;
+    }
+
+    const { rows } = await db.query(
+      `SELECT id, status, client_snapshot, drive_folder_id, provider_email,
+              provider_response, reservation_email_sent_at, extra, equipment,
+              provider_email_thread_id, provider_email_last_message_id, business_case_id, offer_kind
+         FROM private_purchase_requests WHERE id = $1`,
+      [purchaseId],
+    );
+    if (!rows.length) {
+      const error = new Error('Solicitud no encontrada');
+      error.status = 404;
+      throw error;
+    }
+    const purchase = rows[0];
+
+    if (this._effectiveAvailabilityStage(purchase) !== 'confirmed') {
+      const error = new Error('La proforma solo puede subirse cuando la disponibilidad está confirmada');
+      error.status = 409;
+      error.code = 'INVALID_STATUS';
+      error.details = { currentStatus: purchase.status, requiredStatus: PRIVATE_PURCHASE_STATES.ACP_AVAILABILITY_CONFIRMED };
+      throw error;
+    }
+
+    if (purchase.extra?.proforma_file_id) {
+      const error = new Error('Proforma ya fue subida para esta solicitud');
+      error.status = 409;
+      error.code = 'DOC_ALREADY_EXISTS';
+      error.details = { docType: 'PROFORMA', existingRef: purchase.extra.proforma_file_id };
+      throw error;
+    }
+
+    // Upload to Drive
+    const folderId = await this._ensureDriveFolder(purchaseId, purchase.client_snapshot, purchase.drive_folder_id);
+    const stored = await uploadBase64File(fileName, proformaBase64, mimeType || 'application/pdf', folderId);
+
+    // Determine reservation conditions based on provider response outcome
+    const outcome = purchase.provider_response?.outcome;
+    const isImportType = outcome === 'import_new';
+    const shouldReserve = !isImportType || reserveImport === true;
+
+    // Store proforma info in extra
+    await db.query(
+      `UPDATE private_purchase_requests
+          SET extra = extra || $2::jsonb,
+              updated_at = NOW()
+        WHERE id = $1`,
+      [purchaseId, JSON.stringify({
+        proforma_file_id: stored.id,
+        proforma_file_link: stored.webViewLink || null,
+        proforma_uploaded_at: new Date().toISOString(),
+        proforma_reserve_import: isImportType && reserveImport === true,
+      })],
+    );
+
+    if (shouldReserve) {
+      // Intentar enviar email de reserva al proveedor + evento de calendario.
+      // Si falla, solo se registra un warning — la reserva queda activa igual.
+      try {
+        const acceptedItems = Array.isArray(purchase.provider_response?.items)
+          ? purchase.provider_response.items.filter(
+              (item) => item?.available_type !== 'none' && item?.decision !== 'reject',
+            )
+          : [];
+        const itemsForReservation = acceptedItems.length > 0
+          ? acceptedItems
+          : (Array.isArray(purchase.equipment) ? purchase.equipment : []);
+
+        await this._ensureReservationForPurchase(
+          purchaseId,
+          user,
+          { ...purchase, extra: { ...(purchase.extra || {}), proforma_file_id: stored.id } },
+          itemsForReservation,
+        );
+        logger.debug('[FLOW_PRIVADA][BE][ACP][PROFORMA][RESERVATION_OK]', { requestId: purchaseId });
+      } catch (reservationError) {
+        logger.warn('[FLOW_PRIVADA][BE][ACP][PROFORMA][RESERVATION_WARN]', reservationError.message);
+      }
+
+      // Garantía: la reserva queda registrada en BD aunque el email/calendar haya fallado.
+      // COALESCE respeta los valores ya seteados por _ensureReservationForPurchase si el email tuvo éxito.
+      const proformaReservationExpiry = new Date();
+      proformaReservationExpiry.setDate(proformaReservationExpiry.getDate() + RESERVATION_VALIDITY_DAYS);
+      await db.query(
+        `UPDATE private_purchase_requests
+            SET reservation_email_sent_at = COALESCE(reservation_email_sent_at, NOW()),
+                reservation_expires_at    = COALESCE(reservation_expires_at, $2::timestamptz),
+                updated_at                = NOW()
+          WHERE id = $1`,
+        [purchaseId, proformaReservationExpiry],
+      );
+      logger.debug('[FLOW_PRIVADA][BE][ACP][PROFORMA][RESERVATION_STAMP_OK]', { requestId: purchaseId });
+    }
+
+    const { rows: updatedRows } = await db.query(
+      'SELECT * FROM private_purchase_requests WHERE id = $1',
+      [purchaseId],
+    );
+    return updatedRows[0];
+  }
+
+  /**
+   * Obtener todas las reservas activas (no expiradas, no canceladas) de compras privadas.
+   * Uso: panel de gestión de reservas para acp_comercial.
+   */
+  async getActiveReservations() {
+    // Incluye registros con reserva explícita (email enviado) O con proforma subida
+    // sin email (puede ocurrir cuando el servicio de email falló pero la proforma sí se guardó).
+    const { rows } = await db.query(
+      `SELECT id, status, client_snapshot, equipment, provider_email,
+              reservation_email_sent_at, reservation_expires_at,
+              reservation_calendar_event_link, extra
+         FROM private_purchase_requests
+        WHERE (
+          reservation_email_sent_at IS NOT NULL
+          OR (extra->>'proforma_file_id' IS NOT NULL AND extra->>'proforma_reserve_import' IS DISTINCT FROM 'false')
+        )
+          AND status::text NOT IN ('completed', 'cancelled', 'rejected')
+        ORDER BY COALESCE(reservation_expires_at,
+                          (extra->>'proforma_uploaded_at')::timestamptz + (${RESERVATION_VALIDITY_DAYS} * INTERVAL '1 day')
+                         ) ASC NULLS LAST`,
+    );
+    const now = new Date();
+    return rows.map((r) => {
+      // Fallback: si el email de reserva falló, usar proforma_uploaded_at como fecha de activación
+      const reservationSentAt = r.reservation_email_sent_at
+        || r.extra?.proforma_uploaded_at
+        || null;
+      const reservationExpiresAt = r.reservation_expires_at
+        || (r.extra?.proforma_uploaded_at
+          ? new Date(new Date(r.extra.proforma_uploaded_at).getTime() + RESERVATION_VALIDITY_DAYS * 86_400_000).toISOString()
+          : null);
+      return {
+        id: r.id,
+        status: r.status,
+        client_name: r.client_snapshot?.commercial_name || r.client_snapshot?.name || 'Cliente',
+        client_ruc: r.client_snapshot?.ruc || r.client_snapshot?.identification || null,
+        equipment: Array.isArray(r.equipment) ? r.equipment : [],
+        provider_email: r.provider_email || null,
+        reservation_email_sent_at: reservationSentAt,
+        reservation_expires_at: reservationExpiresAt,
+        reservation_calendar_event_link: r.reservation_calendar_event_link || null,
+        proforma_file_link: r.extra?.proforma_file_link || null,
+        is_expired: reservationExpiresAt ? new Date(reservationExpiresAt) < now : false,
+        days_remaining: reservationExpiresAt
+          ? Math.ceil((new Date(reservationExpiresAt) - now) / (1000 * 60 * 60 * 24))
+          : null,
+      };
+    });
+  }
 
   /**
    * Solicitar registro de cliente
@@ -2371,6 +4317,44 @@ class PrivatePurchasesService {
       }
     }
 
+    // Intentar vincular client_request_id aunque el cliente aún esté pendiente de aprobación.
+    // Esto permite que _autoResolveClientRegistration lo encuentre por ID cuando se apruebe,
+    // sin depender solo del match por nombre/RUC que puede fallar si hay diferencias de formato.
+    try {
+      const snap = purchase.client_snapshot || {};
+      const alreadyLinked = snap.client_request_id || snap.registered_client_id;
+      if (!alreadyLinked) {
+        const nameVal = snap.commercial_name || snap.name || '';
+        const rucVal  = snap.ruc_cedula || snap.client_identifier || '';
+        if (nameVal || rucVal) {
+          const { rows: pendingRows } = await db.query(
+            `SELECT id FROM client_requests
+              WHERE status IN ('pending','submitted','pending_review','draft')
+                AND (
+                  (commercial_name = $1 AND $1 <> '')
+                  OR (ruc_cedula = $2 AND $2 <> '' AND ruc_cedula IS NOT NULL)
+                )
+              ORDER BY created_at DESC
+              LIMIT 1`,
+            [nameVal, rucVal]
+          );
+          if (pendingRows.length > 0) {
+            const pendingId = pendingRows[0].id;
+            await db.query(
+              `UPDATE private_purchase_requests
+                  SET client_snapshot = jsonb_set(COALESCE(client_snapshot, '{}'), '{client_request_id}', $2::text::jsonb),
+                      updated_at = NOW()
+                WHERE id = $1`,
+              [purchaseId, String(pendingId)]
+            );
+            logger.debug(`[CLIENT_REG_LINK] Vinculado client_request ${pendingId} a purchase ${purchaseId}`);
+          }
+        }
+      }
+    } catch (linkErr) {
+      logger.warn('[CLIENT_REG_LINK] Error vinculando client_request_id:', linkErr);
+    }
+
     return {
       requested: true,
       alreadyRequested,
@@ -2420,23 +4404,16 @@ class PrivatePurchasesService {
       clientData.ruc_cedula
     ]);
 
-    if (!approvedClients.length) {
-      const error = new Error('El cliente debe estar aprobado por backoffice antes de poder registrarse en la compra privada');
-      error.status = 400;
-      error.code = 'CLIENT_NOT_APPROVED';
-      error.details = {
-        clientName: clientData.commercial_name || clientData.name,
-        rucCedula: clientData.ruc_cedula,
-        message: 'Cliente no encontrado en solicitudes aprobadas'
-      };
-      throw error;
+    const approvedClient = approvedClients[0] || null;
+
+    if (approvedClient) {
+      logger.debug(`[FLOW_PRIVADA][CLIENT_REGISTRATION][VALIDATION] Cliente aprobado encontrado: ${approvedClient.commercial_name} (ID: ${approvedClient.id})`);
+    } else {
+      logger.debug(`[FLOW_PRIVADA][CLIENT_REGISTRATION][VALIDATION] Cliente no encontrado en sistema, procede como posible cliente: ${clientData.commercial_name || clientData.name}`);
     }
 
-    const approvedClient = approvedClients[0];
-    logger.debug(`[FLOW_PRIVADA][CLIENT_REGISTRATION][VALIDATION] Cliente aprobado encontrado: ${approvedClient.commercial_name} (ID: ${approvedClient.id})`);
-
-    // Usar el ID del cliente aprobado
-    const finalClientId = clientId || approvedClient.id;
+    // Si está registrado usa su ID; si no, procede sin registered_client_id (posible cliente)
+    const finalClientId = clientId || approvedClient?.id || null;
 
     const hasClientId = finalClientId !== undefined && finalClientId !== null && String(finalClientId).trim().length > 0;
     const query = hasClientId
@@ -2463,14 +4440,15 @@ class PrivatePurchasesService {
       throw new Error('Solicitud no encontrada');
     }
 
-    logger.debug(`[FLOW_PRIVADA][CLIENT_REGISTRATION][SUCCESS] Cliente registrado exitosamente: ${approvedClient.commercial_name}`);
+    const clientLabel = approvedClient?.commercial_name || clientData.commercial_name || clientData.name || 'Posible cliente';
+    logger.debug(`[FLOW_PRIVADA][CLIENT_REGISTRATION][SUCCESS] Cliente registrado: ${clientLabel}`);
 
     // Transicion automatica a CLIENT_REGISTERED (esperando contrato)
     await this.transitionState(
       purchaseId,
       PRIVATE_PURCHASE_STATES.CLIENT_REGISTERED,
       user,
-      `Cliente aprobado registrado: ${approvedClient.commercial_name}`
+      `Cliente registrado: ${clientLabel}`
     );
 
     // Notificar a backoffice que puede continuar flujo documental
@@ -2482,7 +4460,7 @@ class PrivatePurchasesService {
           userId: recipient.id,
           template: 'private_purchase_client_approved_contract_pending',
           data: {
-            client_name: approvedClient.commercial_name || 'Cliente',
+            client_name: clientLabel,
             purchase_id: purchaseId
           },
           source: 'private_purchase.client_registration',
@@ -2493,26 +4471,12 @@ class PrivatePurchasesService {
     } catch (error) {
       logger.warn('Error enviando notificacion de cliente aprobado:', error);
     }
-    let result = rows[0];
     try {
-      // Producción madura: generar inspección automáticamente al aprobar registro del cliente.
-      result = await this.saveInspectionRequest(
-        purchaseId,
-        {
-          inspection_min_date: addDaysIso(1),
-          inspection_max_date: addDaysIso(7),
-        },
-        user
-      );
-    } catch (inspectionError) {
-      logger.error(
-        { inspectionError, purchaseId },
-        'No se pudo generar automáticamente la inspección de ambiente',
-      );
-      throw inspectionError;
+      await crmPurchaseSyncService.syncPrivatePurchaseCreated(purchaseId, user);
+    } catch (crmSyncError) {
+      logger.warn({ crmSyncError, purchaseId }, 'No se pudo sincronizar registro de cliente privado con CRM');
     }
-
-    return result;
+    return rows[0];
   }
 
   /**
@@ -2520,10 +4484,23 @@ class PrivatePurchasesService {
    */
   async setDeliveryDates(purchaseId, deliveryDates, user, deliveryNotes = '') {
     await ensurePrivateSiteInspectionColumns();
+
+    // Planificacion (igual que requestDeliveryDates): Operaciones confirma las
+    // fechas propuestas. Antes esta funcion no validaba rol propio -- solo
+    // confiaba en el gate de ruta (deliveryRoles = todos combinados).
+    const canPlan = this._hasAnyRoleToken(user, ['jefe_operaciones', 'operaciones', 'jefe_comercial', 'gerencia', 'acp_comercial']);
+    if (!canPlan) {
+      const error = new Error('Solo operaciones puede confirmar fechas de entrega');
+      error.status = 403;
+      error.code = 'ROLE_NOT_ALLOWED';
+      throw error;
+    }
+
     logger.debug(`[FLOW_PRIVADA][BE][FASE2][IDEMPOTENCY][CHECK] Verificando duplicado delivery dates para purchase ${purchaseId}`);
 
     const { rows: existingRows } = await db.query(
-      `SELECT delivery_dates_json,
+      `SELECT status,
+              delivery_dates_json,
               inspection_request_id,
               inspection_scheduled_date,
               site_inspection,
@@ -2560,6 +4537,15 @@ class PrivatePurchasesService {
       this._assertSiteReadyForInstallation(existingRows[0]);
     }
 
+    // Validar la transicion ANTES de escribir: antes se guardaban las fechas y luego
+    // fallaba la transicion, dejando delivery_dates_json lleno (reintentos daban 409).
+    if (!PrivatePurchaseStateMachine.canTransition(existingRows[0].status, PRIVATE_PURCHASE_STATES.DELIVERY_DATES_SUBMITTED)) {
+      const error = new Error(`No se pueden confirmar fechas de entrega en el estado ${existingRows[0].status}`);
+      error.status = 400;
+      error.code = "INVALID_TRANSITION";
+      throw error;
+    }
+
     logger.debug(`[FLOW_PRIVADA][BE][FASE2][IDEMPOTENCY][OK] Delivery dates no existen, permitiendo set para purchase ${purchaseId}`);
 
     const query = `
@@ -2574,8 +4560,29 @@ class PrivatePurchasesService {
       RETURNING *
     `;
 
-    const startDate = deliveryDates?.start ? new Date(deliveryDates.start) : null;
-    const endDate = deliveryDates?.end ? new Date(deliveryDates.end) : null;
+    // El frontend envia delivery_start_at/delivery_end_at; antes solo se leia start/end y las
+    // columnas quedaban en NULL (motivo de la transicion: "undefined - undefined").
+    const startRaw = deliveryDates?.start || deliveryDates?.delivery_start_at || null;
+    const endRaw = deliveryDates?.end || deliveryDates?.delivery_end_at || null;
+    // <input type="date"> manda YYYY-MM-DD: se interpreta como fecha de Ecuador (UTC-5, sin
+    // horario de verano); new Date("YYYY-MM-DD") es medianoche UTC y se veia un dia antes.
+    const toEcuadorDate = (raw) => new Date(/^\d{4}-\d{2}-\d{2}$/.test(String(raw)) ? `${raw}T00:00:00-05:00` : raw);
+    const startDate = startRaw ? toEcuadorDate(startRaw) : null;
+    const endDate = endRaw ? toEcuadorDate(endRaw) : null;
+    // Sin fechas validas no se avanza: antes un cuerpo vacio pasaba a delivery_dates_submitted
+    // con las columnas en NULL y el paso "Confirmar fechas" quedaba abierto para siempre.
+    if (!startDate || !endDate || Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) {
+      const error = new Error('Indica la fecha de inicio y de fin de la entrega');
+      error.status = 400;
+      error.code = 'DELIVERY_DATES_REQUIRED';
+      throw error;
+    }
+    if (endDate < startDate) {
+      const error = new Error('La fecha de fin de entrega no puede ser anterior a la de inicio');
+      error.status = 400;
+      error.code = 'DELIVERY_DATES_INVALID';
+      throw error;
+    }
 
     const { rows } = await db.query(query, [
       purchaseId,
@@ -2589,8 +4596,15 @@ class PrivatePurchasesService {
       throw new Error('Solicitud no encontrada');
     }
 
-    // Transicion a fechas establecidas
-    await this.transitionState(purchaseId, PRIVATE_PURCHASE_STATES.DELIVERY_DATES_SUBMITTED, user, 'Fechas de entrega establecidas');
+    // Transicion a fechas establecidas. El motivo queda con las fechas reales
+    // para que el aviso a jefe_logistica (generico, via transitionState) sea util.
+    const deliveryLabel = `${String(startRaw || '—').slice(0, 10)} - ${String(endRaw || '—').slice(0, 10)}`;
+    await this.transitionState(
+      purchaseId,
+      PRIVATE_PURCHASE_STATES.DELIVERY_DATES_SUBMITTED,
+      user,
+      `Fechas de entrega establecidas: ${deliveryLabel}`,
+    );
 
     // Crear evento en calendario
     const purchase = rows[0];
@@ -2634,29 +4648,6 @@ class PrivatePurchasesService {
     const result = rows[0];
     result.calendar = calendarStatus;
 
-    // Notificacion de fechas establecidas (síncrona para Cloud Run)
-    try {
-      const logisticsUsers = await this._getUsersByRole('jefe_logistica');
-      const deliveryLabel = `${startDate?.toLocaleDateString('es-ES')} - ${endDate?.toLocaleDateString('es-ES')}`;
-
-      for (const recipient of logisticsUsers) {
-        await notificationManager.sendNotification({
-          userId: recipient.id,
-          template: 'private_purchase_delivery_date_set',
-          data: {
-            client_name: clientData.name || 'Cliente',
-            delivery_dates: deliveryLabel,
-            purchase_id: purchaseId
-          },
-          source: 'private_purchase.delivery_dates',
-          email: true,
-          chat: true
-        });
-      }
-    } catch (error) {
-      logger.warn('Error enviando notificacion de fechas entrega:', error);
-    }
-
     return result;
   }
 
@@ -2665,6 +4656,15 @@ class PrivatePurchasesService {
    */
   async markReadyForDelivery(purchaseId, user) {
     await ensurePrivateSiteInspectionColumns();
+
+    const canExecute = this._hasAnyRoleToken(user, ['jefe_logistica', 'logistica', 'jefe_comercial', 'gerencia', 'acp_comercial']);
+    if (!canExecute) {
+      const error = new Error('Solo logistica puede marcar la solicitud como lista para entrega');
+      error.status = 403;
+      error.code = 'ROLE_NOT_ALLOWED';
+      throw error;
+    }
+
     const { rows: inspectionRows } = await db.query(
       `SELECT id,
               inspection_request_id,
@@ -2698,30 +4698,10 @@ class PrivatePurchasesService {
       throw new Error('Solicitud no encontrada');
     }
 
-    // Transiciรณn a listo para entrega
+    // Transicion a listo para entrega. jefe_logistica ya recibe aviso via el
+    // private_purchase_state_transition generico que dispara DISPATCH_READY
+    // (antes se notificaba por error a quien ejecuta esta accion, no a logistica).
     await this.transitionState(purchaseId, PRIVATE_PURCHASE_STATES.DISPATCH_READY, user, 'Listo para entrega final');
-
-    // Notificaciรณn
-    const purchase = rows[0];
-    const clientData = purchase.client_snapshot || {};
-
-    setImmediate(async () => {
-      try {
-        await notificationManager.sendNotification({
-          userId: user.id,
-          template: 'private_purchase_ready_for_delivery',
-          data: {
-            client_name: clientData.name || 'Cliente',
-            purchase_id: purchaseId
-          },
-          source: 'private_purchase.ready_for_delivery',
-          email: true,
-          chat: true
-        });
-      } catch (error) {
-        logger.warn('Error enviando notificaciรณn listo para entrega:', error);
-      }
-    });
 
     return rows[0];
   }
@@ -2731,6 +4711,15 @@ class PrivatePurchasesService {
    */
   async completeDelivery(purchaseId, user, deliveryNotes = '') {
     await ensurePrivateSiteInspectionColumns();
+
+    const canExecute = this._hasAnyRoleToken(user, ['jefe_logistica', 'logistica', 'jefe_comercial', 'gerencia', 'acp_comercial']);
+    if (!canExecute) {
+      const error = new Error('Solo logistica puede completar la entrega');
+      error.status = 403;
+      error.code = 'ROLE_NOT_ALLOWED';
+      throw error;
+    }
+
     const { rows: inspectionRows } = await db.query(
       `SELECT id,
               inspection_request_id,
@@ -2766,8 +4755,14 @@ class PrivatePurchasesService {
       throw new Error('Solicitud no encontrada');
     }
 
-    // Transiciรณn final
+    // Transicion final
     await this.transitionState(purchaseId, PRIVATE_PURCHASE_STATES.DELIVERED, user, 'Entrega completada exitosamente');
+    try {
+      // Equipo entregado: sigue abierta en "Control de consumibles" hasta que exista su expediente.
+      await crmPurchaseSyncService.syncPrivatePurchaseStage(purchaseId, crmPurchaseSyncService.STAGE_NAMES.CONSUMABLES, user);
+    } catch (crmSyncError) {
+      logger.warn({ crmSyncError, purchaseId }, 'No se pudo sincronizar cierre ganado de compra privada con CRM');
+    }
 
     return rows[0];
   }
@@ -2912,7 +4907,11 @@ class PrivatePurchasesService {
 
   async updateDispatchDetails(purchaseId, { items = [], notes = '', dispatchedAt, observations } = {}, user) {
     await ensurePrivateInstallationWorkflowColumns();
-    const isLogisticsRole = this._hasAnyRoleToken(user, ['jefe_logistica', 'logistica']);
+    // Mismo criterio que uploadDeliveryGuides/markReadyForDelivery/completeDelivery:
+    // jefe_logistica/logistica ejecutan, managers pueden respaldar. El frontend
+    // (LOGISTICS_ROLES) ya habilitaba estos roles -- el backend solo aceptaba
+    // jefe_logistica/logistica y rechazaba a gerencia/jefe_comercial/acp_comercial con 403.
+    const isLogisticsRole = this._hasAnyRoleToken(user, ['jefe_logistica', 'logistica', 'jefe_comercial', 'gerencia', 'acp_comercial']);
 
     if (!isLogisticsRole) {
       const error = new Error('Rol no autorizado para registrar despacho');
@@ -3054,7 +5053,8 @@ class PrivatePurchasesService {
       observations: observationsArray,
       dispatchItems: normalizedItems,
       dispatchedBy,
-      dispatchedAt: dispatchedAtValue,
+      // Fecha tal como la eligió logística ("AAAA-MM-DD"), para que el acta no la desplace un día.
+      dispatchedAt: dispatchedAt || dispatchedAtValue,
       deliveredBy: null,
       deliveredAt: null,
       isDraft: true
@@ -3086,7 +5086,7 @@ class PrivatePurchasesService {
   }
 
   async assignDeliveryActTechnician(purchaseId, { assigned_to_email, assigned_to_name } = {}, user) {
-    const isLeadRole = this._hasAnyRoleToken(user, ['jefe_tecnico', 'jefe_servicio_tecnico']);
+    const isLeadRole = this._hasAnyRoleToken(user, ['jefe_tecnico', 'jefe_servicio', 'jefe_servicio_tecnico']);
 
     if (!isLeadRole) {
       const error = new Error('Rol no autorizado para asignar tecnico');
@@ -3180,7 +5180,10 @@ class PrivatePurchasesService {
   }
 
   async uploadDeliveryActLogisticsSigned(purchaseId, { fileId, actBase64, fileName, mimeType } = {}, user) {
-    const isLogisticsRole = this._hasRoleToken(user, 'logistica');
+    // CP-05: jefe_logistica/logistica ejecutan; managers pueden respaldar
+    // (mismo criterio que markReadyForDelivery/completeDelivery). El frontend
+    // ya habilitaba estos roles -- el backend solo aceptaba 'logistica'.
+    const isLogisticsRole = this._hasAnyRoleToken(user, ['jefe_logistica', 'logistica', 'jefe_comercial', 'gerencia', 'acp_comercial']);
 
     if (!isLogisticsRole) {
       const error = new Error('Rol no autorizado para firmar acta');
@@ -3255,7 +5258,7 @@ class PrivatePurchasesService {
 
   async uploadDeliveryActFinalSigned(purchaseId, { fileId, actBase64, fileName, mimeType } = {}, user) {
     await ensurePrivateInstallationWorkflowColumns();
-    const isTechnicalRole = this._hasRoleToken(user, 'tecnico');
+    const isTechnicalRole = this._hasAnyRoleToken(user, ['tecnico', 'ing_servicio', 'jefe_servicio']);
 
     if (!isTechnicalRole) {
       const error = new Error('Rol no autorizado para subir acta final');
@@ -3281,6 +5284,8 @@ class PrivatePurchasesService {
               inspection_scheduled_date,
               site_inspection,
               site_inspection_ready_for_installation,
+              delivery_act_document_id,
+              delivery_act_number,
               installation_workflow
          FROM private_purchase_requests
         WHERE id = $1`,
@@ -3327,7 +5332,11 @@ class PrivatePurchasesService {
       throw error;
     }
 
-    this._assertInstallationClosureReady(existing);
+    // F.ST-10 final es el prerrequisito de la fase 2 de F.ST-14. Al cargarlo,
+    // esos dos motivos son esperables; el resto del gate sigue siendo obligatorio.
+    this._assertInstallationClosureReady(existing, {
+      ignoreReasons: ["FST10_FINAL_REQUIRED", "FST14_INSTALLATION_COMPLETION_PENDING"],
+    });
 
     let resolvedFileId = fileId;
     let resolvedFileLink = fileId ? driveLink(fileId) : null;
@@ -3448,7 +5457,18 @@ class PrivatePurchasesService {
     return rows[0];
   }
 
-  _buildPrivateInspectionPayload(purchase = {}, inspectionWindow = {}) {
+  /**
+   * Construye el payload para la solicitud de inspección (F.ST-20).
+   *
+   * Prioridad de datos de cliente:
+   *   1. clientRecord  → registro aprobado en client_requests (datos completos)
+   *   2. client_snapshot → datos capturados al crear la solicitud de compra (respaldo)
+   *
+   * @param {object} purchase       - Fila de private_purchase_requests
+   * @param {object} inspectionWindow - { inspection_min_date, inspection_max_date, accesorios?, observaciones? }
+   * @param {object|null} clientRecord - Registro de client_requests (puede ser null)
+   */
+  _buildPrivateInspectionPayload(purchase = {}, inspectionWindow = {}, clientRecord = null) {
     const snapshot = purchase?.client_snapshot || {};
     const equipment = Array.isArray(purchase?.equipment) ? purchase.equipment : [];
     const equipos = equipment.map((item) => ({
@@ -3458,26 +5478,72 @@ class PrivatePurchasesService {
       serial: item?.serial || "",
     }));
 
+    // ── Datos del cliente: preferir clientRecord (datos oficiales completos) ──
+    const nombre_cliente =
+      clientRecord?.commercial_name ||
+      snapshot?.commercial_name ||
+      snapshot?.name ||
+      snapshot?.client_name ||
+      "";
+
+    const direccion_cliente =
+      clientRecord?.shipping_address ||
+      snapshot?.shipping_address ||
+      snapshot?.address ||
+      "";
+
+    const persona_contacto =
+      clientRecord?.shipping_contact_name ||
+      snapshot?.shipping_contact_name ||
+      snapshot?.contact_name ||
+      snapshot?.contact_person ||
+      snapshot?.legal_rep_name ||
+      "";
+
+    const celular_contacto =
+      clientRecord?.shipping_phone ||
+      clientRecord?.shipping_cellphone ||
+      snapshot?.shipping_phone ||
+      snapshot?.shipping_cellphone ||
+      snapshot?.phone ||
+      "";
+
+    const email_cliente =
+      clientRecord?.client_email ||
+      snapshot?.client_email ||
+      snapshot?.email ||
+      "";
+
+    // ── Accesorios y observaciones: ingresados por el comercial en el formulario ──
+    // Respaldo: notes de la solicitud de compra.
+    const accesorios    = inspectionWindow?.accesorios    || "";
+    const observaciones = inspectionWindow?.observaciones || purchase?.notes || "";
+
     return {
-      nombre_cliente: snapshot?.commercial_name || snapshot?.name || snapshot?.client_name || "",
-      direccion_cliente: snapshot?.shipping_address || snapshot?.address || "",
-      persona_contacto: snapshot?.shipping_contact_name || snapshot?.contact_name || snapshot?.legal_rep_name || "",
-      celular_contacto: snapshot?.shipping_phone || snapshot?.shipping_cellphone || snapshot?.phone || "",
-      email_cliente: snapshot?.client_email || snapshot?.email || "",
-      fecha_instalacion: inspectionWindow?.inspection_min_date || addDaysIso(1),
-      fecha_tope_instalacion: inspectionWindow?.inspection_max_date || addDaysIso(7),
-      requiere_lis: Boolean(purchase?.includes_starter_kit),
+      nombre_cliente,
+      direccion_cliente,
+      persona_contacto,
+      celular_contacto,
+      email_cliente,
+      fecha_instalacion:       inspectionWindow?.inspection_min_date || addDaysIso(1),
+      fecha_tope_instalacion:  inspectionWindow?.inspection_max_date || addDaysIso(7),
+      requiere_lis:            Boolean(purchase?.includes_starter_kit),
       equipos,
-      anotaciones: "Inspección de ambiente generada automáticamente desde compra privada",
-      accesorios: "",
-      observaciones: purchase?.notes || "",
+      anotaciones:             accesorios || "Inspección de ambiente generada desde compra privada",
+      accesorios,
+      observaciones,
+      // Fijo por origen (no es eleccion del usuario), igual que en compra
+      // publica: la inspeccion de compras es operativa. "origen" permite a
+      // la bandeja "Independientes" de Solicitudes excluir esta fila.
+      tipo_inspeccion: "normal",
+      origen: "compras",
     };
   }
 
   async _notifyInspectionStakeholders(purchaseId, purchaseRow, user, message) {
     try {
       const creatorId = purchaseRow?.created_by || null;
-      const technicalRoles = ["jefe_tecnico", "jefe_servicio_tecnico", "tecnico"];
+      const technicalRoles = ["jefe_tecnico", "jefe_servicio", "jefe_servicio_tecnico", "tecnico", "ing_servicio"];
       const technicalUsers = await Promise.all(technicalRoles.map((role) => this._getUsersByRole(role)));
       const recipients = new Map();
 
@@ -3513,11 +5579,14 @@ class PrivatePurchasesService {
     }
   }
 
-  async saveInspectionRequest(purchaseId, { requestId, actaDocumentId, inspection_min_date, inspection_max_date } = {}, user) {
+  async saveInspectionRequest(purchaseId, { requestId, actaDocumentId, inspection_min_date, inspection_max_date, accesorios, observaciones } = {}, user) {
+    // BC-17: bloquear si el expediente está pausado
+    await ensurePrivateExtraColumn();
+    await this._assertNotPaused(purchaseId);
     const { rows } = await db.query(
       `SELECT id, status, inspection_request_id, inspection_scheduled_date, inspection_min_date, inspection_max_date,
               created_by, created_by_email, client_snapshot, equipment, includes_starter_kit, notes, offer_kind,
-              offer_signed_document_id
+              business_case_id, extra, offer_signed_document_id
          FROM private_purchase_requests
         WHERE id = $1`,
       [purchaseId]
@@ -3532,7 +5601,18 @@ class PrivatePurchasesService {
       PRIVATE_PURCHASE_STATES.CLIENT_REGISTERED,
       PRIVATE_PURCHASE_STATES.INSPECTION_REQUESTED,
     ]);
-    if (!allowedStates.has(purchase.status)) {
+    // Comodato con BC: la inspeccion operativa se puede pedir en cualquier momento tras la
+    // factibilidad (aunque el BC ya tenga inspeccion de ambiente); no mueve el status de la oferta.
+    const isBcComodato = Boolean(purchase.business_case_id) && String(purchase.offer_kind || '').toLowerCase() === 'comodato';
+    const bcBlockedStates = new Set([
+      PRIVATE_PURCHASE_STATES.REJECTED,
+      PRIVATE_PURCHASE_STATES.DELIVERED,
+      PRIVATE_PURCHASE_STATES.BUSINESS_CASE_IN_PROGRESS,
+      PRIVATE_PURCHASE_STATES.BUSINESS_CASE_UNDER_REVIEW,
+      PRIVATE_PURCHASE_STATES.BUSINESS_CASE_REJECTED,
+    ]);
+    const allowed = isBcComodato ? !bcBlockedStates.has(purchase.status) : allowedStates.has(purchase.status);
+    if (!allowed) {
       const error = new Error('Estado invalido para solicitar inspeccion');
       error.status = 409;
       error.code = 'INVALID_TRANSITION';
@@ -3540,7 +5620,7 @@ class PrivatePurchasesService {
     }
 
     if (purchase.inspection_request_id) {
-      if (purchase.status !== PRIVATE_PURCHASE_STATES.INSPECTION_REQUESTED) {
+      if (purchase.status === PRIVATE_PURCHASE_STATES.CLIENT_REGISTERED) {
         await this.transitionState(
           purchaseId,
           PRIVATE_PURCHASE_STATES.INSPECTION_REQUESTED,
@@ -3555,10 +5635,51 @@ class PrivatePurchasesService {
 
     const minDate = inspection_min_date || purchase.inspection_min_date || addDaysIso(1);
     const maxDate = inspection_max_date || purchase.inspection_max_date || addDaysIso(7);
+
+    // ── Enriquecer con datos del cliente registrado ──────────────────────
+    // El F.ST-20 necesita dirección, contacto y teléfono de sitio que viven
+    // en client_requests y no en el snapshot inicial de la compra privada.
+    const clientRequestId = Number(
+      purchase.client_snapshot?.registered_client_id ||
+      purchase.client_snapshot?.client_request_id ||
+      null,
+    );
+    let clientRecord = null;
+    if (Number.isFinite(clientRequestId) && clientRequestId > 0) {
+      try {
+        const { rows: clientRows } = await db.query(
+          `SELECT id, commercial_name, shipping_address, shipping_contact_name,
+                  shipping_phone, shipping_cellphone, client_email, ruc_cedula
+             FROM client_requests
+            WHERE id = $1`,
+          [clientRequestId],
+        );
+        clientRecord = clientRows[0] || null;
+        if (clientRecord) {
+          logger.debug(
+            { purchaseId, clientRequestId },
+            '[INSPECTION][F.ST-20] Datos del cliente registrado obtenidos para enriquecer acta',
+          );
+        }
+      } catch (clientLookupErr) {
+        logger.warn(
+          { clientLookupErr, clientRequestId, purchaseId },
+          '[INSPECTION][F.ST-20] No se pudo obtener client_requests — se usará client_snapshot como respaldo',
+        );
+      }
+    } else {
+      logger.debug(
+        { purchaseId },
+        '[INSPECTION][F.ST-20] Sin registered_client_id en snapshot — usando solo client_snapshot para el acta',
+      );
+    }
+
     const payload = this._buildPrivateInspectionPayload(purchase, {
       inspection_min_date: minDate,
       inspection_max_date: maxDate,
-    });
+      accesorios,
+      observaciones,
+    }, clientRecord);
 
     let resolvedRequestId = requestId;
     if (!resolvedRequestId) {
@@ -3624,7 +5745,8 @@ class PrivatePurchasesService {
       }
     }
 
-    if (purchase.status !== PRIVATE_PURCHASE_STATES.INSPECTION_REQUESTED) {
+    // Solo el paso lineal client_registered -> inspection_requested mueve el status.
+    if (purchase.status === PRIVATE_PURCHASE_STATES.CLIENT_REGISTERED) {
       await this.transitionState(
         purchaseId,
         PRIVATE_PURCHASE_STATES.INSPECTION_REQUESTED,
@@ -3637,45 +5759,40 @@ class PrivatePurchasesService {
       purchaseId,
       updatedRows[0],
       user,
-      "Se creó la inspección de ambiente. Comercial debe coordinar fecha con Jefe Técnico/Técnico.",
+      "Se creó la inspección de ambiente. Comercial debe coordinar fecha con Jefe de Servicio.",
     );
 
     return updatedRows[0];
   }
 
-  async coordinateInspectionDate(purchaseId, { inspection_date, notes = '' } = {}, user) {
-    const canCoordinate = this._hasAnyRoleToken(user, [
-      'comercial',
-      'acp_comercial',
-      'jefe_comercial',
-    ]);
+  async coordinateInspectionDate(purchaseId, { inspection_date, notes = '', assigned_technician_id = null } = {}, user) {
+    await ensurePrivateExtraColumn();
+    const canCoordinate = this._hasAnyRoleToken(user, ['jefe_tecnico', 'jefe_servicio', 'jefe_servicio_tecnico']);
     if (!canCoordinate) {
-      const error = new Error('No autorizado para coordinar inspección');
+      const error = new Error('No autorizado para coordinar inspeccion');
       error.status = 403;
       error.code = 'ROLE_NOT_ALLOWED';
       throw error;
     }
 
     const { rows } = await db.query(
-      `SELECT id, status, inspection_request_id, inspection_min_date, inspection_max_date, client_snapshot, created_by
+      `SELECT id, status, inspection_request_id, inspection_min_date, inspection_max_date,
+              client_snapshot, equipment, created_by, created_by_email, offer_kind, business_case_id, extra
          FROM private_purchase_requests
         WHERE id = $1`,
       [purchaseId]
     );
-    if (!rows.length) {
-      throw new Error('Solicitud no encontrada');
-    }
+    if (!rows.length) throw new Error('Solicitud no encontrada');
     const purchase = rows[0];
 
     if (!purchase.inspection_request_id) {
-      const error = new Error('La inspección de ambiente aún no fue generada');
+      const error = new Error('La inspeccion de ambiente aun no fue generada');
       error.status = 409;
       error.code = 'INSPECTION_REQUIRED';
       throw error;
     }
-
     if (!inspection_date) {
-      const error = new Error('Debe seleccionar fecha coordinada de inspección');
+      const error = new Error('Debe seleccionar fecha coordinada de inspeccion');
       error.status = 400;
       error.code = 'INSPECTION_DATE_REQUIRED';
       throw error;
@@ -3685,13 +5802,14 @@ class PrivatePurchasesService {
     const min = purchase.inspection_min_date ? new Date(`${purchase.inspection_min_date}T00:00:00`) : null;
     const max = purchase.inspection_max_date ? new Date(`${purchase.inspection_max_date}T00:00:00`) : null;
     if (Number.isNaN(selected.getTime())) {
-      const error = new Error('Formato de fecha inválido');
+      const error = new Error('Formato de fecha invalido');
       error.status = 400;
       error.code = 'INVALID_DATE_FORMAT';
       throw error;
     }
-    if ((min && selected < min) || (max && selected > max)) {
-      const error = new Error('La fecha coordinada debe estar dentro de la ventana de inspección');
+    // sin min: puede adelantar la inspeccion, solo se bloquea pasarse del max
+    if (max && selected > max) {
+      const error = new Error('La fecha coordinada no puede ser posterior a la ventana de inspeccion');
       error.status = 409;
       error.code = 'INSPECTION_DATE_OUT_OF_WINDOW';
       throw error;
@@ -3703,18 +5821,23 @@ class PrivatePurchasesService {
       excludeInspectionRequestId: purchase.inspection_request_id || null,
     });
     if (conflictRows.length >= TECHNICAL_DAILY_CAPACITY) {
-      const error = new Error('El cronograma técnico está lleno para esa fecha. Selecciona otro día.');
+      const error = new Error('El cronograma tecnico esta lleno para esa fecha. Selecciona otro dia.');
       error.status = 409;
       error.code = 'TECHNICAL_SCHEDULE_FULL';
       error.details = {
         date: String(inspection_date || '').slice(0, 10),
         capacity: TECHNICAL_DAILY_CAPACITY,
         conflicts_count: conflictRows.length,
-        conflicts: conflictRows.map((item) => ({
-          source_type: item.source_type,
-          summary: item.summary,
-        })),
+        conflicts: conflictRows.map((item) => ({ source_type: item.source_type, summary: item.summary })),
       };
+      throw error;
+    }
+
+    const assignedTechnician = await this._getUserById(assigned_technician_id || user?.id);
+    if (!assignedTechnician || !this._hasAnyRoleToken(assignedTechnician, ['tecnico', 'ing_servicio', 'esp_app', 'jefe_tecnico', 'jefe_servicio', 'jefe_servicio_tecnico'])) {
+      const error = new Error('Debes asignar un tecnico valido para la inspeccion');
+      error.status = 409;
+      error.code = 'TECHNICAL_ASSIGNEE_INVALID';
       throw error;
     }
 
@@ -3725,34 +5848,85 @@ class PrivatePurchasesService {
              inspection_proposed_at = NOW(),
              inspection_proposed_by = $4,
              inspection_proposed_by_email = $5,
-             inspection_coordination_status = 'pending_review',
-             inspection_scheduled_date = NULL,
-             inspection_coordinated_at = NULL,
-             inspection_coordinated_by = NULL,
-             inspection_coordinated_by_email = NULL,
-             inspection_reviewed_at = NULL,
-             inspection_reviewed_by = NULL,
-             inspection_reviewed_by_email = NULL,
-             inspection_review_notes = NULL,
+             inspection_coordination_status = 'accepted',
+             inspection_scheduled_date = $2,
+             inspection_coordinated_at = NOW(),
+             inspection_coordinated_by = $4,
+             inspection_coordinated_by_email = $5,
+             inspection_reviewed_at = NOW(),
+             inspection_reviewed_by = $4,
+             inspection_reviewed_by_email = $5,
+             inspection_review_notes = $3,
              inspection_coordination_notes = $3,
+             extra = COALESCE(extra, '{}'::jsonb) || jsonb_build_object(
+               'inspection_assigned_technician_id', $6::integer,
+               'inspection_assigned_technician_email', $7::text,
+               'inspection_assigned_technician_name', $8::text
+             ),
              updated_at = NOW()
        WHERE id = $1
        RETURNING *`,
-      [purchaseId, inspection_date, notes || null, user?.id || null, user?.email || null]
+      [
+        purchaseId,
+        inspection_date,
+        notes || null,
+        user?.id || null,
+        user?.email || null,
+        assignedTechnician.id || null,
+        assignedTechnician.email || null,
+        assignedTechnician.fullname || assignedTechnician.name || assignedTechnician.email || null,
+      ]
     );
+
+    const updated = updatedRows[0];
+    await this._upsertPrivateInspectionTechnicalActivity({
+      purchase: updated,
+      inspectionDate: inspection_date,
+      assignedTechnician,
+      chiefUser: user,
+    });
+
+    try {
+      const attendees = [assignedTechnician.email || null, user?.email || null, updated?.created_by_email || null].filter(Boolean);
+      const calendarEvent = await createAllDayEvent({
+        summary: `Inspeccion ambiente - ${updated?.client_snapshot?.commercial_name || updated?.client_snapshot?.name || 'cliente'}`,
+        description: [
+          `Compra privada #${updated.id}`,
+          `Tecnico asignado: ${assignedTechnician.fullname || assignedTechnician.name || assignedTechnician.email || 'N/D'}`,
+          `Jefe tecnico: ${user?.fullname || user?.name || user?.email || 'N/D'}`,
+        ].join('\n'),
+        date: inspection_date,
+        attendees,
+      });
+      if (calendarEvent?.id || calendarEvent?.htmlLink) {
+        const { rows: calendarRows } = await db.query(
+          `UPDATE private_purchase_requests
+              SET extra = COALESCE(extra, '{}'::jsonb) || jsonb_build_object(
+                    'inspection_calendar_event_id', $2::text,
+                    'inspection_calendar_event_link', $3::text
+                  ),
+                  updated_at = NOW()
+            WHERE id = $1
+            RETURNING *`,
+          [purchaseId, calendarEvent.id || null, calendarEvent.htmlLink || null],
+        );
+        if (calendarRows[0]) Object.assign(updated, calendarRows[0]);
+      }
+    } catch (calendarError) {
+      logger.warn({ calendarError, purchaseId }, 'No se pudo crear evento de calendario para inspeccion privada');
+    }
 
     await this._notifyInspectionStakeholders(
       purchaseId,
-      updatedRows[0],
+      updated,
       user,
-      `Comercial propuso fecha de inspección para ${inspection_date}. Pendiente validación de Jefe Técnico.`,
+      `Jefe Tecnico planifico la inspeccion para ${inspection_date} y asigno a ${assignedTechnician.fullname || assignedTechnician.name || assignedTechnician.email}.`,
     );
 
-    return updatedRows[0];
+    return updated;
   }
-
   async reviewInspectionDate(purchaseId, { decision, review_notes = '' } = {}, user) {
-    const canReview = this._hasAnyRoleToken(user, ['jefe_tecnico', 'jefe_servicio_tecnico']);
+    const canReview = this._hasAnyRoleToken(user, ['jefe_tecnico', 'jefe_servicio', 'jefe_servicio_tecnico']);
     if (!canReview) {
       const error = new Error('No autorizado para revisar coordinación de inspección');
       error.status = 403;
@@ -3883,14 +6057,14 @@ class PrivatePurchasesService {
       observations = "",
       recommendations = "",
       follow_up_date = null,
-      is_reinspection = false,
       client_signer_name = "",
+      additional_requirements = [],
       expected_updated_at = null,
     } = {},
     user,
   ) {
     await ensurePrivateSiteInspectionColumns();
-    const canRegister = this._hasAnyRoleToken(user, ["tecnico", "jefe_tecnico", "jefe_servicio_tecnico"]);
+    const canRegister = this._hasAnyRoleToken(user, ["tecnico", "ing_servicio", "jefe_tecnico", "jefe_servicio", "jefe_servicio_tecnico"]);
     if (!canRegister) {
       const error = new Error("No autorizado para registrar F.ST-07");
       error.status = 403;
@@ -3968,11 +6142,16 @@ class PrivatePurchasesService {
       });
     }
 
-    const normalizedChecklist = normalizeFst07Checklist(checklist || {});
+    const previousState = this._parseSiteInspectionState(purchase);
+    // Re-inspeccion (la visita previa salio no conforme): la visita de hoy es la fecha reagendada.
+    const visitDate =
+      previousState.result === SITE_INSPECTION_RESULT.NON_COMPLIANT && previousState.follow_up_date
+        ? previousState.follow_up_date
+        : purchase.inspection_scheduled_date;
     const normalizedFollowUpDate = assertFollowUpDateConsistency({
       result: normalizedResult,
       followUpDate: follow_up_date,
-      scheduledDate: purchase.inspection_scheduled_date,
+      scheduledDate: visitDate,
     });
     if (normalizedResult === SITE_INSPECTION_RESULT.NON_COMPLIANT && normalizedFollowUpDate) {
       const conflicts = await this._listTechnicalScheduleByDate({
@@ -4021,19 +6200,26 @@ class PrivatePurchasesService {
     );
     const siteInspectionFolder = await ensureFolder("Inspección de ambiente", baseFolderId);
 
-    const { buffer: fst07Buffer, generatedAt } = await generateFst07PdfBuffer({
-      clientName,
-      equipmentName,
-      scheduledDate: purchase.inspection_scheduled_date,
-      responsibleName,
+    // Primera inspeccion: puntos 1-7. Re-inspeccion: se conserva la primera y solo se llena el punto 8.
+    const visit = buildFst07Visit({
+      state: previousState,
       result: normalizedResult,
-      checklist: normalizedChecklist,
-      observations: String(observations || "").trim() || "",
-      recommendations: String(recommendations || "").trim() || "",
-      followUpDate: normalizedFollowUpDate || null,
-      isReinspection: Boolean(is_reinspection),
+      checklist: checklist || {},
+      observations,
+      recommendations,
+      additionalRequirements: additional_requirements,
+      responsibleName,
       clientSignerName,
+      followUpDate: normalizedFollowUpDate,
     });
+    const { buffer: fst07Buffer, generatedAt } = await generateFst07PdfBuffer(
+      fst07DocumentArgs(visit, {
+        clientName,
+        equipmentName,
+        scheduledDate: purchase.inspection_scheduled_date,
+        result: normalizedResult,
+      }),
+    );
 
     const fileName = buildFst07FileName({ clientName, generatedAt });
     const stored = await uploadBase64File(
@@ -4063,16 +6249,15 @@ class PrivatePurchasesService {
       }
     }
 
-    const previousState = this._parseSiteInspectionState(purchase);
     const nowIso = new Date().toISOString();
     const historyEntry = {
       result: normalizedResult,
-      is_reinspection: Boolean(is_reinspection),
-      scheduled_date: normalizeDateOnlyInput(purchase.inspection_scheduled_date) || null,
+      is_reinspection: visit.isReinspection,
+      scheduled_date: visit.visitDate || normalizeDateOnlyInput(purchase.inspection_scheduled_date) || null,
       follow_up_date:
         normalizedResult === SITE_INSPECTION_RESULT.NON_COMPLIANT ? normalizedFollowUpDate || null : null,
-      observations: String(observations || "").trim() || null,
-      recommendations: String(recommendations || "").trim() || null,
+      observations: visit.first.observations,
+      recommendations: visit.first.recommendations,
       responsible_name: responsibleName,
       client_signer_name: clientSignerName,
       inspected_at: nowIso,
@@ -4083,26 +6268,28 @@ class PrivatePurchasesService {
       report_link: reportLink || null,
     };
 
+    // Conforme: la instalacion se habilita recien al subir el F.ST-07 firmado por el cliente.
     const nextState = {
       ...previousState,
       status:
         normalizedResult === SITE_INSPECTION_RESULT.COMPLIANT
-          ? SITE_INSPECTION_STATUS.READY_FOR_INSTALLATION
+          ? SITE_INSPECTION_STATUS.PENDING_CLIENT_SIGNATURE
           : SITE_INSPECTION_STATUS.NON_COMPLIANT_REINSPECTION_PENDING,
+      client_signed_report_file_id: null,
+      client_signed_report_link: null,
+      client_signed_at: null,
+      client_signed_by_email: null,
       result: normalizedResult,
       follow_up_date:
         normalizedResult === SITE_INSPECTION_RESULT.NON_COMPLIANT ? normalizedFollowUpDate || null : null,
       report_file_id: reportFileId,
       report_link: reportLink || null,
       report_generated_at: generatedAt || nowIso,
-      ready_for_installation: normalizedResult === SITE_INSPECTION_RESULT.COMPLIANT,
+      ready_for_installation: false,
       requires_reinspection: normalizedResult !== SITE_INSPECTION_RESULT.COMPLIANT,
-      checklist: normalizedChecklist,
-      observations: String(observations || "").trim() || null,
-      recommendations: String(recommendations || "").trim() || null,
-      responsible_name: responsibleName,
-      client_signer_name: clientSignerName,
-      inspected_at: nowIso,
+      ...visit.first,
+      reinspection: visit.reinspection,
+      inspected_at: visit.isReinspection ? previousState.inspected_at || nowIso : nowIso,
       updated_at: nowIso,
       updated_by: Number.isFinite(Number(user?.id)) ? Number(user.id) : null,
       updated_by_email: user?.email || null,
@@ -4166,7 +6353,8 @@ class PrivatePurchasesService {
       driveLink: reportLink || null,
       result: normalizedResult,
       followUpDate: nextState.follow_up_date || null,
-      isReinspection: Boolean(is_reinspection),
+      isReinspection: visit.isReinspection,
+      clientSignaturePending: normalizedResult === SITE_INSPECTION_RESULT.COMPLIANT,
       clientName,
       equipmentName,
       user,
@@ -4181,10 +6369,99 @@ class PrivatePurchasesService {
       updated,
       user,
       normalizedResult === SITE_INSPECTION_RESULT.COMPLIANT
-        ? "F.ST-07 registrado conforme. Se habilita instalación/entrega."
+        ? "F.ST-07 registrado conforme. Falta subir el documento firmado por el cliente para habilitar la instalación."
         : `F.ST-07 no conforme. Reinspección requerida para ${normalizedFollowUpDate || "fecha pendiente"}.`,
     );
 
+    return updated;
+  }
+
+  // Sube el F.ST-07 firmado por el cliente. Si fue conforme, habilita la instalacion y cierra la F.ST-20.
+  async uploadSignedSiteInspection(purchaseId, file, user) {
+    await ensurePrivateSiteInspectionColumns();
+    if (!this._hasAnyRoleToken(user, ["tecnico", "ing_servicio", "jefe_tecnico", "jefe_servicio", "jefe_servicio_tecnico"])) {
+      const error = new Error("No autorizado para subir el F.ST-07 firmado");
+      error.status = 403;
+      error.code = "ROLE_NOT_ALLOWED";
+      throw error;
+    }
+    const { rows } = await db.query(`SELECT * FROM private_purchase_requests WHERE id = $1 LIMIT 1`, [purchaseId]);
+    const purchase = rows[0];
+    if (!purchase) {
+      throw createSiteInspectionError("Solicitud no encontrada", { status: 404, code: "REQUEST_NOT_FOUND" });
+    }
+    const previousState = this._parseSiteInspectionState(purchase);
+    if (!previousState.result || !previousState.report_file_id) {
+      throw createSiteInspectionError("Primero registra el resultado del F.ST-07", { status: 409, code: "SITE_INSPECTION_RESULT_MISSING" });
+    }
+    const clientName =
+      purchase?.client_snapshot?.commercial_name || purchase?.client_snapshot?.name || purchase?.client_snapshot?.client_name || "Cliente";
+    const report = await resolveSignedFst07Upload({ signedFile: file, clientName });
+    const baseFolderId = await this._ensureDriveFolder(purchaseId, purchase.client_snapshot, purchase.drive_folder_id);
+    const siteInspectionFolder = await ensureFolder("Inspección de ambiente", baseFolderId);
+    const folderId = siteInspectionFolder?.id || baseFolderId;
+    const stored = await uploadBase64File(report.fileName, report.buffer.toString("base64"), report.mimeType, folderId);
+    if (!stored?.id) {
+      throw createSiteInspectionError("No se pudo almacenar el F.ST-07 firmado en Drive", { status: 500, code: "SITE_INSPECTION_REPORT_FAILED" });
+    }
+    const link = stored.webViewLink || driveLink(stored.id);
+    if (purchase.inspection_request_id) {
+      try {
+        await addDriveAttachment({
+          request_id: purchase.inspection_request_id,
+          drive_file_id: stored.id,
+          title: "F.ST-07 Inspección de Ambiente (firmado por el cliente)",
+        });
+      } catch (attachmentError) {
+        logger.warn({ attachmentError, purchaseId }, "No se pudo adjuntar F.ST-07 firmado a la solicitud técnica privada");
+      }
+    }
+
+    const compliant = previousState.result === SITE_INSPECTION_RESULT.COMPLIANT;
+    const nextState = {
+      ...previousState,
+      status: compliant ? SITE_INSPECTION_STATUS.READY_FOR_INSTALLATION : previousState.status,
+      ready_for_installation: compliant,
+      client_signed_report_file_id: stored.id,
+      client_signed_report_link: link,
+      client_signed_at: new Date().toISOString(),
+      client_signed_by_email: user?.email || null,
+    };
+    const { rows: updatedRows } = await db.query(
+      `UPDATE private_purchase_requests
+          SET site_inspection = $2::jsonb,
+              site_inspection_status = $3,
+              site_inspection_ready_for_installation = $4,
+              site_inspection_updated_at = now(),
+              updated_at = now()
+        WHERE id = $1
+        RETURNING *`,
+      [purchaseId, JSON.stringify(nextState), nextState.status, Boolean(nextState.ready_for_installation)],
+    );
+    const updated = updatedRows[0];
+    this._applySiteInspectionState(updated);
+    if (compliant && updated?.inspection_request_id) {
+      markRequestCompleted(updated.inspection_request_id, {
+        actorUser: user,
+        resultMeta: { source: "private_purchase_site_inspection", result: "compliant", client_signed: true },
+      }).catch((err) => logger.warn({ err }, "No se pudo completar la solicitud F.ST-20 (compra privada)"));
+    }
+    await trackFst07WorkflowDocument({
+      sourceType: "private_purchase",
+      sourceId: String(updated.id),
+      requestId: updated.inspection_request_id || null,
+      driveFileId: stored.id,
+      driveFolderId: folderId,
+      driveLink: link,
+      result: previousState.result,
+      followUpDate: previousState.follow_up_date || null,
+      clientName,
+      user,
+      metadata: { source_module: "private_purchases", private_purchase_id: updated.id, client_signed: true },
+    });
+    if (compliant) {
+      await this._notifyInspectionStakeholders(purchaseId, updated, user, "F.ST-07 firmado por el cliente. Se habilita instalación/entrega.");
+    }
     return updated;
   }
 
@@ -4229,8 +6506,9 @@ class PrivatePurchasesService {
     await ensurePrivateInstallationWorkflowColumns();
 
     const allowedRoles = [
-      "tecnico",
+      "tecnico", "ing_servicio",
       "jefe_tecnico",
+      "jefe_servicio",
       "jefe_servicio_tecnico",
       "jefe_operaciones",
       "jefe_logistica",
@@ -4326,8 +6604,9 @@ class PrivatePurchasesService {
       nextWorkflow = buildLogisticsValidationPatch({ workflow: currentWorkflow, payload, user });
     } else if (normalizedAction === "visual_inspection_fst14") {
       const canVisualInspect = this._hasAnyRoleToken(user, [
-        "tecnico",
+        "tecnico", "ing_servicio",
         "jefe_tecnico",
+        "jefe_servicio",
         "jefe_servicio_tecnico",
       ]);
       if (!canVisualInspect) {
@@ -4367,6 +6646,8 @@ class PrivatePurchasesService {
         clientName: defaultClientName,
         clientAddress: defaultAddress,
         equipmentName: equipmentName || "Equipo",
+        equipment: purchase.equipment || [],
+        serialNumber: purchase?.extra?.serial_number || null,
         inspectionDate: payload.inspection_date || new Date().toISOString(),
         responsibleName: technicalName,
         logisticsValidatorName,
@@ -4386,6 +6667,7 @@ class PrivatePurchasesService {
         result: payload.result || "pass",
         photos: storedPhotos,
         isPreinstallation: true,
+        isCu: Boolean(currentWorkflow?.cu_flow?.is_cu),
       });
 
       const fst14FileName = buildFst14FileName({
@@ -4438,9 +6720,124 @@ class PrivatePurchasesService {
           result: nextWorkflow?.visual_reception?.result || null,
         },
       });
+    } else if (normalizedAction === "complete_fst14_installation") {
+      const canCompleteInstallation = this._hasAnyRoleToken(user, [
+        "tecnico", "ing_servicio", "esp_app",
+        "jefe_tecnico", "jefe_servicio", "jefe_servicio_tecnico",
+      ]);
+      if (!canCompleteInstallation) {
+        throw createInstallationWorkflowError("Solo el equipo tecnico puede completar F.ST-14", {
+          status: 403,
+          code: "FORBIDDEN",
+        });
+      }
+      if (currentWorkflow.visual_reception.status !== "completed") {
+        throw createInstallationWorkflowError(
+          "Debe completar la recepcion visual F.ST-14 antes de cerrar la instalacion",
+          { status: 409, code: "FST14_PHASE1_REQUIRED" },
+        );
+      }
+      const finalDeliveryActId =
+        purchase.delivery_act_document_id || currentWorkflow.delivery_act?.final_file_id;
+      if (!finalDeliveryActId) {
+        throw createInstallationWorkflowError(
+          "Debe cargar el F.ST-10 final firmado antes de completar F.ST-14",
+          { status: 409, code: "FST10_FINAL_REQUIRED" },
+        );
+      }
+
+      const baseFolderId = await this._ensureDriveFolder(
+        purchaseId,
+        purchase.client_snapshot,
+        purchase.drive_folder_id,
+      );
+      const installationFolder = await ensureFolder("Instalación y entrega", baseFolderId);
+      const reportFolder = await ensureFolder("F.ST-14", installationFolder?.id || baseFolderId);
+      const technicalName = this._formatUserName(user) || user?.email || "Tecnico";
+      const completedAt = new Date().toISOString();
+      // Fotos subidas desde el formulario → carpeta F.ST-14; el informe las inserta como imagen.
+      const photoFields = await uploadFst14Photos(payload, reportFolder?.id || baseFolderId);
+      const { reception_photo: _rp, equipment_condition_photo: _ec, installed_equipment_photo: _ie, ...payloadFields } = payload;
+      const completionPayload = { ...payloadFields, ...photoFields };
+      const installationCompletion = {
+        ...completionPayload,
+        status: "completed",
+        completed_at: completedAt,
+        completed_by_name: technicalName,
+      };
+      const equipmentName = Array.isArray(purchase.equipment)
+        ? purchase.equipment.map((item) => item?.equipment_name || item?.name || item?.label || item?.sku).filter(Boolean).join(", ")
+        : "Equipo";
+      const { buffer: finalBuffer, generatedAt } = await generateFst14PdfBuffer({
+        clientName: defaultClientName,
+        orderReference: purchase.delivery_act_number || null,
+        equipmentName,
+        equipment: purchase.equipment || [],
+        inspectionDate: completedAt,
+        responsibleName: technicalName,
+        guideReference: currentWorkflow.logistics_validation?.guide_reference,
+        proformaReference: currentWorkflow.logistics_validation?.proforma_reference,
+        logisticsChainNotes: currentWorkflow.visual_reception?.logistics_chain_notes,
+        checklist: currentWorkflow.visual_reception?.checklist || {},
+        isCu: Boolean(currentWorkflow.cu_flow?.is_cu),
+        installationCompletion,
+      });
+      const baseFileName = buildFst14FileName({
+        clientName: defaultClientName,
+        generatedAt: new Date(generatedAt),
+      });
+      const storedFinalReport = await uploadBase64File(
+        baseFileName.replace(/\.pdf$/i, " - FINAL.pdf"),
+        finalBuffer.toString("base64"),
+        "application/pdf",
+        reportFolder?.id || baseFolderId,
+      );
+      const finalReportFileId = storedFinalReport?.id || null;
+      if (!finalReportFileId) {
+        throw createInstallationWorkflowError("No se pudo almacenar el F.ST-14 final en Drive", {
+          status: 500,
+          code: "FST14_FINAL_REPORT_STORE_FAILED",
+        });
+      }
+      const finalReportLink = storedFinalReport?.webViewLink || driveLink(finalReportFileId);
+      nextWorkflow = buildInstallationCompletionPatch({
+        workflow: {
+          ...currentWorkflow,
+          delivery_act: {
+            ...currentWorkflow.delivery_act,
+            final_file_id: finalDeliveryActId,
+            final_link: currentWorkflow.delivery_act?.final_link || driveLink(finalDeliveryActId),
+          },
+        },
+        payload: completionPayload,
+        user,
+        report: {
+          file_id: finalReportFileId,
+          link: finalReportLink,
+          generated_at: generatedAt,
+        },
+      });
+      await trackFst14WorkflowDocument({
+        sourceType: "private_purchase",
+        sourceId: String(purchaseId),
+        requestId: purchase.inspection_request_id || null,
+        driveFileId: finalReportFileId,
+        driveFolderId: reportFolder?.id || baseFolderId || null,
+        driveLink: finalReportLink,
+        clientName: defaultClientName,
+        equipmentName,
+        user,
+        metadata: {
+          source_module: "private_purchases",
+          private_purchase_id: purchaseId,
+          phase: "installation_completion",
+          delivery_act_document_id: finalDeliveryActId,
+        },
+      });
     } else if (normalizedAction === "verification_decision") {
       const canDecideVerification = this._hasAnyRoleToken(user, [
         "jefe_tecnico",
+        "jefe_servicio",
         "jefe_servicio_tecnico",
       ]);
       if (!canDecideVerification) {
@@ -4462,6 +6859,52 @@ class PrivatePurchasesService {
         workflow: currentWorkflow,
         payload,
         user,
+      });
+    } else if (normalizedAction === "verification_attempt") {
+      // Registra un intento del ciclo de verificacion F.ST-09 (solo aplica si
+      // verification_decision.applies === true). appendVerificationAttempt ya
+      // estaba implementado en installationWorkflow.service.js pero nunca se
+      // conecto a ninguna accion -- no habia forma de registrar un intento.
+      const canRegisterVerification = this._hasAnyRoleToken(user, [
+        "tecnico", "ing_servicio",
+        "jefe_tecnico",
+        "jefe_servicio",
+        "jefe_servicio_tecnico",
+      ]);
+      if (!canRegisterVerification) {
+        throw createInstallationWorkflowError("Solo el equipo tecnico puede registrar la verificacion F.ST-09", {
+          status: 403,
+          code: "FORBIDDEN",
+        });
+      }
+
+      let attemptFileId = payload.document_file_id || payload.file_id || null;
+      let attemptFileLink = payload.document_link || payload.link || null;
+      if (!attemptFileId && payload.file_base64 && payload.file_name) {
+        const baseFolderId = await this._ensureDriveFolder(
+          purchaseId,
+          purchase.client_snapshot,
+          purchase.drive_folder_id,
+        );
+        const installationFolder = await ensureFolder("Instalacion y entrega", baseFolderId);
+        const verificationFolder = await ensureFolder("F.ST-09", installationFolder?.id || baseFolderId);
+        const stored = await uploadBase64File(
+          payload.file_name,
+          String(payload.file_base64).includes(",")
+            ? String(payload.file_base64).split(",")[1]
+            : String(payload.file_base64),
+          payload.mime_type || "application/pdf",
+          verificationFolder?.id || baseFolderId,
+        );
+        attemptFileId = stored?.id || null;
+        attemptFileLink = stored?.webViewLink || (attemptFileId ? driveLink(attemptFileId) : null);
+      }
+
+      nextWorkflow = appendVerificationAttempt({
+        workflow: currentWorkflow,
+        payload,
+        user,
+        document: { file_id: attemptFileId, link: attemptFileLink },
       });
     } else if (normalizedAction === "cu_provider_report") {
       let fileId = payload.provider_repair_report_file_id || payload.file_id || null;
@@ -4572,6 +7015,14 @@ class PrivatePurchasesService {
   }
 
   async uploadDeliveryGuides(purchaseId, { guides = [] } = {}, user) {
+    const canExecute = this._hasAnyRoleToken(user, ['jefe_logistica', 'logistica', 'jefe_comercial', 'gerencia', 'acp_comercial']);
+    if (!canExecute) {
+      const error = new Error('Solo logistica puede subir guias de entrega');
+      error.status = 403;
+      error.code = 'ROLE_NOT_ALLOWED';
+      throw error;
+    }
+
     if (!Array.isArray(guides) || guides.length === 0) {
       const error = new Error('Debe adjuntar al menos una guia');
       error.status = 400;
@@ -4792,7 +7243,7 @@ class PrivatePurchasesService {
   }
 
   /**
-   * Obtener estadรญsticas por rol
+   * Obtener estadísticas por rol
    */
   async getStatsByRole(user, role) {
     let statusFilter = '';
@@ -5096,11 +7547,15 @@ class PrivatePurchasesService {
     const { rows: clientRows } = await db.query(
       `SELECT
           id,
+          status,
+          approved_at,
           commercial_name,
           ruc_cedula,
+          client_email,
           establishment_name,
           establishment_address,
           establishment_phone,
+          establishment_cellphone,
           shipping_contact_name,
           shipping_address,
           shipping_phone,
@@ -5452,41 +7907,24 @@ class PrivatePurchasesService {
       purchase?.delivery_end_at ||
       null;
 
-    const pdfBuffer = await generateDeliveryActPdf({
-      actaNumber,
-      clientName,
-      clientId,
-      clientAddress,
-      clientPhone,
-      deliveryDate,
-      dispatchItems,
-      observations,
-      dispatchedBy,
-      dispatchedAt,
-      deliveredBy,
-      deliveredAt
-    });
-
     const baseFolderId = await this._ensureDriveFolder(
       purchaseId,
       purchase?.client_snapshot,
       purchase?.drive_folder_id
     );
     const targetFolder = await ensureFolder('Acta de entrega', baseFolderId);
-    const suffix = isDraft ? '-BORRADOR' : '';
-    const fileName = `ACTA-ENTREGA-${actaNumber}${suffix}.pdf`;
-    const base64 = pdfBuffer.toString('base64');
-    const stored = await uploadBase64File(
-      fileName,
-      base64,
-      'application/pdf',
-      targetFolder?.id || baseFolderId
-    );
-
-    return {
-      fileId: stored?.id || null,
-      link: stored?.webViewLink || (stored?.id ? driveLink(stored.id) : null)
-    };
+    return renderFst10Draft({
+      actaNumber,
+      folderId: targetFolder?.id || baseFolderId,
+      client: { name: clientName, identification: clientId, address: clientAddress, phone: clientPhone },
+      deliveryDate,
+      items: dispatchItems,
+      observations,
+      dispatchedBy,
+      dispatchedAt,
+      deliveredBy,
+      deliveredAt,
+    });
   }
 
   _toDateOnly(value) {
@@ -5632,6 +8070,279 @@ class PrivatePurchasesService {
       logger.warn('[PRIVATE_PURCHASE] Error obteniendo usuarios por rol:', error.message);
       return [];
     }
+  }
+
+  // ----------------------------------------------------------
+  // WORKFLOW ALIGNMENT — supply_control_type
+  // ----------------------------------------------------------
+
+  _deriveSupplyControlType(offerKind, hasCommercialDeliverables = false) {
+    const kind = String(offerKind || '').trim().toLowerCase();
+    if (kind === 'comodato') return 'bc_maximums';
+    if (['venta', 'alquiler', 'alquiler_transferencia_dominio'].includes(kind)) {
+      return hasCommercialDeliverables ? 'commercial_deliverables' : 'none';
+    }
+    return 'pending';
+  }
+
+  async setSupplyControlType(purchaseId, user, { controlType, hasCommercialDeliverables = false } = {}) {
+    const { rows } = await db.query(
+      `SELECT id, offer_kind, supply_control_type, status, created_by FROM private_purchase_requests WHERE id = $1 LIMIT 1`,
+      [purchaseId]
+    );
+    if (!rows.length) {
+      const err = new Error('Solicitud de compra privada no encontrada');
+      err.status = 404;
+      err.code = 'PRIVATE_PURCHASE_NOT_FOUND';
+      throw err;
+    }
+    const row = rows[0];
+
+    const derived = controlType
+      ? String(controlType).trim()
+      : this._deriveSupplyControlType(row.offer_kind, hasCommercialDeliverables);
+
+    const allowed = ['bc_maximums', 'commercial_deliverables', 'none', 'open_orders'];
+    if (!allowed.includes(derived)) {
+      const err = new Error(`supply_control_type inválido: ${derived}. Valores: ${allowed.join(', ')}`);
+      err.status = 400;
+      err.code = 'INVALID_SUPPLY_CONTROL_TYPE';
+      throw err;
+    }
+
+    const { rows: updated } = await db.query(
+      `UPDATE private_purchase_requests
+          SET supply_control_type = $1, updated_at = NOW()
+        WHERE id = $2
+        RETURNING id, offer_kind, supply_control_type, status`,
+      [derived, purchaseId]
+    );
+
+    // open_orders: auto-create ceiling with 4 predefined lines (no max)
+    if (derived === 'open_orders') {
+      try {
+        const { createOpenOrderCeiling } = require('../delivery-requests/deliveryRequests.service');
+        await createOpenOrderCeiling(purchaseId);
+      } catch (ceilingErr) {
+        logger.warn({ ceilingErr, purchaseId }, '[PRIVATE_PURCHASE] No se pudo crear open_order ceiling');
+      }
+    }
+
+    const typeLabels = {
+      bc_maximums:             'Máximos del BC',
+      commercial_deliverables: 'Entregables comerciales',
+      open_orders:             'Pedidos abiertos (reactivos/calibradores/controles/materiales)',
+      none:                    'Sin control de insumos',
+    };
+
+    try {
+      await notificationManager.sendNotification({
+        userId: row.created_by,
+        customTitle: 'Control de insumos activado',
+        customMessage: `La solicitud quedó en modo "${typeLabels[derived] || derived}".`,
+        type: 'info',
+        source: 'private_purchase_supply_control',
+        priority: 1,
+        data: { purchase_id: purchaseId, supply_control_type: derived },
+        email: true,
+        chat: false,
+      });
+    } catch (notifyErr) {
+      logger.warn({ notifyErr, purchaseId }, '[PRIVATE_PURCHASE] No se pudo notificar activación de control de insumos');
+    }
+
+    return updated[0];
+  }
+
+  // ----------------------------------------------------------
+  // WORKFLOW ALIGNMENT — serial_status
+  // ----------------------------------------------------------
+
+  async registerSerial(purchaseId, user, { serialNumber, unitId = null } = {}) {
+    const { rows } = await db.query(
+      `SELECT id, serial_status, status, created_by, client_snapshot, equipment FROM private_purchase_requests WHERE id = $1 LIMIT 1`,
+      [purchaseId]
+    );
+    if (!rows.length) {
+      const err = new Error('Solicitud de compra privada no encontrada');
+      err.status = 404;
+      err.code = 'PRIVATE_PURCHASE_NOT_FOUND';
+      throw err;
+    }
+    const row = rows[0];
+
+    if (row.serial_status !== 'received_pending_serial') {
+      const err = new Error(
+        `El serial solo se registra cuando el equipo ha sido recibido físicamente. Estado actual: ${row.serial_status || 'not_applicable_yet'}`
+      );
+      err.status = 409;
+      err.code = 'SERIAL_NOT_ALLOWED_YET';
+      err.details = {
+        current_serial_status: row.serial_status || 'not_applicable_yet',
+        required_serial_status: 'received_pending_serial',
+        hint: 'Primero registra la llegada física del equipo (mark-equipment-arrived).',
+      };
+      throw err;
+    }
+
+    if (!serialNumber || !String(serialNumber).trim()) {
+      const err = new Error('El número de serie es obligatorio');
+      err.status = 400;
+      err.code = 'SERIAL_NUMBER_REQUIRED';
+      throw err;
+    }
+
+    const { rows: updated } = await db.query(
+      `UPDATE private_purchase_requests
+          SET serial_status = 'serial_registered',
+              extra = COALESCE(extra, '{}'::jsonb) || jsonb_build_object(
+                'serial_number', $1::text,
+                'serial_registered_at', NOW()::text,
+                'serial_registered_by', $2::integer,
+                'unit_id', $3::text
+              ),
+              updated_at = NOW()
+        WHERE id = $4
+        RETURNING id, serial_status, extra, status`,
+      [
+        String(serialNumber).trim(),
+        user?.id || null,
+        unitId ? String(unitId) : null,
+        purchaseId,
+      ]
+    );
+
+    try {
+      await notificationManager.sendNotification({
+        userId: row.created_by,
+        customTitle: 'Número de serie registrado',
+        customMessage: `Serie ${serialNumber} registrada para la solicitud de compra privada.`,
+        type: 'success',
+        source: 'private_purchase_serial',
+        priority: 1,
+        data: { purchase_id: purchaseId, serial_number: serialNumber },
+        email: true,
+        chat: false,
+      });
+    } catch (notifyErr) {
+      logger.warn({ notifyErr, purchaseId }, '[PRIVATE_PURCHASE] No se pudo notificar registro de serial');
+    }
+
+    return updated[0];
+  }
+
+  // ----------------------------------------------------------
+  // WORKFLOW ALIGNMENT — notificación supply bloqueado
+  // ----------------------------------------------------------
+
+  async notifySupplyBlocked(purchaseId, { itemName, maxQuantity, sentQty, requestedBy } = {}) {
+    try {
+      const { rows } = await db.query(
+        `SELECT created_by FROM private_purchase_requests WHERE id = $1 LIMIT 1`,
+        [purchaseId]
+      );
+      const userIds = [rows[0]?.created_by, requestedBy].filter(Boolean);
+      await Promise.all(userIds.map((userId) =>
+        notificationManager.sendNotification({
+          userId,
+          customTitle: 'Solicitud de insumo bloqueada',
+          customMessage: `No se puede solicitar "${itemName}": saldo agotado. Máximo: ${maxQuantity}, Enviado: ${sentQty}.`,
+          type: 'warning',
+          source: 'private_purchase_supply_blocked',
+          priority: 2,
+          data: { purchase_id: purchaseId, item_name: itemName, max_quantity: maxQuantity, sent_qty: sentQty },
+          email: true,
+          chat: true,
+        })
+      ));
+    } catch (err) {
+      logger.warn({ err, purchaseId }, '[PRIVATE_PURCHASE] No se pudo notificar bloqueo de insumo');
+    }
+  }
+
+  /**
+   * Devuelve la carga de inspecciones por técnico para una fecha concreta.
+   * Usado por el planificador del Jefe Técnico para saber cuántas visitas
+   * tiene asignadas cada técnico en el día seleccionado.
+   *
+   * @param {string} date  — ISO date string (YYYY-MM-DD)
+   * @returns {Array<{ technician_id, technician_name, technician_email, count, purchases }>}
+   */
+  async getTechnicianInspectionLoad(date) {
+    await ensurePrivateExtraColumn();
+    const dateKey = String(date || '').slice(0, 10);
+    if (!dateKey || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return { by_technician: [], technicians: [], total_public_unassigned: 0, date: '' };
+
+    // ── 1. Todos los usuarios técnicos activos ────────────────────────────
+    const { rows: allTechs } = await db.query(
+      `SELECT id, email, fullname, name, role
+         FROM users
+        WHERE active = true
+          AND lower(role) IN ('tecnico', 'ing_servicio', 'jefe_tecnico', 'jefe_servicio', 'jefe_servicio_tecnico')
+        ORDER BY
+          CASE WHEN lower(role) IN ('jefe_tecnico', 'jefe_servicio', 'jefe_servicio_tecnico') THEN 0 ELSE 1 END,
+          fullname NULLS LAST, email ASC`,
+    );
+
+    // ── 2. Inspecciones privadas programadas ese día ──────────────────────
+    // Usamos status::text para evitar errores de enum con valores desconocidos.
+    const { rows: privateRows } = await db.query(
+      `SELECT
+          (extra->>'inspection_assigned_technician_id')::int  AS technician_id,
+          id::text                                            AS purchase_id,
+          client_snapshot->>'commercial_name'                 AS client_name
+       FROM private_purchase_requests
+       WHERE inspection_scheduled_date::date = $1::date
+         AND status::text NOT IN ('delivered_signed', 'rejected')
+         AND extra->>'inspection_assigned_technician_id' IS NOT NULL`,
+      [dateKey],
+    );
+
+    // ── 3. Compras públicas sin técnico asignado ese día ──────────────────
+    const { rows: publicRows } = await db.query(
+      `SELECT COUNT(*)::int AS total_public
+       FROM equipment_purchase_requests
+       WHERE inspection_scheduled_date::date = $1::date
+         AND (status IS NULL OR status::text NOT IN ('completed', 'cancelled', 'delivered'))`,
+      [dateKey],
+    ).catch(() => ({ rows: [{ total_public: 0 }] }));
+
+    // ── 4. Construir mapa de carga por técnico ────────────────────────────
+    const loadMap = {};
+    for (const row of privateRows) {
+      const key = String(row.technician_id || 'unknown');
+      if (!loadMap[key]) loadMap[key] = { count: 0, purchases: [] };
+      loadMap[key].count++;
+      loadMap[key].purchases.push({ id: row.purchase_id, client: row.client_name });
+    }
+
+    // ── 5. Unificar: todos los técnicos con su carga (0 si no tienen) ─────
+    const by_technician = allTechs.map((tech) => {
+      const load = loadMap[String(tech.id)] || { count: 0, purchases: [] };
+      return {
+        technician_id:    tech.id,
+        technician_name:  tech.fullname || tech.name || tech.email,
+        technician_email: tech.email,
+        role:             tech.role,
+        count:            load.count,
+        purchases:        load.purchases,
+      };
+    });
+
+    return {
+      // by_technician: todos los técnicos con carga del día (0 si no tienen)
+      by_technician,
+      // technicians: misma lista, formato compatible con el selector del PlanModal
+      technicians: allTechs.map((t) => ({
+        id:       t.id,
+        email:    t.email,
+        role:     t.role,
+        fullname: t.fullname || t.name || t.email,
+        name:     t.fullname || t.name || t.email,
+      })),
+      total_public_unassigned: publicRows[0]?.total_public || 0,
+      date: dateKey,
+    };
   }
 
 }

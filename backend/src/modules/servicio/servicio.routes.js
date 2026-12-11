@@ -4,7 +4,22 @@ const controller = require("./servicio.controller");
 const { verifyToken } = require("../../middlewares/auth");
 const { requireRole } = require("../../middlewares/roles");
 
+const serviceTechnicalCoreRoles = [
+  "servicio_tecnico",
+  "tecnico",
+  "ing_servicio",
+  "esp_app",
+  "jefe_tecnico",
+  "jefe_servicio",
+  "jefe_servicio_tecnico",
+  "gerencia",
+  "gerencia_general",
+];
+
 const workflowReadRoles = [
+  "ing_servicio",
+  "esp_app",
+  "jefe_servicio",
   "tecnico",
   "jefe_tecnico",
   "jefe_servicio_tecnico",
@@ -19,6 +34,9 @@ const workflowReadRoles = [
   "jefe_logistica",
 ];
 const withdrawalWriteRoles = [
+  "ing_servicio",
+  "esp_app",
+  "jefe_servicio",
   "tecnico",
   "jefe_tecnico",
   "jefe_servicio_tecnico",
@@ -31,6 +49,9 @@ const withdrawalWriteRoles = [
   "gerencia_general",
 ];
 const correctiveReadRoles = [
+  "ing_servicio",
+  "esp_app",
+  "jefe_servicio",
   "tecnico",
   "servicio_tecnico",
   "jefe_tecnico",
@@ -46,6 +67,9 @@ const correctiveReadRoles = [
   "gerencia_general",
 ];
 const correctiveWriteRoles = [
+  "ing_servicio",
+  "esp_app",
+  "jefe_servicio",
   "tecnico",
   "servicio_tecnico",
   "jefe_tecnico",
@@ -69,25 +93,25 @@ const correctiveWriteRoles = [
 router.get(
   "/capacitaciones",
   verifyToken,
-  requireRole(["tecnico", "jefe_tecnico", "jefe_servicio_tecnico", "gerencia"]),
+  requireRole(serviceTechnicalCoreRoles),
   controller.getCapacitaciones
 );
 router.post(
   "/capacitaciones",
   verifyToken,
-  requireRole(["tecnico", "jefe_tecnico", "jefe_servicio_tecnico", "gerencia"]),
+  requireRole(serviceTechnicalCoreRoles),
   controller.createCapacitacion
 );
 router.put(
   "/capacitaciones/:id",
   verifyToken,
-  requireRole(["tecnico", "jefe_tecnico", "jefe_servicio_tecnico", "gerencia"]),
+  requireRole(serviceTechnicalCoreRoles),
   controller.updateCapacitacion
 );
 router.delete(
   "/capacitaciones/:id",
   verifyToken,
-  requireRole(["tecnico", "jefe_tecnico", "jefe_servicio_tecnico", "gerencia"]),
+  requireRole(serviceTechnicalCoreRoles),
   controller.deleteCapacitacion
 );
 
@@ -97,26 +121,52 @@ router.delete(
 router.get(
   "/disponibilidad",
   verifyToken,
-  requireRole(["servicio_tecnico", "tecnico", "jefe_servicio_tecnico", "gerencia"]),
+  requireRole(serviceTechnicalCoreRoles),
   controller.getDisponibilidadTecnicos
 );
 router.post(
   "/disponibilidad",
   verifyToken,
-  requireRole(["servicio_tecnico", "tecnico", "jefe_servicio_tecnico", "gerencia"]),
+  requireRole(serviceTechnicalCoreRoles),
   controller.updateDisponibilidadTecnico
 );
 router.get(
   "/actividades",
   verifyToken,
-  requireRole(["servicio_tecnico", "tecnico", "jefe_tecnico", "jefe_servicio_tecnico", "gerencia", "comercial", "acp_comercial", "jefe_comercial"]),
+  requireRole([...serviceTechnicalCoreRoles, "comercial", "acp_comercial", "jefe_comercial"]),
   controller.listActividadesTecnicas
 );
 router.post(
   "/actividades",
   verifyToken,
-  requireRole(["servicio_tecnico", "tecnico", "jefe_tecnico", "jefe_servicio_tecnico", "gerencia"]),
+  requireRole(serviceTechnicalCoreRoles),
   controller.createActividadTecnica
+);
+// Corregir actividades del cronograma: solo jefatura de servicio (grupo jefe_servicio; admin pasa).
+router.put(
+  "/actividades/:id",
+  verifyToken,
+  requireRole(["jefe_servicio"]),
+  controller.updateActividadTecnica
+);
+router.patch(
+  "/actividades/:id/resultado",
+  verifyToken,
+  requireRole(serviceTechnicalCoreRoles),
+  controller.registrarResultadoActividadTecnica
+);
+router.patch("/actividades/:id/reprogramacion", verifyToken, requireRole(["jefe_servicio", "jefe_servicio_tecnico", "admin", "administrador"]), controller.revisarReprogramacionActividad);
+router.get(
+  "/cronograma/feed",
+  verifyToken,
+  requireRole(serviceTechnicalCoreRoles),
+  controller.getTechnicalScheduleFeed
+);
+router.get(
+  "/action-queue",
+  verifyToken,
+  requireRole(serviceTechnicalCoreRoles),
+  controller.getActionQueue
 );
 
 // ======================================================
@@ -125,13 +175,13 @@ router.post(
 router.get(
   "/equipos",
   verifyToken,
-  requireRole(["tecnico", "gerencia", "jefe_tecnico", "jefe_servicio_tecnico"]),
+  requireRole([...serviceTechnicalCoreRoles, "ti", "jefe_ti", "admin_ti"]),
   controller.getEquipos
 );
 router.post(
   "/equipos",
   verifyToken,
-  requireRole(["tecnico", "gerencia", "jefe_tecnico", "jefe_servicio_tecnico"]),
+  requireRole(serviceTechnicalCoreRoles),
   controller.createEquipo
 );
 
@@ -141,7 +191,7 @@ router.post(
 router.get(
   "/mantenimientos",
   verifyToken,
-  requireRole(["tecnico", "gerencia", "jefe_tecnico", "jefe_servicio_tecnico"]),
+  requireRole(serviceTechnicalCoreRoles),
   controller.getMantenimientos
 );
 
@@ -151,13 +201,13 @@ router.get(
 router.get(
   "/mantenimientos-anuales",
   verifyToken,
-  requireRole(["tecnico", "gerencia", "jefe_tecnico", "jefe_servicio_tecnico"]),
+  requireRole(serviceTechnicalCoreRoles),
   controller.getMantenimientosAnuales
 );
 router.post(
   "/mantenimientos-anuales",
   verifyToken,
-  requireRole(["gerencia", "tecnico", "jefe_tecnico", "jefe_servicio_tecnico"]),
+  requireRole(serviceTechnicalCoreRoles),
   controller.createMantenimientoAnual
 );
 
@@ -167,7 +217,7 @@ router.post(
 router.post(
   "/desinfeccion/pdf",
   verifyToken,
-  requireRole(["tecnico", "jefe_tecnico", "jefe_servicio_tecnico", "gerencia"]),
+  requireRole(serviceTechnicalCoreRoles),
   controller.generateDisinfectionPDF
 );
 
@@ -177,7 +227,7 @@ router.post(
 router.post(
   "/entrenamiento/pdf",
   verifyToken,
-  requireRole(["tecnico", "jefe_tecnico", "jefe_servicio_tecnico", "gerencia"]),
+  requireRole(serviceTechnicalCoreRoles),
   controller.generateTrainingCoordinationPDF
 );
 
@@ -187,7 +237,7 @@ router.post(
 router.post(
   "/entrenamiento/asistencia/pdf",
   verifyToken,
-  requireRole(["tecnico", "jefe_tecnico", "jefe_servicio_tecnico", "gerencia"]),
+  requireRole(serviceTechnicalCoreRoles),
   controller.generateAttendanceListPDF
 );
 
@@ -200,37 +250,75 @@ router.get(
 router.post(
   "/entrenamiento/workflow",
   verifyToken,
-  requireRole(["tecnico", "jefe_tecnico", "jefe_servicio_tecnico", "gerencia"]),
+  requireRole(serviceTechnicalCoreRoles),
   controller.postTrainingWorkflowAction
 );
 router.post(
   "/entrenamiento/evaluacion/pdf",
   verifyToken,
-  requireRole(["tecnico", "jefe_tecnico", "jefe_servicio_tecnico", "gerencia"]),
+  requireRole(serviceTechnicalCoreRoles),
   controller.generateTrainingEvaluationPDF
 );
+// F.ST-06 en línea: enlace público para que cada participante responda su encuesta.
+router.post(
+  "/entrenamiento/encuesta/enlace",
+  verifyToken,
+  requireRole(serviceTechnicalCoreRoles),
+  async (req, res, next) => {
+    try {
+      const { createSurveyLink } = require("./fst06Survey.service");
+      res.json({ ok: true, data: await createSurveyLink({ ...req.body, user: req.user }) });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+// F.ST-08 en línea: banco de preguntas (lo carga jefe_servicio), enlace del examen y calificación.
+const examRoute = (fn) => async (req, res, next) => {
+  try {
+    const exam = require("./fst08Exam.service");
+    res.json({ ok: true, data: await fn(exam, req) });
+  } catch (error) {
+    next(error);
+  }
+};
+const questionBankWriteRoles = ["jefe_servicio", "jefe_servicio_tecnico"];
+router.get("/entrenamiento/banco-preguntas/equipos", verifyToken, requireRole(serviceTechnicalCoreRoles),
+  examRoute((exam) => exam.listBankEquipment()));
+router.get("/entrenamiento/banco-preguntas", verifyToken, requireRole(serviceTechnicalCoreRoles),
+  examRoute((exam, req) => exam.listBankQuestions(req.query)));
+router.post("/entrenamiento/banco-preguntas", verifyToken, requireRole(questionBankWriteRoles),
+  examRoute((exam, req) => exam.addBankQuestions({ ...req.body, user: req.user })));
+router.put("/entrenamiento/banco-preguntas/:id", verifyToken, requireRole(questionBankWriteRoles),
+  examRoute((exam, req) => exam.updateBankQuestion({ id: req.params.id, question: req.body?.question })));
+router.delete("/entrenamiento/banco-preguntas/:id", verifyToken, requireRole(questionBankWriteRoles),
+  examRoute((exam, req) => exam.deleteBankQuestion({ id: req.params.id })));
+router.post("/entrenamiento/examen/enlace", verifyToken, requireRole(serviceTechnicalCoreRoles),
+  examRoute((exam, req) => exam.createExamLink({ ...req.body, user: req.user })));
+router.post("/entrenamiento/examen/calificar", verifyToken, requireRole(serviceTechnicalCoreRoles),
+  examRoute((exam, req) => exam.gradeExam({ ...req.body, user: req.user })));
 router.post(
   "/entrenamiento/evaluacion-especialista/pdf",
   verifyToken,
-  requireRole(["tecnico", "jefe_tecnico", "jefe_servicio_tecnico", "gerencia"]),
+  requireRole(serviceTechnicalCoreRoles),
   controller.generateTrainingSpecialistEvaluationPDF
 );
 router.post(
   "/entrenamiento/conformidad/pdf",
   verifyToken,
-  requireRole(["tecnico", "jefe_tecnico", "jefe_servicio_tecnico", "gerencia"]),
+  requireRole(serviceTechnicalCoreRoles),
   controller.generateTrainingConformityPDF
 );
 router.post(
   "/entrenamiento/certificado/emitir",
   verifyToken,
-  requireRole(["tecnico", "jefe_tecnico", "jefe_servicio_tecnico", "gerencia"]),
+  requireRole(serviceTechnicalCoreRoles),
   controller.issueTrainingCertificate
 );
 router.post(
   "/entrenamiento/certificado/entregar",
   verifyToken,
-  requireRole(["tecnico", "jefe_tecnico", "jefe_servicio_tecnico", "gerencia"]),
+  requireRole(serviceTechnicalCoreRoles),
   controller.deliverTrainingCertificate
 );
 

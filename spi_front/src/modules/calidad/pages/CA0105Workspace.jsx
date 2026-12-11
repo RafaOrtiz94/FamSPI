@@ -1,7 +1,10 @@
 import React, { useMemo, useState } from "react";
-import { FiFolder, FiFile, FiLock, FiClock, FiLayers, FiEdit3, FiCheckCircle, FiShield } from "react-icons/fi";
+import { PageHero } from "../../../core/ui/components/PageKit";
+import { FiCheckCircle, FiClock, FiEdit3, FiFile, FiFileText, FiFolder, FiLayers, FiLock, FiShield } from "react-icons/fi";
 import { useAuth } from "../../../core/auth/useAuth";
 import CA0105Stepper from "../components/CA0105Stepper";
+import Modal from "../../../core/ui/components/Modal";
+import { WORKSPACE_PAGE_CLASS } from "../../../core/ui/workspaceLayout";
 
 const laneCards = [
   {
@@ -84,18 +87,10 @@ export default function CA0105Workspace() {
   };
 
   return (
-    <div className="flex flex-col min-h-screen bg-gray-50">
-      <header className="bg-white border-b border-gray-200 px-6 py-4">
-        <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
-          <FiFolder className="text-blue-600" />
-          Gestión y Control de Documentos
-        </h1>
-        <p className="text-sm text-gray-600 mt-1">
-          Sistema de gestión documental GXP/ISO con versionado, permisos y trazabilidad.
-        </p>
-      </header>
+    <div className={`${WORKSPACE_PAGE_CLASS} mx-auto w-full max-w-7xl gap-5`}>
+      <PageHero eyebrow="CA-01-05 · Documentos" title="Gestión y control de documentos" subtitle="Documentos del sistema de calidad con versiones, permisos y trazabilidad." icon={FiFolder} accents={[FiFileText, FiCheckCircle]} />
 
-      <div className="flex-1 p-6">
+      <div className="flex-1">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
           {summaryCards.map((card, index) => (
             <div
@@ -168,16 +163,9 @@ export default function CA0105Workspace() {
           </div>
         )}
 
-        {expandedRecord && (
-          <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-            <div className="bg-white rounded-lg shadow-xl max-w-2xl w-full mx-4 max-h-[90vh] overflow-y-auto">
-              <CA0105Stepper
-                record={expandedRecord}
-                onClose={() => handleExpandRecord(null)}
-              />
-            </div>
-          </div>
-        )}
+        <Modal open={Boolean(expandedRecord)} onClose={() => handleExpandRecord(null)} maxWidth="max-w-2xl">
+          {expandedRecord && <CA0105Stepper record={expandedRecord} onClose={() => handleExpandRecord(null)} />}
+        </Modal>
       </div>
     </div>
   );

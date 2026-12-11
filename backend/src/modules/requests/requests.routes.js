@@ -97,6 +97,9 @@ router.get(
   ctrl.getClientRequestSummary
 );
 
+// ¿El RUC/cédula ya está registrado? (cualquier usuario autenticado puede crear solicitudes)
+router.get("/new-client/check-ruc", verifyToken, ctrl.checkClientRuc);
+
 // 🔍 DETALLE DE SOLICITUD DE NUEVO CLIENTE
 router.get(
   "/new-client/:id",
@@ -171,11 +174,15 @@ router.get(
     "acp_comercial",
     "backoffice_comercial",
     "tecnico",
+    "ing_servicio",
+    "esp_app",
     "finanzas",
+    "jefe_financiero",
     "calidad",
     "jefe_calidad",
     "jefe_servicio_tecnico",
     "jefe_tecnico",
+    "jefe_servicio",
     "operaciones",
     "jefe_operaciones",
     "ti",
@@ -184,6 +191,13 @@ router.get(
     "jefe_talento_humano",
   ]),
   ctrl.listRequests
+);
+
+router.post(
+  "/:id/credit-decision",
+  verifyToken,
+  requireRole(["jefe_financiero"]),
+  ctrl.processCreditDecision
 );
 
 /* ============================================================
@@ -200,11 +214,15 @@ router.get(
     "acp_comercial",
     "backoffice_comercial",
     "tecnico",
+    "ing_servicio",
+    "esp_app",
     "finanzas",
+    "jefe_financiero",
     "calidad",
     "jefe_calidad",
     "jefe_servicio_tecnico",
     "jefe_tecnico",
+    "jefe_servicio",
     "operaciones",
     "jefe_operaciones",
     "ti",
@@ -237,6 +255,28 @@ router.post(
   verifyToken,
   requireRole(["jefe_comercial"]),
   ctrl.cancel
+);
+
+/* ============================================================
+   📋 REGISTRAR RESULTADO F.ST-07 (inspecciones independientes)
+   ------------------------------------------------------------
+   Roles: jefe_servicio (mismo coordinador que aprueba tecnico/fecha)
+============================================================ */
+router.post(
+  "/:id/inspection-result",
+  verifyToken,
+  // + tecnicos: el servicio solo deja registrar al tecnico asignado (o a jefatura de servicio).
+  requireRole(["jefe_tecnico", "jefe_servicio", "jefe_servicio_tecnico", "tecnico", "ing_servicio"]),
+  upload.single("file"),
+  ctrl.registerInspectionResult
+);
+// F.ST-07 firmado por el cliente: cierra la inspeccion conforme.
+router.post(
+  "/:id/inspection-signed",
+  verifyToken,
+  requireRole(["jefe_tecnico", "jefe_servicio", "jefe_servicio_tecnico", "tecnico", "ing_servicio"]),
+  upload.single("file"),
+  ctrl.uploadSignedInspectionReport
 );
 
 module.exports = router;

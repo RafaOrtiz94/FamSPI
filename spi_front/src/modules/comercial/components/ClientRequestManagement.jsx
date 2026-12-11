@@ -16,9 +16,16 @@ import { getClientRequests, processClientRequest, getClientRequestById } from '.
 import { DATA_UPDATE_SCOPES, useScopedAutoUpdate } from '../../../core/api';
 import Modal from '../../../core/ui/components/Modal';
 import { useUI } from '../../../core/ui/useUI';
+import { useAuth } from '../../../core/auth/useAuth';
 
 const ClientRequestManagement = () => {
  const { showToast, showLoader, hideLoader } = useUI();
+ const { user } = useAuth();
+ // Solo Backoffice comercial aprueba o rechaza (requests.routes.js /new-client/:id/process);
+ // admin/administrador pasan cualquier requireRole. El resto solo consulta.
+ const canProcess = [user?.role, ...(Array.isArray(user?.extra_roles) ? user.extra_roles : [])]
+   .map((r) => String(r || '').toLowerCase())
+   .some((r) => ['backoffice_comercial', 'admin', 'administrador'].includes(r));
  const [requests, setRequests] = useState([]);
  const [loading, setLoading] = useState(true);
  const [selectedRequest, setSelectedRequest] = useState(null);
@@ -62,6 +69,7 @@ const ClientRequestManagement = () => {
 
  useEffect(() => {
  const interval = setInterval(() => {
+ if (document.hidden) return;
  loadRequests(true);
  }, 12000);
 
@@ -285,7 +293,7 @@ const ClientRequestManagement = () => {
  <span>Ver Detalles</span>
  </button>
 
- {request.status === 'pending_approval' && (
+ {canProcess && request.status === 'pending_approval' && (
  <>
  <button
  onClick={() => handleApproveClick(request)}
@@ -493,7 +501,7 @@ const ClientRequestManagement = () => {
  </div>
 
  {/* Acciones en el modal */}
- {selectedRequest.status === 'pending_approval' && (
+ {canProcess && selectedRequest.status === 'pending_approval' && (
  <div className="flex justify-end space-x-3 pt-4 border-t border-gray-200">
  <button
  onClick={() => {

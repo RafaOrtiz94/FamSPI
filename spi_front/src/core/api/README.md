@@ -86,16 +86,6 @@ useAutoUpdate(() => {
 }, []);
 ```
 
-### ClientRequestWidget
-```javascript
-// Actualización automática de solicitudes
-useAutoUpdate(() => {
-  if (user) {
-    loadMyRequests();
-  }
-}, [user]);
-```
-
 
 ### Para Usuarios
 - ✅ **Sin recargas manuales**: UI siempre actualizada
@@ -178,7 +168,7 @@ const cachedResponse = getCachedResponse(`GET:/api/users/${userId}`);
 ## 📚 Más Información
 
 - **Documentación API**: `src/core/api/`
-- **Ejemplos**: Ver AttendanceWidget y ClientRequestWidget
+- **Ejemplos**: Ver AttendanceWidget
 - **Configuración**: Variables en `src/core/api/index.js`
 
 ---

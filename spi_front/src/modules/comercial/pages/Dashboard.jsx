@@ -23,26 +23,20 @@ const ComercialDashboard = () => {
  { globalLoader: false, transformResponse: transformResponseIdentity }
  );
 
- // Trigger initial fetch
- useEffect(() => {
- fetchSummary();
- }, [fetchSummary]);
+ const role = user?.role?.toLowerCase() || "";
+ const isManager = role.includes("jefe") || role.includes("gerente") || role.includes("director");
 
- // Debug log in development
- if (process.env.NODE_ENV !== 'production') {
- console.log('Dashboard summaryData:', summaryData);
- console.log('Dashboard summaryError:', summaryError);
- console.log('Dashboard summaryLoading:', summaryLoading);
- }
+ // El resumen global (cacheado) solo lo usa el inicio del jefe; asesor y ACP leen su inicio personal.
+ useEffect(() => {
+ if (isManager) fetchSummary();
+ }, [fetchSummary, isManager]);
 
  const handleRefresh = async () => {
  await fetchSummary();
  };
 
  const renderView = () => {
- const role = user?.role?.toLowerCase() || "";
-
- if (role.includes("jefe") || role.includes("gerente") || role.includes("director")) {
+ if (isManager) {
  return (
  <JefeComercialView
  onRefresh={handleRefresh}
@@ -63,20 +57,13 @@ const ComercialDashboard = () => {
 
  if (role.includes("acp")) {
  return (
- <ACPComercialView
- onRefresh={handleRefresh}
- />
+ <ACPComercialView />
  );
  }
 
  // Default to Comercial (Sales Rep) view
  return (
- <ComercialView
- onRefresh={handleRefresh}
- summaryData={summaryData}
- summaryLoading={summaryLoading}
- summaryError={summaryError}
- />
+ <ComercialView />
  );
  };
 

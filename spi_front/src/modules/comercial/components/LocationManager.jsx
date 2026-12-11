@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { GoogleMap } from "@react-google-maps/api";
 import { useGoogleMaps } from "../../../core/contexts/GoogleMapsContext";
 import { FiEdit3, FiMapPin, FiPlus, FiSave, FiTrash2, FiX } from "react-icons/fi";
+import { useConfirmDialog } from "../../../core/ui/components/ReasonModal";
 import {
   addClientLocation,
   fetchClientLocations,
@@ -27,6 +28,7 @@ const LocationManager = ({
   onLocationsChange = () => {},
 }) => {
   const [locations, setLocations] = useState([]);
+  const [confirm, confirmDialog] = useConfirmDialog();
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -163,7 +165,7 @@ const LocationManager = ({
 
   const handleDelete = async (locationId) => {
     if (!canEdit || !clientId) return;
-    if (!window.confirm("¿Eliminar esta sede?")) return;
+    if (!(await confirm({ title: "Eliminar la sede", description: "La sede dejará de estar disponible para este cliente.", confirmLabel: "Eliminar sede", destructive: true }))) return;
     setSaving(true);
     setError("");
     try {
@@ -256,6 +258,7 @@ const LocationManager = ({
 
   return (
     <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-4">
+      {confirmDialog}
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <p className="text-sm font-bold text-slate-900">Sedes de instalación</p>
@@ -265,7 +268,7 @@ const LocationManager = ({
           <button
             type="button"
             onClick={beginCreate}
-            className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+            className="inline-flex items-center gap-2 min-h-[40px] rounded-xl bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700 active:scale-[0.97] sm:min-h-[36px]"
           >
             <FiPlus size={13} />
             Nueva sede
@@ -308,7 +311,7 @@ const LocationManager = ({
                       {location.city ? `, ${location.city}` : ""}
                       {location.province ? `, ${location.province}` : ""}
                     </p>
-                    <p className="text-[11px] text-slate-500">
+                    <p className="text-xs text-slate-600">
                       {location.lat !== null && location.lng !== null
                         ? `${Number(location.lat).toFixed(6)}, ${Number(location.lng).toFixed(6)}`
                         : "Sin coordenadas"}
@@ -319,7 +322,7 @@ const LocationManager = ({
                       <button
                         type="button"
                         onClick={() => beginEdit(location)}
-                        className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-700 hover:bg-slate-100"
+                        className="inline-flex items-center gap-1 min-h-[40px] rounded-xl border border-slate-200 bg-white px-3 py-1 text-sm text-slate-700 hover:bg-slate-50 sm:min-h-[32px]"
                       >
                         <FiEdit3 size={12} />
                         Editar
@@ -327,7 +330,7 @@ const LocationManager = ({
                       <button
                         type="button"
                         onClick={() => handleDelete(location.id)}
-                        className="inline-flex items-center gap-1 rounded-md border border-rose-300 bg-white px-2 py-1 text-xs text-rose-700 hover:bg-rose-50"
+                        className="inline-flex items-center gap-1 min-h-[40px] rounded-xl border border-rose-200 bg-white px-3 py-1 text-sm text-rose-700 hover:bg-rose-50 sm:min-h-[32px]"
                       >
                         <FiTrash2 size={12} />
                         Eliminar

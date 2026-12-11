@@ -1,99 +1,71 @@
-import React, { useMemo, useState } from "react";
-import { FiAlertTriangle, FiPackage, FiMail, FiMapPin, FiTruck, FiShield, FiTrendingUp, FiActivity } from "react-icons/fi";
-import { useAuth } from "../../../core/auth/useAuth";
-import CA0106Stepper from "../components/CA0106Stepper";
+import React from "react";
+import { FiAlertOctagon, FiCheckCircle, FiClock, FiPackage, FiPhoneCall, FiUsers } from "react-icons/fi";
+import QualityRecordsModule from "../components/QualityRecordsModule";
+import { dateLabel } from "../components/QualityModuleWorkspace";
 
-const laneCards = [
-  { key: "traceability", title: "Trazabilidad", description: "Lotes affectedos, distribución y rastreo.", accent: "from-orange-500 to-amber-600", icon: FiPackage },
-  { key: "communications", title: "Comunicaciones", description: "Avisos a autoridades y consumidores.", accent: "from-blue-500 to-cyan-600", icon: FiMail },
-  { key: "quarantine", title: "Cuarentena", description: "Productos retenidos en locations.", accent: "from-red-500 to-rose-600", icon: FiMapPin },
-  { key: "logistics", title: "Logística", description: "Retiro, reemplazo y destrucción.", accent: "from-green-500 to-emerald-600", icon: FiTruck },
-];
+/*
+ * CA-01-06 Retiro del producto del mercado (V06).
+ * Retiro: comunicado del titular / ARCSA / MSP, clase I-II-III, producto y lotes; avanza hasta el informe y el cierre.
+ * Clientes (F.CA-10): clientes de la lista de distribución (SILVER), su confirmación y lo recolectado.
+ * Simulacro: una vez al año (7.4).
+ */
+const CLASS = { I: "Clase I · urgente", II: "Clase II · no urgente", III: "Clase III · sin riesgo" };
+const thisYear = (r) => new Date(r.fecha_notificacion || r.created_at).getFullYear() === new Date().getFullYear();
+const n = (v) => Number(v || 0);
 
-const summaryCards = [
-  { title: "Flujos activos", value: "4", helper: "Trazabilidad, comunicaciones, cuarentena y logística.", icon: FiActivity },
-  { title: "RBAC", value: "Privado", helper: "Rutas protegidas para calidad y gerencia.", icon: FiShield },
-  { title: "Trazabilidad", value: "GXP", helper: "Persistencia y state machine listos.", icon: FiTrendingUp },
-  { title: "Alerta", value: "Recall", helper: "Gestión de retiros del mercado.", icon: FiAlertTriangle },
-];
+const presentation = {
+  eyebrow: "CA-01-06 · Calidad",
+  title: "Retiro del producto del mercado",
+  subtitle: "Retiros comunicados por el titular, ARCSA o el MSP, la notificación a cada cliente y lo recolectado. Incluye el simulacro anual.",
+  icon: FiAlertOctagon,
+  accents: [FiPackage, FiUsers, FiPhoneCall],
+  chips: (d) => {
+    const urgent = (d.retiro || []).filter((r) => r.clase === "I" && r.status !== "cerrado").length;
+    return [urgent ? { icon: FiAlertOctagon, label: `${urgent} retiro${urgent === 1 ? "" : "s"} clase I abierto${urgent === 1 ? "" : "s"}` } : null];
+  },
+  indicators: (d) => {
+    const retiros = d.retiro || [];
+    const clientes = d.cliente || [];
+    const drill = retiros.some((r) => r.tipo === "simulacro" && thisYear(r));
+    const facturado = clientes.reduce((s, c) => s + n(c.cantidad_facturada), 0);
+    const recolectado = clientes.reduce((s, c) => s + n(c.cantidad_recolectada), 0);
+    return [
+      { label: "Retiros abiertos", value: retiros.filter((r) => r.status !== "cerrado").length, hint: "Sin cerrar", icon: FiAlertOctagon, tone: "bg-rose-50 text-rose-600", lane: "retiro" },
+      { label: "Clientes sin confirmar", value: clientes.filter((c) => c.status === "notificado").length, hint: "Hay que darles seguimiento", icon: FiPhoneCall, tone: "bg-amber-50 text-amber-600", lane: "cliente" },
+      { label: "Recolectado", value: facturado ? `${Math.round((recolectado / facturado) * 100)} %` : "—", hint: `${recolectado} de ${facturado} unidades facturadas`, icon: FiPackage, tone: "bg-sky-50 text-sky-600", lane: "cliente" },
+      { label: "Simulacro del año", value: drill ? "Hecho" : "Pendiente", hint: "Una vez al año", icon: drill ? FiCheckCircle : FiClock, tone: drill ? "bg-emerald-50 text-emerald-600" : "bg-amber-50 text-amber-600", lane: "retiro" },
+    ];
+  },
+  kinds: {
+    retiro: {
+      icon: FiAlertOctagon,
+      description: "Cada retiro real o simulacro, desde el comunicado hasta el cierre",
+      empty: "No hay retiros registrados",
+      formIntro: "El titular del registro sanitario comunica el retiro (motivo, producto, lotes y clase). La lista de clientes sale de SILVER por número de lote.",
+      row: (r) => ({
+        title: `${r.producto} · lote ${r.lotes}`,
+        detail: `${r.tipo === "simulacro" ? "Simulacro" : "Retiro real"} · ${dateLabel(r.fecha_notificacion)} · ${r.responsable || ""}`,
+        note: r.motivo,
+        link: r.comunicado_url,
+        tags: [{ label: CLASS[r.clase] || r.clase, tone: r.clase === "I" ? "bg-rose-50 text-rose-700" : r.clase === "II" ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-700", alert: r.clase === "I" }],
+      }),
+    },
+    cliente: {
+      icon: FiUsers,
+      description: "Clientes del lote: notificación, confirmación y cantidades (F.CA-10)",
+      empty: "No hay clientes registrados",
+      formIntro: "Notifica por teléfono y correo, pide confirmación y registra lo recolectado para conciliar con lo facturado.",
+      row: (r) => ({
+        title: r.cliente,
+        detail: [r.parent ? `${r.parent.producto} · lote ${r.parent.lotes}` : "", r.contacto, r.factura ? `factura ${r.factura}` : ""].filter(Boolean).join(" · "),
+        note: r.fecha_retiro ? `Retirado el ${dateLabel(r.fecha_retiro)}${r.lugar_retiro ? ` en ${r.lugar_retiro}` : ""}${r.responsable_retiro ? ` por ${r.responsable_retiro}` : ""}` : "",
+        tags: [r.cantidad_facturada ? { label: `${n(r.cantidad_recolectada)} de ${n(r.cantidad_facturada)} recolectadas`, tone: n(r.cantidad_recolectada) >= n(r.cantidad_facturada) ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700" } : null],
+      }),
+    },
+  },
+};
 
 export default function CA0106Workspace() {
-  const { user } = useAuth();
-  const [selectedLane, setSelectedLane] = useState(null);
-  const [expandedRecord, setExpandedRecord] = useState(null);
-
-  const userRoles = useMemo(() => user?.roles || [], [user]);
-  const canWrite = useMemo(() => userRoles.includes("calidad") || userRoles.includes("gerencia"), [userRoles]);
-
-  const handleLaneClick = (lane) => setSelectedLane(lane.key === selectedLane ? null : lane.key);
-  const handleExpandRecord = (record) => setExpandedRecord(record?.id === expandedRecord?.id ? null : record);
-
-  return (
-    <div className="flex flex-col min-h-screen bg-gray-50">
-      <header className="bg-white border-b border-gray-200 px-6 py-4">
-        <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
-          <FiAlertTriangle className="text-orange-600" />
-          Retiro del Mercado (Recall)
-        </h1>
-        <p className="text-sm text-gray-600 mt-1">Sistema de gestión de retiros GXP con trazabilidad y logística.</p>
-      </header>
-
-      <div className="flex-1 p-6">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-          {summaryCards.map((card, i) => (
-            <div key={i} className="bg-white rounded-lg border border-gray-200 p-4 shadow-sm">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-medium text-gray-600">{card.title}</span>
-                <card.icon className="w-5 h-5 text-gray-400" />
-              </div>
-              <p className="text-2xl font-bold text-gray-900 mt-2">{card.value}</p>
-              <p className="text-xs text-gray-500 mt-1">{card.helper}</p>
-            </div>
-          ))}
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-          {laneCards.map((lane) => (
-            <button key={lane.key} onClick={() => handleLaneClick(lane)}
-              className={`relative overflow-hidden rounded-lg border p-5 text-left transition-all ${selectedLane === lane.key ? "border-orange-500 ring-2 ring-orange-500/20" : "border-gray-200 hover:border-gray-300 hover:shadow-md"}`}>
-              <div className={`absolute inset-0 bg-gradient-to-br opacity-10 ${lane.accent}`} />
-              <div className="relative">
-                <div className="flex items-center justify-between mb-3">
-                  <lane.icon className="w-6 h-6 text-gray-700" />
-                  {canWrite && <span className="text-xs text-green-600 font-medium">Editable</span>}
-                </div>
-                <h3 className="font-semibold text-gray-900">{lane.title}</h3>
-                <p className="text-sm text-gray-600 mt-1 line-clamp-2">{lane.description}</p>
-              </div>
-            </button>
-          ))}
-        </div>
-
-        {selectedLane && (
-          <div className="bg-white rounded-lg border border-gray-200 shadow-sm overflow-hidden">
-            <div className="border-b border-gray-200 px-4 py-3 bg-gray-50 flex items-center justify-between">
-              <h3 className="font-semibold text-gray-900 capitalize">
-                {laneCards.find(l => l.key === selectedLane)?.title || selectedLane}
-              </h3>
-              {canWrite && <button className="px-3 py-1.5 text-sm bg-orange-600 text-white rounded-md hover:bg-orange-700">+ Nuevo</button>}
-            </div>
-            <div className="p-4">
-              <div className="text-center py-8 text-gray-500">
-                <FiPackage className="w-12 h-12 mx-auto mb-3 text-gray-300" />
-                <p className="text-sm">Conecta los hooks/queries del endpoint REST.</p>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {expandedRecord && (
-          <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-            <div className="bg-white rounded-lg shadow-xl max-w-2xl w-full mx-4 max-h-[90vh] overflow-y-auto">
-              <CA0106Stepper record={expandedRecord} onClose={() => handleExpandRecord(null)} />
-            </div>
-          </div>
-        )}
-      </div>
-    </div>
-  );
+  return <QualityRecordsModule module="CA0106" presentation={presentation} />;
 }
+

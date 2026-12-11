@@ -1,89 +1,70 @@
 import React from "react";
 import { useNavigate } from "react-router-dom";
-import { FiPhone, FiUserCheck, FiFileText, FiClipboard } from "react-icons/fi";
-import Card from "../../../../core/ui/components/Card";
-import { DashboardHeader } from "../../../../core/ui/layouts/DashboardLayout";
+import {
+  FiActivity,
+  FiCheckCircle,
+  FiClipboard,
+  FiFileText,
+  FiHeadphones,
+  FiRefreshCw,
+  FiShoppingCart,
+  FiTarget,
+  FiUserCheck,
+  FiUsers,
+} from "react-icons/fi";
+import { useAuth } from "../../../../core/auth/useAuth";
+import { HeroButton, PageHero } from "../../../../core/ui/components/PageKit";
+import BusinessCasePendingWidget from "../../../../core/ui/widgets/BusinessCasePendingWidget";
+import { QuickLinks, StatTile, firstName, greeting, todayLabel, useCommercialHome } from "./homeKit";
 
-const ACPComercialView = ({ onRefresh }) => {
+// ACP no tiene acceso a Clientes/Solicitudes/Planificacion (allowedRoles en AppRoutes):
+// antes estos accesos llevaban a "no autorizado" y "Prospectos" a una ruta inexistente.
+const LINKS = [
+  { label: "Centro de compras", description: "Públicas y privadas", icon: FiShoppingCart, path: "/dashboard/purchases/workspace", tone: "bg-blue-50 text-blue-600" },
+  { label: "Business Case", description: "Seguimiento", icon: FiFileText, path: "/dashboard/business-case", tone: "bg-orange-50 text-orange-600" },
+  { label: "Leads", description: "Validación de prospectos", icon: FiUserCheck, path: "/dashboard/crm-fam/leads", tone: "bg-lime-50 text-lime-700" },
+  { label: "Cuentas", description: "Clientes en el CRM", icon: FiUsers, path: "/dashboard/crm-fam/accounts", tone: "bg-emerald-50 text-emerald-600" },
+  { label: "Actividades", description: "Seguimiento y contacto", icon: FiActivity, path: "/dashboard/crm-fam/activities", tone: "bg-sky-50 text-sky-600" },
+  { label: "CRM", description: "Panel general", icon: FiTarget, path: "/dashboard/crm-fam", tone: "bg-rose-50 text-rose-500" },
+];
+
+const ACPComercialView = () => {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const { data: home, isLoading, isFetching, refetch } = useCommercialHome();
+  const name = firstName(user);
+  const req = home?.requests || {};
 
   return (
-    <>
-      <DashboardHeader
-        title="ACP Comercial"
-        subtitle="Atencion al Cliente y Soporte Comercial"
-        actions={
-          <button
-            onClick={onRefresh}
-            className="px-4 py-2 bg-white border border-gray-200 rounded-lg text-sm font-medium hover:bg-gray-50"
-          >
-            Actualizar
-          </button>
-        }
+    <div className="flex flex-col gap-5">
+      <PageHero
+        eyebrow="Atención al cliente comercial"
+        title={`${greeting()}${name ? `, ${name}` : ""}`}
+        subtitle={`Hoy es ${todayLabel()}. Compras, Business Case y seguimiento de prospectos en un solo lugar.`}
+        icon={FiHeadphones}
+        accents={[FiShoppingCart, FiUserCheck, FiFileText]}
+        actions={(
+          <>
+            <HeroButton icon={FiRefreshCw} onClick={() => refetch()} disabled={isFetching}>
+              {isFetching ? "Actualizando…" : "Actualizar"}
+            </HeroButton>
+            <HeroButton primary icon={FiShoppingCart} onClick={() => navigate("/dashboard/purchases/workspace")}>
+              Centro de compras
+            </HeroButton>
+          </>
+        )}
       />
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card
-          className="p-4 cursor-pointer hover:shadow-sm transition border border-gray-200"
-          onClick={() => navigate("/dashboard/comercial/clientes")}
-        >
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-pink-50 rounded-md text-pink-600">
-              <FiPhone size={18} />
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-gray-900">Clientes</p>
-              <p className="text-xs text-gray-500">Seguimiento y contacto</p>
-            </div>
-          </div>
-        </Card>
+      <BusinessCasePendingWidget />
 
-        <Card
-          className="p-4 cursor-pointer hover:shadow-sm transition border border-gray-200"
-          onClick={() => navigate("/dashboard/purchases/workspace")}
-        >
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-cyan-50 rounded-md text-cyan-600">
-              <FiFileText size={18} />
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-gray-900">Centro de Compras</p>
-              <p className="text-xs text-gray-500">Públicas y Privadas Unificadas</p>
-            </div>
-          </div>
-        </Card>
-
-        <Card
-          className="p-4 cursor-pointer hover:shadow-sm transition border border-gray-200"
-          onClick={() => navigate("/dashboard/comercial/solicitudes")}
-        >
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-blue-50 rounded-md text-blue-600">
-              <FiClipboard size={18} />
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-gray-900">Solicitudes</p>
-              <p className="text-xs text-gray-500">Modulo dedicado</p>
-            </div>
-          </div>
-        </Card>
-
-        <Card
-          className="p-4 cursor-pointer hover:shadow-sm transition border border-gray-200"
-          onClick={() => navigate("/dashboard/comercial/prospectos")}
-        >
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-lime-50 rounded-md text-lime-600">
-              <FiUserCheck size={18} />
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-gray-900">Prospectos</p>
-              <p className="text-xs text-gray-500">Validacion</p>
-            </div>
-          </div>
-        </Card>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <StatTile index={0} loading={isLoading} icon={FiClipboard} tone="bg-amber-50 text-amber-600" label="Mis solicitudes en curso" value={req.pending ?? 0} hint="Esperando respuesta" />
+        <StatTile index={1} loading={isLoading} icon={FiCheckCircle} tone="bg-emerald-50 text-emerald-600" label="Aprobadas" value={req.approved ?? 0} hint={req.rejected ? `${req.rejected} rechazada(s)` : "Sin rechazos"} />
+        <StatTile index={2} loading={isLoading} icon={FiUsers} tone="bg-sky-50 text-sky-600" label="Clientes asignados" value={home?.clients?.assigned ?? 0} hint="En tu cartera" />
       </div>
-    </>
+
+      <QuickLinks links={LINKS} />
+    </div>
   );
 };
 

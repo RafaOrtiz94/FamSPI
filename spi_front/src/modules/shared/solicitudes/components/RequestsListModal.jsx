@@ -78,21 +78,21 @@ const RequestsListModal = ({
  initial={{ opacity: 0, scale: 0.95 }}
  animate={{ opacity: 1, scale: 1 }}
  exit={{ opacity: 0, scale: 0.95 }}
- className="overflow-hidden rounded-2xl bg-white dark:bg-gray-900 shadow-2xl"
+ className="overflow-hidden rounded-2xl bg-white shadow-2xl"
  >
  <div className="flex items-center justify-between border-b border-gray-200 px-6 py-5">
  <div>
- <h2 className="text-2xl font-bold text-gray-900 dark:text-white">{title}</h2>
+ <h2 className="text-2xl font-bold text-gray-900">{title}</h2>
  <p className="text-gray-500 text-sm mt-1">Historial completo de solicitudes</p>
  </div>
  <button
  onClick={onClose}
- className="p-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg transition-colors"
+ className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
  >
  <FiX className="w-6 h-6 text-gray-500" />
  </button>
  </div>
- <div className="flex-1 overflow-y-auto p-6 bg-gray-50 dark:bg-gray-900/50">
+ <div className="flex-1 overflow-y-auto p-6 bg-gray-50">
  <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
  <div className="w-full">
  <label className="sr-only" htmlFor="request-search">

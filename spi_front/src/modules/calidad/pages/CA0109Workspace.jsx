@@ -1,43 +1,84 @@
-import React, { useMemo, useState } from "react";
-import { FiActivity, FiCheckCircle, FiAlertTriangle, FiTrendingUp, FiShield, FiZap } from "react-icons/fi";
-import { useAuth } from "../../../core/auth/useAuth";
-import CA0109Stepper from "../components/CA0109Stepper";
-const laneCards = [
-  { key: "rca", title: "RCA", description: "Root Cause Analysis", accent: "from-violet-500 to-purple-600", icon: FiAlertTriangle },
-  { key: "action_plan", title: "Plan de Acción", description: "Action plans", accent: "from-blue-500 to-cyan-600", icon: FiCheckCircle },
-  { key: "escalation", title: "Escalación", description: "Escalations", accent: "from-orange-500 to-amber-600", icon: FiZap },
-  { key: "effectiveness", title: "Efectividad", description: "Effectiveness", accent: "from-green-500 to-emerald-600", icon: FiTrendingUp },
-];
-const summaryCards = [
-  { title: "Flujos activos", value: "4", helper: "RCA, action plan, escalation, effectiveness", icon: FiActivity },
-  { title: "RBAC", value: "Privado", helper: "Rutas protegidas", icon: FiShield },
-  { title: "Trazabilidad", value: "GXP", helper: "Workflow y SLA listos", icon: FiTrendingUp },
-  { title: "Integración", value: "CAPA", helper: "Sistema de acciones correctivas", icon: FiCheckCircle },
-];
+import React from "react";
+import { FiActivity, FiCheckCircle, FiClipboard, FiClock, FiRepeat, FiSearch, FiTool } from "react-icons/fi";
+import QualityRecordsModule from "../components/QualityRecordsModule";
+import { dateLabel } from "../components/QualityModuleWorkspace";
+
+/*
+ * CA-01-09 Acciones correctivas y preventivas (V05).
+ * CAPA (F.CA-15): desviaciones críticas o mayores. Código AC/AP/PM + año + secuencial (lo asigna el backend).
+ *   Investigar → analizar (5 por qué / Ishikawa) → plan de acción → seguimiento → cierre si fue eficaz;
+ *   si no fue eficaz, el Responsable Técnico la marca así y se abre un nuevo desvío.
+ * Incidencias (F.CA-25): desviaciones menores, código AAAAMM##. Repetidas más de 3 veces → se escalan a CAPA (7.4).
+ * Si quien detecta es el cliente, va por Quejas (CA-01-07), no por aquí.
+ */
+const TYPE = { AC: "Correctiva", AP: "Preventiva", PM: "Propuesta de mejora" };
+const ORIGIN = { auditoria_interna: "Auditoría interna", auditoria_externa: "Auditoría externa", autoinspeccion: "Autoinspección", inspeccion: "Inspección de ente regulador", proceso: "Operación del proceso", incidencia_recurrente: "Incidencia repetida", otro: "Otro origen" };
+const PROCESS = { comercial: "Comercial", servicio: "Servicio técnico", bodega: "Bodega y logística", operaciones: "Operaciones", calidad: "Calidad", administracion: "Administración", finanzas: "Finanzas", ti: "Tecnología", otro: "Otro proceso" };
+const DONE = new Set(["cerrada", "no_eficaz", "escalada"]);
+const today = () => new Date().toLocaleDateString("en-CA"); // AAAA-MM-DD local
+const open = (r) => !DONE.has(r.status);
+const overdue = (r) => open(r) && r.fecha_compromiso && r.fecha_compromiso < today();
+const thisYear = (r) => String(r.created_at || "").slice(0, 4) === today().slice(0, 4);
+
+const presentation = {
+  eyebrow: "CA-01-09 · Calidad",
+  title: "Acciones correctivas y preventivas",
+  subtitle: "Desviaciones de los procedimientos internos: su causa raíz, el plan de acción y la verificación de que no se repitan. Las quejas de clientes van por CA-01-07.",
+  icon: FiTool,
+  accents: [FiSearch, FiClipboard, FiCheckCircle],
+  chips: (d) => {
+    const late = (d.capa || []).filter(overdue).length;
+    const rec = (d.incidencia || []).filter((r) => open(r) && r.recurrente).length;
+    return [
+      late ? { icon: FiClock, label: `${late} acción${late === 1 ? "" : "es"} con fecha vencida` } : null,
+      rec ? { icon: FiRepeat, label: `${rec} incidencia${rec === 1 ? "" : "s"} repetida${rec === 1 ? "" : "s"}` } : null,
+    ];
+  },
+  indicators: (d) => {
+    const capa = d.capa || [];
+    const inc = d.incidencia || [];
+    const closedYear = capa.filter((r) => ["cerrada", "no_eficaz"].includes(r.status) && thisYear(r));
+    const effective = closedYear.filter((r) => r.status === "cerrada").length;
+    return [
+      { label: "Acciones abiertas", value: capa.filter(open).length, hint: `${capa.filter((r) => open(r) && r.criticidad === "critica").length} críticas`, icon: FiTool, tone: "bg-sky-50 text-sky-600", lane: "capa" },
+      { label: "Fecha vencida", value: capa.filter(overdue).length, hint: "Pasó la fecha comprometida", icon: FiClock, tone: "bg-amber-50 text-amber-600", lane: "capa" },
+      { label: "Eficacia del año", value: closedYear.length ? `${Math.round((effective / closedYear.length) * 100)} %` : "—", hint: `${effective} de ${closedYear.length} cerradas fueron eficaces`, icon: FiCheckCircle, tone: "bg-emerald-50 text-emerald-600", lane: "capa" },
+      { label: "Incidencias abiertas", value: inc.filter(open).length, hint: "Desviaciones menores", icon: FiActivity, tone: "bg-indigo-50 text-indigo-600", lane: "incidencia" },
+    ];
+  },
+  kinds: {
+    capa: {
+      icon: FiTool,
+      description: "Desviaciones críticas o mayores y propuestas de mejora (F.CA-15)",
+      empty: "No hay acciones registradas",
+      formIntro: "Notifica la desviación al responsable del proceso (con copia a Gerencia y al Responsable Técnico). La causa raíz, el plan y la evidencia se completan después con «Completar datos».",
+      row: (r) => ({
+        title: `${r.codigo || "Sin código"} · ${r.hallazgo}`,
+        detail: [TYPE[r.tipo], PROCESS[r.proceso], ORIGIN[r.origen], dateLabel(r.fecha_deteccion), r.responsable].filter(Boolean).join(" · "),
+        note: r.causa_raiz ? `Causa raíz: ${r.causa_raiz}` : r.accion_inmediata ? `Acción inmediata: ${r.accion_inmediata}` : "",
+        link: r.evidencia_url,
+        tags: [
+          { label: r.criticidad === "critica" ? "Crítica" : "Mayor", tone: r.criticidad === "critica" ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-700", alert: r.criticidad === "critica" },
+          r.fecha_compromiso && open(r) ? { label: `${overdue(r) ? "Venció" : "Vence"} el ${dateLabel(r.fecha_compromiso)}`, tone: overdue(r) ? "bg-rose-50 text-rose-700" : "bg-sky-50 text-sky-700", alert: overdue(r) } : null,
+          r.status === "no_eficaz" ? { label: "Abre un nuevo desvío", tone: "bg-rose-50 text-rose-700", alert: true } : null,
+        ],
+      }),
+    },
+    incidencia: {
+      icon: FiActivity,
+      description: "Desviaciones menores o incidencias (F.CA-25)",
+      empty: "No hay incidencias registradas",
+      formIntro: "Problemas o imprevistos que no afectan la calidad del producto o servicio. Si se repiten más de 3 veces en la autoinspección, escálalos a CAPA.",
+      row: (r) => ({
+        title: `${r.codigo || "Sin código"} · ${r.descripcion}`,
+        detail: [PROCESS[r.proceso], dateLabel(r.fecha), r.responsable].filter(Boolean).join(" · "),
+        note: r.accion_tomada ? `Acción: ${r.accion_tomada}` : "",
+        tags: [r.recurrente ? { label: "Repetida", tone: "bg-amber-50 text-amber-700", alert: true } : null],
+      }),
+    },
+  },
+};
+
 export default function CA0109Workspace() {
-  const { user } = useAuth();
-  const [selectedLane, setSelectedLane] = useState(null);
-  const [expandedRecord, setExpandedRecord] = useState(null);
-  const userRoles = useMemo(() => user?.roles || [], [user]);
-  const canWrite = useMemo(() => userRoles.includes("calidad") || userRoles.includes("gerencia"), [userRoles]);
-  const handleLaneClick = (lane) => setSelectedLane(lane.key === selectedLane ? null : lane.key);
-  const handleExpandRecord = (record) => setExpandedRecord(record?.id === expandedRecord?.id ? null : record);
-  return (
-    <div className="flex flex-col min-h-screen bg-gray-50">
-      <header className="bg-white border-b border-gray-200 px-6 py-4">
-        <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2"><FiActivity className="text-violet-600" />CAPA (Acciones Correctivas)</h1>
-        <p className="text-sm text-gray-600 mt-1">Sistema de gestión de acciones correctivas GXP.</p>
-      </header>
-      <div className="flex-1 p-6">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-          {summaryCards.map((card, i) => (<div key={i} className="bg-white rounded-lg border border-gray-200 p-4 shadow-sm"><div className="flex items-center justify-between"><span className="text-sm font-medium text-gray-600">{card.title}</span><card.icon className="w-5 h-5 text-gray-400" />}</div><p className="text-2xl font-bold text-gray-900 mt-2">{card.value}</p><p className="text-xs text-gray-500 mt-1">{card.helper}</p></div>))}
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-          {laneCards.map((lane) => (<button key={lane.key} onClick={() => handleLaneClick(lane)} className={`relative overflow-hidden rounded-lg border p-5 text-left transition-all ${selectedLane === lane.key ? "border-violet-500 ring-2 ring-violet-500/20" : "border-gray-200 hover:border-gray-300 hover:shadow-md"}`}><div className={`absolute inset-0 bg-gradient-to-br opacity-10 ${lane.accent}`} /><div className="relative"><div className="flex items-center justify-between mb-3"><lane.icon className="w-6 h-6 text-gray-700" />{canWrite && <span className="text-xs text-green-600 font-medium">Editable</span>}</div><h3 className="font-semibold text-gray-900">{lane.title}</h3><p className="text-sm text-gray-600 mt-1 line-clamp-2">{lane.description}</p></div></button>))}
-        </div>
-        {selectedLane && (<div className="bg-white rounded-lg border border-gray-200 shadow-sm overflow-hidden"><div className="border-b border-gray-200 px-4 py-3 bg-gray-50 flex items-center justify-between"><h3 className="font-semibold text-gray-900 capitalize">{laneCards.find(l => l.key === selectedLane)?.title || selectedLane}</h3>{canWrite && <button className="px-3 py-1.5 text-sm bg-violet-600 text-white rounded-md hover:bg-violet-700">+ Nuevo</button>}</div><div className="p-4"><div className="text-center py-8 text-gray-500"><FiActivity className="w-12 h-12 mx-auto mb-3 text-gray-300" /><p className="text-sm">Conecta los hooks/queries del endpoint REST.</p></div></div></div>)}
-        {expandedRecord && (<div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50"><div className="bg-white rounded-lg shadow-xl max-w-2xl w-full mx-4 max-h-[90vh] overflow-y-auto"><CA0109Stepper record={expandedRecord} onClose={() => handleExpandRecord(null)} /></div></div>)}
-      </div>
-    </div>
-  );
+  return <QualityRecordsModule module="CA0109" presentation={presentation} />;
 }

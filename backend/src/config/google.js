@@ -2,6 +2,9 @@
 const { google } = require("googleapis");
 const logger = require("./logger");
 const { googleDelegatedUser, googleKeyPath } = require("../utils/googleCredentials");
+// Staging local: Gmail/Drive/Docs/Calendar/Sheets simulados en disco (ver stagingGoogleSim.js).
+const stagingSim = require("./stagingGoogleSim");
+const simulated = stagingSim.install(google);
 
 let key = null;
 try {
@@ -37,6 +40,14 @@ const scopes = [
   "https://www.googleapis.com/auth/calendar",
 ];
 
+// Se usa unicamente al responder un correo ya vinculado desde Gmail. Mantener
+// este scope fuera del cliente compartido evita ampliar permisos de Drive,
+// documentos o los demas envios del sistema.
+const gmailThreadScopes = [
+  "https://www.googleapis.com/auth/gmail.send",
+  "https://www.googleapis.com/auth/gmail.metadata",
+];
+
 if (!googleDelegatedUser) {
   logger.warn("GOOGLE_SUBJECT no definido. La delegacion de dominio para Google APIs no funcionara.");
 }
@@ -59,10 +70,36 @@ if (key && googleDelegatedUser) {
 }
 
 function createDelegatedJwtClient(subject) {
+  if (simulated) return stagingSim.fakeAuth(subject);
   return new google.auth.JWT({
     email: key.client_email,
     key: key.private_key.replace(/\\n/g, "\n"),
     scopes,
+    subject,
+  });
+}
+
+// Solo lectura de un buzon de facturas (viaticos): toma los XML del SRI que envian los proveedores.
+// Scope propio y minimo; requiere autorizar gmail.readonly a la cuenta de servicio en Google Workspace.
+const gmailReadScopes = ["https://www.googleapis.com/auth/gmail.readonly"];
+
+function createDelegatedGmailReadClient(subject) {
+  if (simulated) return stagingSim.fakeAuth(subject);
+  if (!key) throw new Error("Credencial de Service Account no disponible para leer Gmail");
+  return new google.auth.JWT({
+    email: key.client_email,
+    key: key.private_key.replace(/\\n/g, "\n"),
+    scopes: gmailReadScopes,
+    subject,
+  });
+}
+
+function createDelegatedGmailThreadClient(subject) {
+  if (simulated) return stagingSim.fakeAuth(subject);
+  return new google.auth.JWT({
+    email: key.client_email,
+    key: key.private_key.replace(/\\n/g, "\n"),
+    scopes: gmailThreadScopes,
     subject,
   });
 }
@@ -88,4 +125,4 @@ if (process.env.ENABLE_GOOGLE_SELF_TEST === "true") {
   logger.info("testGoogleAuth deshabilitado");
 }
 
-module.exports = { drive, docs, gmail, calendar, sheets, jwtClient, createDelegatedJwtClient };
+module.exports = { drive, docs, gmail, calendar, sheets, jwtClient, createDelegatedJwtClient, createDelegatedGmailThreadClient, createDelegatedGmailReadClient };

@@ -1,510 +1,595 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { FiMessageSquare, FiRefreshCw, FiUserCheck } from "react-icons/fi";
-import { useNavigate } from "react-router-dom";
+import { DndContext, PointerSensor, TouchSensor, useSensor, useSensors } from "@dnd-kit/core";
 import {
- addSupportTicketComment,
- assignSupportTicketToMe,
- getSupportTicketsWorkspaceKpi,
- listSupportTicketComments,
- listSupportTicketEvents,
- listSupportTicketsWorkspace,
- updateSupportTicketStatus,
+  FiAlertTriangle,
+  FiBarChart2,
+  FiCheckCircle,
+  FiClock,
+  FiInbox,
+  FiLayers,
+  FiLifeBuoy,
+  FiLink,
+  FiMessageSquare,
+  FiRefreshCw,
+  FiSearch,
+  FiX,
+  FiZap,
+} from "react-icons/fi";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import {
+  addSupportTicketComment,
+  assignSupportTicketToMe,
+  getSupportTicketEvidenceFile,
+  listSupportTicketComments,
+  listSupportTicketEvents,
+  listSupportTicketsWorkspace,
+  listSupportTicketWorkspaceKpiDefinitions,
+  getSupportTicketsWorkspaceKpi,
+  updateSupportTicketStatus,
 } from "../../../core/api/supportTicketsApi";
+import { useAuth } from "../../../core/auth/AuthContext";
 import { useUI } from "../../../core/ui/UIContext";
-import Button from "../../../core/ui/components/Button";
-import Card from "../../../core/ui/components/Card";
-import { formatDurationMinutes, toStatusLabel } from "../../../core/utils/workflowUi";
+import { WORKSPACE_PAGE_CLASS } from "../../../core/ui/workspaceLayout";
+import { formatDurationMinutes } from "../../../core/utils/workflowUi";
+import { EmptyIllustrated, HeroButton, KpiTile, PageHero, SectionCard } from "../../../core/ui/components/PageKit";
+import { TicketInspector, TicketKanbanBoard, TicketMetric, TicketStatusChangeModal } from "../design";
 
 const STATUS_OPTIONS = [
- { value: "abierto", label: "Abierto" },
- { value: "triage", label: "Triage" },
- { value: "en_progreso", label: "En progreso" },
- { value: "en_espera", label: "En espera" },
- { value: "resuelto", label: "Terminado" },
- { value: "cerrado", label: "Cerrado" },
- { value: "reabierto", label: "Reabierto" },
+  { value: "abierto", label: "Abierto" },
+  { value: "triage", label: "Triage" },
+  { value: "en_progreso", label: "En progreso" },
+  { value: "en_espera", label: "En espera" },
+  { value: "resuelto", label: "Terminado" },
+  { value: "cerrado", label: "Cerrado" },
+  { value: "reabierto", label: "Reabierto" },
 ];
+
 const ALLOWED_STATUS_TRANSITIONS = {
- abierto: new Set(["triage", "en_progreso", "en_espera", "resuelto", "cerrado"]),
- triage: new Set(["en_progreso", "en_espera", "resuelto", "cerrado"]),
- en_progreso: new Set(["en_espera", "resuelto", "cerrado"]),
- en_espera: new Set(["triage", "en_progreso", "resuelto", "cerrado"]),
- resuelto: new Set(["cerrado", "reabierto"]),
- cerrado: new Set(["reabierto"]),
- reabierto: new Set(["triage", "en_progreso", "en_espera", "resuelto", "cerrado"]),
+  abierto: new Set(["triage", "en_progreso", "en_espera", "resuelto", "cerrado"]),
+  triage: new Set(["en_progreso", "en_espera", "resuelto", "cerrado"]),
+  en_progreso: new Set(["en_espera", "resuelto", "cerrado"]),
+  en_espera: new Set(["triage", "en_progreso", "resuelto", "cerrado"]),
+  resuelto: new Set(["cerrado", "reabierto"]),
+  cerrado: new Set(["reabierto"]),
+  reabierto: new Set(["triage", "en_progreso", "en_espera", "resuelto", "cerrado"]),
 };
 
 const TYPE_OPTIONS = [
- { value: "", label: "Todos" },
- { value: "fallo", label: "Fallos" },
- { value: "implementacion", label: "Implementaciones" },
- { value: "requerimiento", label: "Requerimientos" },
- { value: "problema", label: "Problemas" },
+  { value: "", label: "Todos los tipos" },
+  { value: "fallo", label: "Fallos" },
+  { value: "implementacion", label: "Implementaciones" },
+  { value: "requerimiento", label: "Requerimientos" },
+  { value: "problema", label: "Problemas" },
 ];
 
+const PRIORITY_OPTIONS = [
+  { value: "", label: "Todas las prioridades" },
+  { value: "critica", label: "Critica" },
+  { value: "alta", label: "Alta" },
+  { value: "media", label: "Media" },
+  { value: "baja", label: "Baja" },
+];
+
+const EMPTY_KPI = {
+  total: 0,
+  abiertos: 0,
+  triage: 0,
+  en_progreso: 0,
+  en_espera: 0,
+  terminados: 0,
+  response_overdue: 0,
+  resolution_overdue: 0,
+  avg_cycle_minutes: null,
+};
+
+const isJefeTi = (user) => ["jefe_ti", "jefe_de_ti"].includes(String(user?.role || "").trim().toLowerCase());
+
+// Filtro compacto tipo "chip" (estilo Linear/GitHub Issues): un select nativo
+// con apariencia de pastilla, que se resalta con el color de accion solo
+// cuando tiene un valor activo. Reemplaza la grilla de 5 campos con label
+// encima que se sentia pesada -- el estado ya no es un filtro aparte, lo
+// comunican las columnas del tablero.
+function ChipSelect({ value, onChange, options, "aria-label": ariaLabel }) {
+  const isActive = Boolean(value);
+  return (
+    <select
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      aria-label={ariaLabel}
+      className={`min-h-[40px] rounded-full border px-3 py-1.5 text-xs font-semibold sm:min-h-[36px] outline-none transition focus:ring-2 focus:ring-blue-100 ${
+        isActive ? "border-blue-300 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+      }`}
+    >
+      {options.map((option) => (
+        <option key={option.value || "all"} value={option.value}>{option.label}</option>
+      ))}
+    </select>
+  );
+}
+
 const TicketsWorkspace = () => {
- const navigate = useNavigate();
- const { showToast } = useUI();
- const [tickets, setTickets] = useState([]);
- const [kpi, setKpi] = useState({
- total: 0,
- abiertos: 0,
- triage: 0,
- en_progreso: 0,
- en_espera: 0,
- terminados: 0,
- response_overdue: 0,
- resolution_overdue: 0,
- avg_response_minutes: null,
- avg_cycle_minutes: null,
- avg_delivery_minutes: null,
- });
- const [eventsByTicket, setEventsByTicket] = useState({});
- const [commentsByTicket, setCommentsByTicket] = useState({});
- const [commentDrafts, setCommentDrafts] = useState({});
- const [loading, setLoading] = useState(true);
- const [busyId, setBusyId] = useState(null);
- const [filters, setFilters] = useState({
- status: "",
- ticket_type: "",
- q: "",
- });
+  const navigate = useNavigate();
+  const { user } = useAuth();
+  const { showToast } = useUI();
+  const [searchParams, setSearchParams] = useSearchParams();
 
- const loadTickets = useCallback(async (remoteFilters = {}) => {
- setLoading(true);
- try {
- const [data, kpiData] = await Promise.all([
- listSupportTicketsWorkspace(remoteFilters),
- getSupportTicketsWorkspaceKpi(remoteFilters),
- ]);
- setTickets(Array.isArray(data) ? data : []);
- setKpi(kpiData || {});
- } catch (error) {
- showToast(error?.response?.data?.message || "No se pudieron cargar tickets", "error");
- } finally {
- setLoading(false);
- }
- }, [showToast]);
+  const [tickets, setTickets] = useState([]);
+  const [kpi, setKpi] = useState(EMPTY_KPI);
+  const [kpiDefinitions, setKpiDefinitions] = useState([]);
+  const [eventsByTicket, setEventsByTicket] = useState({});
+  const [commentsByTicket, setCommentsByTicket] = useState({});
+  const [commentDrafts, setCommentDrafts] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [busyId, setBusyId] = useState(null);
+  const [inspectorTab, setInspectorTab] = useState("detalle");
+  const [evidencePreviewUrls, setEvidencePreviewUrls] = useState({});
+  const [evidenceLoading, setEvidenceLoading] = useState(false);
+  const [evidenceError, setEvidenceError] = useState("");
+  const [pendingStatusChange, setPendingStatusChange] = useState(null);
 
- useEffect(() => {
- loadTickets({
- status: filters.status || undefined,
- ticket_type: filters.ticket_type || undefined,
- q: filters.q || undefined,
- });
- }, [filters.status, filters.ticket_type, filters.q, loadTickets]);
+  const filters = useMemo(() => ({
+    ticket_type: searchParams.get("ticket_type") || "",
+    priority: searchParams.get("priority") || "",
+    assigned_ti_user_id: searchParams.get("assigned_ti_user_id") || "",
+    q: searchParams.get("q") || "",
+  }), [searchParams]);
 
- const filteredTickets = useMemo(() => {
- if (!filters.q.trim()) return tickets;
- const query = filters.q.trim().toLowerCase();
- return tickets.filter((ticket) =>
- [ticket.code, ticket.title, ticket.requester_name, ticket.requester_email]
- .filter(Boolean)
- .some((value) => String(value).toLowerCase().includes(query))
- );
- }, [tickets, filters.q]);
+  const hasActiveFilters = Boolean(filters.ticket_type || filters.priority || filters.assigned_ti_user_id || filters.q);
 
- const handleAssignToMe = async (ticketId) => {
- setBusyId(ticketId);
- try {
- await assignSupportTicketToMe(ticketId);
- showToast("Ticket asignado", "success");
- await loadTickets({
- status: filters.status || undefined,
- ticket_type: filters.ticket_type || undefined,
- q: filters.q || undefined,
- });
- } catch (error) {
- showToast(error?.response?.data?.message || "No se pudo asignar", "error");
- } finally {
- setBusyId(null);
- }
- };
+  const selectedTicketId = searchParams.get("ticketId") ? Number(searchParams.get("ticketId")) : null;
 
- const handleStatusChange = async (ticketId, nextStatus) => {
- setBusyId(ticketId);
- try {
- let comment = "";
- if (nextStatus === "en_espera") {
- comment = window.prompt("Motivo de espera (obligatorio)") || "";
- }
- await updateSupportTicketStatus(ticketId, { status: nextStatus, comment });
- showToast("Estado actualizado", "success");
- await loadTickets({
- status: filters.status || undefined,
- ticket_type: filters.ticket_type || undefined,
- q: filters.q || undefined,
- });
- } catch (error) {
- showToast(error?.response?.data?.message || "No se pudo actualizar estado", "error");
- } finally {
- setBusyId(null);
- }
- };
+  const updateSearchParams = useCallback((patch) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      Object.entries(patch).forEach(([key, value]) => {
+        if (value === null || value === undefined || value === "") next.delete(key);
+        else next.set(key, String(value));
+      });
+      return next;
+    }, { replace: true });
+  }, [setSearchParams]);
 
- const getStatusOptionsForTicket = (currentStatus) => {
- const normalizedCurrent = String(currentStatus || "").trim().toLowerCase();
- const allowed = ALLOWED_STATUS_TRANSITIONS[normalizedCurrent];
- if (!allowed) return STATUS_OPTIONS;
- return STATUS_OPTIONS.filter((opt) => opt.value === normalizedCurrent || allowed.has(opt.value));
- };
+  const remoteFilters = useMemo(() => ({
+    ticket_type: filters.ticket_type || undefined,
+    priority: filters.priority || undefined,
+    assigned_ti_user_id: filters.assigned_ti_user_id || undefined,
+    q: filters.q || undefined,
+  }), [filters]);
 
- const handleToggleEvents = async (ticketId) => {
- if (eventsByTicket[ticketId]) {
- setEventsByTicket((prev) => {
- const next = { ...prev };
- delete next[ticketId];
- return next;
- });
- return;
- }
+  const loadTickets = useCallback(async () => {
+    setLoading(true);
+    setLoadError(false);
+    try {
+      const [data, kpiData] = await Promise.all([
+        listSupportTicketsWorkspace(remoteFilters),
+        getSupportTicketsWorkspaceKpi(remoteFilters),
+      ]);
+      setTickets(Array.isArray(data) ? data : []);
+      setKpi(kpiData || EMPTY_KPI);
+    } catch (error) {
+      setLoadError(true);
+      showToast(error?.response?.data?.message || "No se pudieron cargar tickets", "error");
+    } finally {
+      setLoading(false);
+    }
+  }, [remoteFilters, showToast]);
 
- setBusyId(ticketId);
- try {
- const events = await listSupportTicketEvents(ticketId);
- setEventsByTicket((prev) => ({ ...prev, [ticketId]: events }));
- } catch (error) {
- showToast(error?.response?.data?.message || "No se pudieron cargar eventos", "error");
- } finally {
- setBusyId(null);
- }
- };
+  useEffect(() => {
+    loadTickets();
+  }, [loadTickets]);
 
- const handleToggleComments = async (ticketId) => {
- if (commentsByTicket[ticketId]) {
- setCommentsByTicket((prev) => {
- const next = { ...prev };
- delete next[ticketId];
- return next;
- });
- return;
- }
+  useEffect(() => {
+    listSupportTicketWorkspaceKpiDefinitions()
+      .then((data) => setKpiDefinitions(Array.isArray(data) ? data : []))
+      .catch(() => setKpiDefinitions([]));
+  }, []);
 
- setBusyId(ticketId);
- try {
- const comments = await listSupportTicketComments(ticketId);
- setCommentsByTicket((prev) => ({ ...prev, [ticketId]: comments }));
- } catch (error) {
- showToast(error?.response?.data?.message || "No se pudieron cargar comentarios", "error");
- } finally {
- setBusyId(null);
- }
- };
+  const filteredTickets = useMemo(() => {
+    if (!filters.q.trim()) return tickets;
+    const query = filters.q.trim().toLowerCase();
+    return tickets.filter((ticket) =>
+      [ticket.code, ticket.title, ticket.requester_name, ticket.requester_email]
+        .filter(Boolean)
+        .some((value) => String(value).toLowerCase().includes(query))
+    );
+  }, [filters.q, tickets]);
 
- const handleCommentDraft = (ticketId, value) => {
- setCommentDrafts((prev) => ({
- ...prev,
- [ticketId]: {
- text: value,
- visibility: prev[ticketId]?.visibility || "internal",
- },
- }));
- };
+  const technicianOptions = useMemo(() => {
+    const seen = new Map();
+    tickets.forEach((ticket) => {
+      if (ticket.assigned_ti_user_id && !seen.has(ticket.assigned_ti_user_id)) {
+        seen.set(ticket.assigned_ti_user_id, ticket.assigned_ti_name || ticket.assigned_ti_email || `Usuario ${ticket.assigned_ti_user_id}`);
+      }
+    });
+    return Array.from(seen.entries()).map(([id, name]) => ({ value: String(id), label: name }));
+  }, [tickets]);
 
- const handleCommentVisibility = (ticketId, value) => {
- setCommentDrafts((prev) => ({
- ...prev,
- [ticketId]: {
- text: prev[ticketId]?.text || "",
- visibility: value,
- },
- }));
- };
+  const kanbanColumns = useMemo(() => {
+    const buckets = new Map(STATUS_OPTIONS.map((option) => [option.value, []]));
+    filteredTickets.forEach((ticket) => {
+      const key = String(ticket.status || "").trim().toLowerCase();
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key).push(ticket);
+    });
+    return STATUS_OPTIONS.map((option) => ({ key: option.value, label: option.label, tickets: buckets.get(option.value) || [] }));
+  }, [filteredTickets]);
 
- const handleSubmitComment = async (ticketId) => {
- const draft = commentDrafts[ticketId] || { text: "", visibility: "internal" };
- if (!draft.text || draft.text.trim().length < 2) {
- showToast("Comentario muy corto", "warning");
- return;
- }
+  const selectedTicket = useMemo(
+    () => tickets.find((ticket) => ticket.id === selectedTicketId) || null,
+    [tickets, selectedTicketId]
+  );
 
- setBusyId(ticketId);
- try {
- await addSupportTicketComment(ticketId, {
- message: draft.text,
- visibility: draft.visibility,
- });
- showToast("Comentario guardado", "success");
- const comments = await listSupportTicketComments(ticketId);
- setCommentsByTicket((prev) => ({ ...prev, [ticketId]: comments }));
- setCommentDrafts((prev) => ({
- ...prev,
- [ticketId]: { text: "", visibility: prev[ticketId]?.visibility || "internal" },
- }));
- await loadTickets({
- status: filters.status || undefined,
- ticket_type: filters.ticket_type || undefined,
- q: filters.q || undefined,
- });
- } catch (error) {
- showToast(error?.response?.data?.message || "No se pudo guardar comentario", "error");
- } finally {
- setBusyId(null);
- }
- };
+  useEffect(() => {
+    const attachments = selectedTicket?.evidence_photos || [];
+    if (!attachments.length) {
+      setEvidencePreviewUrls({});
+      setEvidenceError("");
+      return undefined;
+    }
 
- return (
- <div className="space-y-6 p-2 sm:p-4">
- <div className="flex flex-wrap items-center justify-between gap-3">
- <div>
- <h1 className="text-2xl font-bold text-slate-900">Workspace TI: Tickets</h1>
- <p className="text-sm text-slate-600">Mesa de soporte madura con SLA, estados operativos y trazabilidad.</p>
- </div>
- <div className="flex flex-wrap items-center gap-2">
- <Button
- type="button"
- size="sm"
- variant="outline"
- onClick={() => navigate("/dashboard/ti/casos-externos")}
- >
- Casos externos ST-01-04
- </Button>
- <Button
- type="button"
- size="sm"
- variant="secondary"
- icon={FiRefreshCw}
- onClick={() =>
- loadTickets({
- status: filters.status || undefined,
- ticket_type: filters.ticket_type || undefined,
- q: filters.q || undefined,
- })
- }
- >
- Recargar
- </Button>
- </div>
- </div>
+    let active = true;
+    const objectUrls = [];
+    setEvidenceLoading(true);
+    setEvidenceError("");
+    Promise.all(attachments.map(async (attachment) => {
+      const { blob } = await getSupportTicketEvidenceFile(attachment.id);
+      return [attachment.id, URL.createObjectURL(blob)];
+    }))
+      .then((entries) => {
+        if (!active) {
+          entries.forEach(([, url]) => URL.revokeObjectURL(url));
+          return;
+        }
+        entries.forEach(([, url]) => objectUrls.push(url));
+        setEvidencePreviewUrls(Object.fromEntries(entries));
+      })
+      .catch((error) => {
+        if (!active) return;
+        setEvidenceError(error?.response?.data?.message || "No se pudo cargar la evidencia.");
+      })
+      .finally(() => {
+        if (active) setEvidenceLoading(false);
+      });
 
- <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
- <div className="rounded-xl border border-slate-200 bg-white p-3"><p className="text-xs uppercase text-slate-500">Abiertos</p><p className="text-xl font-bold text-slate-900">{kpi.abiertos || 0}</p></div>
- <div className="rounded-xl border border-slate-200 bg-white p-3"><p className="text-xs uppercase text-slate-500">Triage</p><p className="text-xl font-bold text-slate-900">{kpi.triage || 0}</p></div>
- <div className="rounded-xl border border-slate-200 bg-white p-3"><p className="text-xs uppercase text-slate-500">En progreso</p><p className="text-xl font-bold text-slate-900">{kpi.en_progreso || 0}</p></div>
- <div className="rounded-xl border border-slate-200 bg-white p-3"><p className="text-xs uppercase text-slate-500">En espera</p><p className="text-xl font-bold text-slate-900">{kpi.en_espera || 0}</p></div>
- <div className="rounded-xl border border-slate-200 bg-white p-3"><p className="text-xs uppercase text-slate-500">Terminados</p><p className="text-xl font-bold text-slate-900">{kpi.terminados || 0}</p></div>
- <div className="rounded-xl border border-amber-200 bg-amber-50 p-3"><p className="text-xs uppercase text-amber-700">SLA resp. vencido</p><p className="text-xl font-bold text-amber-900">{kpi.response_overdue || 0}</p></div>
- <div className="rounded-xl border border-rose-200 bg-rose-50 p-3"><p className="text-xs uppercase text-rose-700">SLA resol. vencido</p><p className="text-xl font-bold text-rose-900">{kpi.resolution_overdue || 0}</p></div>
- <div className="rounded-xl border border-slate-200 bg-white p-3"><p className="text-xs uppercase text-slate-500">Total</p><p className="text-xl font-bold text-slate-900">{kpi.total || 0}</p></div>
- </div>
+    return () => {
+      active = false;
+      objectUrls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [selectedTicket]);
 
- <Card className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-none sm:grid-cols-3">
- <div>
- <p className="text-xs uppercase text-slate-500">KPI respuesta inicial</p>
- <p className="text-lg font-semibold text-slate-900">{formatDurationMinutes(kpi.avg_response_minutes)}</p>
- <p className="text-xs text-slate-500">Creacion a primera respuesta TI</p>
- </div>
- <div>
- <p className="text-xs uppercase text-slate-500">KPI ciclo total</p>
- <p className="text-lg font-semibold text-slate-900">{formatDurationMinutes(kpi.avg_cycle_minutes)}</p>
- <p className="text-xs text-slate-500">Creacion a terminado</p>
- </div>
- <div>
- <p className="text-xs uppercase text-slate-500">KPI entrega TI</p>
- <p className="text-lg font-semibold text-slate-900">{formatDurationMinutes(kpi.avg_delivery_minutes)}</p>
- <p className="text-xs text-slate-500">En progreso a terminado</p>
- </div>
- </Card>
+  useEffect(() => {
+    if (!selectedTicketId) return;
+    if (inspectorTab === "historial" && !eventsByTicket[selectedTicketId]) {
+      listSupportTicketEvents(selectedTicketId)
+        .then((events) => setEventsByTicket((prev) => ({ ...prev, [selectedTicketId]: events })))
+        .catch((error) => showToast(error?.response?.data?.message || "No se pudieron cargar eventos", "error"));
+    }
+    if (inspectorTab === "comentarios" && !commentsByTicket[selectedTicketId]) {
+      listSupportTicketComments(selectedTicketId)
+        .then((comments) => setCommentsByTicket((prev) => ({ ...prev, [selectedTicketId]: comments })))
+        .catch((error) => showToast(error?.response?.data?.message || "No se pudieron cargar comentarios", "error"));
+    }
+  }, [selectedTicketId, inspectorTab, eventsByTicket, commentsByTicket, showToast]);
 
- <Card className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-none sm:grid-cols-3">
- <label className="text-sm text-slate-700">
- Estado
- <select
- value={filters.status}
- onChange={(e) => setFilters((prev) => ({ ...prev, status: e.target.value }))}
- className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
- >
- <option value="">Todos</option>
- {STATUS_OPTIONS.map((opt) => (
- <option key={opt.value} value={opt.value}>{opt.label}</option>
- ))}
- </select>
- </label>
+  const openInspector = (ticketId, tab = "detalle") => {
+    setInspectorTab(tab);
+    updateSearchParams({ ticketId });
+  };
 
- <label className="text-sm text-slate-700">
- Tipo
- <select
- value={filters.ticket_type}
- onChange={(e) => setFilters((prev) => ({ ...prev, ticket_type: e.target.value }))}
- className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
- >
- {TYPE_OPTIONS.map((opt) => (
- <option key={opt.value || "all"} value={opt.value}>{opt.label}</option>
- ))}
- </select>
- </label>
+  const closeInspector = () => {
+    updateSearchParams({ ticketId: null });
+  };
 
- <label className="text-sm text-slate-700">
- Buscar
- <input
- value={filters.q}
- onChange={(e) => setFilters((prev) => ({ ...prev, q: e.target.value }))}
- placeholder="Codigo, titulo o solicitante"
- className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
- />
- </label>
- </Card>
+  const handleAssignToMe = async (ticketId) => {
+    setBusyId(ticketId);
+    try {
+      await assignSupportTicketToMe(ticketId);
+      showToast("Ticket asignado", "success");
+      setEventsByTicket((prev) => {
+        const next = { ...prev };
+        delete next[ticketId];
+        return next;
+      });
+      await loadTickets();
+    } catch (error) {
+      showToast(error?.response?.data?.message || "No se pudo asignar", "error");
+    } finally {
+      setBusyId(null);
+    }
+  };
 
- <div className="space-y-3">
- {loading ? (
- <p className="text-sm text-slate-500">Cargando tickets...</p>
- ) : filteredTickets.length === 0 ? (
- <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-500">
- No hay tickets con los filtros seleccionados.
- </p>
- ) : (
- filteredTickets.map((ticket) => {
- const draft = commentDrafts[ticket.id] || { text: "", visibility: "internal" };
- return (
- <div key={ticket.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
- <div className="flex flex-wrap items-start justify-between gap-3">
- <div>
- <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{ticket.code}</p>
- <h3 className="text-base font-semibold text-slate-900">{ticket.title}</h3>
- <p className="text-xs capitalize text-slate-500">
- {toStatusLabel(ticket.ticket_type, "Sin tipo")} · prioridad {ticket.priority} · impacto {ticket.impact || "medio"} · urgencia {ticket.urgency || "medio"}
- </p>
- </div>
- <div className="flex flex-wrap items-center gap-2">
- <Button
- size="sm"
- variant="secondary"
- icon={FiUserCheck}
- onClick={() => handleAssignToMe(ticket.id)}
- disabled={busyId === ticket.id}
- >
- Asignarme
- </Button>
- <select
- value={ticket.status}
- disabled={busyId === ticket.id}
- onChange={(e) => handleStatusChange(ticket.id, e.target.value)}
- className="rounded-lg border border-slate-300 px-2 py-1 text-xs"
- >
- {getStatusOptionsForTicket(ticket.status).map((opt) => (
- <option key={opt.value} value={opt.value}>{opt.label}</option>
- ))}
- </select>
- </div>
- </div>
+  const applyStatusChange = async (ticketId, nextStatus, comment = "") => {
+    // Actualizacion optimista: mueve la tarjeta a su columna nueva de
+    // inmediato (relevante para el arrastre en el kanban, que si no se
+    // sentiria como si la tarjeta "rebotara" hasta que el servidor responda)
+    // y revierte si la llamada falla.
+    const previousTickets = tickets;
+    setTickets((prev) => prev.map((t) => (t.id === ticketId ? { ...t, status: nextStatus } : t)));
+    setBusyId(ticketId);
+    try {
+      await updateSupportTicketStatus(ticketId, { status: nextStatus, comment });
+      showToast("Estado actualizado", "success");
+      setEventsByTicket((prev) => {
+        const next = { ...prev };
+        delete next[ticketId];
+        return next;
+      });
+      await loadTickets();
+    } catch (error) {
+      setTickets(previousTickets);
+      showToast(error?.response?.data?.message || "No se pudo actualizar estado", "error");
+    } finally {
+      setBusyId(null);
+    }
+  };
 
- <p className="mt-2 text-sm text-slate-700">{ticket.description}</p>
+  const handleStatusChangeRequest = (ticketId, nextStatus) => {
+    if (nextStatus === "en_espera") {
+      setPendingStatusChange({ ticketId, nextStatus });
+      return;
+    }
+    applyStatusChange(ticketId, nextStatus);
+  };
 
- <div className="mt-3 grid grid-cols-1 gap-2 text-xs text-slate-600 sm:grid-cols-3">
- <p><span className="font-semibold">Solicitante:</span> {ticket.requester_name || ticket.requester_email}</p>
- <p><span className="font-semibold">Asignado TI:</span> {ticket.assigned_ti_name || "Sin asignar"}</p>
- <p><span className="font-semibold">Estado:</span> {toStatusLabel(ticket.status)}</p>
- </div>
+  const handleConfirmStatusChange = async (reason) => {
+    if (!pendingStatusChange) return;
+    const { ticketId, nextStatus } = pendingStatusChange;
+    setPendingStatusChange(null);
+    await applyStatusChange(ticketId, nextStatus, reason);
+  };
 
- <div className="mt-2 grid grid-cols-1 gap-2 text-xs text-slate-600 sm:grid-cols-3">
- <p><span className="font-semibold">Tiempo respuesta:</span> {formatDurationMinutes(ticket.response_minutes)}</p>
- <p><span className="font-semibold">Ciclo total:</span> {formatDurationMinutes(ticket.cycle_minutes)}</p>
- <p><span className="font-semibold">Entrega TI:</span> {formatDurationMinutes(ticket.delivery_minutes)}</p>
- </div>
+  const dndSensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 150, tolerance: 8 } })
+  );
 
- <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
- {ticket.sla_response_overdue && (
- <span className="rounded-full bg-amber-100 px-2 py-1 text-amber-700">SLA respuesta vencido</span>
- )}
- {ticket.sla_resolution_overdue && (
- <span className="rounded-full bg-rose-100 px-2 py-1 text-rose-700">SLA resolucion vencido</span>
- )}
- {!!ticket.comments_count && (
- <span className="rounded-full bg-slate-100 px-2 py-1 text-slate-600">Comentarios: {ticket.comments_count}</span>
- )}
- </div>
+  const handleKanbanDragEnd = (event) => {
+    const { active, over } = event;
+    if (!over) return;
+    const ticketId = Number(active.id);
+    const nextStatus = String(over.id);
+    const ticket = tickets.find((t) => t.id === ticketId);
+    if (!ticket) return;
+    const currentStatus = String(ticket.status || "").trim().toLowerCase();
+    if (currentStatus === nextStatus) return;
+    const allowed = ALLOWED_STATUS_TRANSITIONS[currentStatus];
+    if (!allowed || !allowed.has(nextStatus)) {
+      showToast("Esa transicion de estado no esta permitida", "warning");
+      return;
+    }
+    handleStatusChangeRequest(ticketId, nextStatus);
+  };
 
- <div className="mt-3 flex flex-wrap items-center gap-3">
- <Button
- size="sm"
- variant="ghost"
- onClick={() => handleToggleEvents(ticket.id)}
- disabled={busyId === ticket.id}
- >
- {eventsByTicket[ticket.id] ? "Ocultar historial" : "Ver historial"}
- </Button>
+  const getStatusOptionsForTicket = (currentStatus) => {
+    const normalizedCurrent = String(currentStatus || "").trim().toLowerCase();
+    const allowed = ALLOWED_STATUS_TRANSITIONS[normalizedCurrent];
+    if (!allowed) return STATUS_OPTIONS;
+    return STATUS_OPTIONS.filter((option) => option.value === normalizedCurrent || allowed.has(option.value));
+  };
 
- <Button
- size="sm"
- variant="ghost"
- icon={FiMessageSquare}
- onClick={() => handleToggleComments(ticket.id)}
- disabled={busyId === ticket.id}
- >
- {commentsByTicket[ticket.id] ? "Ocultar comentarios" : "Ver comentarios"}
- </Button>
- </div>
+  const handleCommentDraftChange = (ticketId, value) => {
+    setCommentDrafts((prev) => ({
+      ...prev,
+      [ticketId]: { text: value, visibility: prev[ticketId]?.visibility || "internal" },
+    }));
+  };
 
- {eventsByTicket[ticket.id] && (
- <div className="mt-2 space-y-1 rounded-lg border border-slate-200 bg-slate-50 p-2">
- {eventsByTicket[ticket.id].length === 0 ? (
- <p className="text-xs text-slate-500">Sin eventos registrados.</p>
- ) : (
- eventsByTicket[ticket.id].map((event) => (
- <p key={event.id} className="text-xs text-slate-600">
- <span className="font-semibold">{event.event_type}</span>
- {event.old_status || event.new_status
- ? ` (${toStatusLabel(event.old_status)} -> ${toStatusLabel(event.new_status)})`
- : ""}
- {" · "}
- {event.actor_name || "Sistema"}
- </p>
- ))
- )}
- </div>
- )}
+  const handleCommentVisibilityChange = (ticketId, value) => {
+    setCommentDrafts((prev) => ({
+      ...prev,
+      [ticketId]: { text: prev[ticketId]?.text || "", visibility: value },
+    }));
+  };
 
- {commentsByTicket[ticket.id] && (
- <div className="mt-2 space-y-2 rounded-lg border border-indigo-200 bg-indigo-50/40 p-3">
- <div className="max-h-44 space-y-1 overflow-y-auto">
- {commentsByTicket[ticket.id].length === 0 ? (
- <p className="text-xs text-slate-500">Sin comentarios.</p>
- ) : (
- commentsByTicket[ticket.id].map((comment) => (
- <div key={comment.id} className="rounded-md border border-slate-200 bg-white px-2 py-1">
- <p className="text-[11px] text-slate-500">
- <span className="font-semibold text-slate-700">{comment.author_name || comment.author_email || "Usuario"}</span>
- {" · "}{comment.visibility}
- </p>
- <p className="text-xs text-slate-700">{comment.message}</p>
- </div>
- ))
- )}
- </div>
+  const handleSubmitComment = async (ticketId) => {
+    const draft = commentDrafts[ticketId] || { text: "", visibility: "internal" };
+    if (!draft.text || draft.text.trim().length < 2) {
+      showToast("Comentario muy corto", "warning");
+      return;
+    }
 
- <div className="grid grid-cols-1 gap-2 sm:grid-cols-6">
- <select
- value={draft.visibility}
- onChange={(e) => handleCommentVisibility(ticket.id, e.target.value)}
- className="rounded-md border border-slate-300 px-2 py-1 text-xs sm:col-span-2"
- >
- <option value="internal">Interno TI</option>
- <option value="public">Publico</option>
- </select>
- <input
- value={draft.text}
- onChange={(e) => handleCommentDraft(ticket.id, e.target.value)}
- placeholder="Agregar comentario..."
- className="rounded-md border border-slate-300 px-2 py-1 text-xs sm:col-span-3"
- />
- <Button
- size="sm"
- variant="primary"
- disabled={busyId === ticket.id}
- onClick={() => handleSubmitComment(ticket.id)}
- >
- Publicar
- </Button>
- </div>
- </div>
- )}
- </div>
- );
- })
- )}
- </div>
- </div>
- );
+    setBusyId(ticketId);
+    try {
+      await addSupportTicketComment(ticketId, { message: draft.text, visibility: draft.visibility });
+      showToast("Comentario guardado", "success");
+      const comments = await listSupportTicketComments(ticketId);
+      setCommentsByTicket((prev) => ({ ...prev, [ticketId]: comments }));
+      setCommentDrafts((prev) => ({ ...prev, [ticketId]: { text: "", visibility: prev[ticketId]?.visibility || "internal" } }));
+      await loadTickets();
+    } catch (error) {
+      showToast(error?.response?.data?.message || "No se pudo guardar comentario", "error");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const combinedOpen = (kpi.abiertos || 0) + (kpi.triage || 0);
+  const combinedSlaOverdue = (kpi.response_overdue || 0) + (kpi.resolution_overdue || 0);
+  const myId = String(user?.id ?? "");
+  const mineActive = Boolean(myId) && filters.assigned_ti_user_id === myId;
+  const mineCount = tickets.filter(
+    (t) => myId && String(t.assigned_ti_user_id ?? "") === myId && !["resuelto", "cerrado"].includes(String(t.status || "").toLowerCase())
+  ).length;
+  const showEmpty = !loading && !loadError && tickets.length === 0;
+  const clearFilters = () => updateSearchParams({ ticket_type: null, priority: null, assigned_ti_user_id: null, q: null });
+
+  return (
+    <div className={`${WORKSPACE_PAGE_CLASS} mx-auto w-full max-w-[1600px] gap-5`}>
+      <PageHero
+        eyebrow="Workspace TI"
+        title="Tickets de soporte interno"
+        subtitle="Prioriza incidencias, revisa la evidencia fotográfica y conserva el hilo entre quien pide y TI. Arrastra una tarjeta para cambiar su estado."
+        icon={FiLifeBuoy}
+        accents={[FiCheckCircle, FiMessageSquare, FiClock]}
+        chips={[
+          !loading && combinedOpen > 0 ? { icon: FiInbox, label: `${combinedOpen} sin atender` } : null,
+          !loading && combinedSlaOverdue > 0 ? { icon: FiAlertTriangle, label: `${combinedSlaOverdue} fuera de plazo` } : null,
+        ]}
+        actions={
+          <>
+            {isJefeTi(user) ? (
+              <HeroButton icon={FiBarChart2} onClick={() => navigate("/dashboard/ti/workspace/reportes")}>Reportes y KPIs</HeroButton>
+            ) : null}
+            <HeroButton icon={FiLink} onClick={() => navigate("/dashboard/ti/casos-externos")}>Casos externos</HeroButton>
+            <HeroButton icon={FiRefreshCw} primary onClick={loadTickets} disabled={loading}>
+              {loading ? "Actualizando…" : "Actualizar"}
+            </HeroButton>
+          </>
+        }
+      />
+
+      {loadError ? (
+        <div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          No se pudieron cargar los tickets. Intenta con Actualizar.
+        </div>
+      ) : null}
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <KpiTile
+          index={0}
+          icon={FiZap}
+          tone="bg-blue-50 text-blue-600"
+          label="Te toca"
+          value={mineCount}
+          hint={mineActive ? "Mostrando solo los tuyos" : "Asignados a ti, sin cerrar"}
+          active={mineActive}
+          onClick={() => myId && updateSearchParams({ assigned_ti_user_id: mineActive ? null : myId })}
+        />
+        <KpiTile index={1} icon={FiInbox} tone="bg-amber-50 text-amber-600" label="Sin atender" value={combinedOpen} hint="Nuevos y en revisión" />
+        <KpiTile
+          index={2}
+          icon={FiAlertTriangle}
+          tone={combinedSlaOverdue > 0 ? "bg-rose-50 text-rose-600" : "bg-emerald-50 text-emerald-600"}
+          label="Fuera de plazo"
+          value={combinedSlaOverdue}
+          hint="Respuesta o resolución vencida"
+        />
+        <KpiTile index={3} icon={FiClock} tone="bg-sky-50 text-sky-600" label="Ciclo promedio" value={formatDurationMinutes(kpi.avg_cycle_minutes)} hint="De la creación al cierre técnico" />
+      </div>
+
+      {kpiDefinitions.length > 0 ? (
+        <SectionCard index={2} icon={FiBarChart2} tone="bg-indigo-50 text-indigo-600" title="Metas del servicio" subtitle="Indicadores propios configurados por la jefatura de TI">
+          <div className="flex flex-wrap gap-3 p-4">
+            {kpiDefinitions.map((def) => (
+              <TicketMetric
+                key={def.id}
+                label={def.name}
+                value={def.value === null || def.value === undefined ? "-" : def.value}
+                unit={def.unit}
+                tone={def.meets_goal === false ? "warning" : def.meets_goal === true ? "success" : "neutral"}
+                helper={def.goal_value !== null && def.goal_value !== undefined ? `Meta: ${def.goal_value} ${def.unit || ""}` : undefined}
+              />
+            ))}
+          </div>
+        </SectionCard>
+      ) : isJefeTi(user) ? (
+        <p className="rounded-2xl border border-sky-100 bg-sky-50/60 px-4 py-3 text-xs text-slate-600">
+          Aún no configuras KPIs propios.{" "}
+          <button type="button" className="font-semibold text-blue-700 underline" onClick={() => navigate("/dashboard/ti/workspace/reportes")}>
+            Configurar en Reportes y KPIs
+          </button>
+        </p>
+      ) : null}
+
+      <SectionCard
+        index={3}
+        icon={FiLayers}
+        tone="bg-blue-50 text-blue-600"
+        title="Tablero de tickets"
+        subtitle="Cada columna es un estado; suelta la tarjeta para cambiarlo"
+      >
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-5 py-3">
+          <div className="relative min-w-[220px] flex-1">
+            <FiSearch size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" aria-hidden="true" />
+            <input
+              value={filters.q}
+              onChange={(e) => updateSearchParams({ q: e.target.value })}
+              placeholder="Buscar por código, título o solicitante"
+              aria-label="Buscar tickets"
+              className="min-h-[36px] w-full rounded-full border border-slate-200 bg-white py-1.5 pl-8 pr-3 text-sm text-slate-800 outline-none transition focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+            />
+          </div>
+          <ChipSelect aria-label="Filtrar por tipo" value={filters.ticket_type} onChange={(value) => updateSearchParams({ ticket_type: value })} options={TYPE_OPTIONS} />
+          <ChipSelect aria-label="Filtrar por prioridad" value={filters.priority} onChange={(value) => updateSearchParams({ priority: value })} options={PRIORITY_OPTIONS} />
+          <ChipSelect
+            aria-label="Filtrar por técnico asignado"
+            value={filters.assigned_ti_user_id}
+            onChange={(value) => updateSearchParams({ assigned_ti_user_id: value })}
+            options={[{ value: "", label: "Todos los técnicos" }, ...technicianOptions]}
+          />
+          {hasActiveFilters ? (
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 active:scale-[0.97]"
+            >
+              <FiX size={12} /> Quitar filtros
+            </button>
+          ) : null}
+        </div>
+
+        <div className="p-4">
+          {loading ? (
+            <div className="flex gap-3 overflow-hidden" aria-busy="true">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="w-[280px] shrink-0 space-y-2">
+                  <div className="h-4 w-24 animate-pulse rounded bg-slate-100" />
+                  <div className="h-28 animate-pulse rounded-2xl bg-slate-100" />
+                  <div className="h-28 animate-pulse rounded-2xl bg-slate-100" />
+                </div>
+              ))}
+            </div>
+          ) : showEmpty ? (
+            <EmptyIllustrated
+              icon={hasActiveFilters ? FiSearch : FiCheckCircle}
+              accents={[FiLifeBuoy]}
+              tone={hasActiveFilters ? "slate" : "emerald"}
+              title={hasActiveFilters ? "Ningún ticket coincide" : "No hay tickets por ahora"}
+              description={hasActiveFilters ? "Quita los filtros para ver todos los tickets." : "Cuando alguien pida soporte, aparecerá aquí en la columna Abierto."}
+              action={hasActiveFilters ? <HeroButton icon={FiX} onClick={clearFilters}>Quitar filtros</HeroButton> : null}
+            />
+          ) : (
+            <DndContext sensors={dndSensors} onDragEnd={handleKanbanDragEnd}>
+              <TicketKanbanBoard columns={kanbanColumns} selectedId={selectedTicketId} onSelectTicket={openInspector} />
+            </DndContext>
+          )}
+        </div>
+      </SectionCard>
+
+      <TicketInspector
+        ticket={selectedTicket}
+        open={Boolean(selectedTicket)}
+        activeTab={inspectorTab}
+        onTabChange={setInspectorTab}
+        onClose={closeInspector}
+        statusOptions={selectedTicket ? getStatusOptionsForTicket(selectedTicket.status) : []}
+        onStatusChange={(nextStatus) => selectedTicket && handleStatusChangeRequest(selectedTicket.id, nextStatus)}
+        busy={busyId === selectedTicket?.id}
+        onAssignToMe={() => selectedTicket && handleAssignToMe(selectedTicket.id)}
+        events={selectedTicketId ? eventsByTicket[selectedTicketId] || [] : []}
+        eventsLoading={inspectorTab === "historial" && selectedTicketId && !eventsByTicket[selectedTicketId]}
+        comments={selectedTicketId ? commentsByTicket[selectedTicketId] || [] : []}
+        commentsLoading={inspectorTab === "comentarios" && selectedTicketId && !commentsByTicket[selectedTicketId]}
+        commentDraft={selectedTicketId ? commentDrafts[selectedTicketId] || { text: "", visibility: "internal" } : { text: "", visibility: "internal" }}
+        onCommentDraftChange={(value) => selectedTicketId && handleCommentDraftChange(selectedTicketId, value)}
+        onCommentVisibilityChange={(value) => selectedTicketId && handleCommentVisibilityChange(selectedTicketId, value)}
+        onSubmitComment={() => selectedTicketId && handleSubmitComment(selectedTicketId)}
+        evidencePreviewUrls={evidencePreviewUrls}
+        evidenceLoading={evidenceLoading}
+        evidenceError={evidenceError}
+      />
+
+      <TicketStatusChangeModal
+        open={Boolean(pendingStatusChange)}
+        ticketCode={tickets.find((t) => t.id === pendingStatusChange?.ticketId)?.code}
+        nextStatus={pendingStatusChange?.nextStatus}
+        onCancel={() => setPendingStatusChange(null)}
+        onConfirm={handleConfirmStatusChange}
+        submitting={busyId === pendingStatusChange?.ticketId}
+      />
+    </div>
+  );
 };
 
 export default TicketsWorkspace;

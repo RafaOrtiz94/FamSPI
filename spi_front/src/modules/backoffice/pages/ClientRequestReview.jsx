@@ -10,6 +10,7 @@ import {
  updateClientRequestQualityChecklist,
 } from "../../../core/api/requestsApi";
 import Button from "../../../core/ui/components/Button";
+import ReasonModal from "../../../core/ui/components/ReasonModal";
 import { useAuth } from "../../../core/auth/AuthContext";
 
 const fieldLabels = {
@@ -79,9 +80,14 @@ const formatValue = (value) => {
  return value.toString();
 };
 
-const ClientRequestReview = () => {
- const { id } = useParams();
+// Modo embebido: Gestion de clientes la abre dentro de su pestaña Solicitudes (requestId + onClose).
+// Sin props sigue funcionando como pagina (ruta con :id) para no romper enlaces antiguos.
+const ClientRequestReview = ({ requestId = null, onClose = null }) => {
+ const params = useParams();
+ const id = requestId ?? params.id;
+ const embedded = Boolean(onClose);
  const navigate = useNavigate();
+ const [rejecting, setRejecting] = useState(false);
  const { showToast, showLoader, hideLoader } = useUI();
  const { user } = useAuth();
  const { data, loading, execute: fetchRequest } = useApi(getClientRequestById, {
@@ -100,6 +106,7 @@ const ClientRequestReview = () => {
  const refresh = () => fetchRequestRef.current(id);
  useEffect(() => {
  refresh();
+ // eslint-disable-next-line react-hooks/exhaustive-deps
  }, [id]);
 
  useScopedAutoUpdate(
@@ -114,9 +121,10 @@ const ClientRequestReview = () => {
  const payload = requestDetail?.payload || requestDetail?.data || requestDetail;
  const attachments = Array.isArray(requestDetail.attachments) ? requestDetail.attachments : [];
  const qualityChecklist = requestDetail?.quality_checklist || { enabled: false, items: [], summary: {} };
- const normalizedRole = String(user?.role || "").toLowerCase();
- const canQualityReview = ["calidad", "jefe_calidad"].includes(normalizedRole);
- const canBackofficeProcess = normalizedRole === "backoffice_comercial";
+ // extra_roles: capacidades puntuales sin cambiar el rol (migración 276), igual que el backend.
+ const userRoles = [user?.role, ...(Array.isArray(user?.extra_roles) ? user.extra_roles : [])].map((r) => String(r || "").toLowerCase());
+ const canQualityReview = userRoles.some((r) => ["calidad", "jefe_calidad"].includes(r));
+ const canBackofficeProcess = userRoles.some((r) => ["backoffice_comercial", "admin", "administrador"].includes(r));
  const isSubDistributor = String(requestDetail?.client_type || "").toLowerCase() === "sub_distribuidor";
  const qualitySummary = qualityChecklist?.summary || {};
  const approveBlockedByQuality = isSubDistributor && !qualitySummary.can_backoffice_approve;
@@ -138,19 +146,15 @@ const ClientRequestReview = () => {
  setChecklistDraft(nextDraft);
  }, [requestDetail?.id, qualityChecklist?.items]);
 
- const handleProcess = async (action) => {
- let reason;
- if (action === "reject") {
- reason = window.prompt("Motivo del rechazo");
- if (reason === null) return;
- }
-
+ const handleProcess = async (action, reason) => {
  setProcessing(action);
  showLoader(action === "approve" ? "Aprobando solicitud de cliente..." : "Rechazando solicitud de cliente...");
  try {
  await processClientRequest(id, action, reason);
  showToast(action === "approve" ? "Solicitud aprobada" : "Solicitud rechazada", "success");
- navigate("/dashboard/backoffice/client-requests");
+ setRejecting(false);
+ if (embedded) onClose(true);
+ else navigate("/dashboard/comercial/clientes?tab=solicitudes");
  } catch (error) {
  console.error(error);
  showToast("No se pudo procesar la solicitud", "error");
@@ -362,7 +366,7 @@ const ClientRequestReview = () => {
  )}
  </div>
  {item.validated_at && (
- <p className="mt-2 text-[11px] text-gray-500">
+ <p className="mt-2 text-xs text-gray-500">
  Última validación: {new Date(item.validated_at).toLocaleString()} por {item.validated_by_email || "calidad"}
  </p>
  )}
@@ -375,14 +379,14 @@ const ClientRequestReview = () => {
  };
 
  return (
- <div className="p-6 space-y-6">
+ <div className={embedded ? "space-y-6" : "p-6 space-y-6"}>
  <div className="flex flex-wrap items-center justify-between gap-3">
  <div className="flex items-center gap-2">
  <button
- onClick={() => navigate(-1)}
+ onClick={() => (embedded ? onClose(false) : navigate(-1))}
  className="text-sm text-blue-600 hover:text-blue-800 flex items-center gap-2"
  >
- <FiArrowLeft /> Volver
+ <FiArrowLeft /> {embedded ? "Volver al listado" : "Volver"}
  </button>
  <h1 className="text-2xl font-bold text-gray-900">Revisión de solicitud #{id}</h1>
  </div>
@@ -411,7 +415,7 @@ const ClientRequestReview = () => {
  variant="danger"
  leftIcon={<FiX />}
  loading={processing === "reject"}
- onClick={() => handleProcess("reject")}
+ onClick={() => setRejecting(true)}
  >
  Rechazar
  </Button>
@@ -485,7 +489,7 @@ const ClientRequestReview = () => {
  key={key}
  className="rounded-xl border border-gray-100 bg-gray-50 px-3 py-2 text-sm leading-snug text-gray-800"
  >
- <p className="text-[10px] font-semibold uppercase tracking-wide text-gray-500">
+ <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
  {fieldLabels[key] || key.replace(/_/g, " ")}
  </p>
  <p className="mt-1 break-words">{formatValue(value)}</p>
@@ -493,6 +497,20 @@ const ClientRequestReview = () => {
  ))}
  </div>
  </section>
+
+ <ReasonModal
+ open={rejecting}
+ title="Rechazar solicitud de cliente"
+ description="Cuéntale al asesor por qué se rechaza: verá este motivo en el estado de su solicitud."
+ placeholder="Ej. El RUC no coincide con el certificado adjunto"
+ minLength={3}
+ confirmLabel="Rechazar solicitud"
+ busyLabel="Rechazando…"
+ destructive
+ busy={processing === "reject"}
+ onCancel={() => setRejecting(false)}
+ onConfirm={(reason) => handleProcess("reject", reason)}
+ />
  </div>
  );
 };

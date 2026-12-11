@@ -137,6 +137,44 @@ export const cancelRequest = async (id) => {
  return response.data?.result || response.data;
 };
 
+/** Registrar resultado F.ST-07 de una inspección independiente */
+export const processCreditRequestDecision = async (id, action, payload = {}) => {
+ const response = await api.post(`/requests/${id}/credit-decision`, {
+ action,
+ payload,
+ });
+ return response.data?.data || response.data;
+};
+
+// Resultado F.ST-07: si trae documento firmado (payload.file) viaja como multipart.
+export const toInspectionResultBody = (payload = {}) => {
+ if (!payload.file) return [payload];
+ const data = new FormData();
+ Object.entries(payload).forEach(([key, value]) => {
+  if (value !== undefined && value !== null && value !== "") data.append(key, value);
+ });
+ return [data, { headers: { "Content-Type": "multipart/form-data" } }];
+};
+
+export const registerInspectionResult = async (id, payload = {}) => {
+ const response = await api.post(`/requests/${id}/inspection-result`, ...toInspectionResultBody(payload));
+ return response.data;
+};
+
+// F.ST-07 firmado por el cliente (cierra la inspección conforme). source: bc | independientes | public | private.
+const SIGNED_FST07_URL = {
+ bc: (id) => `/business-case/${id}/inspection-request/signed`,
+ independientes: (id) => `/requests/${id}/inspection-signed`,
+ public: (id) => `/equipment-purchases/${id}/site-inspection/signed`,
+ private: (id) => `/private-purchases/${id}/site-inspection/signed`,
+};
+export const uploadSignedFst07 = async (source, id, file) => {
+ const data = new FormData();
+ data.append("file", file);
+ const response = await api.post(SIGNED_FST07_URL[source](id), data, { headers: { "Content-Type": "multipart/form-data" } });
+ return response.data;
+};
+
 /** Crear solicitud de nuevo cliente */
 export const createClientRequest = async (formData = {}, files = {}) => {
  const data = new FormData();
@@ -157,6 +195,14 @@ export const createClientRequest = async (formData = {}, files = {}) => {
  headers: { "Content-Type": "multipart/form-data" },
  });
 
+ return response.data?.data || response.data;
+};
+
+// { exists, id, status, name, message }
+export const checkClientRuc = async (ruc, excludeId) => {
+ const response = await api.get("/requests/new-client/check-ruc", {
+ params: { ruc, exclude_id: excludeId || undefined },
+ });
  return response.data?.data || response.data;
 };
 

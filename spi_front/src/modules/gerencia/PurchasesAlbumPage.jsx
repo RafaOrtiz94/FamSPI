@@ -1,728 +1,390 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { FiSearch, FiFileText, FiChevronRight, FiPackage, FiClipboard } from "react-icons/fi";
-import { DashboardLayout, DashboardHeader } from "../../core/ui/layouts/DashboardLayout";
-import Card from "../../core/ui/components/Card";
-import Button from "../../core/ui/components/Button";
+import { useNavigate } from "react-router-dom";
+import { motion, useReducedMotion } from "framer-motion";
+import {
+  FiArrowRight, FiCheckCircle, FiClipboard, FiClock, FiExternalLink, FiFileText, FiLayers,
+  FiPackage, FiPenTool, FiRefreshCw, FiSearch, FiShoppingCart, FiTruck, FiX, FiXCircle,
+} from "react-icons/fi";
+import { DashboardLayout } from "../../core/ui/layouts/DashboardLayout";
 import Modal from "../../core/ui/components/Modal";
-import Input from "../../core/ui/components/Input";
-import Select from "../../core/ui/components/Select";
-import { formatDateTimeEC } from "../../core/utils/dateUtils";
-import { listPrivatePurchases, getPrivatePurchaseById, getPrivatePurchaseDocuments, getPrivatePurchaseTimeline, uploadPrivatePurchaseContract } from "../../core/api/privatePurchasesApi";
-import { listEquipmentPurchases, getEquipmentPurchaseById } from "../../core/api/equipmentPurchasesApi";
-import { PRIVATE_PURCHASE_STATUS_DEFINITIONS } from "../shared/constants/privatePurchaseConstants";
+import { AnimatedTabs, EmptyIllustrated, HeroButton, KpiTile, PageHero, SectionCard, fadeUp } from "../../core/ui/components/PageKit";
+import { useUI } from "../../core/ui/useUI";
+import { listPrivatePurchases, registerPrivatePurchaseManagerContractDecision } from "../../core/api/privatePurchasesApi";
+import { listEquipmentPurchases } from "../../core/api/equipmentPurchasesApi";
+import { getGerenciaHome } from "../../core/api/dashboardApi";
 import { subscribeToPurchaseUpdates } from "../../core/services/purchaseEvents";
 import { subscribeToPrivatePurchaseUpdates } from "../../core/services/privatePurchaseEvents";
-import { useUI } from "../../core/ui/useUI";
-import { useAuth } from "../../core/auth/useAuth";
+import { getPurchaseStatusLabel } from "../shared/purchases-workspace/purchaseStatusLabels";
 
-const privateStatusMap = PRIVATE_PURCHASE_STATUS_DEFINITIONS.reduce((acc, item) => {
- acc[item.value] = item;
- return acc;
-}, {});
-
-const formatDate = (value) => formatDateTimeEC(value, "Sin fecha");
-const getSnapshotSources = (snapshot) => [
- snapshot,
- snapshot?.client_data,
- snapshot?.client_request,
- snapshot?.client,
- snapshot?.data,
-];
-const resolveSnapshotValue = (snapshot, keys = []) => {
- const sources = getSnapshotSources(snapshot);
- for (const key of keys) {
- for (const source of sources) {
- const value = source?.[key];
- if (value !== undefined && value !== null && String(value).trim() !== "") {
- return value;
- }
- }
- }
- return "";
-};
-const resolvePrivateClientName = (item = {}) => {
- if (!item) return "Cliente";
- if (item.client_name) return item.client_name;
- if (item.client_business_name) return item.client_business_name;
- const snapshot = item.client_snapshot || {};
- const resolved = resolveSnapshotValue(snapshot, [
- "commercial_name",
- "legal_person_business_name",
- "business_name",
- "client_name",
- "name",
- "fullname",
- ]);
- return resolved || "Cliente";
-};
-const DOC_LABELS = {
- PROFORMA: "Proforma",
- PROFORMA_FIRMADA: "Proforma firmada",
- CONTRATO: "Contrato",
- PROCESO: "Documento de proceso",
- OFFER: "Oferta",
- SIGNED_OFFER: "Oferta firmada",
- CONTRACT_DRAFT: "Contrato borrador",
- CONTRACT_CLIENT_SIGNED: "Contrato firmado cliente",
- CONTRACT_SIGNED: "Contrato firmado gerencia",
- INSPECTION_ACT: "Acta inspeccion",
- DELIVERY_ACT_DRAFT: "Acta entrega borrador",
- DELIVERY_ACT_LOGISTICS_SIGNED: "Acta entrega (logistica)",
- DELIVERY_ACT: "Acta entrega final",
- COMODATO: "Comodato",
- AVAILABILITY_EMAIL: "Disponibilidad (correo)",
- RESERVATION_EMAIL: "Reserva (correo)",
- RESERVATION_EVENT: "Evento de reserva",
- DELIVERY_GUIDE: "Guia de despacho",
- CLIENT_ID: "Cedula / ID",
- RUC: "RUC",
- OPERATING_PERMIT: "Permiso de funcionamiento",
- LEGAL_REP_APPOINTMENT: "Nombramiento representante",
- APPROVAL_LETTER: "Carta de aprobacion",
- LOPDP_RECORD: "Registro LOPDP",
- LOPDP_EVIDENCE: "Evidencia LOPDP",
-};
+/*
+ * Contratos y compras de Gerencia General (skill diseno-ui-spi, esqueleto B).
+ * Lo que gerencia decide aquí: aprobar/rechazar contratos de compra privada (gerencia-decision)
+ * y ver qué proformas esperan su firma. El resto es el álbum de compras, que abre el expediente.
+ * Antes la página subía el "contrato firmado por gerencia" a submit-contract (endpoint del
+ * borrador del backoffice), que en el flujo actual siempre falla, y no permitía aprobar.
+ */
 
 const OFFER_KIND_LABELS = {
- venta: "Venta directa",
- alquiler: "Alquiler",
- alquiler_transferencia_dominio: "Alquiler con transferencia de dominio",
- alquiler_con_transferencia_de_dominio: "Alquiler con transferencia de dominio",
- prestamo: "Alquiler",
- comodato: "Comodato",
- direct_purchase: "Venta directa",
- rental: "Alquiler",
+  venta: "Venta directa",
+  alquiler: "Alquiler",
+  alquiler_transferencia_dominio: "Alquiler con transferencia de dominio",
+  alquiler_con_transferencia_de_dominio: "Alquiler con transferencia de dominio",
+  prestamo: "Alquiler",
+  comodato: "Comodato",
+};
+const offerKindLabel = (value) => OFFER_KIND_LABELS[String(value || "").toLowerCase()] || "Venta directa";
+
+const PRIVATE_DONE = new Set(["delivered_signed", "completed"]);
+const PRIVATE_CLOSED = new Set(["rejected", "cancelled"]);
+const PUBLIC_DONE = new Set(["delivered_signed", "completed"]);
+const PUBLIC_CLOSED = new Set(["rejected", "cancelled", "no_stock"]);
+
+const driveLink = (fileId) => (fileId ? `https://drive.google.com/file/d/${fileId}/view` : null);
+const privatePath = (id) => `/dashboard/purchases/workspace?tab=private&requestId=${id}&requestType=private`;
+const publicPath = (id) => `/dashboard/purchases/workspace?tab=public&requestId=${id}&requestType=public`;
+
+const clientName = (item) => {
+  const s = item?.client_snapshot || {};
+  return item?.client_name || s.commercial_name || s.legal_person_business_name || s.name || "Cliente";
+};
+const dateLabel = (value) => {
+  if (!value) return "Sin fecha";
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? "Sin fecha" : d.toLocaleDateString("es-EC", { day: "2-digit", month: "short", year: "numeric" });
+};
+const daysSince = (value) => {
+  if (!value) return null;
+  const diff = Date.now() - new Date(value).getTime();
+  return Number.isNaN(diff) ? null : Math.max(0, Math.floor(diff / 86400000));
 };
 
-const resolveOfferKindLabel = (value) => {
- const key = String(value || "").toLowerCase();
- return OFFER_KIND_LABELS[key] || value || "N/A";
+const upsert = (list, request) => {
+  const next = Array.isArray(list) ? [...list] : [];
+  const idx = next.findIndex((item) => item.id === request.id);
+  if (idx >= 0) next[idx] = request; else next.unshift(request);
+  return next;
 };
 
-const resolvePublicClientName = (item) => {
- const safe = item || {};
- return safe.client_name || safe.client_business_name || "Cliente";
-};
+const DocLink = ({ href, label }) => (href ? (
+  <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-sky-200 hover:text-blue-700">
+    <FiFileText size={12} /> {label} <FiExternalLink size={11} />
+  </a>
+) : null);
 
-const resolvePublicAvailabilityActor = (item) => {
- const safe = item || {};
- return safe.assigned_to_name || safe.assigned_to_email || safe.created_by_email || "ACP";
-};
+function Milestones({ steps }) {
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {steps.map((step) => (
+        <span key={step.label} className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${step.done ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>
+          {step.done ? <FiCheckCircle size={10} /> : <FiClock size={10} />} {step.label}
+        </span>
+      ))}
+    </div>
+  );
+}
 
-const resolvePublicProviderActor = (item) => {
- const safe = item || {};
- return safe.provider_email || "Proveedor";
-};
+export default function PurchasesAlbumPage() {
+  const navigate = useNavigate();
+  const reduce = useReducedMotion();
+  const { showToast } = useUI();
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [privatePurchases, setPrivatePurchases] = useState([]);
+  const [publicPurchases, setPublicPurchases] = useState([]);
+  const [proformas, setProformas] = useState({ count: 0, items: [] });
+  const [view, setView] = useState("contracts");
+  const [kind, setKind] = useState("all");
+  const [search, setSearch] = useState("");
+  const [deciding, setDeciding] = useState(null); // { purchase, decision }
+  const [reason, setReason] = useState("");
+  const [saving, setSaving] = useState(false);
 
-const PurchasesAlbumPage = () => {
- const { showToast } = useUI();
- const { user } = useAuth();
- const normalizedRole = (user?.role || user?.role_name || user?.scope || "").toLowerCase();
- const isGerenciaGeneral = normalizedRole.includes("gerencia_general");
- const [activeTab, setActiveTab] = useState("private");
- const [loading, setLoading] = useState(true);
- const [search, setSearch] = useState("");
- const [statusFilter, setStatusFilter] = useState("all");
- const [privatePurchases, setPrivatePurchases] = useState([]);
- const [publicPurchases, setPublicPurchases] = useState([]);
- const [detailOpen, setDetailOpen] = useState(false);
- const [detailData, setDetailData] = useState(null);
- const [detailDocs, setDetailDocs] = useState([]);
- const [detailTimeline, setDetailTimeline] = useState([]);
- const [detailLoading, setDetailLoading] = useState(false);
- const [contractUpload, setContractUpload] = useState({
- file: null,
- notes: "",
- loading: false,
- });
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const [privateData, publicData, home] = await Promise.all([
+        listPrivatePurchases(),
+        listEquipmentPurchases(),
+        getGerenciaHome({ items: 50 }).catch(() => null),
+      ]);
+      setPrivatePurchases((privateData || []).filter(Boolean));
+      setPublicPurchases((publicData || []).filter(Boolean));
+      const proformaAction = (home?.actions || []).find((a) => a.key === "proformas");
+      setProformas(proformaAction || { count: 0, items: [] });
+    } catch {
+      setError("No se pudieron cargar las compras. Intenta con «Actualizar».");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
- const loadData = async () => {
- setLoading(true);
- try {
- const [privateData, publicData] = await Promise.all([
- listPrivatePurchases(),
- listEquipmentPurchases(),
- ]);
- setPrivatePurchases((privateData || []).filter(Boolean));
- setPublicPurchases((publicData || []).filter(Boolean));
- } finally {
- setLoading(false);
- }
- };
+  useEffect(() => { load(); }, [load]);
 
- useEffect(() => {
- loadData();
- }, []);
+  useEffect(() => {
+    const offPublic = subscribeToPurchaseUpdates(({ request }) => request && setPublicPurchases((prev) => upsert(prev, request)));
+    const offPrivate = subscribeToPrivatePurchaseUpdates(({ request }) => request && setPrivatePurchases((prev) => upsert(prev, request)));
+    return () => { offPublic?.(); offPrivate?.(); };
+  }, []);
 
- useEffect(() => {
- const unsubscribePublic = subscribeToPurchaseUpdates(({ request }) => {
- if (!request) return;
- setPublicPurchases((prev) => {
- const list = Array.isArray(prev) ? [...prev] : [];
- const idx = list.findIndex((item) => item.id === request.id);
- if (idx >= 0) {
- list[idx] = request;
- } else {
- list.unshift(request);
- }
- return list;
- });
- });
+  const contracts = useMemo(
+    () => privatePurchases
+      .filter((p) => p.status === "pending_contract_approval" && !p.manager_contract_decision)
+      .sort((a, b) => new Date(a.updated_at) - new Date(b.updated_at)),
+    [privatePurchases],
+  );
 
- const unsubscribePrivate = subscribeToPrivatePurchaseUpdates(({ request }) => {
- if (!request) return;
- setPrivatePurchases((prev) => {
- const list = Array.isArray(prev) ? [...prev] : [];
- const idx = list.findIndex((item) => item.id === request.id);
- if (idx >= 0) {
- list[idx] = request;
- } else {
- list.unshift(request);
- }
- return list;
- });
- });
+  const album = useMemo(() => {
+    const rows = [
+      ...privatePurchases.map((p) => ({
+        key: `private-${p.id}`, kind: "private", id: p.id, label: clientName(p), status: p.status,
+        // Aprobado por gerencia: el status no cambia hasta que ACP sube el contrato firmado.
+        statusLabel: p.status === "pending_contract_approval" && p.manager_contract_decision === "approved" ? "Contrato aprobado · ACP sube el firmado" : null,
+        subtitle: offerKindLabel(p.offer_kind), updated_at: p.updated_at || p.created_at, created_at: p.created_at,
+        done: PRIVATE_DONE.has(p.status), closed: PRIVATE_CLOSED.has(p.status), path: privatePath(p.id),
+        steps: [
+          { label: "Disponibilidad", done: Boolean(p.provider_response_at) },
+          { label: "Oferta firmada", done: Boolean(p.offer_signed_document_id) },
+          { label: "Contrato", done: Boolean(p.contract_signed_document_id) },
+          { label: "Entrega", done: PRIVATE_DONE.has(p.status) },
+        ],
+      })),
+      ...publicPurchases.map((p) => ({
+        key: `public-${p.id}`, kind: "public", id: p.id, label: clientName(p), status: p.status,
+        subtitle: "Compra pública", updated_at: p.updated_at || p.created_at, created_at: p.created_at,
+        done: PUBLIC_DONE.has(p.status), closed: PUBLIC_CLOSED.has(p.status), path: publicPath(p.id),
+        steps: [
+          { label: "Disponibilidad", done: Boolean(p.provider_response_at) },
+          { label: "Proforma firmada", done: Boolean(p.signed_proforma_uploaded_at) },
+          { label: "Contrato", done: Boolean(p.contract_uploaded_at) },
+          { label: "Entrega", done: PUBLIC_DONE.has(p.status) },
+        ],
+      })),
+    ];
+    return rows.sort((a, b) => new Date(b.updated_at) - new Date(a.updated_at));
+  }, [privatePurchases, publicPurchases]);
 
- return () => {
- unsubscribePublic?.();
- unsubscribePrivate?.();
- };
- }, []);
+  const activeCount = album.filter((r) => !r.done && !r.closed).length;
+  const doneCount = album.filter((r) => r.done).length;
 
- const filteredPrivate = useMemo(() => {
- return privatePurchases.filter((item) => {
- const clientName = resolvePrivateClientName(item);
- const matchSearch = !search
- || String(clientName || "")
- .toLowerCase()
- .includes(search.toLowerCase());
- const matchStatus = statusFilter === "all" || item.status === statusFilter;
- return matchSearch && matchStatus;
- });
- }, [privatePurchases, search, statusFilter]);
+  const visibleAlbum = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return album
+      .filter((r) => (view === "active" ? !r.done && !r.closed : view === "done" ? r.done : true))
+      .filter((r) => kind === "all" || r.kind === kind)
+      .filter((r) => !q || r.label.toLowerCase().includes(q));
+  }, [album, view, kind, search]);
 
- const filteredPublic = useMemo(() => {
- return publicPurchases.filter((item) => {
- const matchSearch = !search
- || String(item.client_name || item.client_business_name || "")
- .toLowerCase()
- .includes(search.toLowerCase());
- return matchSearch;
- });
- }, [publicPurchases, search]);
+  const openDecision = (purchase, decision) => { setDeciding({ purchase, decision }); setReason(""); };
 
- const loadPrivateDetail = useCallback(async (id) => {
- const [detail, docs, timeline] = await Promise.all([
- getPrivatePurchaseById(id),
- getPrivatePurchaseDocuments(id),
- getPrivatePurchaseTimeline(id),
- ]);
- setDetailData({ type: "private", ...detail });
- setDetailDocs(docs || []);
- setDetailTimeline(timeline?.events || []);
- }, []);
+  const confirmDecision = async () => {
+    if (!deciding) return;
+    if (deciding.decision === "rejected" && !reason.trim()) return;
+    setSaving(true);
+    try {
+      await registerPrivatePurchaseManagerContractDecision(deciding.purchase.id, { decision: deciding.decision, reason: reason.trim() });
+      showToast(deciding.decision === "approved" ? "Contrato aprobado. ACP ya puede subir el firmado." : "Contrato rechazado. Se avisó al equipo.", "success");
+      setDeciding(null);
+      await load();
+    } catch (requestError) {
+      showToast(requestError?.response?.data?.message || requestError?.message || "No se pudo registrar la decisión", "error");
+    } finally {
+      setSaving(false);
+    }
+  };
 
- const openPrivateDetail = async (id) => {
- setDetailLoading(true);
- setDetailOpen(true);
- try {
- await loadPrivateDetail(id);
- } finally {
- setDetailLoading(false);
- }
- };
+  return (
+    <DashboardLayout includeWidgets={false}>
+      <div className="flex flex-col gap-5">
+        <PageHero
+          eyebrow="Gerencia General"
+          title="Contratos y compras"
+          subtitle="Aprueba los contratos firmados por los clientes, revisa las proformas que esperan tu firma y sigue el avance de cada compra."
+          icon={FiLayers}
+          accents={[FiPenTool, FiCheckCircle, FiTruck]}
+          chips={[
+            contracts.length ? { label: `${contracts.length} contrato${contracts.length === 1 ? "" : "s"} por aprobar`, icon: FiFileText } : null,
+            proformas.count ? { label: `${proformas.count} proforma${proformas.count === 1 ? "" : "s"} por firmar`, icon: FiPenTool } : null,
+          ]}
+          actions={<HeroButton icon={FiRefreshCw} onClick={load} disabled={loading}>{loading ? "Actualizando…" : "Actualizar"}</HeroButton>}
+        />
 
- const openPublicDetail = async (id) => {
- setDetailLoading(true);
- setDetailOpen(true);
- try {
- const detail = await getEquipmentPurchaseById(id);
- setDetailData({ type: "public", ...detail });
- setDetailDocs([
- detail?.proforma_file_link && { doc_type: "PROFORMA", link: detail.proforma_file_link },
- detail?.signed_proforma_file_link && { doc_type: "PROFORMA_FIRMADA", link: detail.signed_proforma_file_link },
- detail?.contract_file_link && { doc_type: "CONTRATO", link: detail.contract_file_link },
- detail?.process_doc_link && { doc_type: "PROCESO", link: detail.process_doc_link },
- ].filter(Boolean));
- setDetailTimeline([]);
- } finally {
- setDetailLoading(false);
- }
- };
+        {error && <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</div>}
 
- const renderPrivateCard = (item) => {
- const statusInfo = privateStatusMap[item.status] || {};
- const clientName = resolvePrivateClientName(item);
- const availabilityActor =
- item.provider_response?.actor?.name ||
- item.provider_response?.actor?.email ||
- "ACP";
- return (
- <Card key={`private-${item.id}`} className="p-5 flex flex-col gap-4 bg-white border border-gray-100 shadow-sm hover:shadow-lg hover:-translate-y-0.5 transition-all duration-300">
- <div className="flex items-start justify-between gap-3">
- <div className="min-w-0">
- <p className="text-lg font-semibold text-gray-900 truncate">{clientName}</p>
- <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-gray-500">
- <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">#{item.id}</span>
- <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
- {resolveOfferKindLabel(item.offer_kind)}
- </span>
- </div>
- </div>
- <span className="text-[11px] px-2.5 py-1 rounded-full bg-amber-100 text-amber-700 whitespace-nowrap">
- {statusInfo.label || item.status || "Sin estado"}
- </span>
- </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <KpiTile index={0} icon={FiFileText} tone="bg-blue-50 text-blue-600" label="Contratos por aprobar" value={contracts.length} hint="Te toca decidir" active={view === "contracts"} onClick={() => setView("contracts")} />
+          <KpiTile index={1} icon={FiPenTool} tone="bg-indigo-50 text-indigo-600" label="Proformas por firmar" value={proformas.count || 0} hint="Habilitan el contrato" active={view === "proformas"} onClick={() => setView("proformas")} />
+          <KpiTile index={2} icon={FiShoppingCart} tone="bg-sky-50 text-sky-600" label="Compras en curso" value={activeCount} hint="Públicas y privadas" active={view === "active"} onClick={() => setView("active")} />
+          <KpiTile index={3} icon={FiCheckCircle} tone="bg-emerald-50 text-emerald-600" label="Entregadas" value={doneCount} hint="Con acta firmada" active={view === "done"} onClick={() => setView("done")} />
+        </div>
 
- <div className="grid grid-cols-2 gap-3 text-xs">
- <div className="rounded-xl border border-gray-100 bg-gray-50/60 p-3">
- <p className="text-[10px] uppercase tracking-wide text-gray-400">Solicitud</p>
- <p className="font-semibold text-gray-800 truncate">
- {item.created_by_name || item.created_by_email || "N/A"}
- </p>
- <p className="text-gray-500">{formatDate(item.created_at)}</p>
- </div>
- <div className="rounded-xl border border-gray-100 bg-gray-50/60 p-3">
- <p className="text-[10px] uppercase tracking-wide text-gray-400">Disponibilidad</p>
- <p className="font-semibold text-gray-800">
- {item.availability_email_sent_at ? "Solicitada" : "Pendiente"}
- </p>
- <p className="text-gray-500">Backoffice · {item.availability_email_sent_at ? formatDate(item.availability_email_sent_at) : "—"}</p>
- </div>
- <div className="rounded-xl border border-gray-100 bg-gray-50/60 p-3">
- <p className="text-[10px] uppercase tracking-wide text-gray-400">Respuesta</p>
- <p className="font-semibold text-gray-800">{item.provider_response_at ? "Recibida" : "Pendiente"}</p>
- <p className="text-gray-500">{availabilityActor} · {item.provider_response_at ? formatDate(item.provider_response_at) : "—"}</p>
- </div>
- <div className="rounded-xl border border-gray-100 bg-gray-50/60 p-3">
- <p className="text-[10px] uppercase tracking-wide text-gray-400">Entrega</p>
- <p className="font-semibold text-gray-800">
- {item.delivery_start_at || item.delivery_end_at ? "Programada" : "Sin fecha"}
- </p>
- <p className="text-gray-500">
- {item.delivery_start_at || item.delivery_end_at
- ? `${formatDate(item.delivery_start_at)} → ${formatDate(item.delivery_end_at)}`
- : "—"}
- </p>
- </div>
- </div>
+        {view === "contracts" && (
+          <SectionCard index={2} icon={FiFileText} tone="bg-blue-50 text-blue-600" title="Contratos por aprobar" subtitle="Compras privadas con el contrato firmado por el cliente. Lo más antiguo primero.">
+            <div className="space-y-3 p-4 sm:p-5">
+              {loading && !privatePurchases.length ? (
+                [0, 1].map((i) => <div key={i} className="h-32 animate-pulse rounded-2xl bg-slate-100" />)
+              ) : !contracts.length ? (
+                <EmptyIllustrated icon={FiCheckCircle} accents={[FiFileText]} tone="emerald" title="No hay contratos esperando tu aprobación" description="Cuando un cliente firme un contrato de compra privada, aparecerá aquí para que lo apruebes o lo rechaces." />
+              ) : contracts.map((p, i) => (
+                <motion.article key={p.id} {...fadeUp(reduce, i)} className="rounded-2xl border border-slate-200 bg-white p-4">
+                  <div className="flex flex-col gap-3 lg:flex-row lg:items-start">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-base font-semibold text-slate-900">{clientName(p)}</h3>
+                        <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-700">{offerKindLabel(p.offer_kind)}</span>
+                        {daysSince(p.updated_at) !== null && (
+                          <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${daysSince(p.updated_at) > 3 ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-600"}`}>
+                            Esperando {daysSince(p.updated_at) === 0 ? "desde hoy" : `hace ${daysSince(p.updated_at)} días`}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-xs text-slate-500">Solicitado por {p.created_by_email || "—"} · {dateLabel(p.created_at)}</p>
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <DocLink href={driveLink(p.contract_client_signed_document_id)} label="Contrato firmado por el cliente" />
+                        <DocLink href={driveLink(p.contract_document_id)} label="Contrato borrador" />
+                        <DocLink href={driveLink(p.offer_signed_document_id)} label="Oferta firmada" />
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 flex-wrap gap-2 lg:flex-col lg:items-stretch">
+                      <button type="button" onClick={() => openDecision(p, "approved")} className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-700 active:scale-[0.97]">
+                        <FiCheckCircle size={14} /> Aprobar contrato
+                      </button>
+                      <button type="button" onClick={() => openDecision(p, "rejected")} className="inline-flex items-center justify-center gap-2 rounded-xl border border-rose-200 bg-white px-4 py-2 text-sm font-semibold text-rose-700 transition hover:bg-rose-50">
+                        <FiXCircle size={14} /> Rechazar
+                      </button>
+                      <button type="button" onClick={() => navigate(privatePath(p.id))} className="inline-flex items-center justify-center gap-1 px-2 py-1 text-xs font-semibold text-blue-700 hover:text-blue-800">
+                        Ver expediente <FiArrowRight size={12} />
+                      </button>
+                    </div>
+                  </div>
+                </motion.article>
+              ))}
+            </div>
+          </SectionCard>
+        )}
 
- <div className="rounded-2xl border border-gray-100 p-3 bg-white/60">
- <div className="flex items-center justify-between text-[11px] text-gray-500 mb-2">
- <span className="uppercase tracking-wide">Hitos del proceso</span>
- <span className="text-gray-400">Privada</span>
- </div>
- <div className="grid grid-cols-2 gap-2 text-xs">
- <div className="flex items-center gap-2">
- <span className={`h-2 w-2 rounded-full ${item.offer_document_id ? "bg-emerald-500" : "bg-gray-300"}`} />
- Oferta {item.offer_document_id ? "enviada" : "pendiente"}
- </div>
- <div className="flex items-center gap-2">
- <span className={`h-2 w-2 rounded-full ${item.offer_signed_document_id ? "bg-emerald-500" : "bg-gray-300"}`} />
- Oferta firmada
- </div>
- <div className="flex items-center gap-2">
- <span className={`h-2 w-2 rounded-full ${item.contract_document_id ? "bg-emerald-500" : "bg-gray-300"}`} />
- Contrato borrador
- </div>
- <div className="flex items-center gap-2">
- <span className={`h-2 w-2 rounded-full ${item.contract_signed_document_id ? "bg-emerald-500" : "bg-gray-300"}`} />
- Contrato gerencia
- </div>
- <div className="flex items-center gap-2">
- <span className={`h-2 w-2 rounded-full ${item.delivery_guides_uploaded_at ? "bg-emerald-500" : "bg-gray-300"}`} />
- Guías despacho
- </div>
- </div>
- </div>
+        {view === "proformas" && (
+          <SectionCard index={2} icon={FiPenTool} tone="bg-indigo-50 text-indigo-600" title="Proformas por firmar" subtitle="Fírmalas y súbelas (o entrégalas a ACP) desde la pestaña Disponibilidad del expediente.">
+            <div className="space-y-2 p-4 sm:p-5">
+              {loading && !proformas.items.length ? (
+                [0, 1].map((i) => <div key={i} className="h-16 animate-pulse rounded-2xl bg-slate-100" />)
+              ) : !proformas.items.length ? (
+                <EmptyIllustrated icon={FiCheckCircle} accents={[FiPenTool]} tone="emerald" title="No hay proformas esperando tu firma" description="Cuando Operaciones suba la proforma de un proveedor, aparecerá aquí." />
+              ) : proformas.items.map((item, i) => (
+                <motion.button key={`${item.hint}-${item.id}`} {...fadeUp(reduce, i)} type="button" onClick={() => navigate(item.path)} className="group flex w-full items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-left transition hover:border-sky-200 hover:bg-sky-50">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600"><FiPenTool size={17} /></span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold text-slate-900">{item.label}</span>
+                    <span className="block text-xs text-slate-500">{item.hint}{item.since ? ` · esperando ${daysSince(item.since) === 0 ? "desde hoy" : `hace ${daysSince(item.since)} días`}` : ""}</span>
+                  </span>
+                  <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-blue-700">Abrir expediente <FiArrowRight size={12} className="transition group-hover:translate-x-0.5" /></span>
+                </motion.button>
+              ))}
+            </div>
+          </SectionCard>
+        )}
 
- <Button variant="secondary" onClick={() => openPrivateDetail(item.id)} className="flex items-center gap-2 justify-center">
- Ver proceso <FiChevronRight />
- </Button>
- </Card>
- );
- };
+        {(view === "active" || view === "done") && (
+          <SectionCard index={2} icon={view === "done" ? FiCheckCircle : FiShoppingCart} tone={view === "done" ? "bg-emerald-50 text-emerald-600" : "bg-sky-50 text-sky-600"} title={view === "done" ? "Compras entregadas" : "Compras en curso"} subtitle={`${visibleAlbum.length} expediente${visibleAlbum.length === 1 ? "" : "s"}`}>
+            <div className="space-y-3 border-b border-slate-100 p-4 sm:flex sm:items-center sm:gap-3 sm:space-y-0">
+              <div className="sm:w-[26rem]">
+                <AnimatedTabs
+                  layoutId="gerencia-album-kind"
+                  active={kind}
+                  onChange={setKind}
+                  tabs={[
+                    { key: "all", label: "Todas" },
+                    { key: "private", label: "Privadas", icon: FiPackage },
+                    { key: "public", label: "Públicas", icon: FiClipboard },
+                  ]}
+                />
+              </div>
+              <div className="relative flex-1">
+                <FiSearch className="absolute left-3 top-3 text-slate-400" size={15} aria-hidden="true" />
+                <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar por cliente" aria-label="Buscar por cliente" className="min-h-10 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 text-sm placeholder:text-slate-400 focus:border-sky-300 focus:outline-none focus:ring-2 focus:ring-sky-100" />
+              </div>
+            </div>
+            <div className="p-4 sm:p-5">
+              {loading && !album.length ? (
+                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{[0, 1, 2].map((i) => <div key={i} className="h-40 animate-pulse rounded-2xl bg-slate-100" />)}</div>
+              ) : !visibleAlbum.length ? (
+                <EmptyIllustrated icon={FiShoppingCart} tone="slate" title={search ? "Sin resultados" : "No hay compras aquí"} description={search ? "Prueba con otro nombre de cliente." : undefined} />
+              ) : (
+                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                  {visibleAlbum.map((row, i) => (
+                    <motion.button
+                      key={row.key}
+                      {...fadeUp(reduce, Math.min(i, 8))}
+                      whileHover={reduce ? undefined : { y: -2 }}
+                      type="button"
+                      onClick={() => navigate(row.path)}
+                      className="flex min-w-0 flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-left transition-shadow hover:shadow-md hover:shadow-sky-100"
+                    >
+                      <div className="flex items-start gap-3">
+                        <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${row.done ? "bg-emerald-50 text-emerald-600" : "bg-sky-50 text-sky-600"}`}>
+                          {row.kind === "private" ? <FiPackage size={17} /> : <FiClipboard size={17} />}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-semibold text-slate-900">{row.label}</p>
+                          <p className="truncate text-xs text-slate-500">{row.subtitle}</p>
+                        </div>
+                      </div>
+                      <span className={`self-start rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${row.done ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-700"}`}>{row.statusLabel || getPurchaseStatusLabel(row.status)}</span>
+                      <Milestones steps={row.steps} />
+                      <p className="text-[11px] text-slate-500">Último movimiento: {dateLabel(row.updated_at)}</p>
+                    </motion.button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </SectionCard>
+        )}
+      </div>
 
- const renderPublicCard = (item) => {
- const clientName = resolvePublicClientName(item);
- const availabilityActor = resolvePublicAvailabilityActor(item);
- const providerActor = resolvePublicProviderActor(item);
- return (
- <Card key={`public-${item.id}`} className="p-5 flex flex-col gap-4 bg-white border border-gray-100 shadow-sm hover:shadow-lg hover:-translate-y-0.5 transition-all duration-300">
- <div className="flex items-start justify-between gap-3">
- <div className="min-w-0">
- <p className="text-lg font-semibold text-gray-900 truncate">{clientName}</p>
- <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-gray-500">
- <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">#{item.id}</span>
- <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700">
- {item.request_type || "purchase"}
- </span>
- </div>
- </div>
- <span className="text-[11px] px-2.5 py-1 rounded-full bg-blue-100 text-blue-700 whitespace-nowrap">
- {item.status || "Sin estado"}
- </span>
- </div>
-
- <div className="grid grid-cols-2 gap-3 text-xs">
- <div className="rounded-xl border border-gray-100 bg-gray-50/60 p-3">
- <p className="text-[10px] uppercase tracking-wide text-gray-400">Solicitud</p>
- <p className="font-semibold text-gray-800 truncate">{item.created_by_email || "N/A"}</p>
- <p className="text-gray-500">{formatDate(item.created_at)}</p>
- </div>
- <div className="rounded-xl border border-gray-100 bg-gray-50/60 p-3">
- <p className="text-[10px] uppercase tracking-wide text-gray-400">Disponibilidad</p>
- <p className="font-semibold text-gray-800">
- {item.availability_email_sent_at ? "Solicitada" : "Pendiente"}
- </p>
- <p className="text-gray-500">{availabilityActor} · {item.availability_email_sent_at ? formatDate(item.availability_email_sent_at) : "—"}</p>
- </div>
- <div className="rounded-xl border border-gray-100 bg-gray-50/60 p-3">
- <p className="text-[10px] uppercase tracking-wide text-gray-400">Respuesta</p>
- <p className="font-semibold text-gray-800">{item.provider_response_at ? "Recibida" : "Pendiente"}</p>
- <p className="text-gray-500">{providerActor} · {item.provider_response_at ? formatDate(item.provider_response_at) : "—"}</p>
- </div>
- <div className="rounded-xl border border-gray-100 bg-gray-50/60 p-3">
- <p className="text-[10px] uppercase tracking-wide text-gray-400">Inspección</p>
- <p className="font-semibold text-gray-800">{item.inspection_recorded_at ? "Registrada" : "Pendiente"}</p>
- <p className="text-gray-500">
- {item.inspection_min_date ? formatDate(item.inspection_min_date) : "—"}
- {item.inspection_max_date ? ` → ${formatDate(item.inspection_max_date)}` : ""}
- </p>
- </div>
- </div>
-
- <div className="rounded-2xl border border-gray-100 p-3 bg-white/60">
- <div className="flex items-center justify-between text-[11px] text-gray-500 mb-2">
- <span className="uppercase tracking-wide">Hitos del proceso</span>
- <span className="text-gray-400">Pública</span>
- </div>
- <div className="grid grid-cols-2 gap-2 text-xs">
- <div className="flex items-center gap-2">
- <span className={`h-2 w-2 rounded-full ${item.proforma_requested_at ? "bg-emerald-500" : "bg-gray-300"}`} />
- Proforma solicitada
- </div>
- <div className="flex items-center gap-2">
- <span className={`h-2 w-2 rounded-full ${item.proforma_uploaded_at ? "bg-emerald-500" : "bg-gray-300"}`} />
- Proforma recibida
- </div>
- <div className="flex items-center gap-2">
- <span className={`h-2 w-2 rounded-full ${item.signed_proforma_uploaded_at ? "bg-emerald-500" : "bg-gray-300"}`} />
- Proforma firmada
- </div>
- <div className="flex items-center gap-2">
- <span className={`h-2 w-2 rounded-full ${item.contract_uploaded_at ? "bg-emerald-500" : "bg-gray-300"}`} />
- Contrato subido
- </div>
- </div>
- </div>
-
- <Button variant="secondary" onClick={() => openPublicDetail(item.id)} className="flex items-center gap-2 justify-center">
- Ver proceso <FiChevronRight />
- </Button>
- </Card>
- );
- };
-
- const detailTitle = detailData?.type === "private"
- ? `Compra privada #${detailData?.id}`
- : `Compra publica #${detailData?.id}`;
-
- const canUploadGerenciaContract =
- isGerenciaGeneral && detailData?.type === "private" && detailData?.status === "pending_contract_approval";
-
- const fileToBase64 = (file) => new Promise((resolve, reject) => {
- const reader = new FileReader();
- reader.onload = () => {
- const result = reader.result || "";
- const base64 = String(result).split(",")[1] || "";
- resolve(base64);
- };
- reader.onerror = reject;
- reader.readAsDataURL(file);
- });
-
- const handleUploadGerenciaContract = async () => {
- if (!detailData?.id) return;
- if (!contractUpload.file) {
- showToast("Selecciona el contrato firmado", "warning");
- return;
- }
- setContractUpload((prev) => ({ ...prev, loading: true }));
- try {
- const base64 = await fileToBase64(contractUpload.file);
- await uploadPrivatePurchaseContract(detailData.id, {
- contract_base64: base64,
- file_name: contractUpload.file.name,
- mime_type: contractUpload.file.type || "application/pdf",
- reason: contractUpload.notes || "Contrato firmado por gerencia",
- });
- showToast("Contrato firmado por gerencia subido", "success");
- setContractUpload({ file: null, notes: "", loading: false });
- await loadPrivateDetail(detailData.id);
- } catch (error) {
- console.error(error);
- showToast("No se pudo subir el contrato", "error");
- setContractUpload((prev) => ({ ...prev, loading: false }));
- }
- };
-
- return (
- <DashboardLayout includeWidgets={false}>
- <DashboardHeader
- title="Album de Compras"
- subtitle="Vista unificada de compras privadas y publicas"
- />
-
- <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between mb-6">
- <div className="flex gap-2">
- <Button variant={activeTab === "private" ? "primary" : "secondary"} onClick={() => setActiveTab("private")}>
- <FiPackage /> Privadas
- </Button>
- <Button variant={activeTab === "public" ? "primary" : "secondary"} onClick={() => setActiveTab("public")}>
- <FiClipboard /> Publicas
- </Button>
- </div>
- <div className="flex flex-col sm:flex-row gap-2">
- <div className="relative">
- <FiSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
- <Input
- value={search}
- onChange={(e) => setSearch(e.target.value)}
- placeholder="Buscar por cliente"
- className="pl-9"
- />
- </div>
- {activeTab === "private" && (
- <Select
- value={statusFilter}
- onChange={(e) => setStatusFilter(e.target.value)}
- options={[
- { label: "Todos los estados", value: "all" },
- ...PRIVATE_PURCHASE_STATUS_DEFINITIONS.map((status) => ({
- label: status.label,
- value: status.value,
- })),
- ]}
- />
- )}
- </div>
- </div>
-
- {loading ? (
- <div className="flex items-center justify-center py-16">
- <div className="animate-spin h-10 w-10 border-4 border-blue-500 border-t-transparent rounded-full" />
- </div>
- ) : (
- <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
- {activeTab === "private"
- ? filteredPrivate.map(renderPrivateCard)
- : filteredPublic.map(renderPublicCard)}
- </div>
- )}
-
- <Modal
- open={detailOpen}
- onClose={() => setDetailOpen(false)}
- title={detailTitle}
- >
- {detailLoading ? (
- <div className="flex items-center justify-center py-10">
- <div className="animate-spin h-8 w-8 border-4 border-blue-500 border-t-transparent rounded-full" />
- </div>
- ) : (
- <div className="space-y-4">
- <div className="text-sm text-gray-600">
- <p><strong>Cliente:</strong> {detailData?.type === "private" ? resolvePrivateClientName(detailData) : resolvePublicClientName(detailData)}</p>
- <p><strong>Estado:</strong> {detailData?.status || "N/A"}</p>
- {detailData?.type === "private" && (
- <>
- <p><strong>Tipo de oferta:</strong> {resolveOfferKindLabel(detailData?.offer_kind)}</p>
- <p><strong>Solicitado por:</strong> {detailData?.created_by_name || detailData?.created_by_email || "N/A"} · {formatDate(detailData?.created_at)}</p>
- </>
- )}
- {detailData?.type === "public" && (
- <>
- <p><strong>Tipo de solicitud:</strong> {detailData?.request_type || "purchase"}</p>
- <p><strong>Solicitado por:</strong> {detailData?.created_by_email || "N/A"} · {formatDate(detailData?.created_at)}</p>
- </>
- )}
- </div>
-
- {detailData?.type === "private" && (
- <div className="rounded-lg border border-gray-100 p-3 text-xs text-gray-600 space-y-2">
- <p className="text-sm font-semibold text-gray-900">Resumen del proceso</p>
- <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
- <div>
- <p className="text-gray-500">Disponibilidad solicitada</p>
- <p>{detailData?.availability_email_sent_at ? formatDate(detailData.availability_email_sent_at) : "—"} · Backoffice</p>
- </div>
- <div>
- <p className="text-gray-500">Respuesta disponibilidad</p>
- <p>
- {detailData?.provider_response_at ? formatDate(detailData.provider_response_at) : "—"} ·{" "}
- {detailData?.provider_response?.actor?.name || "ACP"}
- </p>
- </div>
- <div>
- <p className="text-gray-500">Oferta enviada</p>
- <p>{detailData?.offer_document_id ? "Sí" : "Pendiente"} · {detailData?.offer_signed_document_id ? "Firmada" : "Sin firma"}</p>
- </div>
- <div>
- <p className="text-gray-500">Contrato</p>
- <p>{detailData?.contract_document_id ? "Borrador" : "Pendiente"} · {detailData?.contract_signed_document_id ? "Firmado gerencia" : "Sin firma"}</p>
- </div>
- <div>
- <p className="text-gray-500">Aprobación gerencia</p>
- <p>
- {detailData?.manager_contract_decision_at ? formatDate(detailData.manager_contract_decision_at) : "—"} ·{" "}
- {detailData?.manager_contract_decision_by_name || "Gerencia General"}
- </p>
- </div>
- <div>
- <p className="text-gray-500">Guías despacho</p>
- <p>{detailData?.delivery_guides_uploaded_at ? formatDate(detailData.delivery_guides_uploaded_at) : "—"} · Operaciones</p>
- </div>
- <div>
- <p className="text-gray-500">Entrega</p>
- <p>
- {detailData?.delivery_start_at || detailData?.delivery_end_at
- ? `${formatDate(detailData?.delivery_start_at)} → ${formatDate(detailData?.delivery_end_at)}`
- : "Sin fecha"}
- </p>
- </div>
- </div>
- </div>
- )}
-
- {canUploadGerenciaContract && (
- <div className="rounded-lg border border-emerald-100 bg-emerald-50/40 p-4 space-y-3">
- <p className="text-sm font-semibold text-emerald-900">
- Subir contrato firmado por gerencia
- </p>
- <input
- type="file"
- accept="application/pdf"
- onChange={(e) =>
- setContractUpload((prev) => ({ ...prev, file: e.target.files?.[0] || null }))
- }
- />
- <textarea
- rows={2}
- className="w-full rounded-md border border-emerald-200 bg-white px-3 py-2 text-sm"
- placeholder="Comentario opcional"
- value={contractUpload.notes}
- onChange={(e) =>
- setContractUpload((prev) => ({ ...prev, notes: e.target.value }))
- }
- />
- <Button
- variant="primary"
- onClick={handleUploadGerenciaContract}
- loading={contractUpload.loading}
- disabled={contractUpload.loading}
- >
- Subir contrato firmado
- </Button>
- </div>
- )}
-
- {detailData?.type === "public" && (
- <div className="rounded-lg border border-gray-100 p-3 text-xs text-gray-600 space-y-2">
- <p className="text-sm font-semibold text-gray-900">Resumen del proceso</p>
- <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
- <div>
- <p className="text-gray-500">Disponibilidad solicitada</p>
- <p>
- {detailData?.availability_email_sent_at ? formatDate(detailData.availability_email_sent_at) : "—"} ·{" "}
- {resolvePublicAvailabilityActor(detailData)}
- </p>
- </div>
- <div>
- <p className="text-gray-500">Respuesta disponibilidad</p>
- <p>
- {detailData?.provider_response_at ? formatDate(detailData.provider_response_at) : "—"} ·{" "}
- {resolvePublicProviderActor(detailData)}
- </p>
- </div>
- <div>
- <p className="text-gray-500">Proforma</p>
- <p>
- {detailData?.proforma_requested_at ? "Solicitada" : "Pendiente"} ·{" "}
- {detailData?.proforma_uploaded_at ? "Recibida" : "Sin proforma"}
- </p>
- </div>
- <div>
- <p className="text-gray-500">Proforma firmada</p>
- <p>{detailData?.signed_proforma_uploaded_at ? "Recibida" : "Pendiente"}</p>
- </div>
- <div>
- <p className="text-gray-500">Inspección</p>
- <p>
- {detailData?.inspection_recorded_at ? "Registrada" : "Pendiente"} ·{" "}
- {detailData?.inspection_min_date ? formatDate(detailData.inspection_min_date) : "—"}
- {detailData?.inspection_max_date ? ` → ${formatDate(detailData.inspection_max_date)}` : ""}
- </p>
- </div>
- <div>
- <p className="text-gray-500">Contrato</p>
- <p>
- {detailData?.contract_uploaded_at ? "Subido" : "Pendiente"} ·{" "}
- {detailData?.contract_uploaded_at ? formatDate(detailData.contract_uploaded_at) : "—"}
- </p>
- </div>
- {detailData?.process_doc_link && (
- <div>
- <p className="text-gray-500">Documento de proceso</p>
- <p>Generado</p>
- </div>
- )}
- </div>
- </div>
- )}
-
- <div>
- <h4 className="text-sm font-semibold text-gray-900 mb-2">Documentos</h4>
- {detailDocs.length === 0 ? (
- <p className="text-xs text-gray-500">Sin documentos disponibles.</p>
- ) : (
- <div className="space-y-2">
- {detailDocs.map((doc, idx) => (
- <a
- key={`${doc.doc_type}-${idx}`}
- href={doc.link}
- target="_blank"
- rel="noopener noreferrer"
- className="flex items-center gap-2 text-sm text-blue-600 hover:underline"
- >
- <FiFileText /> {DOC_LABELS[doc.doc_type] || doc.doc_name || doc.doc_type || "Documento"}
- </a>
- ))}
- </div>
- )}
- </div>
-
- {detailTimeline.length > 0 && (
- <div>
- <h4 className="text-sm font-semibold text-gray-900 mb-2">Timeline</h4>
- <div className="space-y-2">
- {detailTimeline.map((event, idx) => (
- <div key={idx} className="text-xs text-gray-600 border border-gray-100 rounded-lg p-2">
- <p className="font-semibold">{event.title || event.event_title || event.type || event.eventType || "Evento"}</p>
- <p>{event.timestamp ? formatDate(event.timestamp) : event.created_at ? formatDate(event.created_at) : ""}</p>
- {event.actorName && <p>Actor: {event.actorName}</p>}
- {event.reason && <p>{event.reason}</p>}
- {event.description && <p>{event.description}</p>}
- </div>
- ))}
- </div>
- </div>
- )}
- </div>
- )}
- </Modal>
- </DashboardLayout>
- );
-};
-
-export default PurchasesAlbumPage;
+      <Modal
+        open={Boolean(deciding)}
+        onClose={() => !saving && setDeciding(null)}
+        title={deciding?.decision === "approved" ? "Aprobar contrato" : "Rechazar contrato"}
+        maxWidth="max-w-lg"
+      >
+        {deciding && (
+          <div className="space-y-4">
+            <p className="text-sm text-slate-600">
+              {deciding.decision === "approved"
+                ? <>Vas a aprobar el contrato de <strong>{clientName(deciding.purchase)}</strong>. Después, ACP sube el contrato firmado y el expediente pasa a entregas.</>
+                : <>Vas a rechazar el contrato de <strong>{clientName(deciding.purchase)}</strong>. El equipo comercial lo corrige y lo vuelve a enviar.</>}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <DocLink href={driveLink(deciding.purchase.contract_client_signed_document_id)} label="Contrato firmado por el cliente" />
+            </div>
+            <label className="block text-xs font-semibold text-slate-600">
+              {deciding.decision === "approved" ? "Comentario (opcional)" : "Motivo del rechazo (obligatorio)"}
+              <textarea
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                rows={3}
+                placeholder={deciding.decision === "approved" ? "Algo que el equipo deba saber…" : "Qué debe corregirse en el contrato…"}
+                className="mt-1 w-full resize-none rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-sky-300 focus:outline-none focus:ring-2 focus:ring-sky-100"
+              />
+            </label>
+            {deciding.decision === "rejected" && !reason.trim() && <p className="text-xs text-rose-600">Escribe el motivo para poder rechazar.</p>}
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setDeciding(null)} disabled={saving} className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+                <FiX size={14} /> Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={confirmDecision}
+                disabled={saving || (deciding.decision === "rejected" && !reason.trim())}
+                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold text-white transition disabled:opacity-50 ${deciding.decision === "approved" ? "bg-blue-600 hover:bg-blue-700" : "bg-rose-600 hover:bg-rose-700"}`}
+              >
+                {deciding.decision === "approved" ? <FiCheckCircle size={14} /> : <FiXCircle size={14} />}
+                {saving ? "Registrando…" : deciding.decision === "approved" ? "Aprobar contrato" : "Rechazar contrato"}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+    </DashboardLayout>
+  );
+}

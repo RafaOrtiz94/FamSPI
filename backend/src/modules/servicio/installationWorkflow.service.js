@@ -7,6 +7,29 @@ const DEFAULT_VISUAL_CHECKLIST = Object.freeze({
   accessories_match: "",
 });
 
+const DEFAULT_INSTALLATION_COMPLETION = Object.freeze({
+  status: "pending",
+  completed_at: null,
+  completed_by: null,
+  completed_by_email: null,
+  actions_performed: null,
+  reception_photo_link: null,
+  equipment_condition_photo_link: null,
+  installed_equipment_photo_link: null,
+  // Fotos subidas desde el formulario: el informe final las inserta como imagen.
+  reception_photo_file_id: null,
+  equipment_condition_photo_file_id: null,
+  installed_equipment_photo_file_id: null,
+  verification_document_item: null,
+  verification_document_name: null,
+  verification_document_observations: null,
+  conclusions: null,
+  annexes: null,
+  final_report_file_id: null,
+  final_report_link: null,
+  final_report_generated_at: null,
+});
+
 const DEFAULT_INSTALLATION_WORKFLOW = Object.freeze({
   dispatch_request: {
     requested_at: null,
@@ -45,6 +68,7 @@ const DEFAULT_INSTALLATION_WORKFLOW = Object.freeze({
     inspected_at: null,
     inspected_by: null,
     inspected_by_email: null,
+    installation_completion: { ...DEFAULT_INSTALLATION_COMPLETION },
   },
   verification_decision: {
     applies: null,
@@ -231,6 +255,7 @@ const normalizeInstallationWorkflowState = (rawValue = {}, { equipment = [] } = 
   const dispatch = toObject(source.dispatch_request, {});
   const logistics = toObject(source.logistics_validation, {});
   const visual = toObject(source.visual_reception, {});
+  const installationCompletion = toObject(visual.installation_completion, {});
   const verificationDecision = toObject(source.verification_decision, {});
   const verificationCycle = toObject(source.verification_cycle, {});
   const remediation = toObject(verificationCycle.remediation, {});
@@ -312,6 +337,43 @@ const normalizeInstallationWorkflowState = (rawValue = {}, { equipment = [] } = 
       inspected_at: visual.inspected_at || null,
       inspected_by: Number.isFinite(Number(visual.inspected_by)) ? Number(visual.inspected_by) : null,
       inspected_by_email: normalizeText(visual.inspected_by_email),
+      installation_completion: {
+        ...defaults.visual_reception.installation_completion,
+        status:
+          String(installationCompletion.status || "").trim().toLowerCase() === "completed"
+            ? "completed"
+            : "pending",
+        completed_at: installationCompletion.completed_at || null,
+        completed_by: Number.isFinite(Number(installationCompletion.completed_by))
+          ? Number(installationCompletion.completed_by)
+          : null,
+        completed_by_email: normalizeText(installationCompletion.completed_by_email),
+        actions_performed: normalizeText(installationCompletion.actions_performed),
+        reception_photo_link: normalizeText(installationCompletion.reception_photo_link),
+        equipment_condition_photo_link: normalizeText(
+          installationCompletion.equipment_condition_photo_link,
+        ),
+        installed_equipment_photo_link: normalizeText(
+          installationCompletion.installed_equipment_photo_link,
+        ),
+        reception_photo_file_id: normalizeText(installationCompletion.reception_photo_file_id),
+        equipment_condition_photo_file_id: normalizeText(installationCompletion.equipment_condition_photo_file_id),
+        installed_equipment_photo_file_id: normalizeText(installationCompletion.installed_equipment_photo_file_id),
+        verification_document_item: normalizeText(
+          installationCompletion.verification_document_item,
+        ),
+        verification_document_name: normalizeText(
+          installationCompletion.verification_document_name,
+        ),
+        verification_document_observations: normalizeText(
+          installationCompletion.verification_document_observations,
+        ),
+        conclusions: normalizeText(installationCompletion.conclusions),
+        annexes: normalizeText(installationCompletion.annexes),
+        final_report_file_id: normalizeText(installationCompletion.final_report_file_id),
+        final_report_link: normalizeText(installationCompletion.final_report_link),
+        final_report_generated_at: installationCompletion.final_report_generated_at || null,
+      },
     },
     verification_decision: {
       ...defaults.verification_decision,
@@ -755,6 +817,74 @@ const buildVisualReceptionPatch = ({
   };
 };
 
+const buildInstallationCompletionPatch = ({
+  workflow,
+  payload = {},
+  user = null,
+  report = {},
+}) => {
+  const current = normalizeInstallationWorkflowState(workflow || {});
+  if (current.visual_reception.status !== "completed") {
+    throw createInstallationWorkflowError(
+      "Debe completar la recepcion visual F.ST-14 antes de cerrar la instalacion",
+      {
+        status: 409,
+        code: "FST14_PHASE1_REQUIRED",
+      },
+    );
+  }
+
+  const previous = current.visual_reception.installation_completion;
+  const now = new Date().toISOString();
+  const value = (snakeCase, camelCase) =>
+    payload[snakeCase] ?? payload[camelCase] ?? previous[snakeCase];
+
+  return {
+    ...current,
+    visual_reception: {
+      ...current.visual_reception,
+      installation_completion: {
+        ...previous,
+        status: "completed",
+        completed_at: now,
+        completed_by: Number.isFinite(Number(user?.id)) ? Number(user.id) : null,
+        completed_by_email: normalizeText(user?.email),
+        actions_performed: normalizeText(value("actions_performed", "actionsPerformed")),
+        reception_photo_link: normalizeText(value("reception_photo_link", "receptionPhotoLink")),
+        equipment_condition_photo_link: normalizeText(
+          value("equipment_condition_photo_link", "equipmentConditionPhotoLink"),
+        ),
+        installed_equipment_photo_link: normalizeText(
+          value("installed_equipment_photo_link", "installedEquipmentPhotoLink"),
+        ),
+        reception_photo_file_id: normalizeText(value("reception_photo_file_id", "receptionPhotoFileId")),
+        equipment_condition_photo_file_id: normalizeText(
+          value("equipment_condition_photo_file_id", "equipmentConditionPhotoFileId"),
+        ),
+        installed_equipment_photo_file_id: normalizeText(
+          value("installed_equipment_photo_file_id", "installedEquipmentPhotoFileId"),
+        ),
+        verification_document_item: normalizeText(
+          value("verification_document_item", "verificationDocumentItem"),
+        ),
+        verification_document_name: normalizeText(
+          value("verification_document_name", "verificationDocumentName"),
+        ),
+        verification_document_observations: normalizeText(
+          value("verification_document_observations", "verificationDocumentObservations"),
+        ),
+        conclusions: normalizeText(value("conclusions", "conclusions")),
+        annexes: normalizeText(value("annexes", "annexes")),
+        final_report_file_id:
+          normalizeText(report.file_id) || previous.final_report_file_id,
+        final_report_link: normalizeText(report.link) || previous.final_report_link,
+        final_report_generated_at:
+          report.generated_at || previous.final_report_generated_at,
+      },
+    },
+  };
+};
+
 const appendVerificationAttempt = ({
   workflow,
   payload = {},
@@ -868,6 +998,14 @@ const computeInstallationClosureGate = ({
     reasons.push("FST14_NOT_APPROVED");
   }
 
+  if (!normalized.delivery_act.final_file_id) {
+    reasons.push("FST10_FINAL_REQUIRED");
+  }
+
+  if (normalized.visual_reception.installation_completion.status !== "completed") {
+    reasons.push("FST14_INSTALLATION_COMPLETION_PENDING");
+  }
+
   if (requiresSiteInspection && !siteReady) {
     reasons.push("SITE_NOT_READY_FOR_INSTALLATION");
   }
@@ -926,6 +1064,7 @@ const enrichInstallationWorkflowWithGate = ({
 
 module.exports = {
   DEFAULT_VISUAL_CHECKLIST,
+  DEFAULT_INSTALLATION_COMPLETION,
   normalizeDateOnlyInput,
   detectCuEquipment,
   deriveEquipmentContext,
@@ -935,6 +1074,7 @@ module.exports = {
   buildDispatchRequestPatch,
   buildLogisticsValidationPatch,
   buildVisualReceptionPatch,
+  buildInstallationCompletionPatch,
   buildVerificationDecisionPatch,
   buildVerificationRemediationPatch,
   buildCuProviderReportPatch,

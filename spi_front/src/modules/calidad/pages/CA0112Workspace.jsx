@@ -1,49 +1,90 @@
-import React, { useMemo, useState } from "react";
-import { FiActivity, FiCheckCircle, FiUser, FiShield, FiAward, FiBook } from "react-icons/fi";
-import { useAuth } from "../../../core/auth/useAuth";
-import CA0112Stepper from "../components/CA0112Stepper";
+import React from "react";
+import { FiAlertTriangle, FiCheckSquare, FiDroplet, FiHeart, FiUserCheck, FiUsers } from "react-icons/fi";
+import QualityRecordsModule from "../components/QualityRecordsModule";
+import { dateLabel } from "../components/QualityModuleWorkspace";
 
-const laneCards = [
-  { key: "evaluations", title: "Evaluaciones", description: "Evaluaciones de higiene", accent: "from-blue-500 to-cyan-600", icon: FiCheckCircle },
-  { key: "practices", title: "Prácticas", description: "Verificación de prácticas", accent: "from-green-500 to-emerald-600", icon: FiActivity },
-  { key: "non_compliances", title: "Incumplimientos", description: "No conformidades", accent: "from-red-500 to-rose-600", icon: FiShield },
-  { key: "trainings", title: "Capacitaciones", description: "Capacitaciones", accent: "from-violet-500 to-purple-600", icon: FiBook },
-];
+/*
+ * CA-01-12 Prácticas de higiene personal (V04).
+ * Verificaciones: el Responsable Técnico verifica el cumplimiento (7.1–7.2, 7.5–7.6).
+ * Exámenes ocupacionales: una vez al año para todo el personal (7.3).
+ * Lesiones y enfermedades: el Responsable Técnico decide la medida (7.4).
+ */
+const AREA = { bodega: "Bodega", camara: "Cámara de frío", oficina: "Oficina", banos: "Servicios higiénicos" };
+const RESULT = { apto: "Apto", apto_restricciones: "Apto con restricciones", no_apto: "No apto" };
+const KIND = { respiratoria: "Síntomas respiratorios", herida: "Herida o lesión", cutanea: "Infección cutánea", otra: "Otra" };
+const MEASURE = { mascarilla: "Mascarilla", guantes: "Guantes", aposito: "Apósito impermeable", separacion: "Separación temporal", otra: "Otra medida" };
+const today = () => new Date().toLocaleDateString("en-CA");
+const daysSince = (iso) => Math.floor((new Date(`${today()}T00:00:00`) - new Date(`${iso}T00:00:00`)) / 86400000);
+// Último examen de cada persona; vencido si pasó más de un año.
+const latestByPerson = (list) => Object.values((list || []).reduce((acc, r) => {
+  const key = String(r.persona || "").trim().toLowerCase();
+  if (!acc[key] || r.fecha > acc[key].fecha) acc[key] = r;
+  return acc;
+}, {}));
+const expired = (r) => daysSince(r.fecha) > 365;
 
-const summaryCards = [
-  { title: "Flujos activos", value: "4", helper: "Evaluaciones, prácticas, incumplimientos, capacitaciones", icon: FiActivity },
-  { title: "RBAC", value: "Privado", helper: "Rutas protegidas", icon: FiShield },
-  { title: "Trazabilidad", value: "GXP", helper: "Workflow y SLAs listos", icon: FiActivity },
-  { title: "Integración", value: "Higiene", helper: "Prácticas de higiene", icon: FiAward },
-];
+const presentation = {
+  eyebrow: "CA-01-12 · Calidad",
+  title: "Higiene personal",
+  subtitle: "La verificación de las prácticas de higiene en bodega y oficina, los exámenes ocupacionales anuales y las medidas por lesiones o enfermedades.",
+  icon: FiDroplet,
+  accents: [FiCheckSquare, FiHeart, FiUsers],
+  chips: (d) => {
+    const late = latestByPerson(d.examen).filter(expired).length;
+    return [late ? { icon: FiAlertTriangle, label: late === 1 ? "1 persona con el examen vencido" : `${late} personas con el examen vencido` } : null];
+  },
+  indicators: (d) => {
+    const month = today().slice(0, 7);
+    const people = latestByPerson(d.examen);
+    return [
+      { label: "Verificaciones del mes", value: (d.verificacion || []).filter((r) => String(r.fecha).startsWith(month)).length, hint: "Bodega, cámara y oficina", icon: FiCheckSquare, tone: "bg-sky-50 text-sky-600", lane: "verificacion" },
+      { label: "Por corregir", value: (d.verificacion || []).filter((r) => r.status === "por_corregir").length, hint: "Incumplimientos abiertos", icon: FiAlertTriangle, tone: "bg-amber-50 text-amber-600", lane: "verificacion" },
+      { label: "Exámenes al día", value: `${people.filter((r) => !expired(r)).length} de ${people.length}`, hint: "Uno por persona cada año", icon: FiUserCheck, tone: people.some(expired) ? "bg-rose-50 text-rose-600" : "bg-emerald-50 text-emerald-600", lane: "examen" },
+      { label: "Medidas vigentes", value: (d.novedad || []).filter((r) => r.status === "activa").length, hint: "Lesiones o enfermedades", icon: FiHeart, tone: "bg-indigo-50 text-indigo-600", lane: "novedad" },
+    ];
+  },
+  kinds: {
+    verificacion: {
+      icon: FiCheckSquare,
+      description: "Mandil, cabello, uñas, joyas, comida en bodega y lavado de manos",
+      empty: "No hay verificaciones registradas",
+      formIntro: "En bodega: cabello sujeto, uñas cortas, sin joyas ni piercings, mandil limpio y nada de comer, beber o fumar. Si todo cumple, la verificación se cierra sola.",
+      row: (r) => ({
+        title: `${AREA[r.area] || r.area} · ${dateLabel(r.fecha)}`,
+        detail: [r.persona || "Verificación general", r.responsable].filter(Boolean).join(" · "),
+        note: r.incumplimientos,
+      }),
+    },
+    examen: {
+      icon: FiUserCheck,
+      description: "Exámenes médicos ocupacionales y vacunación",
+      empty: "No hay exámenes registrados",
+      formIntro: "Todo el personal se hace el examen ocupacional una vez al año y cumple el plan de vacunación cuando corresponda.",
+      row: (r) => ({
+        title: `${r.persona}${r.cargo ? ` · ${r.cargo}` : ""}`,
+        detail: [`Examen del ${dateLabel(r.fecha)}`, r.vacunas ? `Vacunas: ${r.vacunas}` : ""].filter(Boolean).join(" · "),
+        link: r.certificado_url,
+        tags: [
+          { label: RESULT[r.resultado] || r.resultado, tone: r.resultado === "apto" ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700", alert: r.resultado === "no_apto" },
+          expired(r) ? { label: "Vencido", tone: "bg-rose-50 text-rose-700", alert: true } : null,
+        ],
+      }),
+    },
+    novedad: {
+      icon: FiHeart,
+      description: "Medidas por enfermedades o lesiones que pueden contaminar",
+      empty: "No hay novedades registradas",
+      formIntro: "Quien tenga una enfermedad o lesión que pueda contaminar avisa al Responsable Técnico, que decide la medida. Con heridas abiertas no se toca el producto.",
+      row: (r) => ({
+        title: `${r.persona} · ${KIND[r.tipo] || r.tipo}`,
+        detail: [`Desde el ${dateLabel(r.fecha)}`, r.hasta ? `hasta el ${dateLabel(r.hasta)}` : ""].filter(Boolean).join(" "),
+        note: r.observaciones,
+        tags: [{ label: MEASURE[r.medida] || r.medida, tone: r.medida === "separacion" ? "bg-rose-50 text-rose-700" : "bg-sky-50 text-sky-700" }],
+      }),
+    },
+  },
+};
 
 export default function CA0112Workspace() {
-  const { user } = useAuth();
-  const [selectedLane, setSelectedLane] = useState(null);
-  const [expandedRecord, setExpandedRecord] = useState(null);
-
-  const userRoles = useMemo(() => user?.roles || [], [user]);
-  const canWrite = useMemo(() => userRoles.includes("calidad") || userRoles.includes("gerencia"), [userRoles]);
-
-  const handleLaneClick = (lane) => setSelectedLane(lane.key === selectedLane ? null : lane.key);
-  const handleExpandRecord = (record) => setExpandedRecord(record?.id === expandedRecord?.id ? null : record);
-
-  return (
-    <div className="flex flex-col min-h-screen bg-gray-50">
-      <header className="bg-white border-b border-gray-200 px-6 py-4">
-        <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2"><FiUser className="text-blue-600" />Prácticas de Higiene Personal</h1>
-        <p className="text-sm text-gray-600 mt-1">Sistema de gestión de higiene personal GXP.</p>
-      </header>
-      <div className="flex-1 p-6">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-          {summaryCards.map((card, i) => (<div key={i} className="bg-white rounded-lg border border-gray-200 p-4 shadow-sm"><div className="flex items-center justify-between"><span className="text-sm font-medium text-gray-600">{card.title}</span><card.icon className="w-5 h-5 text-gray-400" /></div><p className="text-2xl font-bold text-gray-900 mt-2">{card.value}</p><p className="text-xs text-gray-500 mt-1">{card.helper}</p></div>))}
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-          {laneCards.map((lane) => (<button key={lane.key} onClick={() => handleLaneClick(lane)} className={`relative overflow-hidden rounded-lg border p-5 text-left transition-all ${selectedLane === lane.key ? "border-blue-500 ring-2 ring-blue-500/20" : "border-gray-200 hover:border-gray-300 hover:shadow-md"}`}><div className={`absolute inset-0 bg-gradient-to-br opacity-10 ${lane.accent}`} /><div className="relative"><div className="flex items-center justify-between mb-3"><lane.icon className="w-6 h-6 text-gray-700" />{canWrite && <span className="text-xs text-green-600 font-medium">Editable</span>}</div><h3 className="font-semibold text-gray-900">{lane.title}</h3><p className="text-sm text-gray-600 mt-1 line-clamp-2">{lane.description}</p></div></button>))}
-        </div>
-        {selectedLane && (<div className="bg-white rounded-lg border border-gray-200 shadow-sm overflow-hidden"><div className="border-b border-gray-200 px-4 py-3 bg-gray-50 flex items-center justify-between"><h3 className="font-semibold text-gray-900 capitalize">{laneCards.find(l => l.key === selectedLane)?.title || selectedLane}</h3>{canWrite && <button className="px-3 py-1.5 text-sm bg-blue-600 text-white rounded-md hover:bg-blue-700">+ Nuevo</button>}</div><div className="p-4"><div className="text-center py-8 text-gray-500"><FiActivity className="w-12 h-12 mx-auto mb-3 text-gray-300" /><p className="text-sm">Conecta los hooks/queries del endpoint REST.</p></div></div></div>)}
-        {expandedRecord && (<div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50"><div className="bg-white rounded-lg shadow-xl max-w-2xl w-full mx-4 max-h-[90vh] overflow-y-auto"><CA0112Stepper record={expandedRecord} onClose={() => handleExpandRecord(null)} /></div></div>)}
-      </div>
-    </div>
-  );
+  return <QualityRecordsModule module="CA0112" presentation={presentation} />;
 }

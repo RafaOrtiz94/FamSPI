@@ -15,17 +15,25 @@ const trapsMapSchema = Joi.object({
   areaName: Joi.string().max(255).required(),
   trapCode: Joi.string().max(120).required(),
   pestType: Joi.string().max(255).required(),
-  riskLevel: Joi.string().valid("high", "medium", "low", "sterile").required(),
+  riskLevel: Joi.string().valid("low", "medium", "high", "critical").required(),
   coordinates: Joi.string().max(500).optional().allow("", null),
   description: Joi.string().max(2000).optional().allow("", null),
   status: Joi.string().valid(...STATUS_VALUES).optional(),
 });
 
 const inspectionSchema = Joi.object({
-  trapsMapId: Joi.string().uuid().required(),
+  trapsMapId: Joi.string().uuid().optional().allow("", null),
   inspectionDate: Joi.date().iso().required(),
   inspectorName: Joi.string().max(255).required(),
-  findings: Joi.string().max(4000).required(),
+  findings: Joi.string().max(4000).optional().allow("", null),
+  site: Joi.string().valid("bodega", "camioneta").required(),
+  visitType: Joi.string().valid("proveedor_externo", "control_interno").required(),
+  checks: Joi.object({
+    lampara_ok: Joi.boolean().optional(),
+    trampas_ok: Joi.boolean().optional(),
+    sin_plagas: Joi.boolean().optional(),
+  }).optional(),
+  reportUrl: Joi.string().uri().max(1000).optional().allow("", null),
   pestEvidence: Joi.boolean().optional(),
   qaNotes: Joi.string().max(2000).optional().allow("", null),
   status: Joi.string().valid(...STATUS_VALUES).optional(),
@@ -43,7 +51,7 @@ const vendorApiSchema = Joi.object({
 const toxicitySchema = Joi.object({
   inspectionId: Joi.string().uuid().optional().allow("", null),
   chemicalName: Joi.string().max(255).required(),
-  toxicityLevel: Joi.string().max(120).required(),
+  toxicityLevel: Joi.string().valid("low", "medium", "high", "critical").required(),
   exposureNotes: Joi.string().max(2000).optional().allow("", null),
   qaNotes: Joi.string().max(2000).optional().allow("", null),
   status: Joi.string().valid(...STATUS_VALUES).optional(),
@@ -149,7 +157,7 @@ const transitionRecord = async (req, res, next) => {
     if (!value) return;
 
     const payload = { ...value, userId: req.user?.id || req.user?.uid || null };
-    const result = await service.transitionRecord({ id: recordId, status: req.body.currentStatus || undefined }, payload);
+    const result = await service.transitionRecord(recordId, payload);
 
     res.status(200).json({ ok: true, data: result });
   } catch (err) {
