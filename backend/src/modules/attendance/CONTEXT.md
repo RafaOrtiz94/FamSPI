@@ -204,6 +204,14 @@ Módulo de control de asistencia. Permite a colaboradores marcar entrada/salida,
 - `ATTENDANCE_PRODUCTION_CHECKLIST.md` existe en el módulo — documentación de despliegue
 - Directorio `__tests__` presente
 
+## Incumplimientos del expediente (TH) — regla única
+
+`attendanceWorkspace.service.js → evaluateRowBreaches` decide los incumplimientos de cada día; la usan los indicadores, la lista y el expediente, así siempre cuadran (2026-12-11).
+- Atraso: entrada después de 09:00 + tolerancia de Puntualidad (`PUNCTUALITY_TOLERANCE_MINUTES`, 6 min: 09:06 a tiempo, 09:07 atraso).
+- El atraso no cuenta si ese día hay justificación de atraso aprobada o permiso aprobado por días, o por horas que empieza hasta 09:06 (`getPermissionLateExemptions`).
+- Almuerzo > 60 min, salida irregular/imprevista y jornada abierta. La jornada de hoy sin salida no cuenta: solo desde el día siguiente.
+- `normalizeDateKey` convierte los `Date` de pg (columnas date) a AAAA-MM-DD.
+
 ## Reporte de salidas operacionales (Asistencia por expediente)
 - `GET /attendance/workspace/operational-exits?start&end&search` (solo `hasHrDashboardAccess`): lee `attendance_exceptions` directo
   (tipos operacion_campo/salida_oficina/viaje/campo) de los colaboradores del alcance y devuelve por salida sus marcas
