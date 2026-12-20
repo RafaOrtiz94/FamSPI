@@ -27,6 +27,7 @@ const sendAndArchive = async (args) => {
     cc: args.cc,
     subject: args.subject,
     html: args.html,
+    rfc822MessageIds: [result?.messageId],
   });
   return result;
 };

@@ -129,6 +129,7 @@ async function sendAndArchive({
     fileId,
     threadId: sendResult?.providerThreadId || threadContext?.threadId || null,
     lastMessageId: sendResult?.rfc822MessageId || threadContext?.lastMessageId || null,
+    messageId: sendResult?.rfc822MessageId || null,
   };
 }
 

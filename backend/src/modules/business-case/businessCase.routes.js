@@ -425,6 +425,12 @@ router.post(
   upload.single("file"),
   ctrl.decideOfferVersion,
 );
+router.post(
+  "/:id/offer-workspace/:offerId/request-update",
+  verifyToken, actAsBackofficeComercialOnPrivateBc,
+  requireRole(["comercial", "asesor_comercial", "analista_comercial"]),
+  ctrl.requestOfferUpdate,
+);
 router.get("/:id/ownership", verifyToken, requireRole(businessCaseRoles), ctrl.getDataOwnership);
 router.post("/:id/ownership/complete", verifyToken, requireRole(businessCaseRoles), ctrl.recordSectionCompletion);
 // BC-20: Bloqueo/desbloqueo de secciones — solo acp_comercial, jefe_comercial (públicas) y backoffice (privadas)
@@ -449,6 +455,13 @@ router.post(
   verifyToken,
   requireRole(["jefe_comercial", "gerencia", "gerencia_general"]),
   ctrl.resolveFeasibilityAppeal,
+);
+// Cambio de factibilidad por negociacion: solo jefe_comercial, una sola vez
+router.post(
+  "/:id/feasibility/negotiation-change",
+  verifyToken,
+  requireRole(["jefe_comercial"]),
+  ctrl.changeFeasibilityByNegotiation,
 );
 
 // Investment routes (audited — REQ-BC-12)

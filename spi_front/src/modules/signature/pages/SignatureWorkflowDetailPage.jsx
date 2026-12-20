@@ -198,7 +198,18 @@ const SignatureWorkflowDetailPage = () => {
   }, [workflow?.id]);
   const signers = useMemo(() => data?.signers || [], [data?.signers]);
   const mySigner = useMemo(
-    () => signers.find((signer) => matchesCurrentUser(signer, user)),
+    () => {
+      // Una persona puede tener varios puestos (p. ej. capacitadora y asistente):
+      // tomar primero el que aún le falta firmar.
+      const mine = signers.filter((signer) => matchesCurrentUser(signer, user));
+      const rank = (s) => {
+        const st = String(s.status || "").toLowerCase();
+        if (st === "available" || st === "opened") return 0;
+        if (st === "pending") return 1;
+        return 2;
+      };
+      return [...mine].sort((a, b) => rank(a) - rank(b))[0];
+    },
     [signers, user]
   );
   const isWorkflowOpenForSigning = ["sent", "in_progress", "partially_signed"].includes(

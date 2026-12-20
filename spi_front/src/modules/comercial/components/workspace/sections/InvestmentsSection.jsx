@@ -46,12 +46,26 @@ const getNaturalErrorMessage = (err, fallback) => {
   if (code === "INVESTMENT_ROLE_REQUIRED") {
     return "No tienes permisos para editar la lista de inversiones.";
   }
+  if (code === "INVESTMENT_WINDOW_CLOSED") {
+    return "Pasaron las 48 horas del Business Case: ya no se pueden agregar ni cambiar cantidades.";
+  }
   if (!raw) return fallback;
   if (/\b(4\d\d|5\d\d)\b/.test(raw) || /forbidden|unauthorized|status/i.test(raw)) return fallback;
   return raw;
 };
 
-const buildInvestmentBlocker = ({ permissions = {}, ownership = {}, requiresStatDocument, statDocumentUploaded, canEditRole }) => {
+const formatWindowDate = (value) =>
+  new Date(value).toLocaleString("es-EC", { weekday: "short", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+
+const buildInvestmentBlocker = ({ permissions = {}, ownership = {}, requiresStatDocument, statDocumentUploaded, canEditRole, windowClosed }) => {
+  if (windowClosed) {
+    const deadline = ownership?.metadata?.investment_window_deadline_at;
+    return {
+      code: "INVESTMENT_WINDOW_CLOSED",
+      title: "Inversiones cerradas: pasaron las 48 horas",
+      message: `La ventana de 48 horas hábiles del Business Case ${deadline ? `venció el ${formatWindowDate(deadline)}` : "venció"}: ya no se pueden agregar inversiones ni cambiar cantidades.`,
+    };
+  }
   if (requiresStatDocument && !statDocumentUploaded) {
     return {
       code: "INVESTMENT_STAT_DOCUMENT_REQUIRED",
@@ -107,6 +121,9 @@ const InvestmentsSection = ({ businessCase = {}, permissions = {}, ownership = {
   const [newOtherItems, setNewOtherItems] = useState([]);
   const [otherDraft, setOtherDraft] = useState(EMPTY_OTHER_DRAFT);
   const [isEditing, setIsEditing] = useState(false);
+  // La ventana de 48 h vencio mientras se editaba: se pasa a solo lectura y se muestra lo que no se guardo.
+  const [windowClosedNow, setWindowClosedNow] = useState(false);
+  const [unsavedOnClose, setUnsavedOnClose] = useState([]);
   useAutoEditSection("investments", () => setIsEditing(true));
 
   const [qtyModal, setQtyModal] = useState({
@@ -124,16 +141,20 @@ const InvestmentsSection = ({ businessCase = {}, permissions = {}, ownership = {
   const canEditRole = EDIT_ROLES.has(currentRole)
     || (Array.isArray(user?.extra_roles) && user.extra_roles.includes(EDIT_EXTRA_ROLE));
   const explicitCanEditInvestments = permissions.canEditInvestments;
+  const windowClosed = windowClosedNow || ownership?.metadata?.investment_window_closed === true;
+  const windowHoursLeft = ownership?.metadata?.investment_window_hours_left;
+  const windowDeadlineAt = ownership?.metadata?.investment_window_deadline_at;
   const canEdit = canEditRole
+    && !windowClosed
     && ownership?.canUserEdit !== false
     && explicitCanEditInvestments !== false
     && (!requiresStatDocument || statDocumentUploaded);
 
   const investmentBlocker = useMemo(
     () => !canEdit
-      ? buildInvestmentBlocker({ permissions, ownership, requiresStatDocument, statDocumentUploaded, canEditRole })
+      ? buildInvestmentBlocker({ permissions, ownership, requiresStatDocument, statDocumentUploaded, canEditRole, windowClosed })
       : null,
-    [canEdit, permissions, ownership, requiresStatDocument, statDocumentUploaded, canEditRole],
+    [canEdit, permissions, ownership, requiresStatDocument, statDocumentUploaded, canEditRole, windowClosed],
   );
 
   const loadCatalog = useCallback(async () => {
@@ -285,6 +306,14 @@ const InvestmentsSection = ({ businessCase = {}, permissions = {}, ownership = {
         message: err?.response?.data?.message,
         err,
       });
+      if (err?.response?.data?.code === "INVESTMENT_WINDOW_CLOSED") {
+        setUnsavedOnClose([
+          ...dirtyItems.map((row) => ({ name: row.name, quantity: row.quantity })),
+          ...newOtherItems.map((row) => ({ name: row.name, quantity: row.quantity })),
+        ]);
+        setWindowClosedNow(true);
+        setIsEditing(false);
+      }
       showToast(getNaturalErrorMessage(err, "No se pudo guardar el borrador"), "error");
     } finally {
       setSavingDraft(false);
@@ -603,6 +632,17 @@ const InvestmentsSection = ({ businessCase = {}, permissions = {}, ownership = {
           <div className="text-xs sm:text-sm font-semibold text-amber-700 bg-amber-50 px-3 py-1 rounded-full w-fit">
             {dirtyCount} pendientes
           </div>
+          {!windowClosed && windowDeadlineAt && Number.isFinite(Number(windowHoursLeft)) && (
+            <div
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold sm:text-sm w-fit ${
+                Number(windowHoursLeft) <= 8 ? "bg-amber-50 text-amber-800" : "bg-sky-50 text-sky-700"
+              }`}
+              title="Pasado este plazo ya no se pueden agregar inversiones ni cambiar cantidades."
+            >
+              <FiClock size={12} aria-hidden="true" />
+              Se cierra el {formatWindowDate(windowDeadlineAt)} · quedan {Math.max(1, Math.floor(Number(windowHoursLeft)))} h hábiles
+            </div>
+          )}
           {isClosedWithoutInvestments && (
             <div className="text-xs sm:text-sm font-semibold text-slate-700 bg-slate-100 px-3 py-1 rounded-full w-fit">
               Cerrado sin inversiones
@@ -620,6 +660,16 @@ const InvestmentsSection = ({ businessCase = {}, permissions = {}, ownership = {
             <div className="min-w-0 flex-1">
               <div className="font-semibold text-amber-950">{investmentBlocker.title}</div>
               <p className="mt-1 leading-6">{investmentBlocker.message}</p>
+              {investmentBlocker.code === "INVESTMENT_WINDOW_CLOSED" && unsavedOnClose.length > 0 && (
+                <div className="mt-3 rounded-xl border border-amber-200 bg-white p-3">
+                  <p className="font-semibold text-amber-950">Estos cambios no alcanzaron a guardarse:</p>
+                  <ul className="mt-1 list-disc pl-5 leading-6">
+                    {unsavedOnClose.map((row, index) => (
+                      <li key={`${row.name}-${index}`}>{row.name || "Ítem sin nombre"}: {row.quantity ?? 0}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           </div>
         </div>

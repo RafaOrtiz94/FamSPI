@@ -537,6 +537,154 @@ async function saveFeasibilityDecision(
   return getBusinessCaseById(businessCaseId);
 }
 
+// Cambio de factibilidad por negociacion: solo jefe_comercial, una sola vez,
+// solo factible -> no factible. Cambia unicamente el veredicto (cantidades,
+// precios y calculos quedan como estaban), guarda la decision anterior en el
+// historial y cancela los expedientes de compra vinculados.
+async function changeFeasibilityByNegotiation(businessCaseId, { reason } = {}, user = {}) {
+  if (String(user?.role || "").trim().toLowerCase() !== "jefe_comercial") {
+    const error = new Error("Solo el Jefe Comercial puede cambiar la factibilidad");
+    error.status = 403;
+    throw error;
+  }
+  const normalizedReason = String(reason || "").trim();
+  if (!normalizedReason) {
+    const error = new Error("Debes registrar el motivo de la negociacion que cambia la factibilidad");
+    error.status = 400;
+    throw error;
+  }
+  await assertModernBusinessCase(businessCaseId);
+
+  const nowIso = new Date().toISOString();
+  const client = await db.getClient();
+  let cancelled = [];
+  let privateCancelled = [];
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query(
+      `SELECT id, modern_bc_metadata FROM equipment_purchase_requests WHERE id = $1 FOR UPDATE`,
+      [businessCaseId],
+    );
+    if (!rows.length) {
+      const error = new Error("Business Case no encontrado");
+      error.status = 404;
+      throw error;
+    }
+    const metadata = toObject(rows[0].modern_bc_metadata);
+    const feasibility = toObject(metadata.feasibility);
+    const previous = toObject(feasibility.decision);
+    if (feasibility.negotiation_change) {
+      const error = new Error("La factibilidad de este Business Case ya fue cambiada una vez y no puede volver a cambiarse");
+      error.status = 409;
+      throw error;
+    }
+    if (!previous.decided_at || previous.is_feasible !== true) {
+      const error = new Error("Solo se puede cambiar la factibilidad de un Business Case cerrado como factible");
+      error.status = 409;
+      throw error;
+    }
+
+    feasibility.history = [...(Array.isArray(feasibility.history) ? feasibility.history : []), previous];
+    feasibility.decision = {
+      ...previous,
+      is_feasible: false,
+      notes: normalizedReason,
+      decided_at: nowIso,
+      decided_by_email: user?.email || null,
+      decided_by_id: user?.id || null,
+      fallback_offer_kind: null,
+      source: "negotiation_change",
+    };
+    feasibility.status = "no_factible";
+    feasibility.negotiation_change = {
+      from: "factible",
+      to: "no_factible",
+      reason: normalizedReason,
+      changed_at: nowIso,
+      changed_by_email: user?.email || null,
+      changed_by_id: user?.id || null,
+    };
+    metadata.feasibility = feasibility;
+    // Cierra tambien la apelacion: el cambio es definitivo.
+    metadata.feasibility_is_definitively_rejected = true;
+
+    await client.query(
+      `UPDATE equipment_purchase_requests
+          SET bc_stage = 'cerrado_no_factible', modern_bc_metadata = $1::jsonb, updated_at = NOW()
+        WHERE id = $2`,
+      [JSON.stringify(metadata), businessCaseId],
+    );
+
+    const decisionNote = {
+      business_case_id: Number(businessCaseId),
+      outcome: "no_factible",
+      source: "negotiation_change",
+      decided_at: nowIso,
+      decided_by_email: user?.email || null,
+      notes: normalizedReason,
+    };
+    const { rows: privateRows } = await client.query(
+      `UPDATE private_purchase_requests p
+          SET status = $2,
+              extra = COALESCE(p.extra, '{}'::jsonb) || jsonb_build_object('business_case_decision', $3::jsonb),
+              updated_at = NOW()
+         FROM (SELECT id, status AS old_status FROM private_purchase_requests
+                WHERE business_case_id = $1
+                  AND status NOT IN ('rejected', 'delivered_signed', 'business_case_rejected')
+                FOR UPDATE) o
+        WHERE p.id = o.id
+        RETURNING p.id, o.old_status, p.created_by`,
+      [businessCaseId, PRIVATE_PURCHASE_STATES.BUSINESS_CASE_REJECTED, JSON.stringify(decisionNote)],
+    );
+    privateCancelled = privateRows;
+    const { rows: publicRows } = await client.query(
+      `UPDATE equipment_purchase_requests
+          SET status = 'rejected',
+              status_unified = 'business_case_rejected'::equipment_purchase_status,
+              updated_at = NOW()
+        WHERE COALESCE(request_type, 'purchase') = 'purchase'
+          AND id <> $1
+          AND (business_case_id = $1 OR extra->>'business_case_id' = $1::text)
+          AND COALESCE(status, '') NOT IN ('rejected', 'delivered', 'completed')
+        RETURNING id, created_by, assigned_to`,
+      [businessCaseId],
+    );
+    cancelled = [...privateRows, ...publicRows];
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => null);
+    throw error;
+  } finally {
+    client.release();
+  }
+
+  // Igual que un cierre no factible: libera reservas (TI e inventario interno).
+  try {
+    await releaseAllTiAssetReservations(businessCaseId, { reason: "bc_not_feasible" });
+  } catch (releaseError) {
+    logger.warn({ error: releaseError.message, businessCaseId }, "No se pudieron liberar reservas TI tras cambio de factibilidad");
+  }
+  const privatePurchasesService = require("../private-purchases/privatePurchases.service");
+  for (const row of privateCancelled) {
+    // Bitacora del expediente (la tabla puede no existir en entornos viejos).
+    await db.query(
+      `INSERT INTO private_purchase_state_transitions
+         (purchase_id, from_state, to_state, transition_reason, transitioned_by, metadata, transitioned_at)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, NOW())`,
+      [row.id, row.old_status, PRIVATE_PURCHASE_STATES.BUSINESS_CASE_REJECTED,
+        `BC ${businessCaseId} cambiado a no factible por negociacion: ${normalizedReason}`,
+        Number(user?.id) || -1, JSON.stringify({ source: "business_case.feasibility.negotiation_change", businessCaseId })],
+    ).catch((err) => logger.warn({ err: err.message, purchaseId: row.id }, "No se pudo registrar la transicion del expediente"));
+    try {
+      await privatePurchasesService.releaseInternalReservation(row.id, user, "Business Case cambiado a no factible");
+    } catch (releaseError) {
+      logger.warn({ releaseError, purchaseId: row.id, businessCaseId }, "No se pudo liberar la reserva interna tras cambio de factibilidad");
+    }
+  }
+
+  return { businessCase: await getBusinessCaseById(businessCaseId), cancelled };
+}
+
 async function assertModernBusinessCase(id) {
   const { rows } = await db.query(
     `SELECT uses_modern_system, bc_system_type FROM v_business_cases WHERE business_case_id = $1`,
@@ -2304,6 +2452,7 @@ module.exports = {
   isComodato,
   recordExcelExportAndMarkWaitingCalculations,
   saveFeasibilityDecision,
+  changeFeasibilityByNegotiation,
   deriveBusinessCaseFlowState,
   __testables: {
     buildTemplateConsumptionSyncItems,

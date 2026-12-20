@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { FiCheck, FiChevronDown, FiSearch, FiX } from "react-icons/fi";
 
 /*
@@ -38,11 +38,14 @@ const SearchableSelect = ({
   inputValue,
   onInputChange,
   onSelect,
+  onQueryChange,
   inputClassName = "",
 }) => {
   const listId = useId();
   const inputRef = useRef(null);
   const choosingRef = useRef(false);
+  const blurTimerRef = useRef(null);
+  useEffect(() => () => clearTimeout(blurTimerRef.current), []);
   const freeText = typeof onInputChange === "function";
   const [query, setQuery] = useState(null); // null = no se esta escribiendo
   const [open, setOpen] = useState(false);
@@ -81,6 +84,7 @@ const SearchableSelect = ({
 
   const choose = (option) => {
     if (!option) return;
+    clearTimeout(blurTimerRef.current);
     if (freeText) {
       onSelect?.(option);
     } else {
@@ -95,13 +99,23 @@ const SearchableSelect = ({
   // En el celular la lista suele quedar detrás del teclado: la persona escribe
   // la opción completa y toca fuera. Si lo escrito coincide exacto con una
   // opción, o solo queda una posible, se elige en vez de borrar lo escrito.
+  // En iPhone (Safari) el campo pierde el foco ANTES de que llegue el clic de la
+  // opción tocada: si la lista se cerrara en el acto, el toque caería en el vacío
+  // y no se podría elegir nada. Se espera un instante para que el clic llegue.
   const handleBlur = () => {
-    if (!freeText && term && !choosingRef.current) {
-      const exact = safeOptions.find((option) => normalizeSearchText(option.label) === term);
-      const pick = exact || (matches.length === 1 ? matches[0] : null);
-      if (pick) onChange?.(pick.value);
+    if (choosingRef.current) {
+      close();
+      return;
     }
-    close();
+    clearTimeout(blurTimerRef.current);
+    blurTimerRef.current = setTimeout(() => {
+      if (!freeText && term) {
+        const exact = safeOptions.find((option) => normalizeSearchText(option.label) === term);
+        const pick = exact || (matches.length === 1 ? matches[0] : null);
+        if (pick) onChange?.(pick.value);
+      }
+      close();
+    }, 200);
   };
 
   const clear = () => {
@@ -156,6 +170,7 @@ const SearchableSelect = ({
           disabled={disabled}
           placeholder={loading ? "Cargando…" : placeholder}
           onFocus={(event) => {
+            clearTimeout(blurTimerRef.current);
             if (!freeText) {
               setQuery("");
             } else {
@@ -170,7 +185,10 @@ const SearchableSelect = ({
           onBlur={handleBlur}
           onChange={(event) => {
             if (freeText) onInputChange(event.target.value);
-            else setQuery(event.target.value);
+            else {
+              setQuery(event.target.value);
+              onQueryChange?.(event.target.value);
+            }
             setOpen(true);
             setHighlight(0);
           }}
@@ -181,6 +199,7 @@ const SearchableSelect = ({
           <button
             type="button"
             onPointerDown={(event) => event.preventDefault()}
+            onMouseDown={(event) => event.preventDefault()}
             onClick={clear}
             className="absolute right-1 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-100 hover:text-slate-600"
             aria-label="Borrar"
@@ -207,6 +226,7 @@ const SearchableSelect = ({
                   <button
                     type="button"
                     onPointerDown={(event) => event.preventDefault()}
+                    onMouseDown={(event) => event.preventDefault()}
                     onClick={() => choose(option)}
                     onMouseEnter={() => setHighlight(index)}
                     className={`flex min-h-[48px] w-full min-w-0 items-center justify-between gap-2 rounded-xl px-3 py-2 text-left transition ${

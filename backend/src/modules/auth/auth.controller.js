@@ -370,6 +370,7 @@ const googleCallback = async (req, res) => {
           [googleId, email, fullname, data.given_name || "Usuario", "pendiente", "comercial"]
         );
         user = ins.rows[0];
+        require("../users/collaboratorRegistration.service").notifyNewLoginToTi(user);
       }
     }
 

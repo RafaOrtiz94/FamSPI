@@ -18,7 +18,7 @@
 
 Límite legal de suplementarias: máximo 4 horas al día y 12 a la semana.
 
-Feriados del mes: 02/11 (Día de Difuntos, lunes) y 03/11 (Independencia de Cuenca, martes). _Verificar contra el decreto oficial de feriados 2026, por si hubo traslado._
+Feriados del mes: 02/11 (Día de Difuntos, lunes), 03/11 (Independencia de Cuenca, martes) y 20/11 (viernes, Decreto Ejecutivo 507). Las horas de esos días van con F100.
 
 ## 2. Registro de jornadas
 
@@ -26,7 +26,7 @@ Feriados del mes: 02/11 (Día de Difuntos, lunes) y 03/11 (Independencia de Cuen
 |---|---|---|---|---|---|---|---|---|---|
 | 05/11/2026 | Jueves | S50 | — | _por completar_ | _por completar_ | _por completar_ | 50 % | _por completar_ | Mejoras del Business Case y del flujo de compras privadas (detalle en la sección 4) |
 
-Si una jornada cruza las 24:00 entre semana, se divide en dos filas: la parte hasta las 24:00 con S50 y la parte posterior con S100.
+Si una jornada cruza las 24:00, se divide en dos filas y cada parte cuenta en su propio día: la parte hasta las 24:00 con el código de ese día y la parte posterior en el día siguiente (S100 si es lunes a viernes antes de las 06:00, E100 si es sábado o domingo, F100 si es feriado). Ejemplo: miércoles 21:00 a jueves 03:00 = miércoles 3 h y jueves 3 h. Una salida de más de 16 h o sin regreso no se suma hasta declararla.
 
 ## 3. Resumen y valor a pagar
 

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { FiAlertCircle, FiArchive, FiCheckCircle, FiClock, FiDollarSign, FiEdit3, FiFileText, FiPlus, FiRefreshCw, FiRepeat, FiSearch, FiTruck } from "react-icons/fi";
+import { FiAlertCircle, FiArchive, FiCheckCircle, FiClock, FiDollarSign, FiEdit3, FiFileText, FiPackage, FiPlus, FiRefreshCw, FiRepeat, FiSearch, FiTruck } from "react-icons/fi";
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import { useSearchParams } from "react-router-dom";
 
@@ -11,6 +11,7 @@ import NewConsumableFileModal from "./NewConsumableFileModal";
 import LotTraceView from "./LotTraceView";
 import ErpDispatchesView from "./ErpDispatchesView";
 import ConsumableLeadTimesView from "./ConsumableLeadTimesView";
+import SupplyShortagesView from "./SupplyShortagesView";
 import ConsumableEmptyState from "./ConsumableVisuals";
 import InventoryFreshnessBanner from "../product-inventory/InventoryFreshnessBanner";
 import { getProductInventoryStatus } from "../../../core/api/productInventoryApi";
@@ -49,6 +50,7 @@ const TABS = [
   { id: "files", label: "Expedientes", icon: FiArchive, roles: null, match: (f) => f.status === "registered" },
   { id: "silver", label: "Egresos de Silver", icon: FiRepeat, roles: ["backoffice_comercial", "jefe_operaciones", "operaciones", ...GERENCIA] },
   { id: "lots", label: "Trazabilidad de lotes", icon: FiSearch, roles: ["jefe_operaciones", "operaciones", "jefe_financiero", "jefe_logistica", "logistica", "jefe_comercial", ...GERENCIA] },
+  { id: "shortage", label: "Sin stock", icon: FiPackage, roles: ["jefe_operaciones", "operaciones", "backoffice_comercial", ...GERENCIA] },
   { id: "times", label: "Tiempos", icon: FiClock, roles: ["jefe_operaciones", ...GERENCIA] },
   { id: "economics", label: "Resumen economico", icon: FiDollarSign, roles: ["jefe_operaciones", "operaciones", "jefe_financiero", ...GERENCIA] },
 ];
@@ -211,7 +213,7 @@ const ConsumablesControlPage = () => {
 
       {error && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
 
-      {activeTab.id === "silver" ? <ErpDispatchesView /> : activeTab.id === "times" ? <ConsumableLeadTimesView /> : activeTab.id === "lots" ? <LotTraceView /> : activeTab.id === "economics" ? (
+      {activeTab.id === "silver" ? <ErpDispatchesView /> : activeTab.id === "times" ? <ConsumableLeadTimesView /> : activeTab.id === "shortage" ? <SupplyShortagesView /> : activeTab.id === "lots" ? <LotTraceView /> : activeTab.id === "economics" ? (
         <section className="rounded-2xl border border-soft-border bg-white p-5 shadow-ambient">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>

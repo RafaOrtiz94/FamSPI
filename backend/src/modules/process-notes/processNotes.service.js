@@ -536,8 +536,9 @@ async function sendProcessEmail({ entityType, entityId, author, to, cc = [], sub
       subject: trimmedSubject,
       html: htmlBody,
       replyTo: isGmailReply ? replyContext.mailbox_email : author.email,
-      from: isGmailReply ? replyContext.mailbox_email : undefined,
-      delegatedUser: isGmailReply ? replyContext.mailbox_email : undefined,
+      // Correo nuevo: sale de la cuenta del autor para que quede en sus Enviados de Gmail.
+      from: isGmailReply ? replyContext.mailbox_email : author.email || undefined,
+      delegatedUser: isGmailReply ? replyContext.mailbox_email : author.email || undefined,
       senderName: isGmailReply ? undefined : author.fullname || undefined,
       source: "process_notes.email",
       threadId: isGmailReply ? replyContext.gmail_thread_id : null,
@@ -667,7 +668,9 @@ async function recordAutomaticNote({ entityType, entityId, author, body, noteTyp
   }
 }
 
-async function recordOutboundEmail({ entityType, entityId, author, to, cc, subject, html }) {
+// rfc822MessageIds: Message-ID de lo enviado (uno o varios), para que el add-on de Gmail no
+// vuelva a registrar como nota el mismo correo cuando un compañero en copia lo vincula.
+async function recordOutboundEmail({ entityType, entityId, author, to, cc, subject, html, rfc822MessageIds = [] }) {
   // Sin validar formato (normalizeEmailList lanza): el correo ya salio, aqui solo se deja constancia.
   const toList = (value) => (Array.isArray(value) ? value : String(value || "").split(/[,;]/))
     .map((item) => String(item || "").trim())
@@ -685,7 +688,14 @@ async function recordOutboundEmail({ entityType, entityId, author, to, cc, subje
     entityId,
     author,
     noteType: "email",
-    emailMeta: { direction: "outbound", to: recipients, cc: ccList, subject: subject || null, attachments: [] },
+    emailMeta: {
+      direction: "outbound",
+      to: recipients,
+      cc: ccList,
+      subject: subject || null,
+      attachments: [],
+      rfc822_message_ids: (Array.isArray(rfc822MessageIds) ? rfc822MessageIds : [rfc822MessageIds]).filter(Boolean),
+    },
     body: [
       `Correo enviado a: ${recipients.join(", ")}`,
       ccList.length ? `CC: ${ccList.join(", ")}` : null,
@@ -775,4 +785,5 @@ module.exports = {
   normalizeAutomaticNoteAuthor,
   recordOutboundEmail,
   markNoteRead,
+  buildTargetPath,
 };

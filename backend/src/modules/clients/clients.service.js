@@ -20,6 +20,11 @@ const FULL_ACCESS_ROLES = new Set([
 ]);
 
 const FIELD_CLIENT_READ_ROLES = new Set([
+  // ing_servicio / jefe_servicio son los nombres actuales de tecnico / jefe_tecnico:
+  // sin ellos el ingeniero solo veia clientes creados o asignados (ninguno) y no
+  // podia marcar entrada a cliente en asistencia (caso Clara Arroyo 2026-12-15).
+  "ing_servicio",
+  "jefe_servicio",
   "tecnico",
   "jefe_tecnico",
   "servicio_tecnico",

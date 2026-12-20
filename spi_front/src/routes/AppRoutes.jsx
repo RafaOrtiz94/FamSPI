@@ -41,6 +41,7 @@ const PurchasesWorkspace = lazy(() => import("../modules/shared/purchases-worksp
 const ConsumablesControlPage = lazy(() => import("../modules/shared/consumables/ConsumablesControlPage"));
 const EstructuraCompaniaPage = lazy(() => import("../modules/shared/pages/EstructuraCompaniaPage"));
 const ProductInventoryPage = lazy(() => import("../modules/shared/product-inventory/ProductInventoryPage"));
+const InventoryCountPage = lazy(() => import("../modules/shared/product-inventory/InventoryCountPage"));
 const DashboardGerencia = lazy(() => import("../modules/gerencia/Dashboard"));
 const PurchasesAlbumPage = lazy(() => import("../modules/gerencia/PurchasesAlbumPage"));
 const GerenciaControlPage = lazy(() => import("../modules/gerencia/GerenciaControlPage"));
@@ -104,7 +105,8 @@ const CA0101Workspace = lazy(() => import("../modules/calidad/pages/CA0101Worksp
 const CA0102Workspace = lazy(() => import("../modules/calidad/pages/CA0102Workspace"));
 const CA0103Workspace = lazy(() => import("../modules/calidad/pages/CA0103Workspace"));
 const CA0104Workspace = lazy(() => import("../modules/calidad/pages/CA0104Workspace"));
-const CA0105Workspace = lazy(() => import("../modules/calidad/pages/CA0105Workspace"));
+const SgdWorkspace = lazy(() => import("../modules/sgd/SgdWorkspace"));
+const SgdDocumentPage = lazy(() => import("../modules/sgd/SgdDocumentPage"));
 const CA0106Workspace = lazy(() => import("../modules/calidad/pages/CA0106Workspace"));
 const CA0107Workspace = lazy(() => import("../modules/calidad/pages/CA0107Workspace"));
 const CA0108Workspace = lazy(() => import("../modules/calidad/pages/CA0108Workspace"));
@@ -610,7 +612,9 @@ const AppRoutes = () => {
           <Route path="/dashboard/calidad/limpieza" element={<CA0102Workspace />} />
           <Route path="/dashboard/calidad/buenas-practicas" element={<CA0103Workspace />} />
           <Route path="/dashboard/calidad/plagas" element={<CA0104Workspace />} />
-          <Route path="/dashboard/calidad/documentos" element={<CA0105Workspace />} />
+          <Route path="/dashboard/calidad/documentos" element={<Navigate to="/dashboard/sgd" replace />} />
+          <Route path="/dashboard/sgd" element={<SgdWorkspace />} />
+          <Route path="/dashboard/sgd/:id" element={<SgdDocumentPage />} />
           <Route path="/dashboard/calidad/recall" element={<CA0106Workspace />} />
           <Route path="/dashboard/calidad/quejas" element={<CA0107Workspace />} />
           <Route path="/dashboard/calidad/refrigerados" element={<CA0108Workspace />} />
@@ -810,6 +814,8 @@ const AppRoutes = () => {
 
           {/* ðŸš€ Kick Off 2026 â€” acceso controlado por backend (whitelist + is_open) */}
           <Route element={<ProtectedRoute />}>
+            {/* Toma física: el backend decide el acceso por el organigrama (área Finance & Business Operations). */}
+            <Route path="/dashboard/inventario-producto/conteo" element={<InventoryCountPage />} />
             <Route path="/dashboard/kickoff" element={<KickoffPage />} />
             <Route path="/dashboard/kickoff/presentacion/:presentationId" element={<KickoffPresentationPage />} />
             <Route path="/dashboard/kickoff/sala/:presentationId" element={<KickoffQuestionRoomPage />} />

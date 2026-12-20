@@ -148,6 +148,42 @@ async function updateStatus(req, res) {
   }
 }
 
+async function postProgress(req, res) {
+  try {
+    const ticket = await service.postTicketProgress({
+      ticketId: Number(req.params.id),
+      message: req.body?.message,
+      progressPct: req.body?.progress_pct,
+      actorUser: req.user,
+    });
+    return res.status(200).json({ ok: true, data: ticket });
+  } catch (error) {
+    return handleError(res, error, "No se pudo publicar el avance");
+  }
+}
+
+async function slaInfo(req, res) {
+  try {
+    return res.status(200).json({ ok: true, data: await service.getSlaInfo() });
+  } catch (error) {
+    return handleError(res, error, "No se pudieron leer los plazos de atencion");
+  }
+}
+
+async function setDueDate(req, res) {
+  try {
+    const ticket = await service.setTicketDueDate({
+      ticketId: Number(req.params.id),
+      dueAt: req.body?.due_at,
+      reason: req.body?.reason,
+      actorUser: req.user,
+    });
+    return res.status(200).json({ ok: true, data: ticket });
+  } catch (error) {
+    return handleError(res, error, "No se pudo cambiar la fecha comprometida");
+  }
+}
+
 async function closeByRequester(req, res) {
   try {
     const ticket = await service.closeTicketByRequester({
@@ -200,6 +236,9 @@ module.exports = {
   addComment,
   assignSelf,
   updateStatus,
+  setDueDate,
+  slaInfo,
+  postProgress,
   closeByRequester,
   reopen,
   rateSatisfaction,

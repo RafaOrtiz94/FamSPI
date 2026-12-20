@@ -49,9 +49,10 @@ function safe(text) {
 function fmt(value) {
   if (!value) return "N/A";
   try {
-    const d = new Date(value);
+    // Hora de Ecuador (UTC-5 todo el año, sin horario de verano).
+    const d = new Date(new Date(value).getTime() - 5 * 3600 * 1000);
     const p = (n) => String(n).padStart(2, "0");
-    return `${p(d.getUTCDate())}/${p(d.getUTCMonth() + 1)}/${d.getUTCFullYear()} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())} (UTC)`;
+    return `${p(d.getUTCDate())}/${p(d.getUTCMonth() + 1)}/${d.getUTCFullYear()} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())} (hora Ecuador, GMT-5)`;
   } catch { return String(value); }
 }
 
@@ -251,6 +252,13 @@ async function appendSignatureBlock({
       const roleEmail = `${safe(signer.role_snapshot || "sin cargo")}  |  ${cedulaStr}${safe(signer.email_snapshot || "N/A")}`;
       draw(page, roleEmail, { x: M, y, font: reg, size: FS_SMALL, color: C_GREY, maxWidth: CW });
       y -= 13;
+
+      // Intención de firma declarada por el módulo origen (p. ej. SGD: elaborado/revisado/aprobado por)
+      const meaning = workflow?.meta?.signing_meanings?.[signer.sequence_order];
+      if (meaning) {
+        draw(page, `Intencion de firma: ${safe(meaning)}`, { x: M, y, font: reg, size: FS_MICRO, color: C_BLACK, maxWidth: CW });
+        y -= 12;
+      }
 
       // Fecha firma
       if (isSigned && signer.signed_at) {

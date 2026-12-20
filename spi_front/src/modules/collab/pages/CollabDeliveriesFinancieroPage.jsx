@@ -1582,7 +1582,7 @@ function SessionDetail({ sessionId, onClose, availableUsers = [], catalog = [], 
                       {workflowLoading === acta.id ? <FiRefreshCw size={10} className="animate-spin" /> : <FiFileText size={10} />}
                       Workflow
                     </button>
-                  ) : (WORKFLOW_ELIGIBLE_CATEGORIES.has(data.category) && acta.tipo === "entrega" && canInitiateWorkflow) ? (
+                  ) : (WORKFLOW_ELIGIBLE_CATEGORIES.has(data.category) && ["entrega", "retiro"].includes(acta.tipo) && canInitiateWorkflow) ? (
                     <button
                       type="button"
                       onClick={() => setWorkflowStartActa(acta)}

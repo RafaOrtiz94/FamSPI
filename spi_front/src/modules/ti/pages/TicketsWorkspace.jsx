@@ -26,6 +26,8 @@ import {
   listSupportTicketWorkspaceKpiDefinitions,
   getSupportTicketsWorkspaceKpi,
   updateSupportTicketStatus,
+  setSupportTicketDueDate,
+  postSupportTicketProgress,
 } from "../../../core/api/supportTicketsApi";
 import { useAuth } from "../../../core/auth/AuthContext";
 import { useUI } from "../../../core/ui/UIContext";
@@ -405,7 +407,8 @@ const TicketsWorkspace = () => {
   };
 
   const combinedOpen = (kpi.abiertos || 0) + (kpi.triage || 0);
-  const combinedSlaOverdue = (kpi.response_overdue || 0) + (kpi.resolution_overdue || 0);
+  // SLA directo a resolucion: solo cuenta la resolucion vencida.
+  const combinedSlaOverdue = kpi.resolution_overdue || 0;
   const myId = String(user?.id ?? "");
   const mineActive = Boolean(myId) && filters.assigned_ti_user_id === myId;
   const mineCount = tickets.filter(
@@ -578,6 +581,28 @@ const TicketsWorkspace = () => {
         evidencePreviewUrls={evidencePreviewUrls}
         evidenceLoading={evidenceLoading}
         evidenceError={evidenceError}
+        onPostProgress={async (message, progressPct) => {
+          if (!selectedTicket) return;
+          await postSupportTicketProgress(selectedTicket.id, { message, progress_pct: progressPct });
+          showToast("Avance publicado; el solicitante recibe un aviso", "success");
+          setEventsByTicket((prev) => {
+            const next = { ...prev };
+            delete next[selectedTicket.id];
+            return next;
+          });
+          await loadTickets();
+        }}
+        onChangeDueDate={async (dueAt, reason) => {
+          if (!selectedTicket) return;
+          await setSupportTicketDueDate(selectedTicket.id, { due_at: dueAt, reason });
+          showToast("Fecha comprometida guardada", "success");
+          setEventsByTicket((prev) => {
+            const next = { ...prev };
+            delete next[selectedTicket.id];
+            return next;
+          });
+          await loadTickets();
+        }}
       />
 
       <TicketStatusChangeModal

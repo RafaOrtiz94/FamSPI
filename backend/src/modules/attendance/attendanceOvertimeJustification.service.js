@@ -90,6 +90,10 @@ const BASE_CITY = normalizeCity(process.env.OVERTIME_REPORT_BASE_CITY || "Ambato
 const isOtherCityExit = (exit) => !isTelework(exit) && Boolean(normalizeCity(exit.operational_destination_city)) && normalizeCity(exit.operational_destination_city) !== BASE_CITY;
 
 // Tipo de dia: feriado (calendario oficial con traslados, config/holidays.ec.json), fin de semana o entre semana.
+// Tipo de dia para mostrar a TH: feriado (F100), fin de semana (E100) o dia habil (S50/S100).
+const DAY_TYPE_BY_RATE = { F100: "feriado", E100: "fin_de_semana", S50: "habil" };
+const dayTypeOf = (dayKey) => DAY_TYPE_BY_RATE[dayRate(dayKey)];
+
 function dayRate(dayKey) {
   if (getHolidaysForYear(Number(dayKey.slice(0, 4))).includes(dayKey)) return "F100";
   const dow = new Date(`${dayKey}T00:00:00Z`).getUTCDay();
@@ -182,7 +186,7 @@ async function fetchReportData({ email, period }) {
     db.query(
       `SELECT to_char(date, 'YYYY-MM-DD') AS day, entry_time, lunch_start_time, lunch_end_time, exit_time, overtime_hours
          FROM user_attendance_records
-        WHERE user_id = $1 AND date >= $2::date AND date < $3::date
+        WHERE user_id = $1 AND date >= ($2::date - 1) AND date < $3::date
         ORDER BY date`,
       params
     ),
@@ -190,7 +194,7 @@ async function fetchReportData({ email, period }) {
       `SELECT to_char(date, 'YYYY-MM-DD') AS day, start_time, return_time, operational_category,
               operational_destination_label, operational_destination_city, description
          FROM attendance_exceptions
-        WHERE user_id = $1 AND date >= $2::date AND date < $3::date
+        WHERE user_id = $1 AND date >= ($2::date - 1) AND date < $3::date
           AND LOWER(COALESCE(type, '')) = ANY($4::text[])
         ORDER BY start_time`,
       [...params, OPERATIONAL_TYPES]
@@ -246,6 +250,7 @@ async function fetchReportData({ email, period }) {
     actions: actions.rows,
     lateJustifiedDays: lateJustified.rows.map((row) => row.day),
     permitStarts: permitStartsFrom(permits.rows),
+    range: { from: period.from, to: period.to },
   };
 }
 
@@ -281,8 +286,8 @@ function classifyExit(exit, { prospectVisits = [], clientVisits = [] } = {}) {
 }
 
 // Regla unica de horas extras (informe PDF, Excel de Talento Humano y Asistencia por expediente):
-//  - Cada salida operacional o teletrabajo es un registro con su hora real de salida y regreso; pertenece al dia en
-//    que empieza (aunque termine de madrugada: se muestra una sola vez, con "(+1)" en el regreso).
+//  - Cada salida operacional, teletrabajo o marcacion se parte a medianoche: un registro por dia calendario.
+//    Teletrabajo mie 21:00 -> jue 03:00 = mie 3 h (21:00-24:00) + jue 3 h (00:00-03:00); nada se repite.
 //  - Se cuenta minuto a minuto fuera de la jornada (L-V 09:00-18:00; sabado, domingo y feriado completos) y cada
 //    minuto se cuenta UNA sola vez: si dos salidas se cruzan, o una salida se cruza con la marcacion, el tiempo
 //    compartido va al primer registro (salidas primero, en orden de hora; luego la marcacion).
@@ -330,17 +335,39 @@ function claimMinutes(start, end, covered, rateOf) {
   return { seconds, byRate };
 }
 
-// Recorta las horas por recargo a un tope, quitando primero las de menor recargo (S50).
-function capRates(byRate, seconds, cap) {
-  if (seconds <= cap) return { seconds, byRate };
-  let excess = seconds - cap;
-  const capped = { ...byRate };
+// Parte [start, end) en tramos por dia calendario de Ecuador: lo que pasa de medianoche va al dia siguiente.
+function splitByDay(start, end) {
+  const from = Date.parse(start);
+  const to = Date.parse(end);
+  const segments = [];
+  let cursor = from;
+  while (cursor < to) {
+    const day = dayKeyOf(new Date(cursor));
+    const nextMidnight = Date.parse(`${day}T00:00:00Z`) - EC_OFFSET_MS + DAY_MS;
+    const segEnd = Math.min(to, nextMidnight);
+    segments.push({ day, start: new Date(cursor).toISOString(), end: new Date(segEnd).toISOString(), endsAtMidnight: segEnd === nextMidnight });
+    cursor = segEnd;
+  }
+  return segments;
+}
+
+// Hora de fin del tramo: el que termina a medianoche se muestra 24:00, no 00:00.
+const segmentEndLabel = (segment) => (segment.endsAtMidnight ? "24:00" : hhmm(segment.end));
+
+// Recorta los tramos a un tope comun, quitando primero las horas de menor recargo.
+function capSegments(claims, cap) {
+  let excess = claims.reduce((sum, c) => sum + c.seconds, 0) - cap;
+  if (excess <= 0) return claims;
+  const capped = claims.map((c) => ({ seconds: c.seconds, byRate: { ...c.byRate } }));
   ["S50", "E100", "F100", "S100"].forEach((code) => {
-    const cut = Math.min(capped[code], excess);
-    capped[code] -= cut;
-    excess -= cut;
+    capped.forEach((c) => {
+      const cut = Math.min(c.byRate[code], excess);
+      c.byRate[code] -= cut;
+      c.seconds -= cut;
+      excess -= cut;
+    });
   });
-  return { seconds: cap, byRate: capped };
+  return capped;
 }
 
 const rateCodes = (byRate) => Object.keys(byRate).filter((code) => byRate[code] > 0).join(" + ") || "-";
@@ -359,7 +386,9 @@ function attendanceWorkedSeconds(att) {
   return Math.max(0, Math.round(worked / 1000));
 }
 
-function buildReportModel({ attendance = [], exceptions = [], closures = [], actions = [], lateJustifiedDays = [], prospectVisits = [], clientVisits = [], permitStarts = {} }) {
+// range {from, to}: se leen tambien los registros del dia anterior (lo que pasa de medianoche entra al periodo)
+// y aqui se deja solo lo que cae dentro de [from, to).
+function buildReportModel({ attendance = [], exceptions = [], closures = [], actions = [], lateJustifiedDays = [], prospectVisits = [], clientVisits = [], permitStarts = {}, range = null }) {
   const lateJustified = new Set(lateJustifiedDays);
   const visits = { prospectVisits, clientVisits };
   const rateOf = createMinuteRater();
@@ -394,38 +423,45 @@ function buildReportModel({ attendance = [], exceptions = [], closures = [], act
         return;
       }
       const telework = info.kind === KIND_TELEWORK;
-      const claimed = claimMinutes(exit.start_time, exit.return_time, covered, rateOf);
       const kpiOnly = !telework && isOtherCityExit(exit);
-      rows.push({
-        key: exit.day,
-        section: telework ? SECTION_TELEWORK : SECTION_OPERATIONAL,
-        start: exit.start_time,
-        end: exit.return_time,
-        date: dayLabel(exit.day),
-        entry: hhmm(exit.start_time),
-        exit: `${hhmm(exit.return_time)}${dayKeyOf(exit.return_time) !== exit.day ? " (+1)" : ""}`,
-        extraSeconds: claimed.seconds,
-        extra: claimed.seconds ? hoursLabel(claimed.seconds) : "0h 00m",
-        byRate: claimed.byRate,
-        kpiOnlySeconds: kpiOnly ? claimed.seconds : 0,
-        rate: `${rateCodes(claimed.byRate)}${kpiOnly && claimed.seconds ? " (solo KPI)" : ""}`,
-        kind: info.kind,
-        city: exit.operational_destination_city || "",
-        basis: destination || info.kind,
-        lateSeconds: 0,
-        late: "-",
-        declared: true,
-        telework,
+      // Un registro por dia: lo que pasa de medianoche cuenta en el dia siguiente.
+      splitByDay(exit.start_time, exit.return_time).forEach((segment, index) => {
+        const claimed = claimMinutes(segment.start, segment.end, covered, rateOf);
+        rows.push({
+          key: segment.day,
+          section: telework ? SECTION_TELEWORK : SECTION_OPERATIONAL,
+          start: segment.start,
+          end: segment.end,
+          date: dayLabel(segment.day),
+          entry: hhmm(segment.start),
+          exit: segmentEndLabel(segment),
+          continued: index > 0,
+          startedOn: exit.day,
+          extraSeconds: claimed.seconds,
+          extra: claimed.seconds ? hoursLabel(claimed.seconds) : "0h 00m",
+          byRate: claimed.byRate,
+          kpiOnlySeconds: kpiOnly ? claimed.seconds : 0,
+          rate: `${rateCodes(claimed.byRate)}${kpiOnly && claimed.seconds ? " (solo KPI)" : ""}`,
+          kind: info.kind,
+          city: exit.operational_destination_city || "",
+          basis: destination || info.kind,
+          lateSeconds: 0,
+          late: "-",
+          declared: true,
+          telework,
+        });
       });
     });
 
   // 2) Marcaciones de asistencia: lo que queda fuera de jornada, sin pasar de lo trabajado sobre 8 h; y atrasos.
   [...attendance].sort((a, b) => a.day.localeCompare(b.day)).forEach((att) => {
-    let claimed = { seconds: 0, byRate: emptyRates() };
-    if (att.entry_time && att.exit_time) {
-      claimed = claimMinutes(att.entry_time, att.exit_time, covered, rateOf);
+    let segments = [];
+    let claims = [];
+    if (att.entry_time && att.exit_time && Date.parse(att.exit_time) > Date.parse(att.entry_time)) {
+      segments = splitByDay(att.entry_time, att.exit_time);
+      claims = segments.map((segment) => claimMinutes(segment.start, segment.end, covered, rateOf));
       // Solo en dia habil hay jornada de 8 h; en fin de semana o feriado todo lo trabajado es extra.
-      if (dayRate(att.day) === "S50") claimed = capRates(claimed.byRate, claimed.seconds, Math.max(0, attendanceWorkedSeconds(att) - STANDARD_WORK_SECONDS));
+      if (dayRate(att.day) === "S50") claims = capSegments(claims, Math.max(0, attendanceWorkedSeconds(att) - STANDARD_WORK_SECONDS));
     }
 
     // Atraso: misma regla del sistema (L-V, tolerancia, sin justificacion aprobada, sin salida operacional ese dia).
@@ -433,35 +469,47 @@ function buildReportModel({ attendance = [], exceptions = [], closures = [], act
     let lateSeconds = 0;
     const weekday = new Date(`${att.day}T00:00:00Z`).getUTCDay();
     const expectedStart = permitStarts[att.day] ?? WORKDAY_START_MIN;
-    if (att.entry_time && weekday >= 1 && weekday <= 5 && !exitDays.has(att.day) && !lateJustified.has(att.day) && dayKeyOf(att.entry_time) === att.day && expectedStart !== Infinity) {
+    // Dia habil = L-V que no es feriado (calendario oficial, incluye decretos como el 20/11/2026).
+    if (att.entry_time && weekday >= 1 && weekday <= 5 && dayRate(att.day) === "S50" && !exitDays.has(att.day) && !lateJustified.has(att.day) && dayKeyOf(att.entry_time) === att.day && expectedStart !== Infinity) {
       const entry = toEc(att.entry_time);
       const lateMinutes = entry.getUTCHours() * 60 + entry.getUTCMinutes() - expectedStart;
       if (lateMinutes > LATE_TOLERANCE_MINUTES) lateSeconds = lateMinutes * 60;
     }
-    if (!claimed.seconds && !lateSeconds) return;
+    if (!segments.length) segments = [{ day: att.day, start: att.entry_time, end: att.exit_time, endsAtMidnight: false }];
+    if (!claims.length) claims = [{ seconds: 0, byRate: emptyRates() }];
 
-    rows.push({
-      key: att.day,
-      section: SECTION_ATTENDANCE,
-      start: att.entry_time,
-      end: att.exit_time,
-      date: dayLabel(att.day),
-      entry: hhmm(att.entry_time),
-      exit: att.exit_time ? `${hhmm(att.exit_time)}${dayKeyOf(att.exit_time) !== att.day ? " (+1)" : ""}` : "-",
-      extraSeconds: claimed.seconds,
-      extra: claimed.seconds ? hoursLabel(claimed.seconds) : "-",
-      byRate: claimed.byRate,
-      kpiOnlySeconds: 0,
-      rate: rateCodes(claimed.byRate),
-      kind: [...(exitKindsByDay.get(att.day) || [])].join(" + ") || "-",
-      basis: claimed.seconds ? "Marcacion de asistencia" : "Atraso no justificado",
-      lateSeconds,
-      late: lateSeconds ? `-${lateSeconds / 60} min` : "-",
-      declared: false,
-      telework: false,
+    segments.forEach((segment, index) => {
+      const claimed = claims[index];
+      const late = index === 0 ? lateSeconds : 0;
+      if (!claimed.seconds && !late) return;
+      rows.push({
+        key: segment.day,
+        section: SECTION_ATTENDANCE,
+        start: segment.start,
+        end: segment.end,
+        date: dayLabel(segment.day),
+        entry: hhmm(segment.start),
+        exit: segment.end ? segmentEndLabel(segment) : "-",
+        continued: index > 0,
+        startedOn: att.day,
+        extraSeconds: claimed.seconds,
+        extra: claimed.seconds ? hoursLabel(claimed.seconds) : "-",
+        byRate: claimed.byRate,
+        kpiOnlySeconds: 0,
+        rate: rateCodes(claimed.byRate),
+        kind: [...(exitKindsByDay.get(att.day) || [])].join(" + ") || "-",
+        basis: claimed.seconds ? "Marcacion de asistencia" : "Atraso no justificado",
+        lateSeconds: late,
+        late: late ? `-${late / 60} min` : "-",
+        declared: false,
+        telework: false,
+      });
     });
   });
 
+  const inRange = (key) => !range || (key >= range.from && key < range.to);
+  for (let i = rows.length - 1; i >= 0; i -= 1) if (!inRange(rows[i].key)) rows.splice(i, 1);
+  for (let i = openExits.length - 1; i >= 0; i -= 1) if (!inRange(openExits[i].key)) openExits.splice(i, 1);
   rows.sort((a, b) => a.key.localeCompare(b.key) || Date.parse(a.start) - Date.parse(b.start));
 
   // 3) Sustento: cada ticket o actividad va al registro que la contiene; si ninguno, al primero del dia.
@@ -597,6 +645,11 @@ function writeLine(pdf, text, { bold = false, color = SLATE, size = 9 } = {}) {
   pdf.fontSize(size).font(bold ? "Helvetica-Bold" : "Helvetica").fillColor(color).text(text);
 }
 
+// Tramo que empezo el dia anterior: "00:00 (viene del Mie 04/11)", para no leerlo como otra salida.
+const withContinuation = (row) => (row.continued && row.startedOn
+  ? { ...row, entry: `${row.entry} (viene del ${dayLabel(row.startedOn)})` }
+  : row);
+
 function buildPdfBuffer({ user, period, model }) {
   const pdf = new PDFDocument({ margin: 40, size: "A4", layout: "landscape" });
   const generatedAt = new Date().toLocaleString("es-EC", { dateStyle: "medium", timeStyle: "short", timeZone: TIMEZONE });
@@ -614,7 +667,7 @@ function buildPdfBuffer({ user, period, model }) {
   writeLine(pdf, `Mes calendario completo. Jornada: lunes a viernes de ${clock(WORKDAY_START_MIN)} a ${clock(WORKDAY_END_MIN)}.`, { color: MUTED, size: 8 });
   writeLine(pdf, "Sustento: actividad registrada en el sistema con fecha y hora, tickets de soporte, marcaciones de asistencia y cambios del equipo de desarrollo.", { color: MUTED, size: 8 });
   writeLine(pdf, `Tipo de dia: S50 = lunes a viernes hasta las 24:00; S100 = lunes a viernes de 24:00 a 06:00; E100 = sabado o domingo; F100 = feriado. Solo KPI = salida operacional a otra ciudad (base ${BASE_CITY_LABEL}): se registra como hora extra para el KPI y no se paga.`, { color: MUTED, size: 8 });
-  writeLine(pdf, "Calculo: cada salida y cada teletrabajo es una fila con su hora real de salida y regreso; (+1) = termina al dia siguiente. Cada minuto fuera de jornada se cuenta una sola vez aunque dos registros se crucen. Marcacion: tiempo fuera de jornada; en dia habil, sin pasar de lo trabajado sobre 8 h (almuerzo descontado).", { color: MUTED, size: 8 });
+  writeLine(pdf, "Calculo: cada salida y cada teletrabajo es una fila por dia: lo que pasa de medianoche cuenta en el dia siguiente (ej.: 21:00 a 03:00 = 3 h y 3 h). Cada minuto fuera de jornada se cuenta una sola vez aunque dos registros se crucen. Marcacion: tiempo fuera de jornada; en dia habil, sin pasar de lo trabajado sobre 8 h (almuerzo descontado).", { color: MUTED, size: 8 });
   pdf.moveDown(0.6);
 
   pdfTable(pdf, {
@@ -633,9 +686,10 @@ function buildPdfBuffer({ user, period, model }) {
         .map(([kind, value]) => summaryRow(`     de las cuales: ${kind}`, value.seconds, value.days)),
       summaryRow("     de las cuales: a otras ciudades (registradas para KPI, no se pagan)", totals.kpiOnlySeconds, totals.kpiOnlyDays),
       summaryRow("Horas extras en teletrabajo", totals.teleworkSeconds, totals.teleworkDays),
+      summaryRow("TOTAL HORAS EXTRAS (marcacion + salidas + teletrabajo)", totals.systemSeconds + totals.declaredSeconds, totals.days),
       summaryRow("Atrasos no justificados", totals.lateSeconds, totals.lateDays, "-"),
-      summaryRow("TOTAL NETO REGISTRADO (KPI)", totals.netSeconds, totals.days),
-      summaryRow("TOTAL A PAGAR (sin salidas a otras ciudades)", totals.payableSeconds, ""),
+      summaryRow("TOTAL NETO REGISTRADO (KPI) = total - atrasos", totals.netSeconds, totals.days),
+      summaryRow("TOTAL A PAGAR = neto - salidas a otras ciudades", totals.payableSeconds, ""),
     ],
     emptyLabel: "-",
   });
@@ -681,7 +735,7 @@ function buildPdfBuffer({ user, period, model }) {
       { key: "exit", label: "Salida", width: 45 },
       { key: "extra", label: "Extra", width: 50, align: "right" },
       { key: "late", label: "Atraso", width: 50, align: "right" },
-      { key: "rate", label: "Tipo dia", width: 55 },
+      { key: "rate", label: "Recargo", width: 55 },
       { key: "kind", label: "Salidas ese dia", width: 110 },
       { key: "technical", label: "Justificacion tecnica", width: 352 },
     ],
@@ -696,15 +750,15 @@ function buildPdfBuffer({ user, period, model }) {
   wrappedTable(pdf, {
     columns: [
       { key: "date", label: "Fecha", width: 55 },
-      { key: "entry", label: "Inicio", width: 45 },
+      { key: "entry", label: "Inicio", width: 70 },
       { key: "exit", label: "Cierre", width: 60 },
       { key: "extra", label: "Extra", width: 50, align: "right" },
-      { key: "rate", label: "Tipo dia", width: 55 },
+      { key: "rate", label: "Recargo", width: 55 },
       { key: "kind", label: "Tipo de salida", width: 100 },
       { key: "basis", label: "Destino / motivo", width: 130 },
-      { key: "technical", label: "Justificacion tecnica", width: 267 },
+      { key: "technical", label: "Justificacion tecnica", width: 242 },
     ],
-    rows: model.rows.filter((row) => row.section === "salida" && row.extraSeconds > 0),
+    rows: model.rows.filter((row) => row.section === "salida" && row.extraSeconds > 0).map(withContinuation),
     emptyLabel: "Sin salidas operacionales con horas extras en el periodo.",
   });
   pdf.moveDown(0.8);
@@ -715,13 +769,13 @@ function buildPdfBuffer({ user, period, model }) {
   wrappedTable(pdf, {
     columns: [
       { key: "date", label: "Fecha", width: 55 },
-      { key: "entry", label: "Inicio", width: 45 },
+      { key: "entry", label: "Inicio", width: 70 },
       { key: "exit", label: "Cierre", width: 60 },
       { key: "extra", label: "Extra", width: 50, align: "right" },
-      { key: "rate", label: "Tipo dia", width: 55 },
-      { key: "technical", label: "Justificacion tecnica", width: 497 },
+      { key: "rate", label: "Recargo", width: 55 },
+      { key: "technical", label: "Justificacion tecnica", width: 472 },
     ],
-    rows: model.rows.filter((row) => row.section === "teletrabajo" && row.extraSeconds > 0),
+    rows: model.rows.filter((row) => row.section === "teletrabajo" && row.extraSeconds > 0).map(withContinuation),
     emptyLabel: "Sin teletrabajo con horas extras en el periodo.",
   });
 
@@ -932,14 +986,14 @@ async function computeOvertimeTotalsByUser({ userIds, from, to }) {
     db.query(
       `SELECT user_id, to_char(date, 'YYYY-MM-DD') AS day, entry_time, lunch_start_time, lunch_end_time, exit_time, overtime_hours
          FROM user_attendance_records
-        WHERE user_id = ANY($1::int[]) AND date >= $2::date AND date < $3::date`,
+        WHERE user_id = ANY($1::int[]) AND date >= ($2::date - 1) AND date < $3::date`,
       params
     ),
     db.query(
       `SELECT user_id, to_char(date, 'YYYY-MM-DD') AS day, start_time, return_time, operational_category,
               operational_destination_label, operational_destination_city, description
          FROM attendance_exceptions
-        WHERE user_id = ANY($1::int[]) AND date >= $2::date AND date < $3::date
+        WHERE user_id = ANY($1::int[]) AND date >= ($2::date - 1) AND date < $3::date
           AND LOWER(COALESCE(type, '')) = ANY($4::text[])
         ORDER BY start_time`,
       [...params, OPERATIONAL_TYPES]
@@ -975,12 +1029,21 @@ async function computeOvertimeTotalsByUser({ userIds, from, to }) {
       exceptions: exceptionsByUser.get(id) || [],
       lateJustifiedDays: (lateByUser.get(id) || []).map((row) => row.day),
       permitStarts: permitStartsFrom(permitsByUser.get(id) || []),
+      range: { from, to },
     });
     const { systemSeconds, declaredSeconds, operationalSeconds, teleworkSeconds, kpiOnlySeconds, payableSeconds, lateSeconds, netSeconds } = model.totals;
+    // Cada registro es de un solo dia (se parte a medianoche), asi que su tipo de dia es uno solo.
+    const byDayType = { feriado: 0, fin_de_semana: 0, habil: 0 };
+    model.rows.forEach((row) => { byDayType[dayTypeOf(row.key)] += row.extraSeconds; });
     totals.set(id, {
       systemSeconds, declaredSeconds, operationalSeconds, teleworkSeconds, kpiOnlySeconds, payableSeconds, lateSeconds, netSeconds,
-      rows: model.rows.map(({ key, section, date, entry, exit, extraSeconds, extra, rate, kind, city, basis, kpiOnlySeconds: kpi, lateSeconds: late }) => ({
-        key, section, date, entry, exit, extraSeconds, extra, rate, kind, city, basis, kpiOnlySeconds: kpi, lateSeconds: late,
+      byRate: { ...model.totals.byRate },
+      holidaySeconds: byDayType.feriado,
+      weekendSeconds: byDayType.fin_de_semana,
+      weekdaySeconds: byDayType.habil,
+      rows: model.rows.map(({ key, section, date, entry, exit, extraSeconds, extra, rate, kind, city, basis, kpiOnlySeconds: kpi, lateSeconds: late, continued, startedOn }) => ({
+        key, section, date, entry, exit, extraSeconds, extra, rate, kind, city, basis, kpiOnlySeconds: kpi, lateSeconds: late, continued, startedOn,
+        dayType: dayTypeOf(key),
       })),
       openExits: model.openExits,
     });
@@ -1023,5 +1086,8 @@ module.exports = {
   generateOvertimeJustificationReport,
   countCodeLines,
   computeOvertimeTotalsByUser,
+  splitByDay,
+  dayTypeOf,
+  MAX_EXIT_SECONDS,
   __private: { buildReportModel, permitStartsFrom, offHoursSeconds, resolvePeriod, valueOvertime, dayRate, fetchReportData, describeCommits, describeDevelopment },
 };

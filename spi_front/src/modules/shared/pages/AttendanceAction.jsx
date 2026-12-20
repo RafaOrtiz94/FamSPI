@@ -360,6 +360,7 @@ const AttendanceAction = () => {
   const [message, setMessage] = useState("");
   const [errorDetails, setErrorDetails] = useState("");
   const [availableClients, setAvailableClients] = useState([]);
+  const [clientSearchTerm, setClientSearchTerm] = useState("");
   const [loadingClients, setLoadingClients] = useState(false);
   const [manualClientId, setManualClientId] = useState("");
   const [manualProspectName, setManualProspectName] = useState("");
@@ -963,6 +964,32 @@ const AttendanceAction = () => {
       isMounted = false;
     };
   }, [needsSharedClientCatalog, user, authLoading]);
+
+  // El listado inicial trae solo los 100 clientes mas recientes (hay ~1.700):
+  // lo escrito se busca tambien en el servidor y se suma a la lista local.
+  useEffect(() => {
+    const q = clientSearchTerm.trim();
+    if (!needsSharedClientCatalog || q.length < 3) return undefined;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const response = await fetchClients({ q, include_schedule_info: true, schedule_scope: "mine" });
+        const found = Array.isArray(response?.clients) ? response.clients : [];
+        if (cancelled || !found.length) return;
+        setAvailableClients((prev) => {
+          const known = new Set(prev.map((client) => String(client.id)));
+          const extra = found.filter((client) => !known.has(String(client.id)));
+          return extra.length ? [...prev, ...extra] : prev;
+        });
+      } catch {
+        // la lista local sigue sirviendo
+      }
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [clientSearchTerm, needsSharedClientCatalog]);
 
   useEffect(() => {
     if (
@@ -1855,6 +1882,7 @@ const AttendanceAction = () => {
           setOperationalDestinationCity("");
         }
       }}
+      onQueryChange={setClientSearchTerm}
       placeholder="Nombre, ciudad o número del cliente"
       emptyText="No hay clientes con ese nombre. Usa Prospecto si es nuevo."
     />

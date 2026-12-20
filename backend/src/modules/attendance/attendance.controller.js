@@ -52,11 +52,34 @@ const resolveAttendanceAvatarUrl = (avatarUrl, avatarDriveId) => {
   return avatarUrl || null;
 };
 
-const buildLivePresenceStatus = ({ visitScope, operationalStatus, operationalCategory }) => {
+// "En camino a…" del tramo actual (solo vale en ACTIVE / RETURNING; al llegar se limpia).
+const HEADING_KINDS = new Set(["cliente", "gestion", "almuerzo", "oficina"]);
+const describeHeading = (kind, label) => {
+  const k = String(kind || "").trim().toLowerCase();
+  if (!HEADING_KINDS.has(k)) return null;
+  if (k === "almuerzo") return "En camino al almuerzo";
+  if (k === "oficina") return "Retorno a base";
+  const name = String(label || "").trim();
+  return name ? `En camino a ${name}` : k === "cliente" ? "En camino a otro cliente" : "En camino a otra gestión";
+};
+
+// Al llegar (destino, cliente) o al empezar el almuerzo, el "en camino a…" del tramo deja de valer.
+const clearExceptionHeading = async (userId) => {
+  if (!userId) return;
+  await db.query(
+    `UPDATE attendance_exceptions SET heading_kind = NULL, heading_label = NULL, heading_city = NULL, heading_at = NULL
+      WHERE user_id = $1 AND UPPER(COALESCE(status, '')) <> 'COMPLETED' AND heading_kind IS NOT NULL`,
+    [userId]
+  ).catch(() => null); // columnas aun no creadas: no bloquea la marca
+};
+
+const buildLivePresenceStatus = ({ visitScope, operationalStatus, operationalCategory, headingKind = null, headingLabel = null }) => {
   const scope = String(visitScope || "").trim().toLowerCase();
   const status = String(operationalStatus || "").trim().toUpperCase();
   const category = String(operationalCategory || "").trim().toLowerCase();
   const categoryLabel = OPERATIONAL_CATEGORY_LABELS[category] || "Gestion externa";
+  const heading = (status === "ACTIVE" || status === "RETURNING") ? describeHeading(headingKind, headingLabel) : null;
+  if (heading) return { statusLabel: heading, statusKey: "en_route" };
 
   if (scope === "client") {
     if (status === "RETURNING") {
@@ -85,7 +108,7 @@ const buildLivePresenceStatus = ({ visitScope, operationalStatus, operationalCat
   }
 
   if (status === "RETURNING") {
-    return { statusLabel: "Retornando a oficina", statusKey: "returning" };
+    return { statusLabel: "Retorno a base", statusKey: "returning" };
   }
   if (status === "ON_LUNCH") {
     return { statusLabel: "Almuerzo operacional", statusKey: "operational_lunch" };
@@ -1141,7 +1164,11 @@ const ensureOperationalDestinationColumns = async () => {
   await db.query(`
     ALTER TABLE attendance_exceptions
       ADD COLUMN IF NOT EXISTS operational_destination_label TEXT,
-      ADD COLUMN IF NOT EXISTS operational_destination_city TEXT;
+      ADD COLUMN IF NOT EXISTS operational_destination_city TEXT,
+      ADD COLUMN IF NOT EXISTS heading_kind TEXT,
+      ADD COLUMN IF NOT EXISTS heading_label TEXT,
+      ADD COLUMN IF NOT EXISTS heading_city TEXT,
+      ADD COLUMN IF NOT EXISTS heading_at TIMESTAMPTZ;
   `);
 
   operationalDestinationColumnsReady = true;
@@ -2293,10 +2320,19 @@ const findActiveTimeOffForMarking = async ({ userEmail, now, businessDate }) => 
   }
 };
 
-const enforceNoActiveTimeOffForMarking = async ({ res, userEmail, now }) => {
+const describeTimeOffUntil = (timeOff) => {
+  const endAt = timeOff?.fecha_fin_hora ? getEcuadorClockParts(new Date(timeOff.fecha_fin_hora)) : null;
+  if (endAt) return `hasta las ${formatClockMinutes(endAt.hour * 60 + endAt.minute)}. Podrás marcar desde esa hora`;
+  const endDate = timeOff?.fecha_fin || timeOff?.fecha_inicio;
+  if (endDate) return `hasta el ${String(endDate instanceof Date ? endDate.toISOString() : endDate).slice(0, 10)}. Podrás marcar cuando termine`;
+  return "en curso";
+};
+
+const enforceNoActiveTimeOffForMarking = async ({ res, userEmail, now, allowTimeOffId = null }) => {
   const businessDate = getBusinessDate(now);
   const activeTimeOff = await findActiveTimeOffForMarking({ userEmail, now, businessDate });
   if (!activeTimeOff) return true;
+  if (allowTimeOffId && Number(activeTimeOff.id) === Number(allowTimeOffId)) return true;
 
   const type = normalizeTimeOffType(activeTimeOff.tipo_solicitud) || "permiso";
   const label = TIME_OFF_LABELS[type] || "Tiempo no laborable aprobado";
@@ -2316,7 +2352,7 @@ const enforceNoActiveTimeOffForMarking = async ({ res, userEmail, now }) => {
   res.status(409).json({
     ok: false,
     code: "TIME_OFF_ACTIVE",
-    message: `No puedes marcar asistencia mientras tengas ${label.toLowerCase()} activo.`,
+    message: `Tienes ${label.toLowerCase()} ${describeTimeOffUntil(activeTimeOff)}.`,
     data: {
       timeOffType: type,
       timeOffLabel: label,
@@ -2370,6 +2406,38 @@ const permissionEndsWithWorkdayClose = (timeOff) => {
   const workdayEndMinutes = parseClockHHMM(ATTENDANCE_WORKING_DAY_END) ?? (18 * 60);
   return endMinutes >= workdayEndMinutes;
 };
+
+// Llegada con permiso al inicio de la jornada: la entrada se marca con la hora real, tambien durante el
+// permiso, y el corte de marcacion se corre al fin del permiso + el mismo margen que 09:00 -> 09:20.
+const ENTRY_AFTER_PERMISSION_GRACE_MINUTES = 20;
+const findStartOfDayPermissionToday = async ({ userEmail, businessDate }) => {
+  const normalizedEmail = String(userEmail || "").trim().toLowerCase();
+  if (!normalizedEmail || !businessDate) return null;
+  try {
+    const { rows } = await db.query(
+      `SELECT id, tipo_solicitud, tipo_permiso, fecha_inicio_hora, fecha_fin_hora
+         FROM permisos_vacaciones
+        WHERE LOWER(COALESCE(user_email, '')) = $1
+          AND LOWER(COALESCE(status, '')) IN ('approved', 'aprobado')
+          AND LOWER(COALESCE(tipo_solicitud, '')) = 'permiso'
+          AND fecha_inicio_hora IS NOT NULL AND fecha_fin_hora IS NOT NULL
+          AND (fecha_inicio_hora AT TIME ZONE '${LATE_TIMEZONE}')::date = $2::date
+        ORDER BY fecha_fin_hora DESC`,
+      [normalizedEmail, businessDate]
+    );
+    return rows.find((row) => permissionCoincidesWithWorkdayStart(row)) || null;
+  } catch (error) {
+    if (["42P01", "42703"].includes(String(error?.code || ""))) return null;
+    throw error;
+  }
+};
+const getEntryCutoffMinutes = (startOfDayPermission) => {
+  const end = startOfDayPermission?.fecha_fin_hora ? getEcuadorClockParts(new Date(startOfDayPermission.fecha_fin_hora)) : null;
+  if (!end) return ENTRY_MARK_CUTOFF_MINUTES;
+  return Math.max(ENTRY_MARK_CUTOFF_MINUTES, end.hour * 60 + end.minute + ENTRY_AFTER_PERMISSION_GRACE_MINUTES);
+};
+const formatClockMinutes = (minutes) =>
+  `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 
 /**
  * ðŸ• Clock In - Record entry time
@@ -2438,7 +2506,9 @@ const clockIn = async (req, res) => {
       });
     }
 
-    if (!(await enforceNoActiveTimeOffForMarking({ res, userEmail: email, now }))) {
+    // Llegada con permiso al inicio de la jornada: no se bloquea por ese permiso y el corte se corre.
+    const startOfDayPermission = await findStartOfDayPermissionToday({ userEmail: email, businessDate: today });
+    if (!(await enforceNoActiveTimeOffForMarking({ res, userEmail: email, now, allowTimeOffId: startOfDayPermission?.id }))) {
       return;
     }
 
@@ -2462,7 +2532,8 @@ const clockIn = async (req, res) => {
     // Block entry after 09:20 cutoff — only when no active field exception (field ops auto-sync entry)
     if (!activeAnyException) {
       const clockParts = getEcuadorClockParts(serverNow);
-      if (clockParts && (clockParts.hour * 60 + clockParts.minute) >= ENTRY_MARK_CUTOFF_MINUTES) {
+      const entryCutoffMinutes = getEntryCutoffMinutes(startOfDayPermission);
+      if (clockParts && (clockParts.hour * 60 + clockParts.minute) >= entryCutoffMinutes) {
         const existingCheck = await db.query(
           "SELECT 1 FROM user_attendance_records WHERE user_id = $1 AND date = $2 AND entry_time IS NOT NULL LIMIT 1",
           [userId, today]
@@ -2471,8 +2542,8 @@ const clockIn = async (req, res) => {
           return res.status(422).json({
             ok: false,
             code: "ENTRY_MARK_CUTOFF_REACHED",
-            message: "La marcacion de entrada esta bloqueada. El limite fue a las 09:20. Solicita la regularizacion a Talento Humano desde el widget.",
-            data: { cutoffTime: "09:20" },
+            message: `La marcacion de entrada esta bloqueada. El limite fue a las ${formatClockMinutes(entryCutoffMinutes)}. Solicita la regularizacion a Talento Humano desde el widget.`,
+            data: { cutoffTime: formatClockMinutes(entryCutoffMinutes) },
           });
         }
       }
@@ -2671,6 +2742,8 @@ const startPermissionEntry = async (req, res) => {
     }
 
     let attendanceResult;
+    // SAVEPOINT: si faltan columnas (42703) la transaccion queda abortada y el respaldo daria 25P02.
+    await client.query("SAVEPOINT permission_entry_insert");
     try {
       attendanceResult = await client.query(
         `
@@ -2689,6 +2762,7 @@ const startPermissionEntry = async (req, res) => {
       );
     } catch (entryErr) {
       if (entryErr?.code === "42703" || entryErr?.code === "42P10") {
+        await client.query("ROLLBACK TO SAVEPOINT permission_entry_insert");
         attendanceResult = await client.query(
           `
           INSERT INTO user_attendance_records (user_id, date, entry_time, entry_location)
@@ -2751,6 +2825,81 @@ const startPermissionEntry = async (req, res) => {
   } finally {
     client?.release?.();
   }
+};
+
+// Cierra la jornada del dia al hora `at` (salida por permiso). Cierra el almuerzo abierto y calcula horas/extras.
+// No hace COMMIT: lo decide quien llama. status: no_entry | already_closed | closed.
+const closeWorkdayAtPermissionExit = async (client, { userId, today, at, location }) => {
+    const attendanceResult = await client.query(
+      `
+      SELECT id, entry_time, lunch_start_time, lunch_end_time, exit_time
+        FROM user_attendance_records
+       WHERE user_id = $1
+         AND date = $2
+       LIMIT 1
+      `,
+      [userId, today]
+    );
+    const currentRecord = attendanceResult.rows[0] || null;
+    if (!currentRecord?.entry_time) return { status: "no_entry" };
+
+    if (currentRecord?.exit_time) return { status: "already_closed", attendance: currentRecord };
+
+    let lunchEndResolved = currentRecord.lunch_end_time ? new Date(currentRecord.lunch_end_time) : null;
+    if (currentRecord?.lunch_start_time && !currentRecord?.lunch_end_time) {
+      lunchEndResolved = at;
+      await client.query(
+        `
+        UPDATE user_attendance_records
+           SET lunch_end_time = $1,
+               lunch_end_location = COALESCE(lunch_end_location, $2),
+               updated_at = NOW()
+         WHERE id = $3
+        `,
+        [at, location, currentRecord.id]
+      );
+    }
+
+    const entryTime = new Date(currentRecord.entry_time);
+    let workedMs = at - entryTime;
+    if (currentRecord?.lunch_start_time && lunchEndResolved) {
+      const lunchStart = new Date(currentRecord.lunch_start_time);
+      workedMs -= (lunchEndResolved - lunchStart);
+    }
+
+    const workedHours = workedMs / (1000 * 60 * 60);
+    const standardWorkHours =
+      Number.isFinite(ATTENDANCE_STANDARD_WORK_HOURS) && ATTENDANCE_STANDARD_WORK_HOURS > 0
+        ? ATTENDANCE_STANDARD_WORK_HOURS
+        : 8;
+    const overtimeHours = workedHours > standardWorkHours ? workedHours - standardWorkHours : 0;
+
+    const exitUpdate = await client.query(
+      `
+      UPDATE user_attendance_records
+         SET exit_time = $1,
+             exit_location = COALESCE($4, exit_location),
+             is_overtime = $5,
+             overtime_hours = $6,
+             total_hours = $7,
+             updated_at = NOW()
+       WHERE user_id = $2
+         AND date = $3
+         AND exit_time IS NULL
+       RETURNING id, user_id, date, entry_time, exit_time, total_hours, overtime_hours;
+      `,
+      [
+        at,
+        userId,
+        today,
+        location,
+        overtimeHours > 0,
+        overtimeHours,
+        workedHours,
+      ]
+    );
+
+  return { status: "closed", attendance: exitUpdate.rows[0] || currentRecord, overtimeHours };
 };
 
 const finishPermissionExit = async (req, res) => {
@@ -2821,6 +2970,7 @@ const finishPermissionExit = async (req, res) => {
     await client.query("BEGIN");
 
     let exceptionUpdate;
+    await client.query("SAVEPOINT finish_permission_exception");
     try {
       exceptionUpdate = await client.query(
         `
@@ -2838,6 +2988,7 @@ const finishPermissionExit = async (req, res) => {
       );
     } catch (updateErr) {
       if (updateErr?.code === "42703") {
+        await client.query("ROLLBACK TO SAVEPOINT finish_permission_exception");
         exceptionUpdate = await client.query(
           `
           UPDATE attendance_exceptions
@@ -2854,90 +3005,28 @@ const finishPermissionExit = async (req, res) => {
       }
     }
 
-    const attendanceResult = await client.query(
-      `
-      SELECT id, entry_time, lunch_start_time, lunch_end_time, exit_time
-        FROM user_attendance_records
-       WHERE user_id = $1
-         AND date = $2
-       LIMIT 1
-      `,
-      [userId, today]
-    );
-    const currentRecord = attendanceResult.rows[0] || null;
-    if (!currentRecord?.entry_time) {
+    const closing = await closeWorkdayAtPermissionExit(client, { userId, today, at: now, location: normalizedLocation });
+    if (closing.status === "no_entry") {
       await client.query("ROLLBACK");
       return res.status(409).json({
         ok: false,
         message: "No existe una entrada abierta para cerrar la jornada.",
       });
     }
-
-    if (currentRecord?.exit_time) {
+    if (closing.status === "already_closed") {
       await client.query("COMMIT");
       return res.status(200).json({
         ok: true,
         message: "Permiso finalizado. La salida ya estaba registrada.",
         data: {
           exception: exceptionUpdate.rows[0] || null,
-          attendance: currentRecord,
+          attendance: closing.attendance,
         },
       });
     }
-
-    let lunchEndResolved = currentRecord.lunch_end_time ? new Date(currentRecord.lunch_end_time) : null;
-    if (currentRecord?.lunch_start_time && !currentRecord?.lunch_end_time) {
-      lunchEndResolved = now;
-      await client.query(
-        `
-        UPDATE user_attendance_records
-           SET lunch_end_time = $1,
-               lunch_end_location = COALESCE(lunch_end_location, $2),
-               updated_at = NOW()
-         WHERE id = $3
-        `,
-        [now, normalizedLocation, currentRecord.id]
-      );
-    }
-
-    const entryTime = new Date(currentRecord.entry_time);
-    let workedMs = now - entryTime;
-    if (currentRecord?.lunch_start_time && lunchEndResolved) {
-      const lunchStart = new Date(currentRecord.lunch_start_time);
-      workedMs -= (lunchEndResolved - lunchStart);
-    }
-
-    const workedHours = workedMs / (1000 * 60 * 60);
-    const standardWorkHours =
-      Number.isFinite(ATTENDANCE_STANDARD_WORK_HOURS) && ATTENDANCE_STANDARD_WORK_HOURS > 0
-        ? ATTENDANCE_STANDARD_WORK_HOURS
-        : 8;
-    const overtimeHours = workedHours > standardWorkHours ? workedHours - standardWorkHours : 0;
-
-    const exitUpdate = await client.query(
-      `
-      UPDATE user_attendance_records
-         SET exit_time = $1,
-             exit_location = COALESCE($4, exit_location),
-             is_overtime = $5,
-             overtime_hours = $6,
-             total_hours = $7,
-             updated_at = NOW()
-       WHERE user_id = $2
-         AND date = $3
-         AND exit_time IS NULL
-       RETURNING id, user_id, date, entry_time, exit_time, total_hours, overtime_hours;
-      `,
-      [
-        now,
-        userId,
-        today,
-        normalizedLocation,
-        overtimeHours > 0,
-        overtimeHours,
-        workedHours,
-      ]
-    );
+    const currentRecord = closing.attendance;
+    const exitUpdate = { rows: [closing.attendance] };
+    const { overtimeHours } = closing;
 
     await client.query("COMMIT");
 
@@ -3584,6 +3673,54 @@ const registerException = async (req, res) => {
       [userId, today, type, descriptionText, now, normalizedLocation]
     );
 
+    // Salida a permiso: si el permiso aprobado termina a las 18:00 o despues, la jornada se cierra en este momento
+    // (no regresa). Si termina antes, la salida queda abierta y el usuario marca su regreso.
+    let workdayClosure = null;
+    if (isPermissionLikeExceptionType(type)) {
+      const timeOff = await findActiveTimeOffForMarking({ userEmail: email || null, now, businessDate: today }).catch(() => null);
+      if (timeOff && normalizeTimeOffType(timeOff.tipo_solicitud) === "permiso" && permissionEndsWithWorkdayClose(timeOff)) {
+        const client = await db.getClient();
+        try {
+          await client.query("BEGIN");
+          const closing = await closeWorkdayAtPermissionExit(client, { userId, today, at: now, location: normalizedLocation });
+          if (closing.status === "no_entry") {
+            await client.query("ROLLBACK");
+          } else {
+            // end_time/end_location no existen en bases antiguas: savepoint para reintentar sin ellas.
+            await client.query("SAVEPOINT close_permission_exception");
+            let closedException;
+            try {
+              closedException = await client.query(
+                `UPDATE attendance_exceptions
+                    SET status = 'COMPLETED', return_time = $1, return_location = $2, end_time = $1, end_location = $2, updated_at = NOW()
+                  WHERE id = $3
+                  RETURNING *`,
+                [now, normalizedLocation, result.rows[0].id]
+              );
+            } catch (columnErr) {
+              if (columnErr?.code !== "42703") throw columnErr;
+              await client.query("ROLLBACK TO SAVEPOINT close_permission_exception");
+              closedException = await client.query(
+                `UPDATE attendance_exceptions
+                    SET status = 'COMPLETED', return_time = $1, return_location = $2
+                  WHERE id = $3
+                  RETURNING *`,
+                [now, normalizedLocation, result.rows[0].id]
+              );
+            }
+            await client.query("COMMIT");
+            result.rows[0] = closedException.rows[0] || result.rows[0];
+            workdayClosure = closing;
+          }
+        } catch (closeErr) {
+          await client.query("ROLLBACK").catch(() => null);
+          logger.error({ err: closeErr, userId }, "[ATTENDANCE] No se pudo cerrar la jornada con la salida a permiso");
+        } finally {
+          client.release();
+        }
+      }
+    }
+
     if (!exceptionIsJustified) {
       notifyTalentoHumanoAttendanceIrregularity({
         collaboratorId: userId,
@@ -3603,6 +3740,16 @@ const registerException = async (req, res) => {
     }
 
     logger.info(`[ATTENDANCE] Exception Start: ${email} - ${type}`);
+
+    if (workdayClosure) {
+      return res.status(200).json({
+        ok: true,
+        message: "Salida a permiso registrada. Tu permiso dura hasta el cierre de la jornada, así que la jornada quedó cerrada.",
+        data: result.rows[0],
+        workday_closed: true,
+        attendance: workdayClosure.attendance || null,
+      });
+    }
 
     return res.status(200).json({
       ok: true,
@@ -3666,6 +3813,18 @@ const updateExceptionStatus = async (req, res) => {
     let params = [];
     let message = "";
 
+    // "En camino a…": solo al salir hacia otro lugar (ACTIVE / RETURNING). Llegar o cerrar lo limpia.
+    const headingKind = String(req.body?.heading_kind || "").trim().toLowerCase() || null;
+    if (headingKind && !HEADING_KINDS.has(headingKind)) {
+      return res.status(400).json({ ok: false, message: "Destino invalido. Usa cliente, gestion, almuerzo u oficina." });
+    }
+    const headingLabel = String(req.body?.heading_label || "").trim().slice(0, 200) || null;
+    if ((headingKind === "cliente" || headingKind === "gestion") && !headingLabel) {
+      return res.status(400).json({ ok: false, message: "Indica a qué cliente o gestión vas." });
+    }
+    const headingCity = String(req.body?.heading_city || "").trim().slice(0, 120) || null;
+    const keepsHeading = status === "ACTIVE" || status === "RETURNING";
+
     if (status === 'ON_SITE') {
       updateQuery = "UPDATE attendance_exceptions SET status = 'ON_SITE', arrival_time = $1, arrival_location = $2, updated_at = NOW() WHERE id = $3 RETURNING *";
       params = [now, normalizedLocation, exceptionId];
@@ -3677,7 +3836,7 @@ const updateExceptionStatus = async (req, res) => {
     } else if (status === 'RETURNING') {
       updateQuery = "UPDATE attendance_exceptions SET status = 'RETURNING', departure_time = COALESCE(departure_time, $1), departure_location = COALESCE(departure_location, $2), updated_at = NOW() WHERE id = $3 RETURNING *";
       params = [now, normalizedLocation, exceptionId];
-      message = "Salida de destino registrada. Notifica cuando regreses a la oficina.";
+      message = "Salida de destino registrada. Cierra la salida cuando llegues a la oficina o a tu casa.";
     } else if (status === 'COMPLETED') {
       updateQuery = "UPDATE attendance_exceptions SET status = 'COMPLETED', return_time = COALESCE(return_time, $1), return_location = COALESCE(return_location, $2), end_time = COALESCE(end_time, $1), end_location = COALESCE(end_location, $2), updated_at = NOW() WHERE id = $3 RETURNING *";
       params = [now, normalizedLocation, exceptionId];
@@ -3719,6 +3878,21 @@ const updateExceptionStatus = async (req, res) => {
     if (!updated.rows.length) {
       const refetch = await db.query("SELECT * FROM attendance_exceptions WHERE id = $1", [exceptionId]);
       updated.rows = refetch.rows;
+    }
+    // Destino del tramo: aparte y sin bloquear la marca (esquemas viejos o sin permiso de ALTER).
+    try {
+      await ensureOperationalDestinationColumns();
+      await db.query(
+        `UPDATE attendance_exceptions
+            SET heading_kind = $2, heading_label = $3, heading_city = $4,
+                heading_at = CASE WHEN $2::text IS NULL THEN NULL ELSE $5::timestamptz END
+          WHERE id = $1`,
+        [exceptionId, keepsHeading ? headingKind : null, keepsHeading ? headingLabel : null, keepsHeading ? headingCity : null, now]
+      );
+      const refreshed = await db.query("SELECT * FROM attendance_exceptions WHERE id = $1", [exceptionId]);
+      if (refreshed?.rows?.[0]) updated.rows = refreshed.rows;
+    } catch (headingErr) {
+      logger.warn({ err: headingErr?.message }, "[ATTENDANCE] destino del tramo no guardado (non-fatal)");
     }
 
     logger.info(`[ATTENDANCE] Exception Update: ${email} - ${status}`);
@@ -3888,8 +4062,10 @@ const getToday = async (req, res) => {
     const cutoffIso = getLateCutoffIsoForDateKey(today);
     const cutoffReached = cutoffIso ? now.getTime() >= new Date(cutoffIso).getTime() : false;
     const nowClockParts = getEcuadorClockParts(now);
+    const startOfDayPermission = await findStartOfDayPermissionToday({ userEmail: email, businessDate: today }).catch(() => null);
+    const entryCutoffMinutes = getEntryCutoffMinutes(startOfDayPermission);
     const entryMarkCutoffPassed = Boolean(
-      nowClockParts && (nowClockParts.hour * 60 + nowClockParts.minute) >= ENTRY_MARK_CUTOFF_MINUTES
+      nowClockParts && (nowClockParts.hour * 60 + nowClockParts.minute) >= entryCutoffMinutes
     );
 
     const latePolicy = {
@@ -3903,8 +4079,12 @@ const getToday = async (req, res) => {
       hasTimeOff: Boolean(activeTimeOff),
       cutoffAt: cutoffIso,
       cutoffReached,
-      entryCutoff: "09:20",
+      entryCutoff: formatClockMinutes(entryCutoffMinutes),
+      entryCutoffMinutes,
       entryMarkCutoffPassed,
+      startOfDayPermission: startOfDayPermission
+        ? { id: startOfDayPermission.id, fecha_inicio_hora: startOfDayPermission.fecha_inicio_hora, fecha_fin_hora: startOfDayPermission.fecha_fin_hora }
+        : null,
       entryPendingRegularization: Boolean(data?.entry_pending_regularization),
       justification: {
         exists: Boolean(lateJustification),
@@ -4006,6 +4186,9 @@ const getLivePresence = async (req, res) => {
           ae.operational_category,
           ae.operational_destination_label,
           ae.operational_destination_city,
+          ae.heading_kind,
+          ae.heading_label,
+          ae.heading_city,
           CASE
             WHEN ae.op_lunch_start_time IS NOT NULL AND ae.op_lunch_end_time IS NULL THEN 'ON_LUNCH'
             ELSE UPPER(COALESCE(ae.status, ''))
@@ -4026,9 +4209,12 @@ const getLivePresence = async (req, res) => {
         ao.operational_status,
         ao.operational_category,
         ao.description,
+        ao.heading_kind,
+        ao.heading_label,
         fv.visit_scope,
          CASE
            WHEN LOWER(COALESCE(ao.operational_category, '')) = 'teletrabajo' THEN 'Teletrabajo'
+           WHEN ao.operational_status IN ('ACTIVE', 'RETURNING') AND NULLIF(ao.heading_label, '') IS NOT NULL THEN ao.heading_label
            WHEN ao.operational_status = 'ACTIVE'
              THEN COALESCE(NULLIF(ao.operational_destination_label, ''), NULLIF(ao.description, ''), fv.destination_name, 'Salida operacional')
            ELSE COALESCE(fv.destination_name, NULLIF(ao.operational_destination_label, ''), NULLIF(ao.description, ''), 'Salida operacional')
@@ -4036,6 +4222,7 @@ const getLivePresence = async (req, res) => {
           CASE
             WHEN LOWER(COALESCE(ao.operational_category, '')) = 'teletrabajo'
               THEN COALESCE(NULLIF(ao.operational_destination_city, ''), 'Sin ciudad')
+            WHEN ao.operational_status IN ('ACTIVE', 'RETURNING') AND NULLIF(ao.heading_city, '') IS NOT NULL THEN ao.heading_city
             WHEN ao.operational_status = 'ACTIVE'
               THEN COALESCE(NULLIF(ao.operational_destination_city, ''), NULLIF(NULLIF(fv.city_name, ''), 'Sin ciudad'), 'Sin ciudad')
             ELSE COALESCE(NULLIF(ao.operational_destination_city, ''), NULLIF(NULLIF(fv.city_name, ''), 'Sin ciudad'), 'Sin ciudad')
@@ -4104,6 +4291,8 @@ const getLivePresence = async (req, res) => {
           visitScope: row.visit_scope,
           operationalStatus: row.operational_status,
           operationalCategory,
+          headingKind: row.heading_kind,
+          headingLabel: row.heading_label,
         });
 
         return {
@@ -5135,6 +5324,8 @@ const clockInField = async (req, res) => {
       businessDate: today,
     });
     if (!normalizedLocation) return;
+    let visitDestinationLabel = normalizedProspectName || null;
+    let visitDestinationCity = null;
     const parsedLocation = parseCoordinatePairInput(normalizedLocation);
 
     if (!(await enforceNoActiveTimeOffForMarking({ res, userEmail: email, now }))) {
@@ -5172,7 +5363,8 @@ const clockInField = async (req, res) => {
       }
 
       const clientAccess = await db.query(
-        `SELECT cr.id FROM client_requests cr WHERE cr.id = $1 AND cr.status = 'approved'`,
+        `SELECT cr.id, cr.commercial_name, COALESCE(NULLIF(TRIM(cr.establishment_city), ''), NULLIF(TRIM(cr.shipping_city), '')) AS city
+           FROM client_requests cr WHERE cr.id = $1 AND cr.status = 'approved'`,
         [numericClientId],
       );
       if (!clientAccess.rows.length) {
@@ -5202,6 +5394,11 @@ const clockInField = async (req, res) => {
           "[ATTENDANCE] Schedule match skipped due DB schema/permissions mismatch"
         );
       }
+
+      // El destino de la salida operacional pasa a ser este cliente (si no, quedaba
+      // la ciudad/lugar con que se abrio la salida: caso Riobamba en vez de Ambato).
+      visitDestinationLabel = clientAccess.rows[0].commercial_name || null;
+      visitDestinationCity = normalizeOperationalDestinationCity(clientAccess.rows[0].city);
 
       // Si no existe en cronograma, registrar como visita no planificada pero permitir el marcado
       const isPlanned = Boolean(scheduledVisitMatch);
@@ -5412,9 +5609,10 @@ const clockInField = async (req, res) => {
             SET status = 'ON_SITE',
                 arrival_time = $1,
                 arrival_location = $2,
-                operational_destination_city = COALESCE($4, operational_destination_city)
+                operational_destination_city = COALESCE($4, $5, operational_destination_city),
+                operational_destination_label = COALESCE($6, operational_destination_label)
           WHERE id = $3`,
-        [now, normalizedLocation, activeOperational.id, normalizedDestinationCity]
+        [now, normalizedLocation, activeOperational.id, normalizedDestinationCity, visitDestinationCity, visitDestinationLabel]
       );
 
       // Link the visit log to the operational trip for traceability
@@ -5426,6 +5624,7 @@ const clockInField = async (req, res) => {
       }
     }
 
+    await clearExceptionHeading(userId);
     return res.status(200).json({
       ok: true,
       message: `Entrada a visita registrada para ${prospect_name || `cliente #${client_id}`}`,
@@ -6155,6 +6354,20 @@ const clockOutOperational = async (req, res) => {
           logger.warn({ err: err?.message, userId }, "[ATTENDANCE] Non-fatal autoCompleteOperationalAttendanceSpan failure (active op)")
         );
       }
+      // Nuevo destino dentro del mismo ciclo (ej. Riobamba en la manana, Ambato en
+      // la tarde): antes se descartaba y la salida seguia mostrando el primero.
+      if (operationalPayload.destinationLabel || operationalPayload.destinationCity) {
+        const updated = await db.query(
+          `UPDATE attendance_exceptions
+              SET operational_destination_label = COALESCE($2, operational_destination_label),
+                  operational_destination_city = COALESCE($3, operational_destination_city),
+                  updated_at = NOW()
+            WHERE id = $1
+            RETURNING operational_destination_label, operational_destination_city`,
+          [activeOperational.id, operationalPayload.destinationLabel || null, operationalPayload.destinationCity || null]
+        );
+        Object.assign(activeOperational, updated?.rows?.[0] || {});
+      }
       const tracking = computeOperationalTracking({ startTime: activeOperational.start_time, now });
       return res.status(200).json({
         ok: true,
@@ -6568,6 +6781,7 @@ const clockInDestino = async (req, res) => {
       }
     }
 
+    await clearExceptionHeading(userId);
     return res.status(200).json({
       ok: true,
       message: regularized ? "Llegada a destino registrada (Acta cerrada a las 18:00)" : "Llegada a destino registrada",
@@ -7435,6 +7649,7 @@ const clockOutOperationalLunch = async (req, res) => {
 
     logger.info({ userId, email, exceptionId: activeOperational.id, today }, "[ATTENDANCE] Operational lunch-out marked");
 
+    await clearExceptionHeading(userId);
     return res.status(200).json({
       ok: true,
       message: "Salida a almuerzo operacional registrada. El acta reflejará 14:00-15:00.",
@@ -7585,14 +7800,20 @@ const requestEntryRegularization = async (req, res) => {
     const { id: userId, email } = req.user || {};
     if (!userId) return res.status(401).json({ ok: false, message: "No autorizado" });
 
-    const { reason } = req.body || {};
-    const normalizedReason = String(reason || "").trim();
-    if (normalizedReason.length < 8) {
+    const { reason, arrivalTime } = req.body || {};
+    const baseReason = String(reason || "").trim();
+    if (baseReason.length < 8) {
       return res.status(400).json({
         ok: false,
         message: "El motivo de regularizacion debe tener al menos 8 caracteres.",
       });
     }
+    const normalizedArrival = String(arrivalTime || "").trim();
+    if (normalizedArrival && !/^([01]\d|2[0-3]):[0-5]\d$/.test(normalizedArrival)) {
+      return res.status(400).json({ ok: false, message: "Indica la hora de llegada en formato HH:MM." });
+    }
+    // La hora indicada viaja en el motivo para que Talento Humano no la adivine al regularizar.
+    const normalizedReason = normalizedArrival ? `Hora de llegada indicada: ${normalizedArrival}. ${baseReason}` : baseReason;
 
     const now = new Date();
     const today = getBusinessDate(now);

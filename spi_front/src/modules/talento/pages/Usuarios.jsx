@@ -9,10 +9,14 @@ import {
   FiRefreshCw,
   FiRotateCcw,
   FiSearch,
+  FiUserPlus,
   FiUsers,
   FiXCircle,
+  FiZap,
 } from "react-icons/fi";
 import toast from "react-hot-toast";
+import { useSearchParams } from "react-router-dom";
+import RegisterCollaboratorModal from "../components/RegisterCollaboratorModal";
 
 import { createUser, getUsers, updateUser, getUserRoles } from "../../../core/api/usersApi";
 import { useAuth } from "../../../core/auth/AuthContext";
@@ -60,6 +64,10 @@ const formatDate = (value) => {
     return "Sin fecha";
   }
 };
+
+// Primer login sin contratación: activo y sin ficha. has_collaborator_profile solo
+// llega para roles de administración; si falta, no se marca.
+const needsRegistration = (user) => user.active !== false && user.has_collaborator_profile === false;
 
 const isDepartmentInactive = (department) =>
   String(department?.status || "active").toLowerCase() === "inactive" || department?.active === false;
@@ -175,6 +183,15 @@ const Usuarios = () => {
   const [actionLoading, setActionLoading] = useState(false);
   const [tempCredentials, setTempCredentials] = useState(null);
   const [resettingPassword, setResettingPassword] = useState(false);
+  const [registering, setRegistering] = useState(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const onlyWithoutProfile = searchParams.get("ficha") === "sin";
+  const setOnlyWithoutProfile = (value) => {
+    const next = new URLSearchParams(searchParams);
+    if (value) next.set("ficha", "sin");
+    else next.delete("ficha");
+    setSearchParams(next, { replace: true });
+  };
   const initializedRef = useRef(false);
 
   useEffect(() => {
@@ -356,10 +373,23 @@ const Usuarios = () => {
   };
 
   const hasActiveFilters = Boolean(
-    search.trim() || roleFilter !== "all" || departmentFilter !== "all" || statusFilter !== "all"
+    search.trim() || roleFilter !== "all" || departmentFilter !== "all" || statusFilter !== "all" || onlyWithoutProfile
   );
 
-  const visibleUsers = useMemo(() => users, [users]);
+  const pendingRegistration = useMemo(() => users.filter(needsRegistration).length, [users]);
+
+  const visibleUsers = useMemo(
+    () => (onlyWithoutProfile ? users.filter(needsRegistration) : users),
+    [users, onlyWithoutProfile]
+  );
+
+  const clearFilters = () => {
+    setSearch("");
+    setRoleFilter("all");
+    setDepartmentFilter("all");
+    setStatusFilter("all");
+    setOnlyWithoutProfile(false);
+  };
 
   const summary = useMemo(
     () =>
@@ -399,6 +429,32 @@ const Usuarios = () => {
 
   return (
     <div className="space-y-5">
+      {pendingRegistration > 0 ? (
+        <motion.div
+          {...fadeUp(reduce, 0)}
+          className="flex flex-col gap-3 rounded-2xl border border-blue-100 bg-blue-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex items-start gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-blue-600">
+              <FiZap size={18} />
+            </span>
+            <div>
+              <p className="text-sm font-semibold text-slate-900">
+                Te toca: {pendingRegistration} {pendingRegistration === 1 ? "usuario sin ficha" : "usuarios sin ficha"} de colaborador
+              </p>
+              <p className="text-sm text-slate-600">Entraron a SPI sin pasar por contratación. Regístralos para que Talento Humano complete su ficha.</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setOnlyWithoutProfile(!onlyWithoutProfile)}
+            className="min-h-[40px] shrink-0 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 active:scale-[0.97]"
+          >
+            {onlyWithoutProfile ? "Ver todos" : "Ver pendientes"}
+          </button>
+        </motion.div>
+      ) : null}
+
       {/* Toolbar: acciones + filtros */}
       <Card className="p-4 shadow-soft sm:p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -460,16 +516,7 @@ const Usuarios = () => {
             {isRefreshing ? "Actualizando..." : `${summary.total} registro(s)`}
           </span>
           {hasActiveFilters ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                setSearch("");
-                setRoleFilter("all");
-                setDepartmentFilter("all");
-                setStatusFilter("all");
-              }}
-            >
+            <Button variant="ghost" size="sm" onClick={clearFilters}>
               Limpiar filtros
             </Button>
           ) : null}
@@ -526,7 +573,7 @@ const Usuarios = () => {
               action={
                 <div className="flex flex-col justify-center gap-2 sm:flex-row">
                   {hasActiveFilters ? (
-                    <Button variant="secondary" onClick={() => { setSearch(""); setRoleFilter("all"); setDepartmentFilter("all"); setStatusFilter("all"); }}>
+                    <Button variant="secondary" onClick={clearFilters}>
                       Limpiar filtros
                     </Button>
                   ) : null}
@@ -560,6 +607,9 @@ const Usuarios = () => {
                                 <div>
                                   <p className="font-semibold text-slate-900">{user.fullname || "Sin nombre"}</p>
                                   <p className="text-xs text-slate-500">{user.email}</p>
+                                  {needsRegistration(user) ? (
+                                    <span className="mt-1 inline-flex rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-700">Sin ficha de colaborador</span>
+                                  ) : null}
                                 </div>
                               </div>
                             </td>
@@ -574,6 +624,11 @@ const Usuarios = () => {
                             <td className="px-4 py-4 text-slate-500">{formatDate(user.created_at)}</td>
                             <td className="px-4 py-4">
                               <div className="flex justify-end gap-2">
+                                {needsRegistration(user) ? (
+                                  <Button size="sm" leftIcon={FiUserPlus} onClick={() => setRegistering(user)}>
+                                    Registrar
+                                  </Button>
+                                ) : null}
                                 <Button variant="secondary" size="sm" leftIcon={FiEdit2} onClick={() => openModal(user)}>
                                   Editar
                                 </Button>
@@ -613,6 +668,9 @@ const Usuarios = () => {
                             </span>
                             <StatusBadge active={isActive} />
                           </div>
+                          {needsRegistration(user) ? (
+                            <span className="inline-flex rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-700">Sin ficha de colaborador</span>
+                          ) : null}
                           <div>
                             <p className="text-lg font-bold text-slate-900">{user.fullname || "Sin nombre"}</p>
                             <p className="break-all text-sm text-slate-500">{user.email}</p>
@@ -637,6 +695,11 @@ const Usuarios = () => {
                       ) : null}
 
                       <div className="mt-4 grid gap-2 sm:grid-cols-2">
+                        {needsRegistration(user) ? (
+                          <Button leftIcon={FiUserPlus} className="justify-center sm:col-span-2" onClick={() => setRegistering(user)}>
+                            Registrar como colaborador
+                          </Button>
+                        ) : null}
                         <Button variant="secondary" leftIcon={FiEdit2} className="justify-center" onClick={() => openModal(user)}>
                           Editar
                         </Button>
@@ -657,6 +720,18 @@ const Usuarios = () => {
           )}
         </div>
       </section>
+
+      <RegisterCollaboratorModal
+        user={registering}
+        roleOptions={roleOptions}
+        canAssignPasante={isJefeTi}
+        onClose={() => setRegistering(null)}
+        onDone={(name) => {
+          setRegistering(null);
+          toast.success(`${name} quedó registrado. Talento Humano completará su ficha.`);
+          loadUsers();
+        }}
+      />
 
       <Modal
         open={modalOpen}

@@ -31,8 +31,8 @@ export const updateTraining = async (id, payload) => {
   return data?.data ?? data;
 };
 
-export const cancelTraining = async (id) => {
-  const { data } = await api.delete(`${base}/${id}`);
+export const cancelTraining = async (id, reason) => {
+  const { data } = await api.delete(`${base}/${id}`, { data: { reason } });
   return data?.data ?? data;
 };
 

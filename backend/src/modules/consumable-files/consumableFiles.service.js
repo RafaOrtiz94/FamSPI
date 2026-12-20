@@ -1258,10 +1258,18 @@ async function getFileDetail(fileId, client = null) {
        l.*,
        s.area_code,
        s.label AS section_label,
-       cc.supplier_code AS product_code
+       cc.supplier_code AS product_code,
+       se.eta::text AS supply_eta, se.note AS supply_note,
+       lr.loose_codes, lr.kit_loose_total
      FROM public.consumable_file_lines l
      INNER JOIN public.consumable_file_sections s ON s.id = l.consumable_file_section_id
      LEFT JOIN public.catalog_consumables cc ON cc.id = l.catalog_consumable_id
+     LEFT JOIN public.consumable_supply_eta se ON se.root_id = COALESCE(cc.product_root_id, cc.id)
+     -- Como abre el kit en Silver (p. ej. 2 frascos nivel 1 + 2 nivel 2): explica cuantos frascos son 1 u del pedido.
+     LEFT JOIN LATERAL (
+       SELECT array_agg(r.product_code ORDER BY r.product_code) AS loose_codes, MAX(r.kit_loose_total)::float AS kit_loose_total
+         FROM public.erp_unit_ratios r WHERE r.kit_code = cc.supplier_code
+     ) lr ON TRUE
      WHERE s.consumable_file_id = $1
      ORDER BY s.sort_order ASC,
        CASE l.item_type
@@ -1364,6 +1372,10 @@ async function getFileDetail(fileId, client = null) {
       source_type: line.source_type,
       catalog_consumable_id: line.catalog_consumable_id || null,
       product_code: line.product_code || null,
+      supply_eta: line.supply_eta || null,
+      loose_codes: line.loose_codes || null,
+      kit_loose_total: line.kit_loose_total == null ? null : Number(line.kit_loose_total),
+      supply_note: line.supply_note || null,
       equipment_id: line.equipment_id || null,
       presentation_unit: line.presentation_unit,
       units_per_box: Number(line.units_per_box || 0),

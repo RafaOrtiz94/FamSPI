@@ -78,3 +78,13 @@ Diseno y pendientes: `docs/integraciones/silver/ADR-004_inventario_en_vivo_silve
 - Depuracion: de Silver queda la ultima foto de cada dia + la vigente + las referenciadas por egresos o kits.
 - `GET /status`: con Silver, `stale` si pasan 30 min sin sincronizar; devuelve `source`, `age_minutes` y `sync`. El CSV queda como plan B.
 - `confirmImport` y la sincronizacion comparten `insertSnapshot` y se serializan con `pg_advisory_xact_lock(SNAPSHOT_LOCK)`.
+
+## Toma física de inventario (2026-12-14, mig 395)
+Pedido de Finance & Business Operations. `productInventoryCount.service.js`, rutas `/count/*` en este router.
+- Acceso por rol (decisión 2026-12-14): cuentan `COUNTER_ROLES` (jefe_financiero, jefe_operaciones, jefe_logistica, operaciones); revisan, abren/cierran y descargan `REVIEWER_ROLES` (los tres jefes). Admin bypasea. Sin nombres en la UI.
+- Tablas: `product_inventory_counts` (una sola toma `open`) y `product_inventory_count_lines` (cantidad entera, lote, coordenada, ubicación `ambiente`/`cuarto_frio`; varias líneas por producto).
+- Stock de sistema = foto vigente (`is_current`), sin grupos excluidos, sumando `lot_stock`; lote comparado en mayúsculas sin espacios.
+- Producto contado = "cuadrado" si coincide el total y cada lote; sale de Diferencias y del reporte. El conteo es a ciegas (la pantalla de conteo no ve el stock).
+- Endpoints: `GET /count/workspace`, `POST|PATCH|DELETE /count/lines`, `GET|POST /count/sessions`, `POST /count/sessions/:id/close`, `GET /count/sessions/:id/differences`, `GET /count/sessions/:id/export` (Excel: cantidad, lote, sin contar).
+- Front: `InventoryCountPage.jsx`, ruta `/dashboard/inventario-producto/conteo` (ProtectedRoute sin roles; 403 → aviso). Menú con `INVENTORY_COUNT_ROLES` en NavigationBar (mismos roles). Diferencias se refresca cada 5 s.
+- Sin toma abierta, `GET /count/workspace` devuelve `last_closed` a quien revisa: la pantalla ofrece descargar sus descuadres. Excel con ancho de columna ajustado. En celular las diferencias se ven como tarjetas.

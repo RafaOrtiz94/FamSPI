@@ -496,9 +496,10 @@ export const justifyLateArrival = async ({ reason, date } = {}) => {
  return data;
 };
 
-export const requestEntryRegularization = async ({ reason } = {}) => {
+export const requestEntryRegularization = async ({ reason, arrivalTime } = {}) => {
  const { data } = await api.post("/attendance/regularize-entry", {
   reason: String(reason || "").trim(),
+  ...(arrivalTime ? { arrivalTime } : {}),
  });
  return data;
 };

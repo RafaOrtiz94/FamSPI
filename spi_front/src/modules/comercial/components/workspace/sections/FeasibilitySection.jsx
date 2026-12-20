@@ -1,12 +1,15 @@
 import React, { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { FiArrowRightCircle, FiCheckCircle, FiLock, FiTrendingUp, FiXCircle, FiMessageSquare } from "react-icons/fi";
+import { FiArrowRightCircle, FiCheckCircle, FiLock, FiTrendingUp, FiXCircle, FiMessageSquare, FiRepeat } from "react-icons/fi";
 import {
   submitBusinessCaseFeasibilityDecision,
   requestBusinessCaseFeasibilityAppeal,
   resolveBusinessCaseFeasibilityAppeal,
+  changeBusinessCaseFeasibilityByNegotiation,
 } from "../../../../../core/api/businessCaseApi";
 import { useUI } from "../../../../../core/ui/UIContext";
+import { useAuth } from "../../../../../core/auth/AuthContext";
+import ReasonModal from "../../../../../core/ui/components/ReasonModal";
 import SectionEditorBadge from "../SectionEditorBadge";
 
 const FALLBACK_OPTIONS = [
@@ -124,6 +127,30 @@ const FeasibilitySection = ({
  const existingAppeal = permissions?.feasibilityAppeal || null;
  // BC-17: rechazo definitivo — no se permiten más apelaciones
  const feasibilityIsDefinitivelyRejected = Boolean(permissions?.feasibilityIsDefinitivelyRejected);
+
+ // Cambio por negociacion: solo jefe_comercial (igual que el guard del backend), una vez, factible -> no factible
+ const { user } = useAuth();
+ const negotiationChange = feasibility?.negotiation_change || null;
+ const canChangeByNegotiation = Boolean(
+ String(user?.role || "").trim().toLowerCase() === "jefe_comercial" &&
+ decision?.decided_at && decision.is_feasible === true && !negotiationChange,
+ );
+ const [showChangeModal, setShowChangeModal] = useState(false);
+ const [changeSaving, setChangeSaving] = useState(false);
+
+ const handleNegotiationChange = async (reason) => {
+ try {
+ setChangeSaving(true);
+ await changeBusinessCaseFeasibilityByNegotiation(businessCaseId, { reason });
+ setShowChangeModal(false);
+ await onSave({ refresh: true, markComplete: false, section: "feasibility" });
+ showToast("Factibilidad cambiada a no factible. Los expedientes de compra vinculados fueron cancelados.", "success");
+ } catch (error) {
+ showToast(error?.response?.data?.message || "No se pudo cambiar la factibilidad.", "error");
+ } finally {
+ setChangeSaving(false);
+ }
+ };
 
  const handleRequestAppeal = async () => {
  if (!appealReason.trim()) {
@@ -261,6 +288,48 @@ const FeasibilitySection = ({
  </div>
  )}
 
+ {negotiationChange && (
+ <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+ <p className="font-semibold">Factibilidad cambiada por negociación (de factible a no factible)</p>
+ <p className="mt-1 text-xs">
+ Por {negotiationChange.changed_by_email || "N/D"}
+ {negotiationChange.changed_at ? ` el ${new Date(negotiationChange.changed_at).toLocaleString("es-EC")}` : ""}.
+ Este cambio solo se permite una vez y ya no puede revertirse.
+ </p>
+ </div>
+ )}
+
+ {canChangeByNegotiation && (
+ <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
+ <div className="min-w-0">
+ <p className="text-sm font-semibold text-slate-900">¿Una negociación cambió la factibilidad?</p>
+ <p className="mt-0.5 text-xs text-slate-600">
+ Puedes pasarla a no factible una sola vez. Solo cambia el veredicto y se cancelan los expedientes de compra vinculados.
+ </p>
+ </div>
+ <button
+ type="button"
+ onClick={() => setShowChangeModal(true)}
+ className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 rounded-xl border border-rose-200 bg-white px-4 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-50 active:scale-[0.97]"
+ >
+ <FiRepeat size={14} />
+ Cambiar a no factible
+ </button>
+ </div>
+ )}
+
+ <ReasonModal
+ open={showChangeModal}
+ title="Cambiar factibilidad a no factible"
+ description="Registra la negociación que justifica el cambio. Se cancelarán los expedientes de compra vinculados y no podrá volver a cambiarse."
+ confirmLabel="Cambiar a no factible"
+ minLength={10}
+ destructive
+ busy={changeSaving}
+ onCancel={() => setShowChangeModal(false)}
+ onConfirm={handleNegotiationChange}
+ />
+
  {/* BC-16: Panel de apelación cuando el BC fue rechazado */}
  {isClosed && decision && !decision.is_feasible && (
  <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3">
@@ -293,7 +362,7 @@ const FeasibilitySection = ({
  )}
 
  {/* BC-17: Badge de rechazo definitivo — no se permiten más apelaciones */}
- {feasibilityIsDefinitivelyRejected && (
+ {feasibilityIsDefinitivelyRejected && !negotiationChange && (
  <div className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-900">
  <p className="font-bold">❌ No factible — decisión definitiva</p>
  <p className="text-xs mt-1 text-red-700">

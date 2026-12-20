@@ -24,7 +24,16 @@ const defaultForm = {
   observations: ""
 };
 
-const RequirementsSection = ({ permissions = {}, ownership = {}, onSave }) => {
+// Mismo dato que el backend (bcDeliveries.service): con objeto de contrato en Datos generales,
+// "Determinación efectiva" sale de ahí y no se elige aquí. Sin objeto de contrato -> null (se elige).
+const effectiveFromContract = (businessCase) => {
+  const metadata = businessCase?.modern_bc_metadata || {};
+  const raw = metadata?.general_data?.contract_object_type || metadata?.contract_object_type || businessCase?.contract_object_type || "";
+  const type = String(raw).trim().toUpperCase();
+  return type ? type === "DETERMINACION EFECTIVA" : null;
+};
+
+const RequirementsSection = ({ businessCase, permissions = {}, ownership = {}, onSave }) => {
   const { id: bcId } = useParams();
   const { showToast } = useUI();
   const [form, setForm] = useState(defaultForm);
@@ -35,6 +44,8 @@ const RequirementsSection = ({ permissions = {}, ownership = {}, onSave }) => {
   useAutoEditSection("requirement", () => setIsEditing(true));
 
   const canEdit = permissions.canEdit !== false && ownership?.canUserEdit !== false;
+  const contractEffective = effectiveFromContract(businessCase);
+  const effectiveDetermination = contractEffective ?? form.effectiveDetermination;
 
   // Reabrir "requirement" tras el auto-bloqueo al guardar comercial (ver
   // saveDeliveries en businessCase.controller.js).
@@ -105,10 +116,11 @@ const RequirementsSection = ({ permissions = {}, ownership = {}, onSave }) => {
       await api.post(`/business-case/${bcId}/deliveries`, {
         delivery_type: form.deliveryType,
         partial_deliveries: form.deliveryType === "partial_time" && form.partialDeliveries ? Number(form.partialDeliveries) : null,
-        effective_determination: Boolean(form.effectiveDetermination)
+        effective_determination: Boolean(effectiveDetermination)
       });
 
-      setSavedForm(form);
+      setSavedForm({ ...form, effectiveDetermination });
+      setForm((prev) => ({ ...prev, effectiveDetermination }));
       setIsEditing(false);
       showToast("Requerimiento guardado", "success");
       if (onSave) onSave();
@@ -225,9 +237,9 @@ const RequirementsSection = ({ permissions = {}, ownership = {}, onSave }) => {
                   type="radio"
                   name="effectiveDetermination"
                   value="yes"
-                  checked={form.effectiveDetermination === true}
+                  checked={effectiveDetermination === true}
                   onChange={() => setForm((prev) => ({ ...prev, effectiveDetermination: true }))}
-                  disabled={!isEditing}
+                  disabled={!isEditing || contractEffective !== null}
                   className="accent-indigo-600"
                 />
                 Sí
@@ -237,14 +249,17 @@ const RequirementsSection = ({ permissions = {}, ownership = {}, onSave }) => {
                   type="radio"
                   name="effectiveDetermination"
                   value="no"
-                  checked={form.effectiveDetermination === false}
+                  checked={effectiveDetermination === false}
                   onChange={() => setForm((prev) => ({ ...prev, effectiveDetermination: false }))}
-                  disabled={!isEditing}
+                  disabled={!isEditing || contractEffective !== null}
                   className="accent-indigo-600"
                 />
                 No
               </label>
             </div>
+            {contractEffective !== null && (
+              <span className="text-xs text-slate-600">Sale del objeto de contrato en Datos generales.</span>
+            )}
           </div>
         </div>
 

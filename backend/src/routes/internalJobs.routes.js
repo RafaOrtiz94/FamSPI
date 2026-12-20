@@ -28,6 +28,8 @@ const { runOnce: runSignatureWorkflowExpiry } = require('../jobs/signatureWorkfl
 const { runOnce: runTrainingSignatureReminder } = require('../jobs/trainingSignatureReminderScheduler');
 const { runOnce: runScheduleVisitCompletionReminder } = require('../jobs/scheduleVisitCompletionReminderScheduler');
 const { runOnce: runConsumableReminders } = require('../jobs/consumableRemindersScheduler');
+const { runOnce: runSupportTicketSlaAlerts } = require('../jobs/supportTicketSlaAlertsScheduler');
+const { runOnce: runSgdDeadlines } = require('../jobs/sgdDeadlinesScheduler');
 const { runOnce: runKickoffAutoStartOverdue } = require('../modules/kickoff/kickoff.scheduler');
 const { runOnce: runCrmActionItemReminder } = require('../jobs/crmActionItemReminderScheduler');
 const { runOnce: runOvertimeJustificationReport } = require('../jobs/overtimeJustificationReport');
@@ -669,6 +671,24 @@ router.post('/consumables/reminders', async (_req, res) => {
         res.json({ success: true, data: await runConsumableReminders({ force: _req.query?.force ? String(_req.query.force) : null }) });
     } catch (error) {
         res.status(500).json({ error: 'Fallo el job de recordatorios de consumibles', details: error.message });
+    }
+});
+
+// Job: avisos push de SLA de tickets TI a jefe_ti (cada 15 min)
+router.post('/support-tickets/sla-alerts', async (_req, res) => {
+    try {
+        res.json({ success: true, data: await runSupportTicketSlaAlerts() });
+    } catch (error) {
+        res.status(500).json({ error: 'Fallo el job de SLA de tickets TI', details: error.message });
+    }
+});
+
+// Job: plazos del SGD (revision/correccion/aprobacion), cada 15 min en horario laboral
+router.post('/sgd/deadlines', async (_req, res) => {
+    try {
+        res.json({ success: true, data: await runSgdDeadlines() });
+    } catch (error) {
+        res.status(500).json({ error: 'Fallo el job de plazos del SGD', details: error.message });
     }
 });
 

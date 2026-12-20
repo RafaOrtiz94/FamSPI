@@ -1,7 +1,8 @@
 const db = require("../../config/db");
 const logger = require("../../config/logger");
-const { computeOvertimeTotalsByUser } = require("./attendanceOvertimeJustification.service");
+const { computeOvertimeTotalsByUser, splitByDay, dayTypeOf, MAX_EXIT_SECONDS } = require("./attendanceOvertimeJustification.service");
 const { PASSIVE_EMPLOYMENT_STATUSES } = require("../../utils/employmentStatus");
+const { getHolidaysForYear } = require("../security/security.holidays.ec");
 const {
   buildAttendanceRangeQuery,
 } = require("./attendanceReports.service");
@@ -16,6 +17,13 @@ const {
 
 const ATTENDANCE_TIMEZONE = "America/Guayaquil";
 // Misma regla que Puntualidad: atraso = entrada despues de 09:00 + tolerancia.
+
+// Atraso solo en dia habil: lunes a viernes que no es feriado (config/holidays.ec.json).
+const isBusinessDay = (dateKey) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return true;
+  const dow = new Date(`${dateKey}T00:00:00Z`).getUTCDay();
+  return dow >= 1 && dow <= 5 && !getHolidaysForYear(Number(dateKey.slice(0, 4))).includes(dateKey);
+};
 
 const todayKeyInTimezone = (now = new Date()) =>
   new Intl.DateTimeFormat("en-CA", { timeZone: ATTENDANCE_TIMEZONE }).format(now);
@@ -180,12 +188,13 @@ const getApprovedJustificationsMap = async ({ userIds, start, end }) => {
 };
 
 // Dias en que un permiso aprobado cubre el inicio de la jornada: permiso por dias, o por horas
-// que empieza a mas tardar a la hora limite de entrada. Clave `${userId}:${fecha}`.
+// que empieza a mas tardar a la hora limite de entrada. Map `${userId}:${fecha}` -> minuto del dia
+// hasta el que la entrada no cuenta como atraso (fin del permiso + tolerancia; Infinity = todo el dia).
 const getPermissionLateExemptions = async ({ collaborators = [], start, end }) => {
   const users = (Array.isArray(collaborators) ? collaborators : [])
     .map((c) => ({ id: Number(c.user_id), email: String(c.email || "").trim().toLowerCase() }))
     .filter((c) => Number.isInteger(c.id) && c.id > 0);
-  if (!users.length || !start || !end) return new Set();
+  if (!users.length || !start || !end) return new Map();
 
   const result = await db.query(
     `
@@ -203,14 +212,19 @@ const getPermissionLateExemptions = async ({ collaborators = [], start, end }) =
             OR (LOWER(COALESCE(pv.status, '')) = 'partially_approved' AND pv.aprobacion_final_at IS NOT NULL)
           )
       )
-      SELECT user_id, to_char((fecha_inicio_hora AT TIME ZONE '${ATTENDANCE_TIMEZONE}')::date, 'YYYY-MM-DD') AS day
+      SELECT user_id, to_char((fecha_inicio_hora AT TIME ZONE '${ATTENDANCE_TIMEZONE}')::date, 'YYYY-MM-DD') AS day,
+        CASE
+          WHEN (fecha_fin_hora AT TIME ZONE '${ATTENDANCE_TIMEZONE}')::date > (fecha_inicio_hora AT TIME ZONE '${ATTENDANCE_TIMEZONE}')::date THEN NULL
+          ELSE (EXTRACT(HOUR FROM fecha_fin_hora AT TIME ZONE '${ATTENDANCE_TIMEZONE}') * 60
+            + EXTRACT(MINUTE FROM fecha_fin_hora AT TIME ZONE '${ATTENDANCE_TIMEZONE}'))::int
+        END AS end_minutes
       FROM p
       WHERE fecha_inicio_hora IS NOT NULL AND fecha_fin_hora IS NOT NULL
         AND (fecha_inicio_hora AT TIME ZONE '${ATTENDANCE_TIMEZONE}')::date BETWEEN $3::date AND $4::date
         AND EXTRACT(HOUR FROM fecha_inicio_hora AT TIME ZONE '${ATTENDANCE_TIMEZONE}') * 60
           + EXTRACT(MINUTE FROM fecha_inicio_hora AT TIME ZONE '${ATTENDANCE_TIMEZONE}') <= $5::int
       UNION
-      SELECT p.user_id, to_char(gs::date, 'YYYY-MM-DD') AS day
+      SELECT p.user_id, to_char(gs::date, 'YYYY-MM-DD') AS day, NULL::int AS end_minutes
       FROM p
       CROSS JOIN LATERAL generate_series(
         GREATEST(p.fecha_inicio, $3::date),
@@ -223,7 +237,19 @@ const getPermissionLateExemptions = async ({ collaborators = [], start, end }) =
     [users.map((u) => u.id), users.map((u) => u.email), start, end, LATE_BASE_MINUTES + LATE_TOLERANCE_MINUTES],
   );
 
-  return new Set((result.rows || []).map((row) => `${row.user_id}:${normalizeDateKey(row.day)}`));
+  return (result.rows || []).reduce((map, row) => {
+    const key = `${row.user_id}:${normalizeDateKey(row.day)}`;
+    const limit = row.end_minutes == null ? Infinity : Number(row.end_minutes) + LATE_TOLERANCE_MINUTES;
+    map.set(key, Math.max(map.get(key) ?? -Infinity, limit));
+    return map;
+  }, new Map());
+};
+
+// La entrada no es atraso si ese dia hay exencion y la marca es hasta el limite (Set = todo el dia).
+const isLateExempt = (exemptions, key, entryMinutes) => {
+  if (!exemptions?.has?.(key)) return false;
+  if (!(exemptions instanceof Map)) return true;
+  return Number.isFinite(entryMinutes) ? entryMinutes <= exemptions.get(key) : true;
 };
 
 const getFollowUpMeetingsMap = async ({ userIds, start, end }) => {
@@ -346,6 +372,90 @@ const listCollaboratorApprovedPermissions = async ({
 // El rango del workspace es inclusivo; el calculo del informe usa [from, to).
 const nextDayKey = (dateKey) => new Date(Date.parse(`${dateKey}T00:00:00Z`) + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
+// Salidas operacionales y teletrabajo partidos por dia calendario (Ecuador): lo que pasa de medianoche
+// cuenta en el dia siguiente y nada se repite. Se lee attendance_exceptions directo: la fila diaria
+// muestra una sola salida por dia. Las salidas sin regreso, o de mas de 16 h (misma regla del informe de
+// horas extra: regreso olvidado), se listan sin horas para que se declaren.
+const isTeleworkException = (row = {}) =>
+  normalizeToken(row.operational_category) === "teletrabajo"
+  || /teletrabajo/i.test(`${row.operational_destination_label || ""} ${row.description || ""}`);
+
+const loadExitSegments = async ({ userIds, start, end }) => {
+  const ids = [...new Set((userIds || []).map(Number).filter((id) => Number.isInteger(id) && id > 0))];
+  if (!ids.length || !start || !end) return [];
+  const { rows } = await db.query(
+    `
+      SELECT id, user_id, to_char(date, 'YYYY-MM-DD') AS day, start_time, return_time,
+             operational_category, operational_destination_label, operational_destination_city, description
+        FROM attendance_exceptions
+       WHERE user_id = ANY($1::int[])
+         AND start_time IS NOT NULL
+         AND LOWER(COALESCE(type, '')) = ANY($4::text[])
+         AND date <= $3::date
+         AND COALESCE((return_time AT TIME ZONE '${ATTENDANCE_TIMEZONE}')::date, date) >= $2::date
+       ORDER BY start_time
+    `,
+    [ids, start, end, [...OPERATIONAL_EXCEPTION_TYPES]],
+  );
+
+  const segments = [];
+  rows.forEach((exit) => {
+    const base = {
+      exception_id: exit.id,
+      user_id: Number(exit.user_id),
+      telework: isTeleworkException(exit),
+      category: exit.operational_category || null,
+      destination: exit.operational_destination_label || null,
+      city: exit.operational_destination_city || null,
+      started_on: exit.day,
+    };
+    const durationSeconds = exit.return_time ? (Date.parse(exit.return_time) - Date.parse(exit.start_time)) / 1000 : 0;
+    const tooLong = durationSeconds > MAX_EXIT_SECONDS;
+    if (!exit.return_time || durationSeconds <= 0 || tooLong) {
+      if (exit.day >= start && exit.day <= end) {
+        segments.push({
+          ...base,
+          day: exit.day,
+          start: new Date(exit.start_time).toISOString(),
+          end: tooLong ? new Date(exit.return_time).toISOString() : null,
+          seconds: 0,
+          day_type: dayTypeOf(exit.day),
+          open: !tooLong,
+          too_long: tooLong,
+          continued: false,
+        });
+      }
+      return;
+    }
+    splitByDay(exit.start_time, exit.return_time).forEach((segment, index) => {
+      if (segment.day < start || segment.day > end) return;
+      segments.push({
+        ...base,
+        day: segment.day,
+        start: segment.start,
+        end: segment.end,
+        ends_at_midnight: segment.endsAtMidnight,
+        // Por minuto de reloj, igual que las horas extra: asi ambas cifras coinciden.
+        seconds: (Math.floor(Date.parse(segment.end) / 60000) - Math.floor(Date.parse(segment.start) / 60000)) * 60,
+        day_type: dayTypeOf(segment.day),
+        open: false,
+        continued: index > 0,
+      });
+    });
+  });
+  return segments;
+};
+
+const withExitHours = (metrics, segments = []) => ({
+  ...metrics,
+  operational_hours: sumSegmentHours(segments, false),
+  telework_hours: sumSegmentHours(segments, true),
+});
+
+const sumSegmentHours = (segments = [], telework) => Number((segments
+  .filter((segment) => segment.telework === telework)
+  .reduce((sum, segment) => sum + segment.seconds, 0) / 3600).toFixed(2));
+
 // Mismas horas que el informe mensual de horas extras: marcaciones + salidas operacionales/teletrabajo - atrasos.
 // Si falla no se rompe el expediente: solo faltan esas dos cifras.
 const loadReportOvertime = async ({ userIds, start, end }) => {
@@ -367,6 +477,10 @@ const withReportOvertime = (metrics, totals) => ({
   telework_overtime_seconds: totals ? totals.teleworkSeconds : 0,
   kpi_only_overtime_seconds: totals ? totals.kpiOnlySeconds : 0,
   payable_overtime_seconds: totals ? totals.payableSeconds : 0,
+  // Horas extra por tipo de dia, para TH: feriado y fin de semana van separados.
+  holiday_overtime_seconds: totals ? totals.holidaySeconds : 0,
+  weekend_overtime_seconds: totals ? totals.weekendSeconds : 0,
+  weekday_overtime_seconds: totals ? totals.weekdaySeconds : 0,
 });
 
 const buildBaseMetrics = () => ({
@@ -386,6 +500,7 @@ const buildBaseMetrics = () => ({
   declared_overtime_seconds: 0,
   report_overtime_seconds: 0,
   operational_hours: 0,
+  telework_hours: 0,
 });
 
 // Unica regla de incumplimientos por dia: la usan los indicadores y la lista, asi siempre cuadran.
@@ -398,7 +513,7 @@ const evaluateRowBreaches = (row = {}, exemptions = new Set(), todayKey = todayK
   const exceptionType = normalizeToken(row.exception_type);
   const breaches = [];
 
-  if (Number.isFinite(lateMinutes) && lateMinutes > LATE_TOLERANCE_MINUTES && !exemptions.has(`${userId}:${dateKey}`)) {
+  if (Number.isFinite(lateMinutes) && lateMinutes > LATE_TOLERANCE_MINUTES && isBusinessDay(dateKey) && !isLateExempt(exemptions, `${userId}:${dateKey}`, LATE_BASE_MINUTES + lateMinutes)) {
     breaches.push({
       breach_type: "late_without_justification",
       breach_label: "Llegada tarde sin justificacion",
@@ -412,7 +527,11 @@ const evaluateRowBreaches = (row = {}, exemptions = new Set(), todayKey = todayK
       detail: `El almuerzo registrado fue de ${lunchMinutes} minutos.`,
     });
   }
-  if (exceptionType && !isOperationalExceptionType(exceptionType)) {
+  // La salida que crea la app desde un permiso aprobado (tipo permiso, o medico si es de salud) no es irregular
+  // cuando ese dia hay un permiso aprobado (time_off_type viene del join con permisos_vacaciones aprobados).
+  const exitCoveredByPermission = (exceptionType === "permiso" || exceptionType === "medico")
+    && normalizeToken(row.time_off_type) === "permiso";
+  if (exceptionType && !isOperationalExceptionType(exceptionType) && !exitCoveredByPermission) {
     const unexpected = isUnexpectedExitType(exceptionType);
     breaches.push({
       breach_type: unexpected ? "unexpected_exit" : "irregular_exit",
@@ -462,11 +581,9 @@ const buildMetricsFromRows = (rows = [], exemptions = new Set()) => {
       : Math.max(0, Math.round(Number(row.real_overtime_hours || 0) * 3600));
     metrics.real_overtime_seconds += overtimeSeconds;
     metrics.real_overtime_hours += overtimeSeconds / 3600;
-    metrics.operational_hours += Number(row.operational_elapsed_hours || 0);
   });
 
   metrics.real_overtime_hours = Number(metrics.real_overtime_hours.toFixed(6));
-  metrics.operational_hours = Number(metrics.operational_hours.toFixed(2));
 
   return metrics;
 };
@@ -517,7 +634,9 @@ const loadLateExemptions = async ({ collaborators, start, end }) => {
     getApprovedJustificationsMap({ userIds, start, end }),
     getPermissionLateExemptions({ collaborators, start, end }),
   ]);
-  return new Set([...justifications.keys(), ...permissionDays]);
+  const exemptions = new Map(permissionDays);
+  for (const key of justifications.keys()) exemptions.set(key, Infinity);
+  return exemptions;
 };
 
 const resolveWorkspaceRows = async ({
@@ -565,9 +684,10 @@ const buildOverviewSummary = ({ collaborators = [], breaches = [], metricsByUser
   let declaredOvertimeSeconds = 0;
   let reportOvertimeSeconds = 0;
   let operationalHours = 0;
+  let teleworkHours = 0;
   let unexpectedExits = 0;
   let collaboratorsWithBreaches = 0;
-  const breakdown = Object.fromEntries(["system_overtime_seconds","operational_overtime_seconds","telework_overtime_seconds","kpi_only_overtime_seconds","payable_overtime_seconds"].map((key) => [key, 0]));
+  const breakdown = Object.fromEntries(["system_overtime_seconds","operational_overtime_seconds","telework_overtime_seconds","kpi_only_overtime_seconds","payable_overtime_seconds","holiday_overtime_seconds","weekend_overtime_seconds","weekday_overtime_seconds"].map((key) => [key, 0]));
 
   collaborators.forEach((collaborator) => {
     const metrics = metricsByUser.get(Number(collaborator.user_id)) || buildBaseMetrics();
@@ -577,6 +697,7 @@ const buildOverviewSummary = ({ collaborators = [], breaches = [], metricsByUser
     reportOvertimeSeconds += Number(metrics.report_overtime_seconds || 0);
     Object.keys(breakdown).forEach((key) => { breakdown[key] += Number(metrics[key] || 0); });
     operationalHours += Number(metrics.operational_hours || 0);
+    teleworkHours += Number(metrics.telework_hours || 0);
     unexpectedExits += Number(metrics.unexpected_exits || 0);
     if (Number(metrics.breaches_total || 0) > 0) collaboratorsWithBreaches += 1;
   });
@@ -591,6 +712,7 @@ const buildOverviewSummary = ({ collaborators = [], breaches = [], metricsByUser
     report_overtime_seconds: reportOvertimeSeconds,
     ...breakdown,
     operational_hours: Number(operationalHours.toFixed(2)),
+    telework_hours: Number(teleworkHours.toFixed(2)),
     unexpected_exits: unexpectedExits,
   };
 };
@@ -625,12 +747,21 @@ const getAttendanceWorkspaceOverview = async (filters = {}, requesterUser = {}) 
   }, new Map());
 
   const reportOvertime = await loadReportOvertime({ userIds: collaboratorIds, start: normalized.start, end: normalized.end });
+  const exitSegments = await loadExitSegments({ userIds: collaboratorIds, start: normalized.start, end: normalized.end });
+  const segmentsByUser = exitSegments.reduce((map, segment) => {
+    if (!map.has(segment.user_id)) map.set(segment.user_id, []);
+    map.get(segment.user_id).push(segment);
+    return map;
+  }, new Map());
   const metricsByUser = new Map();
   collaborators.forEach((collaborator) => {
     const userRows = groupedRows.get(Number(collaborator.user_id)) || [];
     metricsByUser.set(
       Number(collaborator.user_id),
-      withReportOvertime(buildMetricsFromRows(userRows, exemptions), reportOvertime.get(Number(collaborator.user_id))),
+      withExitHours(
+        withReportOvertime(buildMetricsFromRows(userRows, exemptions), reportOvertime.get(Number(collaborator.user_id))),
+        segmentsByUser.get(Number(collaborator.user_id)),
+      ),
     );
   });
 
@@ -710,6 +841,7 @@ const getAttendanceWorkspaceCollaborator = async (userId, filters = {}, requeste
     end: normalized.end,
   });
   const reportOvertime = await loadReportOvertime({ userIds: [Number(userId)], start: normalized.start, end: normalized.end });
+  const exitSegments = await loadExitSegments({ userIds: [Number(userId)], start: normalized.start, end: normalized.end });
   const collaboratorMap = new Map([[Number(userId), collaborator]]);
   const incidents = buildIncidentEntries({
     rows,
@@ -728,7 +860,9 @@ const getAttendanceWorkspaceCollaborator = async (userId, filters = {}, requeste
     ok: true,
     data: {
       collaborator,
-      summary: withReportOvertime(buildMetricsFromRows(rows, exemptions), reportOvertime.get(Number(userId))),
+      summary: withExitHours(withReportOvertime(buildMetricsFromRows(rows, exemptions), reportOvertime.get(Number(userId))), exitSegments),
+      // Salidas operacionales y teletrabajo por dia: lo que pasa de medianoche va al dia siguiente.
+      exit_segments: exitSegments,
       // Un registro por salida, teletrabajo o marcacion con horas extras; y las salidas sin regreso a tiempo.
       overtime_records: reportOvertime.get(Number(userId))?.rows || [],
       overtime_open_exits: reportOvertime.get(Number(userId))?.openExits || [],

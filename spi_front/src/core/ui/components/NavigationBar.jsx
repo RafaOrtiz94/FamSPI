@@ -32,13 +32,14 @@ import {
   FiMessageSquare,
   FiMail,
   FiMapPin,
+  FiFolder,
 } from "react-icons/fi";
 import clsx from "clsx";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 
 import { useAuth } from "../../auth/AuthContext";
 import useAuditStatus from "../../hooks/useAuditStatus";
-import { isPathEnabledForUser, buildGlobalStatusMap, MODULE_PATH_PREFIXES } from "../../auth/moduleAccess";
+import { isPathEnabledForUser, isModuleUnderConstruction, buildGlobalStatusMap, MODULE_PATH_PREFIXES } from "../../auth/moduleAccess";
 
 const homePathsByScope = {
   gerencia: "/dashboard/gerencia",
@@ -221,6 +222,15 @@ const productInventoryLink = {
   category: "compras-equipos",
 };
 
+// Toma física: mismos roles que COUNTER_ROLES de productInventoryCount.service.js (backend) + admin.
+const INVENTORY_COUNT_ROLES = new Set(["jefe_financiero", "jefe_operaciones", "jefe_logistica", "operaciones", "admin", "administrador"]);
+const inventoryCountLink = {
+  name: "Toma física de inventario",
+  icon: FiLayers,
+  path: "/dashboard/inventario-producto/conteo",
+  category: "compras-equipos",
+};
+
 const workManagementLink = {
   name: "Work Management",
   icon: FiGrid,
@@ -371,6 +381,14 @@ const firmaLink = {
   name: "Firma Digital",
   icon: FiCheckSquare,
   path: "/dashboard/signatures/inbox",
+  category: "herramientas",
+};
+
+// SGD: cualquier usuario elabora/revisa/aprueba documentos del sistema de gestion (va junto a Firma Digital).
+const sgdLink = {
+  name: "SGD",
+  icon: FiFolder,
+  path: "/dashboard/sgd",
   category: "herramientas",
 };
 
@@ -530,7 +548,7 @@ export const getPriorityGroups = (scope, role, auditActive, extraRoles = []) => 
     groups.primary.push(gerenciaPersonnelLink, permisosLink, asistenciaReportesLink, teamLiveMapLink("/dashboard/gerencia/mapa-equipo"), ...talentoLinks);
     // Administración
     groups.primary.push(gerenciaControlLink, auditLinks[0]);
-    groups.secondary.push(...crmFamLinks, workManagementLink, capacitacionesLink, firmaLink, auditPrepLink);
+    groups.secondary.push(...crmFamLinks, workManagementLink, capacitacionesLink, firmaLink, sgdLink, auditPrepLink);
     // Acceso post-evento para responder preguntas y exportar reportes
     if (scope === "gerencia_general") groups.secondary.push(kickoffLink);
   }
@@ -544,7 +562,7 @@ export const getPriorityGroups = (scope, role, auditActive, extraRoles = []) => 
     if (!hideBusinessCaseForFinance) {
       groups.primary.push(businessCaseLink);
     }
-    groups.secondary.push(capacitacionesLink, firmaLink);
+    groups.secondary.push(capacitacionesLink, firmaLink, sgdLink);
     if (auditActive) groups.secondary.push(auditPrepLink);
   }
 
@@ -560,7 +578,7 @@ export const getPriorityGroups = (scope, role, auditActive, extraRoles = []) => 
       ...crmFamLinks,
       viaticosLink,
       capacitacionesLink,
-      firmaLink,
+      firmaLink, sgdLink,
       permisosLink,
       linksInteresLink
     );
@@ -584,7 +602,7 @@ export const getPriorityGroups = (scope, role, auditActive, extraRoles = []) => 
 
     groups.secondary.push(businessCaseLink); // Business Case queda en secondary
     groups.secondary.push(...crmFamLinks);
-    groups.secondary.push(capacitacionesLink, firmaLink);
+    groups.secondary.push(capacitacionesLink, firmaLink, sgdLink);
     groups.admin.push(permisosLink, viaticosLink);
   }
 
@@ -611,7 +629,7 @@ export const getPriorityGroups = (scope, role, auditActive, extraRoles = []) => 
       ...(isJefeServicio ? [servicioCasosExternosLink] : []),
       permisosLink,
       capacitacionesLink,
-      firmaLink,
+      firmaLink, sgdLink,
       pruebasTecnicasLink
     );
     if (["jefe_tecnico", "jefe_servicio"].includes(scope)) groups.primary.push(collabEntregasLink);
@@ -621,7 +639,7 @@ export const getPriorityGroups = (scope, role, auditActive, extraRoles = []) => 
 
   // EXTERNOS â€” acceso reducido a FamSign, Capacitaciones, Permisos, Viaticos
   else if (["ing_servicio_ext", "esp_app_ext"].includes(scope)) {
-    groups.primary.push(firmaLink, capacitacionesLink, permisosLink, viaticosLink);
+    groups.primary.push(firmaLink, sgdLink, capacitacionesLink, permisosLink, viaticosLink);
   }
 
   // TALENTO HUMANO - Gestión de personal
@@ -631,19 +649,22 @@ export const getPriorityGroups = (scope, role, auditActive, extraRoles = []) => 
     groups.primary.push(permisosLink);
     if (["talento_humano", "talento-humano"].includes(scope)) groups.primary.push(collabEntregasLink);
     groups.primary.push(capacitacionesLink, viaticosLink);
-    groups.secondary.push(firmaLink);
+    groups.secondary.push(firmaLink, sgdLink);
   }
 
   // TI - Tecnología y auditoría
   else if (["it", "ti", "jefe_ti", "admin_ti"].includes(scope)) {
+    // Fijo solo el Workspace TI; el resto va a su menú de categoría para que la
+    // barra de jefe_ti no se desborde (antes eran 5 botones fijos).
     groups.critical.push(tiWorkspaceLink);
     if (["ti", "jefe_ti"].includes(scope) || role.includes("ti") || role.includes("jefe_ti")) {
-      groups.critical.push(tiShortcutTokenLink);
+      groups.primary.push(tiShortcutTokenLink);
     }
     if (["jefe_ti", "admin_ti"].includes(scope) || role.includes("jefe_ti") || role.includes("admin_ti")) {
-      groups.critical.push(tiModulesLink, kickoffLink);
+      groups.primary.push(tiModulesLink);
+      groups.secondary.push(kickoffLink);
     }
-    groups.primary.push(tiDevicesLink, permisosLink, capacitacionesLink, firmaLink, ...talentoLinks, ...auditLinks);
+    groups.primary.push(tiDevicesLink, permisosLink, capacitacionesLink, firmaLink, sgdLink, ...talentoLinks, ...auditLinks);
     if (["ti", "jefe_ti"].includes(scope) || role.includes("jefe_ti")) {
       groups.primary.push(peopleAdminLink);
     }
@@ -674,7 +695,7 @@ export const getPriorityGroups = (scope, role, auditActive, extraRoles = []) => 
     groups.primary.push(purchasesWorkspaceLink, consumablesControlLink, productInventoryLink, permisosLink, pruebasTecnicasLink);
     groups.primary.push(equipmentWorkspaceLink);
     groups.secondary.push(workManagementLink);
-    groups.secondary.push(capacitacionesLink, firmaLink, businessCaseLink);
+    groups.secondary.push(capacitacionesLink, firmaLink, sgdLink, businessCaseLink);
     if (auditActive) groups.secondary.push(auditPrepLink);
   }
 
@@ -684,7 +705,7 @@ export const getPriorityGroups = (scope, role, auditActive, extraRoles = []) => 
     groups.primary.push(equipmentWorkspaceLink);
     groups.primary.push(permisosLink);
     groups.secondary.push(workManagementLink);
-    groups.secondary.push(capacitacionesLink, firmaLink);
+    groups.secondary.push(capacitacionesLink, firmaLink, sgdLink);
   }
 
   // 🎨 CALIDAD - Control de calidad
@@ -694,14 +715,14 @@ export const getPriorityGroups = (scope, role, auditActive, extraRoles = []) => 
     // resolveRoleMeta en auth.controller.js) -- scope nunca es "jefe_calidad".
     // Hay que mirar el rol crudo para no darle este link tambien a "calidad".
     if (role === "jefe_calidad") groups.primary.push(bcQualitySummaryLink);
-    groups.secondary.push(capacitacionesLink, firmaLink);
+    groups.secondary.push(capacitacionesLink, firmaLink, sgdLink);
     if (auditActive) groups.primary.push(auditPrepLink);
   }
 
   // 🏢 BACKOFFICE - Soporte administrativo
   else if (role.includes("backoffice")) {
     groups.primary.push(purchasesWorkspaceLink, consumablesControlLink);
-    groups.secondary.push(...comercialLinks, capacitacionesLink, firmaLink);
+    groups.secondary.push(...comercialLinks, capacitacionesLink, firmaLink, sgdLink);
   }
 
   if ([
@@ -954,7 +975,39 @@ const DROPDOWN_TRANSITION = { duration: 0.16, ease: [0.2, 0.8, 0.2, 1] };
 // en vez de por prioridad. Cada botón solo contiene links de SU categoría,
 // así que ya no hace falta sub-agrupar dentro del dropdown -- el label del
 // botón y el contenido siempre son coherentes entre sí y entre roles.
-const DesktopOverflowMenu = ({ links, globalStatusMap, label, dotClass }) => {
+// Clases y contenido del botón de categoría, compartidos con la fila de
+// medición (MeasureRow) para que el ancho medido sea exactamente el visible.
+const categoryTriggerClass = (highlighted) => clsx(
+  // Sin borde: mismo tratamiento plano que el resto de los items de la
+  // barra -- fondo transparente en reposo, --selected en hover/abierto.
+  "inline-flex min-h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-2 text-sm font-medium transition-colors duration-150 lg:text-[13px]",
+  highlighted
+    ? "bg-[var(--selected)] text-[var(--action)]"
+    : "text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]",
+);
+
+const CategoryTriggerContent = ({ label, dotClass, count, open = false, highlighted = false }) => (
+  <>
+    {dotClass ? <span className={clsx("h-1.5 w-1.5 flex-shrink-0 rounded-full", dotClass)} aria-hidden="true" /> : null}
+    <span className="leading-none">{label}</span>
+    {count > 0 ? (
+      <span
+        className={clsx(
+          "inline-flex min-w-[18px] items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] font-semibold leading-none",
+          highlighted ? "bg-blue-600 text-white" : "bg-slate-200 text-slate-600",
+        )}
+        aria-hidden="true"
+      >
+        {count}
+      </span>
+    ) : null}
+    <FiChevronDown className={clsx("h-3.5 w-3.5 transition-transform duration-150", open && "rotate-180")} aria-hidden="true" />
+  </>
+);
+
+// `sections` (opcional): varias categorías dentro de un mismo menú -- lo usa
+// el botón "Más", que junta las categorías que no caben en la barra.
+const DesktopOverflowMenu = ({ links: flatLinks = [], sections, globalStatusMap, label, dotClass, icon: TriggerIcon }) => {
   const [open, setOpen] = React.useState(false);
   const buttonRef = React.useRef(null);
   const menuRef = React.useRef(null);
@@ -1006,6 +1059,8 @@ const DesktopOverflowMenu = ({ links, globalStatusMap, label, dotClass }) => {
     };
   }, [open, updateMenuPosition]);
 
+  const groups = sections || [{ key: "_single", label: null, dotClass: null, links: flatLinks }];
+  const links = groups.flatMap((group) => group.links);
   if (!links.length) return null;
   const isModuleActive = links.some((link) => location.pathname === link.path || location.pathname.startsWith(`${link.path}/`));
 
@@ -1017,43 +1072,43 @@ const DesktopOverflowMenu = ({ links, globalStatusMap, label, dotClass }) => {
         onClick={() => setOpen((prev) => !prev)}
         whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
         transition={{ duration: 0.1 }}
-        className={clsx(
-          // Sin borde: mismo tratamiento plano que el resto de los items de la
-          // barra -- fondo transparente en reposo, --selected en hover/abierto.
-          "inline-flex min-h-10 items-center gap-1.5 rounded-md px-3 py-2 text-sm font-medium transition-colors duration-150 lg:text-[13px]",
-          open || isModuleActive
-            ? "bg-[var(--selected)] text-[var(--action)]"
-            : "text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]",
-        )}
+        className={categoryTriggerClass(open || isModuleActive)}
         aria-haspopup="true"
         aria-expanded={open}
-        aria-label={`Abrir ${label}`}
+        aria-label={`Abrir ${label} (${links.length} ${links.length === 1 ? "opción" : "opciones"})`}
       >
-        <span className={clsx("h-1.5 w-1.5 flex-shrink-0 rounded-full", dotClass)} aria-hidden="true" />
-        <span className="leading-none">{label}</span>
-        <FiChevronDown className={clsx("h-3.5 w-3.5 transition-transform duration-150", open && "rotate-180")} aria-hidden="true" />
+        {TriggerIcon ? <TriggerIcon className="h-3.5 w-3.5 flex-shrink-0 lg:h-4 lg:w-4" aria-hidden="true" /> : null}
+        <CategoryTriggerContent label={label} dotClass={dotClass} count={links.length} open={open} highlighted={open || isModuleActive} />
       </motion.button>
       {menuStyle ? createPortal(
         <AnimatePresence>
           {open && (
             <motion.div
               ref={menuRef}
-              className="fixed z-[1000] rounded-2xl border border-[var(--border)] bg-[var(--surface-raised)] p-2 shadow-[var(--shadow-popover)]"
-              style={menuStyle}
+              className="fixed z-[1000] overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--surface-raised)] p-2 shadow-[var(--shadow-popover)]"
+              style={{ ...menuStyle, maxHeight: `calc(100vh - ${Math.round(menuStyle.top) + 16}px)` }}
               initial={prefersReducedMotion ? undefined : { opacity: 0, scale: 0.97, y: -4 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={prefersReducedMotion ? undefined : { opacity: 0, scale: 0.97, y: -4 }}
               transition={dropdownTransition}
             >
-              <div className="mb-1 flex items-center gap-2 border-b border-[var(--border)] px-1.5 pb-2">
-                <span className={clsx("h-1.5 w-1.5 rounded-full", dotClass)} aria-hidden="true" />
-                <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--text-secondary)]">{label}</span>
-              </div>
-              <div className="flex flex-col gap-0.5 p-1">
-                {links.map((link) => (
-                  <NavButton key={link.path} link={link} variant="primary" context="popover" mobile onClick={() => setOpen(false)} globalStatusMap={globalStatusMap} />
-                ))}
-              </div>
+              {groups.map((group, index) => {
+                const groupLabel = group.label || label;
+                const groupDot = group.label ? group.dotClass : dotClass;
+                return (
+                  <div key={group.key} className={clsx(index > 0 && "mt-1 border-t border-[var(--border)] pt-1")}>
+                    <div className={clsx("mb-1 flex items-center gap-2 px-1.5 pb-2", !sections && "border-b border-[var(--border)]", sections && "pt-1")}>
+                      {groupDot ? <span className={clsx("h-1.5 w-1.5 rounded-full", groupDot)} aria-hidden="true" /> : null}
+                      <span className="text-xs font-semibold uppercase tracking-[0.08em] text-[var(--text-secondary)]">{groupLabel}</span>
+                    </div>
+                    <div className="flex flex-col gap-0.5 p-1">
+                      {group.links.map((link) => (
+                        <NavButton key={link.path} link={link} variant="primary" context="popover" mobile onClick={() => setOpen(false)} globalStatusMap={globalStatusMap} />
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
             </motion.div>
           )}
         </AnimatePresence>,
@@ -1070,26 +1125,27 @@ const estimateNavLinkWidth = (link) => {
   return Math.ceil(54 + labelWidth);
 };
 
-const OVERFLOW_BUTTON_WIDTH = 90;
+const MORE_KEY = "__more";
+const estimateCategoryWidth = (label) => Math.ceil(76 + String(label || "").length * 7.5);
 
-// Renderiza los links reales fuera de flujo (visibility:hidden, position:absolute)
-// para medir su ancho real en píxeles con el mismo markup/fuente que se mostrará.
-// Esto reemplaza la estimación por longitud de texto, que subestimaba nombres largos
-// (tildes, palabras largas) y provocaba que el cálculo de overflow permitiera más
-// items de los que realmente cabían, forzando el squish/wrap del navbar.
-const MeasureRow = ({ links, onMeasured }) => {
+// Renderiza los items reales fuera de flujo (invisible, en un portal) para
+// medir su ancho real en píxeles con el mismo markup/fuente que se mostrará:
+// links fijos (críticos), botones de categoría y el botón "Más". La
+// estimación por longitud de texto subestimaba nombres largos y dejaba que
+// la barra se desbordara.
+const MeasureRow = ({ links, categories, onMeasured }) => {
   const rowRef = React.useRef(null);
 
   React.useLayoutEffect(() => {
     if (!rowRef.current) return;
     const map = {};
     Array.from(rowRef.current.children).forEach((el) => {
-      const path = el.getAttribute("data-path");
-      if (path) map[path] = el.getBoundingClientRect().width;
+      const key = el.getAttribute("data-measure");
+      if (key) map[key] = el.getBoundingClientRect().width;
     });
     onMeasured(map);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [links]);
+  }, [links, categories]);
 
   // Portal a document.body: así queda fuera del contenedor de la barra
   // y no infla su scrollWidth (un descendiente absolute/relative sí lo haría).
@@ -1100,8 +1156,16 @@ const MeasureRow = ({ links, onMeasured }) => {
       className="pointer-events-none invisible fixed left-0 top-0 flex items-center gap-1"
     >
       {links.map((link) => (
-        <div key={link.path} data-path={link.path} className="inline-flex">
+        <div key={link.path} data-measure={link.path} className="inline-flex">
           <NavButton link={link} variant={link.navVariant || "primary"} />
+        </div>
+      ))}
+      {categories.map((category) => (
+        <div key={category.key} data-measure={`cat:${category.key}`} className="inline-flex">
+          <span className={categoryTriggerClass(false)}>
+            {category.key === MORE_KEY ? <FiMoreHorizontal className="h-3.5 w-3.5 flex-shrink-0 lg:h-4 lg:w-4" /> : null}
+            <CategoryTriggerContent label={category.label} dotClass={category.dotClass} count={category.count} />
+          </span>
         </div>
       ))}
     </div>,
@@ -1111,19 +1175,15 @@ const MeasureRow = ({ links, onMeasured }) => {
 
 const DesktopAdaptiveNav = ({ criticalLinks, primaryLinks, secondaryLinks, adminLinks, globalStatusMap }) => {
   const containerRef = React.useRef(null);
-  // Único grupo siempre fijo: crítico (Inicio + lo esencial del rol, 1-3
-  // ítems). Todo lo demás — primary, secondary, admin, en ese orden de
-  // prioridad — es candidato a colapsar en "Más" según el espacio real
-  // disponible. Antes solo secondary/admin colapsaban y primary quedaba fijo,
-  // lo que producía scroll horizontal cuando un rol tenía muchos primary.
+  // Único grupo siempre fijo: crítico (Inicio + lo esencial del rol, 1-2
+  // ítems). El resto se agrupa en un menú por categoría funcional; las
+  // categorías que no caben en el ancho real pasan al botón "Más".
   const candidates = React.useMemo(
     () => [...primaryLinks, ...secondaryLinks, ...adminLinks],
     [primaryLinks, secondaryLinks, adminLinks],
   );
-  // Botones de la barra agrupados por categoría funcional (no por prioridad
-  // de rol) -- CATEGORY_ORDER fija un orden estable para que, por ejemplo,
-  // "Ventas" siempre aparezca antes que "Administración" sin importar qué
-  // rol esté mirando la barra.
+  // CATEGORY_ORDER fija un orden estable para que, por ejemplo, "Ventas"
+  // siempre aparezca antes que "Administración" sin importar el rol.
   const categoryBuckets = React.useMemo(() => {
     const byCategory = new Map();
     for (const link of candidates) {
@@ -1132,50 +1192,49 @@ const DesktopAdaptiveNav = ({ criticalLinks, primaryLinks, secondaryLinks, admin
       byCategory.get(key).push(link);
     }
     return CATEGORY_ORDER
-      .map((key) => [key, byCategory.get(key) || []])
-      .filter(([, group]) => group.length > 0);
+      .filter((key) => byCategory.has(key))
+      .map((key) => ({
+        key,
+        label: CATEGORY_META[key].label,
+        dotClass: CATEGORY_META[key].dot,
+        count: byCategory.get(key).length,
+        links: byCategory.get(key),
+      }));
   }, [candidates]);
-  const allLinks = React.useMemo(
-    () => [...criticalLinks, ...candidates],
-    [criticalLinks, candidates],
+  const measureCategories = React.useMemo(
+    () => [...categoryBuckets, { key: MORE_KEY, label: "Más", count: candidates.length }],
+    [categoryBuckets, candidates.length],
   );
   const [measuredWidths, setMeasuredWidths] = React.useState({});
-  const [, setVisibleCount] = React.useState(candidates.length);
+  const [visibleCount, setVisibleCount] = React.useState(categoryBuckets.length);
 
   const handleMeasured = React.useCallback((map) => {
     setMeasuredWidths(map);
   }, []);
 
-  const widthOf = React.useCallback(
-    (link) => measuredWidths[link.path] ?? estimateNavLinkWidth(link),
-    [measuredWidths],
-  );
-
   React.useLayoutEffect(() => {
     const calculate = () => {
       if (!containerRef.current) return;
       const containerWidth = containerRef.current.getBoundingClientRect().width;
-      const fixedWidth = criticalLinks.reduce((total, link) => total + widthOf(link), 0);
-      const separatorsWidth = candidates.length > 0 ? 18 : 0;
-      const safetyGap = 24;
-      const availableForCandidates = containerWidth - fixedWidth - separatorsWidth - safetyGap;
-
-      if (availableForCandidates <= OVERFLOW_BUTTON_WIDTH) {
-        setVisibleCount(0);
-        return;
-      }
+      const gap = 6; // gap-1 / xl:gap-1.5 entre items
+      const separatorWidth = 12 + gap; // GroupSeparator (w-2 / xl:w-3) + gap
+      const linkWidth = (link) => measuredWidths[link.path] ?? estimateNavLinkWidth(link);
+      const categoryWidth = (bucket) => measuredWidths[`cat:${bucket.key}`] ?? estimateCategoryWidth(bucket.label);
+      const fixedWidth = criticalLinks.reduce((total, link) => total + linkWidth(link) + gap, 0);
+      const moreWidth = separatorWidth + (measuredWidths[`cat:${MORE_KEY}`] ?? estimateCategoryWidth("Más") + 16);
+      const available = containerWidth - fixedWidth - 8;
 
       let used = 0;
-      let nextVisibleCount = 0;
-      for (const link of candidates) {
-        const linkWidth = widthOf(link);
-        const hasRemaining = nextVisibleCount < candidates.length - 1;
-        const reserve = hasRemaining ? OVERFLOW_BUTTON_WIDTH : 0;
-        if (used + linkWidth + reserve > availableForCandidates) break;
-        used += linkWidth;
-        nextVisibleCount += 1;
+      let next = 0;
+      for (let i = 0; i < categoryBuckets.length; i += 1) {
+        const cost = separatorWidth + categoryWidth(categoryBuckets[i]);
+        const isLast = i === categoryBuckets.length - 1;
+        const reserve = isLast ? 0 : moreWidth;
+        if (used + cost + reserve > available) break;
+        used += cost;
+        next += 1;
       }
-      setVisibleCount(nextVisibleCount);
+      setVisibleCount(next);
     };
 
     calculate();
@@ -1186,7 +1245,10 @@ const DesktopAdaptiveNav = ({ criticalLinks, primaryLinks, secondaryLinks, admin
     const observer = new ResizeObserver(calculate);
     observer.observe(containerRef.current);
     return () => observer.disconnect();
-  }, [candidates, criticalLinks, widthOf]);
+  }, [categoryBuckets, criticalLinks, measuredWidths]);
+
+  const visibleBuckets = categoryBuckets.slice(0, visibleCount);
+  const hiddenBuckets = categoryBuckets.slice(visibleCount);
 
   return (
     <div
@@ -1195,17 +1257,23 @@ const DesktopAdaptiveNav = ({ criticalLinks, primaryLinks, secondaryLinks, admin
       aria-label="Navegación principal"
     >
       {/* Medición real fuera de flujo: no afecta el layout visible. */}
-      <MeasureRow links={allLinks} onMeasured={handleMeasured} />
+      <MeasureRow links={criticalLinks} categories={measureCategories} onMeasured={handleMeasured} />
 
       <div className="flex shrink-0 items-center justify-end gap-1 whitespace-nowrap">
         {renderGroup(criticalLinks, "critical", undefined, false, globalStatusMap)}
       </div>
-      {categoryBuckets.map(([key, group]) => (
-        <React.Fragment key={key}>
+      {visibleBuckets.map((bucket) => (
+        <React.Fragment key={bucket.key}>
           <GroupSeparator />
-          <DesktopOverflowMenu links={group} label={CATEGORY_META[key].label} dotClass={CATEGORY_META[key].dot} globalStatusMap={globalStatusMap} />
+          <DesktopOverflowMenu links={bucket.links} label={bucket.label} dotClass={bucket.dotClass} globalStatusMap={globalStatusMap} />
         </React.Fragment>
       ))}
+      {hiddenBuckets.length > 0 ? (
+        <>
+          <GroupSeparator />
+          <DesktopOverflowMenu sections={hiddenBuckets} label="Más" icon={FiMoreHorizontal} globalStatusMap={globalStatusMap} />
+        </>
+      ) : null}
     </div>
   );
 };
@@ -1231,8 +1299,11 @@ const NavigationBar = () => {
   const prefersReducedMotion = useReducedMotion();
   const [moreSheetOpen, setMoreSheetOpen] = React.useState(false);
   const filterEnabledLinks = React.useCallback(
-    (links) => links.filter((link) => isPathEnabledForUser({ pathname: link.path, moduleAccess: user?.module_access || [], moduleCatalog: user?.module_catalog || [] })),
-    [user?.module_access, user?.module_catalog]
+    // Un módulo en construcción no aparece en el menú (misma regla que ProtectedRoute, TI incluido).
+    (links) => links.filter((link) => isPathEnabledForUser({ pathname: link.path, moduleAccess: user?.module_access || [], moduleCatalog: user?.module_catalog || [] })
+      && !isModuleUnderConstruction({ pathname: link.path, moduleGlobalStatus: user?.module_global_status || [], moduleCatalog: user?.module_catalog || [],
+        isTiAdmin: ["jefe_ti", "admin_ti", "admin", "administrador"].includes(user?.role) })),
+    [user?.module_access, user?.module_catalog, user?.module_global_status, user?.role]
   );
 
   // Map: link.path â†’ { stage, in_whitelist } â€” for construction/beta badges
@@ -1254,6 +1325,7 @@ const NavigationBar = () => {
   const priorityGroups = React.useMemo(
     () => {
       const base = getPriorityGroups(scope, role, auditActive, user?.extra_roles);
+      if (String(role || "").split(",").some((r) => INVENTORY_COUNT_ROLES.has(r)) && !base.primary.includes(inventoryCountLink)) base.primary.push(inventoryCountLink);
       return {
         critical: filterEnabledLinks(base.critical),
         primary: filterEnabledLinks(base.primary),

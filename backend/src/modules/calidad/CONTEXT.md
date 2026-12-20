@@ -50,7 +50,7 @@ Los siguientes sub-módulos siguen el mismo patrón (controller + repository + s
 |--------|---------|-------------|----------|
 | CA-01-03 | `/api/v1/calidad/buenas-practicas` | Buenas Prácticas GXP | `CA0103Workspace` |
 | CA-01-04 | (No en registerRoutes) | Control de Plagas | `CA0104Workspace` |
-| CA-01-05 | `/api/v1/calidad/documentos` | Gestión Documental | `CA0105Workspace` |
+| CA-01-05 | `/api/v1/sgd` (módulo `modules/sgd`) | Gestión Documental → SGD | `modules/sgd/SgdWorkspace` (`/dashboard/sgd`) |
 | CA-01-06 | `/api/v1/calidad/recall` | Recall de Productos | `CA0106Workspace` |
 | CA-01-07 | `/api/v1/calidad/quejas` | Quejas de Clientes | `CA0107Workspace` |
 | CA-01-08 | `/api/v1/calidad/refrigerados` | Control Refrigerados | `CA0108Workspace` |

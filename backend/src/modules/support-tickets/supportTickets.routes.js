@@ -18,6 +18,7 @@ router.post("/", upload.fields([
   { name: "evidence_photo", maxCount: 1 },
 ]), controller.create);
 router.get("/my", controller.listMy);
+router.get("/sla-info", controller.slaInfo);
 router.get("/attachments/:attachmentId/file", controller.getEvidenceFile);
 router.get("/:id/events", controller.listEvents);
 router.get("/:id/comments", controller.listComments);
@@ -34,6 +35,8 @@ router.get("/workspace/kpi", requireRole(TI_ROLES), controller.kpiWorkspace);
 router.get("/workspace/kpi-definitions", requireRole(TI_ROLES), controller.listWorkspaceKpiDefinitions);
 router.patch("/:id/assign-self", requireRole(TI_ROLES), controller.assignSelf);
 router.patch("/:id/status", requireRole(TI_ROLES), controller.updateStatus);
+router.patch("/:id/due-date", requireRole(TI_ROLES), controller.setDueDate);
+router.post("/:id/progress", requireRole(TI_ROLES), controller.postProgress);
 
 // Reportes mensuales y configuracion de KPIs -- exclusivo jefe_ti (gateado
 // dentro del propio router).

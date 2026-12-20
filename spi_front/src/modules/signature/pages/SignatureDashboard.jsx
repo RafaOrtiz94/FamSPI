@@ -130,6 +130,7 @@ function ManualWorkflowModal({ open, users = [], loadingUsers, saving, onClose, 
   const { showToast } = useUI();
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
+  const [isTraining, setIsTraining] = useState(false);
   const [documentFile, setDocumentFile] = useState(null);
   const [signers, setSigners] = useState([buildSignerDraft()]);
 
@@ -207,6 +208,7 @@ function ManualWorkflowModal({ open, users = [], loadingUsers, saving, onClose, 
       documentFile,
       pdfBase64,
       signers: payloadSigners,
+      isTraining,
     });
   };
 
@@ -246,6 +248,19 @@ function ManualWorkflowModal({ open, users = [], loadingUsers, saving, onClose, 
                 className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800 outline-none transition focus:border-blue-600 focus:ring-2 focus:ring-blue-100"
               />
             </div>
+
+            <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 transition hover:border-blue-300">
+              <input
+                type="checkbox"
+                checked={isTraining}
+                onChange={(event) => setIsTraining(event.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-blue-600"
+              />
+              <span>
+                <span className="block text-sm font-semibold text-slate-800">Registro de asistencia a capacitación</span>
+                <span className="block text-xs text-slate-500">Calidad podrá consultarlo para auditoría.</span>
+              </span>
+            </label>
           </div>
 
           <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-center transition hover:border-blue-300 hover:bg-blue-50">
@@ -419,7 +434,7 @@ const SignatureDashboard = () => {
     if (!signerUsers.length) loadSignerUsers();
   };
 
-  const handleCreateManualWorkflow = async ({ title, description, documentFile, pdfBase64, signers }) => {
+  const handleCreateManualWorkflow = async ({ title, description, documentFile, pdfBase64, signers, isTraining }) => {
     setCreatingWorkflow(true);
     try {
       const created = await createSignatureWorkflow({
@@ -437,6 +452,7 @@ const SignatureDashboard = () => {
         meta: {
           created_from: "signature_center",
           requested_by: user?.email || null,
+          ...(isTraining ? { document_category: "capacitacion" } : {}),
         },
       });
       const workflowId = created?.workflow?.id || created?.id;

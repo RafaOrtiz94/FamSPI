@@ -3,6 +3,7 @@ const notificationsService = require("../notifications/notifications.service");
 const notificationManager = require("../notifications/notificationManager");
 const { ensureFolderPath, uploadFileToDrive, downloadFileBuffer } = require("../../utils/drive");
 const { ROLE_GROUPS } = require("../../middlewares/roles");
+const { addBusinessHours, BUSINESS_HOURS_LABEL, HOURS_PER_DAY } = require("./supportTicketBusinessHours");
 
 const TICKET_TYPES = new Set(["fallo", "implementacion", "requerimiento", "problema"]);
 const TICKET_PRIORITIES = new Set(["baja", "media", "alta", "critica"]);
@@ -22,12 +23,15 @@ const MAX_EVIDENCE_FILE_SIZE = 8 * 1024 * 1024;
 const MAX_EVIDENCE_FILES = 5;
 let supportSchemaReadyPromise = null;
 
+// Respaldo si falta la tabla de plazos (mig 392/393). Horas LABORABLES (9 h = 1 dia).
 const SLA_HOURS_BY_PRIORITY = {
-  critica: { response: 1, resolution: 8 },
-  alta: { response: 4, resolution: 24 },
-  media: { response: 8, resolution: 72 },
-  baja: { response: 24, resolution: 120 },
+  critica: { resolution: 9 },
+  alta: { resolution: 18 },
+  media: { resolution: 27 },
+  baja: { resolution: 45 },
 };
+// Implementacion: sin SLA, depende de lo que desarrollo pueda solventar (TI puede fijar fecha comprometida).
+const NO_SLA_TYPES = new Set(["implementacion"]);
 
 const ALLOWED_TRANSITIONS = {
   abierto: new Set(["triage", "en_progreso", "en_espera", "resuelto", "cerrado"]),
@@ -259,6 +263,9 @@ const mapRow = (row) => {
   delivery_minutes: toNumber(row.delivery_minutes),
   sla_response_overdue: Boolean(row.sla_response_overdue),
   sla_resolution_overdue: Boolean(row.sla_resolution_overdue),
+  progress_pct: row.progress_pct === null || row.progress_pct === undefined ? null : Number(row.progress_pct),
+  last_progress_at: row.last_progress_at || null,
+  last_progress_note: row.last_progress_note || null,
   comments_count: toNumber(row.comments_count) || 0,
   evidence_photos: normalizedEvidencePhotos,
   evidence_photo: normalizedEvidencePhotos[0] || null,
@@ -274,6 +281,7 @@ const mapEventRow = (row) => ({
   old_status: row.old_status,
   new_status: row.new_status,
   comment: row.comment,
+  progress_pct: row.progress_pct === null || row.progress_pct === undefined ? null : Number(row.progress_pct),
   created_at: row.created_at,
 });
 
@@ -499,12 +507,152 @@ async function notifyUsers({ userIds, title, message, source, priority = 1, meta
   }));
 }
 
-function buildSla(priority) {
+// SLA directo a resolucion por tipo x prioridad, en horas LABORABLES, editable por jefe_ti (mig 392/393).
+// Devuelve null si el tipo no tiene SLA (implementacion). Si falta la fila, usa el respaldo por prioridad.
+async function buildSla(ticketType, priority) {
+  if (NO_SLA_TYPES.has(ticketType)) return null;
   const cfg = SLA_HOURS_BY_PRIORITY[priority] || SLA_HOURS_BY_PRIORITY.media;
+  const { rows: [row] } = await db
+    .query(
+      "SELECT resolution_hours FROM public.support_ticket_sla_policies WHERE ticket_type = $1 AND priority = $2",
+      [ticketType, priority]
+    )
+    .catch(() => ({ rows: [] }));
+  return { resolutionHours: row ? Number(row.resolution_hours) : cfg.resolution };
+}
+
+// Para quien crea el ticket: plazos y horario de atencion.
+async function getSlaInfo() {
+  const policies = await listSlaPolicies().catch(() => []);
   return {
-    responseHours: cfg.response,
-    resolutionHours: cfg.resolution,
+    business_hours: BUSINESS_HOURS_LABEL,
+    hours_per_day: HOURS_PER_DAY,
+    no_sla_types: Array.from(NO_SLA_TYPES),
+    policies: policies.map(({ ticket_type, priority, resolution_hours }) => ({ ticket_type, priority, resolution_hours })),
   };
+}
+
+function describeDueForRequester(dueAt) {
+  const horario = `TI atiende ${BUSINESS_HOURS_LABEL}.`;
+  if (!dueAt) return `Las implementaciones no tienen plazo fijo: TI te confirmará la fecha según la disponibilidad del equipo de desarrollo. ${horario}`;
+  const fecha = new Date(dueAt).toLocaleString("es-EC", { timeZone: "America/Guayaquil", dateStyle: "full", timeStyle: "short" });
+  return `Plazo de atención: hasta el ${fecha} · ${horario}`;
+}
+
+async function listSlaPolicies() {
+  const { rows } = await db.query(
+    `SELECT ticket_type, priority, resolution_hours::float AS resolution_hours, updated_at
+       FROM public.support_ticket_sla_policies
+      WHERE ticket_type <> 'implementacion'
+      ORDER BY array_position(ARRAY['fallo','problema','requerimiento'], ticket_type::text),
+               array_position(ARRAY['critica','alta','media','baja'], priority::text)`
+  );
+  return rows;
+}
+
+// Solo aplica a tickets nuevos: los abiertos conservan su plazo (o la fecha comprometida que fije TI).
+async function updateSlaPolicies({ policies, actorUserId }) {
+  if (!Array.isArray(policies) || !policies.length) {
+    const err = new Error("policies requerido");
+    err.status = 400;
+    throw err;
+  }
+  for (const p of policies) {
+    const hours = Number(p?.resolution_hours);
+    if (!TICKET_TYPES.has(p?.ticket_type) || NO_SLA_TYPES.has(p?.ticket_type) || !TICKET_PRIORITIES.has(p?.priority) || !(hours > 0) || hours > 99999) {
+      const err = new Error(`Plazo invalido para ${p?.ticket_type || "?"} / ${p?.priority || "?"}`);
+      err.status = 400;
+      throw err;
+    }
+  }
+  for (const p of policies) {
+    await db.query(
+      `INSERT INTO public.support_ticket_sla_policies (ticket_type, priority, resolution_hours, updated_by, updated_at)
+       VALUES ($1, $2, $3, $4, NOW())
+       ON CONFLICT (ticket_type, priority) DO UPDATE SET resolution_hours = EXCLUDED.resolution_hours,
+         updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+      [p.ticket_type, p.priority, Number(p.resolution_hours), actorUserId || null]
+    );
+  }
+  return listSlaPolicies();
+}
+
+// Fecha comprometida de un ticket (alcance real, p. ej. una implementacion grande). Motivo obligatorio,
+// queda en el historial y reinicia los avisos de SLA del ticket. Si no la fija jefe_ti, se le avisa.
+async function setTicketDueDate({ ticketId, dueAt, reason, actorUser }) {
+  await ensureSupportSchema();
+  if (!isTIUser(actorUser)) {
+    const err = new Error("Solo TI puede cambiar la fecha comprometida");
+    err.status = 403;
+    throw err;
+  }
+  const due = new Date(dueAt);
+  const motivo = String(reason || "").trim();
+  if (Number.isNaN(due.getTime()) || due.getTime() <= Date.now()) {
+    const err = new Error("La fecha comprometida debe ser posterior a ahora");
+    err.status = 400;
+    throw err;
+  }
+  if (motivo.length < 10) {
+    const err = new Error("Explica el motivo (minimo 10 caracteres)");
+    err.status = 400;
+    throw err;
+  }
+
+  const client = await db.getClient();
+  let ticket;
+  try {
+    await client.query("BEGIN");
+    const previous = await getTicketBase(client, ticketId);
+    if (["resuelto", "cerrado"].includes(previous.status)) {
+      const err = new Error("El ticket ya esta resuelto o cerrado");
+      err.status = 409;
+      throw err;
+    }
+    const { rows } = await client.query(
+      `UPDATE support_tickets
+          SET resolution_due_at = $2,
+              first_response_due_at = CASE WHEN first_response_at IS NULL THEN $2 ELSE first_response_due_at END,
+              sla_resolution_breached = FALSE,
+              sla_response_breached = CASE WHEN first_response_at IS NULL THEN FALSE ELSE sla_response_breached END,
+              updated_at = NOW()
+        WHERE id = $1
+        RETURNING *`,
+      [ticketId, due.toISOString()]
+    );
+    ticket = rows[0];
+    await client.query("DELETE FROM public.support_ticket_sla_alerts WHERE ticket_id = $1", [ticketId]).catch(() => null);
+    const fmt = (d) => (d ? new Date(d).toLocaleString("es-EC", { timeZone: "America/Guayaquil", dateStyle: "short", timeStyle: "short" }) : "sin fecha");
+    await createEvent(client, {
+      ticketId,
+      actorUserId: actorUser.id,
+      eventType: "due_date_changed",
+      oldStatus: null,
+      newStatus: null,
+      comment: `Fecha comprometida: ${fmt(previous.resolution_due_at)} → ${fmt(due)} · Motivo: ${motivo}`,
+    });
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+
+  if (String(actorUser.role || "").toLowerCase() !== "jefe_ti") {
+    const { rows: jefes } = await db.query(
+      "SELECT id FROM users WHERE active = true AND (LOWER(role) = 'jefe_ti' OR 'jefe_ti' = ANY(COALESCE(extra_roles, '{}'::text[])))"
+    );
+    await notifyUsers({
+      userIds: jefes.map((j) => j.id).filter((id) => Number(id) !== Number(actorUser.id)),
+      title: `Nueva fecha comprometida en ${ticket.code}`,
+      message: `${actorUser.fullname || actorUser.email || "TI"} cambió el plazo. Motivo: ${motivo}`,
+      source: "support_tickets.due_date",
+      priority: 1,
+      meta: { ticket_id: ticket.id, ticket_code: ticket.code, target_path: `/dashboard/ti/workspace?ticketId=${ticket.id}` },
+    });
+  }
+  return ticket;
 }
 
 async function getTicketBase(client, ticketId) {
@@ -733,7 +881,9 @@ async function createTicket({ requester, payload, evidencePhotos = [] }) {
   await ensureSupportSchema();
   const validated = validateCreatePayload(payload);
   const validEvidencePhotos = validateEvidencePhotos(evidencePhotos);
-  const sla = buildSla(validated.priority);
+  const sla = await buildSla(validated.ticket_type, validated.priority);
+  // Plazo en horario laboral: no corre de noche, fines de semana ni feriados.
+  const dueAt = sla ? addBusinessHours(new Date(), sla.resolutionHours) : null;
   const client = await db.getClient();
 
   try {
@@ -749,8 +899,8 @@ async function createTicket({ requester, payload, evidencePhotos = [] }) {
         VALUES (
           $1, $2, $3, $4, $5,
           $6, $7, $8, $9,
-          NOW() + ($10::text || ' hours')::interval,
-          NOW() + ($11::text || ' hours')::interval,
+          $10::timestamptz,
+          $10::timestamptz,
           'abierto'
         )
         RETURNING *
@@ -765,8 +915,7 @@ async function createTicket({ requester, payload, evidencePhotos = [] }) {
         validated.urgency,
         validated.category,
         validated.subcategory,
-        String(sla.responseHours),
-        String(sla.resolutionHours),
+        dueAt ? dueAt.toISOString() : null,
       ]
     );
 
@@ -806,7 +955,7 @@ async function createTicket({ requester, payload, evidencePhotos = [] }) {
     await notifyUsers({
       userIds: [requester.id],
       title: `Ticket ${ticket.code} creado`,
-      message: "Tu ticket fue registrado y enviado al workspace de TI.",
+      message: `Tu ticket fue registrado y enviado a TI. ${describeDueForRequester(ticket.resolution_due_at)}`,
       source: "support_tickets.created",
       priority: 1,
       meta: { ticket_id: ticket.id, ticket_code: ticket.code },
@@ -924,15 +1073,87 @@ async function getWorkspaceKpis(filters) {
   };
 }
 
+// Avance visible para el solicitante (mensaje + % opcional). Solo TI; queda como evento 'progress' del historial,
+// cuenta como respuesta de TI y avisa al solicitante.
+async function postTicketProgress({ ticketId, message, progressPct, actorUser }) {
+  await ensureSupportSchema();
+  if (!isTIUser(actorUser)) {
+    const err = new Error("Solo TI puede publicar avances");
+    err.status = 403;
+    throw err;
+  }
+  const text = String(message || "").trim();
+  if (text.length < 5) {
+    const err = new Error("Describe el avance (minimo 5 caracteres)");
+    err.status = 400;
+    throw err;
+  }
+  const hasPct = progressPct !== undefined && progressPct !== null && progressPct !== "";
+  const pct = hasPct ? Number(progressPct) : null;
+  if (hasPct && (!Number.isInteger(pct) || pct < 0 || pct > 100)) {
+    const err = new Error("El porcentaje debe ser un entero entre 0 y 100");
+    err.status = 400;
+    throw err;
+  }
+
+  const client = await db.getClient();
+  let ticket;
+  try {
+    await client.query("BEGIN");
+    const previous = await getTicketBase(client, ticketId);
+    if (previous.status === "cerrado") {
+      const err = new Error("El ticket ya esta cerrado");
+      err.status = 409;
+      throw err;
+    }
+    const { rows } = await client.query(
+      `UPDATE support_tickets
+          SET progress_pct = COALESCE($2, progress_pct),
+              last_progress_at = NOW(),
+              last_progress_note = $3,
+              first_response_at = COALESCE(first_response_at, NOW()),
+              updated_at = NOW()
+        WHERE id = $1
+        RETURNING *`,
+      [ticketId, pct, text]
+    );
+    ticket = rows[0];
+    await client.query(
+      `INSERT INTO support_ticket_events (ticket_id, actor_user_id, event_type, comment, progress_pct)
+       VALUES ($1, $2, 'progress', $3, $4)`,
+      [ticketId, actorUser.id, text, pct]
+    );
+    await recalcSlaFlags(client, ticketId);
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+
+  await notifyUsers({
+    userIds: [ticket.requester_id],
+    title: `Avance en tu ticket ${ticket.code}${pct !== null ? ` (${pct} %)` : ""}`,
+    message: text.slice(0, 160),
+    source: "support_tickets.progress",
+    priority: 1,
+    meta: { ticket_id: ticket.id, ticket_code: ticket.code, progress_pct: pct },
+  });
+  return ticket;
+}
+
 async function listTicketEvents(ticketId, actorUser) {
   await ensureSupportSchema();
-  await getTicketForActor(ticketId, actorUser);
+  const { isTi } = await getTicketForActor(ticketId, actorUser);
+  // El solicitante no ve los movimientos de comentarios internos.
   const { rows } = await db.query(
     `
       SELECT e.*, u.fullname AS actor_name
       FROM support_ticket_events e
       LEFT JOIN users u ON u.id = e.actor_user_id
       WHERE e.ticket_id = $1
+        ${isTi ? "" : "AND NOT (e.event_type = 'commented' AND e.comment = 'Comentario interno agregado')"}
       ORDER BY e.created_at DESC
       LIMIT 200
     `,
@@ -1410,4 +1631,9 @@ module.exports = {
   closeTicketByRequester,
   reopenTicket,
   rateTicketSatisfaction,
+  listSlaPolicies,
+  updateSlaPolicies,
+  setTicketDueDate,
+  postTicketProgress,
+  getSlaInfo,
 };

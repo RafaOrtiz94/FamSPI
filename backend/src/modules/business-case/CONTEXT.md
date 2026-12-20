@@ -154,6 +154,7 @@ Prefijo: `/api/v1/business-case`
 | POST | `/:id/feasibility-decision` | `submitFeasibilityDecision` | acp_comercial, jefe_comercial, gerencia, gerencia_general |
 | POST | `/:id/feasibility/appeal` | `requestFeasibilityAppeal` | comercial, asesor_comercial, analista_comercial |
 | POST | `/:id/feasibility/appeal/resolve` | `resolveFeasibilityAppeal` | jefe_comercial, gerencia, gerencia_general |
+| POST | `/:id/feasibility/negotiation-change` | `changeFeasibilityByNegotiation` | solo jefe_comercial — factible → no factible por negociación, **una sola vez**, motivo obligatorio; solo cambia el veredicto (cantidades/precios/cálculos intactos), guarda la decisión previa en `feasibility.history`, marca `feasibility.negotiation_change` + `feasibility_is_definitively_rejected` (sin apelación) y cancela expedientes vinculados (privado → `business_case_rejected`, público → `rejected`/`status_unified=business_case_rejected`) |
 
 ### Oferta comercial (Offer Workspace — nuevo, `businessCaseOffer.service.js`)
 Genera y versiona la oferta (PDF/Excel) a partir del template `formato oferta.xlsx`.

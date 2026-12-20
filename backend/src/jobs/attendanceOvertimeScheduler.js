@@ -14,6 +14,9 @@ const OPERATIONAL_OVERTIME_THRESHOLD_HOURS = Number(process.env.ATTENDANCE_OPERA
 const LUNCH_MAX_DURATION_MINUTES = 60;
 const LUNCH_REMINDER_REMAINING_MINUTES = 10;
 const LUNCH_RETURN_REMINDER_SOURCE = "attendance.lunch_return_reminder";
+const STALE_EXIT_USER_SOURCE = "attendance.operational_open_reminder";
+const STALE_EXIT_TH_SOURCE = "attendance.operational_open_th";
+const AUTO_CLOSE_ENABLED = String(process.env.ATTENDANCE_AUTO_CLOSE_ENABLED || "").toLowerCase() === "true";
 
 /**
  * Process automatic shift closures and overtime start
@@ -249,7 +252,7 @@ const processOperationalOvertimeNotifications = async () => {
       await notificationManager.sendNotification({
         userId: row.user_id,
         customTitle: `Salida operacional activa por más de ${OPERATIONAL_OVERTIME_THRESHOLD_HOURS} horas`,
-        customMessage: `Hola ${displayName}, tienes una salida operacional activa desde hace ${elapsedHours} horas. Si ya regresaste a la oficina, registra tu entrada operacional para cerrar el ciclo correctamente.`,
+        customMessage: `Hola ${displayName}, tienes una salida operacional activa desde hace ${elapsedHours} horas. Si ya terminaste, pulsa "Cerrar operación" en el reloj de asistencia.`,
         type: "alert",
         source: "attendance_operational",
         priority: 2,
@@ -338,21 +341,110 @@ const processLunchReturnReminders = async () => {
   return { scanned: rows.length, notified };
 };
 
+/**
+ * Salidas operacionales que siguen abiertas desde un dia anterior (caso
+ * 2026-12-18: una salida quedo 3 dias abierta sin que nadie se enterara).
+ * - Colaborador: un aviso por dia mientras siga abierta.
+ * - Talento Humano: un solo aviso por salida, para que la cierre con la hora real.
+ * Nunca cierra nada: cerrar con la hora actual inflaria horas y viaticos.
+ */
+const processStaleOperationalExitReminders = async () => {
+  const today = getBusinessDate(new Date());
+  const { rows } = await db.query(
+    `SELECT ex.id, ex.user_id, ex.start_time, ex.operational_destination_label,
+            COALESCE(u.fullname, u.name, u.email) AS display_name,
+            (ex.start_time AT TIME ZONE $3)::date AS start_date
+       FROM attendance_exceptions ex
+       JOIN users u ON u.id = ex.user_id
+      WHERE LOWER(COALESCE(ex.type, '')) = ANY($1::text[])
+        AND UPPER(COALESCE(ex.status, '')) <> 'COMPLETED'
+        AND LOWER(COALESCE(ex.operational_category, '')) <> 'teletrabajo'
+        AND ex.start_time IS NOT NULL
+        AND (ex.start_time AT TIME ZONE $3)::date < $2::date
+        AND u.active = true`,
+    [OPERATIONAL_EXCEPTION_TYPES, today, ATTENDANCE_TIMEZONE],
+  );
+  if (!rows.length) return { scanned: 0, notified: 0 };
+
+  const alreadySent = async (source, exceptionId, businessDate = null) => {
+    const { rows: sent } = await db.query(
+      `SELECT 1 FROM notifications
+        WHERE source = $1 AND meta ->> 'exception_id' = $2::text
+          AND ($3::text IS NULL OR meta ->> 'business_date' = $3::text)
+        LIMIT 1`,
+      [source, exceptionId, businessDate],
+    );
+    return sent.length > 0;
+  };
+
+  let thUsers = null;
+  let notified = 0;
+  for (const row of rows) {
+    try {
+      const startDate = new Date(row.start_date).toISOString().slice(0, 10);
+      const destination = row.operational_destination_label ? ` a ${row.operational_destination_label}` : "";
+      if (!(await alreadySent(STALE_EXIT_USER_SOURCE, row.id, today))) {
+        await notificationManager.sendNotification({
+          userId: row.user_id,
+          customTitle: "Tu salida operacional sigue abierta",
+          customMessage: `Tu salida${destination} está abierta desde el ${startDate}. Si ya terminaste, pulsa "Cerrar operación" en el reloj; si regresaste otro día, avisa a Talento Humano la hora real.`,
+          type: "alert",
+          source: STALE_EXIT_USER_SOURCE,
+          priority: 2,
+          email: false,
+          push: true,
+          meta: { exception_id: row.id, business_date: today, target_path: "/dashboard/asistencia" },
+        });
+        notified += 1;
+      }
+      if (!(await alreadySent(STALE_EXIT_TH_SOURCE, row.id))) {
+        if (!thUsers) {
+          thUsers = (await db.query(
+            `SELECT id FROM users WHERE active = true AND lower(role) = 'talento_humano'`,
+          )).rows;
+        }
+        for (const th of thUsers) {
+          await notificationManager.sendNotification({
+            userId: th.id,
+            customTitle: "Salida operacional sin cerrar",
+            customMessage: `${row.display_name} tiene una salida${destination} abierta desde el ${startDate}. Confirma con el colaborador la hora real de regreso.`,
+            type: "alert",
+            source: STALE_EXIT_TH_SOURCE,
+            priority: 2,
+            email: false,
+            push: true,
+            meta: { exception_id: row.id, collaborator_id: row.user_id, target_path: "/dashboard/asistencia" },
+          });
+        }
+      }
+    } catch (err) {
+      logger.warn({ err: err?.message, exceptionId: row.id }, "[ATTENDANCE] Failed to send stale operational exit reminder");
+    }
+  }
+  return { scanned: rows.length, notified };
+};
+
 // Alias for Cloud Scheduler compatibility
 const runOnce = async () => {
-  const overtime = await processAutomaticOvertime();
+  // El cierre automatico de turnos nunca corrio en prod y hoy cerraria cientos
+  // de turnos viejos con la hora actual: queda apagado salvo que se active a proposito.
+  const overtime = AUTO_CLOSE_ENABLED
+    ? await processAutomaticOvertime()
+    : { skipped: true, reason: "auto_close_disabled" };
   const opNotifications = await processOperationalOvertimeNotifications();
+  const staleExits = await processStaleOperationalExitReminders();
   const lunchReminders = await processLunchReturnReminders();
   logger.info(
-    `[ATTENDANCE SCHEDULER] op_overtime_notifications: scanned=${opNotifications.scanned} notified=${opNotifications.notified}; lunch_reminders: scanned=${lunchReminders.scanned} notified=${lunchReminders.notified}`
+    `[ATTENDANCE SCHEDULER] op_overtime_notifications: scanned=${opNotifications.scanned} notified=${opNotifications.notified}; stale_exits: scanned=${staleExits.scanned} notified=${staleExits.notified}; lunch_reminders: scanned=${lunchReminders.scanned} notified=${lunchReminders.notified}`
   );
-  return { overtime, opNotifications, lunchReminders };
+  return { overtime, opNotifications, staleExits, lunchReminders };
 };
 
 module.exports = {
   processAutomaticOvertime,
   processOperationalOvertimeNotifications,
   processLunchReturnReminders,
+  processStaleOperationalExitReminders,
   getSchedulerStatus,
   triggerManualRun,
   runOnce,

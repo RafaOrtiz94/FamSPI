@@ -7,6 +7,7 @@
  */
 
 const logger = require("../config/logger");
+const { notifyServerError } = require("./serverErrorAlert");
 
 const mLogger = (req, res, next) => {
   const start = Date.now();
@@ -33,6 +34,7 @@ const mLogger = (req, res, next) => {
     logger.http(message, logData);
     if (res.statusCode >= 500) {
       logger.error(logData, message);
+      notifyServerError({ method: req.method, url: req.originalUrl, user: userEmail, status: res.statusCode });
     } else if (res.statusCode >= 400) {
       logger.warn(logData, message);
     }

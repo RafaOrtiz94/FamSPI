@@ -35,6 +35,7 @@ import { toStatusLabel } from "../../../core/utils/workflowUi";
 import Modal from "../../../core/ui/components/Modal";
 import { EmptyIllustrated, HeroButton, KpiTile, PageHero, SectionCard } from "../../../core/ui/components/PageKit";
 import { statusToTone } from "../design";
+import TicketSlaPoliciesCard from "../components/TicketSlaPoliciesCard";
 
 ChartJS.register(ArcElement, BarElement, CategoryScale, LinearScale, Tooltip, Legend);
 
@@ -234,7 +235,7 @@ const TicketsReports = () => {
       <PageHero
         eyebrow="Workspace TI · Solo jefatura de TI"
         title="Reportes y KPIs"
-        subtitle="Mira cómo atiende el equipo cada mes, descarga el reporte y define los indicadores que ve todo TI."
+        subtitle="Mira cómo atiende el equipo cada mes, descarga el reporte y define los tiempos de respuesta y los indicadores que ve todo TI."
         icon={FiBarChart2}
         accents={[FiTrendingUp, FiTarget, FiPieChart]}
         chips={[{ icon: FiCheckCircle, label: monthLabel }]}
@@ -394,9 +395,12 @@ const TicketsReports = () => {
         </div>
       </SectionCard>
 
-      {/* B. Administrar KPIs */}
+      {/* B. Tiempos de respuesta (SLA) */}
+      <TicketSlaPoliciesCard index={2} />
+
+      {/* C. Administrar KPIs */}
       <SectionCard
-        index={2}
+        index={3}
         icon={FiSliders}
         tone="bg-indigo-50 text-indigo-600"
         title="Administrar KPIs"

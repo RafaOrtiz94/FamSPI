@@ -1,6 +1,7 @@
 const Joi = require("joi");
 const { logAction } = require("../../utils/audit");
 const service = require("./gmailContext.service");
+const processNotesService = require("../process-notes/processNotes.service");
 
 const recipientSchema = Joi.array().items(Joi.string().trim().email().max(320)).max(100).default([]);
 const registerSchema = Joi.object({
@@ -11,6 +12,7 @@ const registerSchema = Joi.object({
   subject: Joi.string().trim().max(998).allow(null, "").default(null),
   received_at: Joi.date().iso().allow(null).default(null),
   body_preview: Joi.string().trim().max(4000).allow(null, "").default(null),
+  rfc_message_id: Joi.string().trim().max(998).allow(null, "").default(null),
   attachments: Joi.forbidden(),
 }).required();
 
@@ -37,10 +39,27 @@ function serviceError(res, error) {
   });
 }
 
-function workspaceUrl(communicationId) {
+function frontendOrigin() {
   const origin = String(process.env.APP_FRONTEND_URL || process.env.FRONTEND_URL || "").replace(/\/+$/, "");
-  if (!/^https?:\/\//i.test(origin) || !communicationId) return null;
+  return /^https?:\/\//i.test(origin) ? origin : null;
+}
+
+function workspaceUrl(communicationId) {
+  const origin = frontendOrigin();
+  if (!origin || !communicationId) return null;
   return `${origin}/gmail-context?communication_id=${encodeURIComponent(communicationId)}`;
+}
+
+// Enlace directo al proceso vinculado (misma ruta que usan las notas del proceso).
+function processUrl(communication) {
+  const origin = frontendOrigin();
+  if (!origin || !communication?.linked_entity_type || !communication?.linked_entity_id) return null;
+  return `${origin}${processNotesService.buildTargetPath(communication.linked_entity_type, communication.linked_entity_id)}`;
+}
+
+function withUrls(communication) {
+  if (!communication) return null;
+  return { ...communication, workspace_url: workspaceUrl(communication.id), process_url: processUrl(communication) };
 }
 
 async function register(req, res) {
@@ -58,10 +77,19 @@ async function register(req, res) {
     });
     return res.status(result.created ? 201 : 200).json({
       ok: true,
-      data: { ...result, workspace_url: workspaceUrl(result.communication.id) },
+      data: { ...result, communication: withUrls(result.communication), workspace_url: workspaceUrl(result.communication.id) },
     });
   } catch (serviceErr) {
     return serviceError(res, serviceErr);
+  }
+}
+
+async function byMessage(req, res) {
+  try {
+    const data = await service.findCommunicationByMessage({ user: req.user, gmailMessageId: req.params.gmailMessageId });
+    return res.json({ ok: true, data: withUrls(data) });
+  } catch (error) {
+    return serviceError(res, error);
   }
 }
 
@@ -121,7 +149,7 @@ async function autoLink(req, res) {
       entity_id: data.id,
       details: { entity_type: data.linked_entity_type, entity_id: data.linked_entity_id, process_note_id: data.process_note_id },
     });
-    return res.json({ ok: true, data });
+    return res.json({ ok: true, data: withUrls(data) });
   } catch (error) {
     return serviceError(res, error);
   }
@@ -159,7 +187,7 @@ async function link(req, res) {
       entity_id: data.id,
       details: { entity_type: value.entity_type, entity_id: value.entity_id, process_note_id: data.process_note_id },
     });
-    return res.json({ ok: true, data });
+    return res.json({ ok: true, data: withUrls(data) });
   } catch (serviceErr) {
     return serviceError(res, serviceErr);
   }
@@ -182,4 +210,4 @@ async function discard(req, res) {
   }
 }
 
-module.exports = { register, list, searchClients, clientSuggestions, processCandidates, autoLink, searchProcesses, link, discard };
+module.exports = { register, byMessage, list, searchClients, clientSuggestions, processCandidates, autoLink, searchProcesses, link, discard };

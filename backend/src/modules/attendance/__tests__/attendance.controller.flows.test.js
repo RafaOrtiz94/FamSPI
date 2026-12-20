@@ -459,15 +459,17 @@ describe("attendance flow separation", () => {
     };
     const res = createRes();
 
-    db.query.mockResolvedValueOnce({
-      rows: [
-        {
-          id: 10,
-          tipo_solicitud: "permiso",
-          status: "approved",
-        },
-      ],
-    });
+    db.query
+      .mockResolvedValueOnce({ rows: [] }) // sin permiso al inicio de la jornada
+      .mockResolvedValueOnce({
+        rows: [
+          {
+            id: 10,
+            tipo_solicitud: "permiso",
+            status: "approved",
+          },
+        ],
+      });
 
     await controller.clockIn(req, res);
 
@@ -478,6 +480,28 @@ describe("attendance flow separation", () => {
         code: "TIME_OFF_ACTIVE",
       }),
     );
+  });
+
+  test("no bloquea la entrada por el permiso que cubre el inicio de la jornada (llega antes de que termine)", async () => {
+    const req = {
+      user: { id: 19, email: "timeoff@fam.com" },
+      body: { location: "-2.170998,-79.922359", location_accuracy: 20 },
+    };
+    const res = createRes();
+    const permiso = {
+      id: 10,
+      tipo_solicitud: "permiso",
+      status: "approved",
+      fecha_inicio_hora: "2026-12-14T14:00:00.000Z", // 09:00 Ecuador
+      fecha_fin_hora: "2026-12-14T15:00:00.000Z", // 10:00 Ecuador
+    };
+    db.query
+      .mockResolvedValueOnce({ rows: [permiso] }) // permiso al inicio de la jornada
+      .mockResolvedValueOnce({ rows: [permiso] }); // el mismo permiso esta activo
+
+    await controller.clockIn(req, res);
+
+    expect(res.json).not.toHaveBeenCalledWith(expect.objectContaining({ code: "TIME_OFF_ACTIVE" }));
   });
 
   test("blocks lunch start when there is no entry", async () => {

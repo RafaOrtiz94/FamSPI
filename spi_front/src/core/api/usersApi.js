@@ -31,6 +31,12 @@ export const updateUser = async (id, payload) => {
   return data.data;
 };
 
+/** TI registra como colaborador a un usuario que entró sin pasar por contratación */
+export const registerCollaborator = async (id, payload) => {
+  const { data } = await api.post(`/users/${id}/register-collaborator`, payload);
+  return data.data;
+};
+
 /**
  * Desactivar usuario
  */

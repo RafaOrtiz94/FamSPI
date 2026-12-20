@@ -563,6 +563,12 @@ export const resolveBusinessCaseFeasibilityAppeal = async (businessCaseId, paylo
  return data.data || data;
 };
 
+// Cambio de factibilidad por negociacion (jefe_comercial, una sola vez)
+export const changeBusinessCaseFeasibilityByNegotiation = async (businessCaseId, payload = {}) => {
+ const { data } = await api.post(`/business-case/${businessCaseId}/feasibility/negotiation-change`, payload);
+ return data.data || data;
+};
+
 export const getBusinessCaseDispatchWorkspace = async (businessCaseId) => {
  const { data } = await api.get(`/business-case/${businessCaseId}/dispatch-workspace`);
  return data.data || data;
@@ -633,6 +639,12 @@ export const syncBusinessCaseOfferPricing = async (businessCaseId, offerId) => {
 
 export const syncBusinessCaseConsumptionFromSheet = async (businessCaseId) => {
  const { data } = await api.post(`/business-case/${businessCaseId}/consumption-items/sync-from-sheet`);
+ return data.data || data;
+};
+
+// Oferta privada caducada (30 dias): el comercial pide a backoffice una version nueva.
+export const requestBusinessCaseOfferUpdate = async (businessCaseId, offerId) => {
+ const { data } = await api.post(`/business-case/${businessCaseId}/offer-workspace/${offerId}/request-update`);
  return data.data || data;
 };
 

@@ -923,7 +923,8 @@ function _shouldAutoStartSignatureWorkflow(acta) {
   const normalizedCategory = normalizeActaCategory(
     acta?.resolved_category || acta?.category || acta?.items?.[0]?.item_category || acta?.items?.[0]?.category
   );
-  return WORKFLOW_ELIGIBLE_CATEGORIES.has(normalizedCategory) && String(acta?.tipo || "").toLowerCase() === "entrega";
+  return WORKFLOW_ELIGIBLE_CATEGORIES.has(normalizedCategory)
+    && ["entrega", "retiro"].includes(String(acta?.tipo || "").toLowerCase());
 }
 
 async function startSignatureWorkflowForActa({ actaId, signers = [], actorUser }) {
@@ -964,12 +965,13 @@ async function startSignatureWorkflowForActa({ actaId, signers = [], actorUser }
   const normalizedCategory = normalizeActaCategory(
     refreshedActa.resolved_category || refreshedActa.category || refreshedActa.items?.[0]?.item_category || refreshedActa.items?.[0]?.category
   );
+  const isRetiro = String(refreshedActa.tipo || "").toLowerCase() === "retiro";
   const payload = validateCreateWorkflowPayload({
     source_module: "collab-deliveries",
     source_entity: "acta",
     source_entity_id: Number(refreshedActa.id),
-    document_type: `acta_${normalizedCategory}_entrega`,
-    title: `Acta ${refreshedActa.acta_code} - Entrega de ${CATEGORY_ENTREGA_LABEL[normalizedCategory] || normalizedCategory}`,
+    document_type: `acta_${normalizedCategory}_${isRetiro ? "retiro" : "entrega"}`,
+    title: `Acta ${refreshedActa.acta_code} - ${isRetiro ? "Retiro" : "Entrega"} de ${CATEGORY_ENTREGA_LABEL[normalizedCategory] || normalizedCategory}`,
     description: refreshedActa.notes || null,
     document: {
       filename: refreshedActa.pdf_filename || `${refreshedActa.acta_code || `ACTA-${refreshedActa.id}`}.pdf`,

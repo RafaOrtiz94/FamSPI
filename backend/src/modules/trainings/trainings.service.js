@@ -5,6 +5,7 @@ const { downloadFileBuffer } = require("../../utils/drive");
 const { calendar } = require("../../config/google");
 const { generateActaPdf, generateAbsentActaPdf, uploadExternalSignedPdf, uploadManualSignedActaPdf } = require("./trainings.drive");
 const signatureWorkflowsService = require("../signature-workflows/signatureWorkflows.service");
+const notificationManager = require("../notifications/notificationManager");
 
 // Estados de signature-workflows en los que un workflow sigue "en curso" (no
 // se puede reemplazar por uno nuevo). El guard de duplicados debia checar
@@ -164,18 +165,8 @@ function buildTrainingInviteDescription(training) {
   ].join("<br>");
 }
 
-/**
- * Crea un evento en Google Calendar para la capacitación y envía invitaciones
- * @param {Object} training 
- * @returns {Promise<{eventId: string, htmlLink: string} | null>}
- */
-async function createTrainingCalendarEvent(training) {
-  if (!training.scheduled_date || !training.scheduled_time_start) {
-    logger.info({ trainingId: training.id }, "No hay fecha/hora para crear evento de calendario");
-    return null;
-  }
-
-  try {
+// Datos del evento compartidos por la creación y la actualización.
+async function buildTrainingEventBase(training) {
     const attendeeEmails = new Set(
       training.attendees
         .map((a) => String(a.email_snapshot || "").trim().toLowerCase())
@@ -199,13 +190,29 @@ async function createTrainingCalendarEvent(training) {
     const endTime = training.scheduled_time_end || "18:00:00";
     const endDate = new Date(`${scheduledDate}T${endTime}`);
 
-    const eventData = {
+    return {
       summary: `[Capacitación] ${training.title}`,
       description: buildTrainingInviteDescription(training),
       start: { dateTime: startDate.toISOString(), timeZone: DEFAULT_TIMEZONE },
       end: { dateTime: endDate.toISOString(), timeZone: DEFAULT_TIMEZONE },
       location: training.location || "N/A",
       attendees,
+    };
+}
+
+/**
+ * Crea un evento en Google Calendar para la capacitación y envía invitaciones
+ * @returns {Promise<{eventId: string, htmlLink: string, meetLink: string|null} | null>}
+ */
+async function createTrainingCalendarEvent(training) {
+  if (!training.scheduled_date || !training.scheduled_time_start) {
+    logger.info({ trainingId: training.id }, "No hay fecha/hora para crear evento de calendario");
+    return null;
+  }
+
+  try {
+    const eventData = {
+      ...(await buildTrainingEventBase(training)),
       conferenceData: {
         createRequest: {
           requestId: `training-${training.id}-${Date.now()}`,
@@ -248,6 +255,118 @@ async function createTrainingCalendarEvent(training) {
   }
 }
 
+// Actualiza el evento existente (Google reenvía la invitación con el texto nuevo)
+// o lo crea si aún no existe. Nunca lanza.
+async function syncTrainingCalendarEvent(training) {
+  if (!training.calendar_event_id) {
+    const created = await createTrainingCalendarEvent(training);
+    if (created) {
+      await db.query(
+        `UPDATE trainings SET calendar_event_id = $1, calendar_event_link = $2, meet_link = $3, updated_at = NOW() WHERE id = $4`,
+        [created.eventId, created.htmlLink, created.meetLink, training.id]
+      );
+    }
+    return;
+  }
+  if (!training.scheduled_date || !training.scheduled_time_start) return;
+  try {
+    await calendar.events.patch({
+      calendarId: DEFAULT_CALENDAR_ID,
+      eventId: training.calendar_event_id,
+      resource: await buildTrainingEventBase(training),
+      sendUpdates: "all",
+    });
+  } catch (error) {
+    logger.error({ err: error, trainingId: training.id }, "Error actualizando evento de calendario");
+  }
+}
+
+// Campos que salen en la invitación: si cambia alguno, se reenvía y se avisa.
+const INVITE_FIELDS = [
+  "title", "objectives", "description", "topics", "modality", "location",
+  "scheduled_date", "scheduled_time_start", "scheduled_time_end",
+];
+
+function formatInviteDate(training) {
+  const date = toCalendarDate(training.scheduled_date);
+  if (!date) return "Por definir";
+  const [y, m, d] = date.split("-");
+  const start = String(training.scheduled_time_start || "").slice(0, 5);
+  const end = String(training.scheduled_time_end || "").slice(0, 5);
+  return `${d}/${m}/${y}${start ? ` · ${start}${end ? ` a ${end}` : ""}` : ""}`;
+}
+
+// Correo + push (y campana) a los participantes internos. Los externos reciben
+// solo la invitación de Google Calendar. Nunca lanza.
+async function notifyTrainingParticipants(training, { updated = false, userIds = null } = {}) {
+  const targets = (training.attendees || [])
+    .map((a) => a.user_id)
+    .filter((uid) => uid && (!userIds || userIds.includes(uid)));
+  if (!targets.length) return;
+
+  const agenda = (training.topics || []).filter(Boolean);
+  const when = formatInviteDate(training);
+  const title = updated ? `Capacitación actualizada: ${training.title}` : `Nueva capacitación: ${training.title}`;
+  const message = updated
+    ? `Se actualizaron los datos de la capacitación «${training.title}» (${when}). Revisa el objetivo, el alcance y la agenda.`
+    : `Estás convocado a la capacitación «${training.title}» el ${when}.`;
+  const data = {
+    target_path: `/dashboard/capacitaciones/${training.id}`,
+    cta_label: "Ver capacitación",
+    secondary_cta_url: training.meet_link || null,
+    secondary_cta_label: "Unirse a Meet",
+    detail_rows: [
+      { label: "Tema", value: training.title },
+      { label: "Objetivo", value: training.objectives || "Por definir" },
+      { label: "Alcance", value: training.description || "Por definir" },
+      { label: "Agenda", value: agenda.length ? agenda.map((t, i) => `${i + 1}. ${t}`).join("\n") : "Por definir" },
+      { label: "Fecha y hora", value: when },
+      { label: "Lugar", value: training.location || training.modality || "Por definir" },
+      { label: "Código · Área", value: `${training.code} · ${training.area || "N/A"}` },
+    ],
+  };
+
+  await Promise.allSettled(targets.map((userId) => notificationManager.sendNotification({
+    userId,
+    customTitle: title,
+    customMessage: message,
+    type: "info",
+    priority: 1,
+    source: "trainings",
+    email: true,
+    push: true,
+    // Es una convocatoria: el correo sale aunque se agende fuera de 08:00-19:00.
+    ignoreEmailSchedule: true,
+    data,
+    meta: { training_id: training.id, process_key: `training:${training.id}` },
+  })));
+}
+
+async function notifyTrainingCancelled(training, reason) {
+  const targets = (training.attendees || []).map((a) => a.user_id).filter(Boolean);
+  const why = String(reason || "").trim() || "Sin motivo indicado";
+  const when = formatInviteDate(training);
+  await Promise.allSettled(targets.map((userId) => notificationManager.sendNotification({
+    userId,
+    customTitle: `Capacitación cancelada: ${training.title}`,
+    customMessage: `La capacitación «${training.title}» del ${when} fue cancelada. Motivo: ${why}`,
+    type: "warning",
+    priority: 1,
+    source: "trainings",
+    email: true,
+    push: true,
+    ignoreEmailSchedule: true,
+    data: {
+      detail_rows: [
+        { label: "Tema", value: training.title },
+        { label: "Fecha y hora", value: when },
+        { label: "Motivo", value: why },
+      ],
+    },
+    meta: { training_id: training.id, process_key: `training:${training.id}` },
+  })));
+}
+
 // ---------------------------------------------------------------------------
 // Query base para detalle completo
 // ---------------------------------------------------------------------------
@@ -269,9 +388,18 @@ async function fetchTrainingById(id) {
   const { rows: attendees } = await db.query(
     `SELECT ta.*,
             u.email    AS user_email_current,
-            u.fullname AS user_fullname_current
+            u.fullname AS user_fullname_current,
+            org.org_area, org.org_area_sort
      FROM training_attendees ta
      LEFT JOIN users u ON u.id = ta.user_id
+     LEFT JOIN LATERAL (
+       SELECT COALESCE(a.name, 'Dirección general') AS org_area, COALESCE(a.sort, -1) AS org_area_sort
+       FROM org_position_holders h
+       JOIN org_positions p ON p.id = h.position_id
+       LEFT JOIN org_areas a ON a.id = p.area_id
+       WHERE h.user_id = ta.user_id
+       ORDER BY p.id LIMIT 1
+     ) org ON true
      WHERE ta.training_id = $1
      ORDER BY COALESCE(u.fullname, ta.name_snapshot) ASC`,
     [id]
@@ -362,6 +490,9 @@ async function createTraining(payload, user) {
           [calendarEvent.eventId, calendarEvent.htmlLink, calendarEvent.meetLink, training.id]
         );
       }
+      const scheduled = await fetchTrainingById(training.id);
+      await notifyTrainingParticipants(scheduled);
+      return scheduled;
     }
 
     return fetchTrainingById(training.id);
@@ -435,6 +566,15 @@ async function listTrainings(filters = {}, user) {
             t.scheduled_date, t.scheduled_time_start, t.scheduled_time_end,
             t.duration_hours, t.area, t.category, t.trainer_name, t.trainer_type,
             t.requires_famsign, t.signature_workflow_status, t.absent_workflow_status,
+            (t.manual_signed_drive_url IS NOT NULL)                              AS has_manual_signed,
+            t.meet_link,
+            -- Como attendeeHasSignatureInboxAction del detalle.
+            BOOL_OR(ta.user_id = $${i} AND (
+              (t.signature_workflow_status IN ('prepared','sent','in_progress','partially_signed')
+                AND ta.attendance_status <> 'absent' AND ta.signature_status IS DISTINCT FROM 'signed')
+              OR (t.absent_workflow_status IN ('prepared','sent','in_progress','partially_signed')
+                AND ta.attendance_status = 'absent' AND ta.absent_signature_status IS DISTINCT FROM 'signed')
+            )) IS TRUE                                                           AS my_signature_pending,
             t.created_by, t.created_at, t.updated_at,
             u.fullname AS created_by_name,
             (t.created_by = $${i})                                              AS is_owner,
@@ -469,10 +609,11 @@ async function getTraining(id, user) {
 }
 
 async function updateTraining(id, payload, user) {
-  const { rows: [current] } = await db.query(
-    "SELECT id, status, created_by FROM trainings WHERE id = $1 AND active = true",
+  const { rows: [exists] } = await db.query(
+    "SELECT id FROM trainings WHERE id = $1 AND active = true",
     [id]
   );
+  const current = exists ? await fetchTrainingById(id) : null;
   if (!current) {
     const err = new Error("Capacitación no encontrada");
     err.status = 404;
@@ -527,25 +668,24 @@ async function updateTraining(id, payload, user) {
 
   const updatedTraining = await fetchTrainingById(id);
 
-  // Si cambiamos a status 'scheduled' y no hay evento de calendario, crear uno
-  if (updatedTraining.status === "scheduled" && !updatedTraining.calendar_event_id) {
-    const calendarEvent = await createTrainingCalendarEvent(updatedTraining);
-    if (calendarEvent) {
-      await db.query(
-        `UPDATE trainings SET calendar_event_id = $1, calendar_event_link = $2, meet_link = $3, updated_at = NOW() WHERE id = $4`,
-        [calendarEvent.eventId, calendarEvent.htmlLink, calendarEvent.meetLink, id]
-      );
+  // Programada: se crea o actualiza el evento y se avisa a los participantes
+  // si es nueva o si cambió algo de lo que sale en la invitación.
+  if (updatedTraining.status === "scheduled") {
+    const newlyScheduled = current.status !== "scheduled" || !current.calendar_event_id;
+    const inviteChanged = INVITE_FIELDS.some(
+      (f) => JSON.stringify(current[f] ?? null) !== JSON.stringify(updatedTraining[f] ?? null)
+    );
+    if (newlyScheduled || inviteChanged) {
+      await syncTrainingCalendarEvent(updatedTraining);
+      await notifyTrainingParticipants(await fetchTrainingById(id), { updated: !newlyScheduled });
     }
   }
 
   return fetchTrainingById(id);
 }
 
-async function cancelTraining(id, user) {
-  const { rows: [current] } = await db.query(
-    "SELECT id, status FROM trainings WHERE id = $1 AND active = true",
-    [id]
-  );
+async function cancelTraining(id, user, reason = "") {
+  const current = await fetchTrainingById(id);
   if (!current) {
     const err = new Error("Capacitación no encontrada");
     err.status = 404;
@@ -561,6 +701,15 @@ async function cancelTraining(id, user) {
     "UPDATE trainings SET status = 'cancelled', active = false, updated_at = NOW() WHERE id = $1",
     [id]
   );
+  // Quita el evento de los calendarios (Google avisa a los invitados) y avisa por correo + push.
+  if (current.calendar_event_id) {
+    try {
+      await calendar.events.delete({ calendarId: DEFAULT_CALENDAR_ID, eventId: current.calendar_event_id, sendUpdates: "all" });
+    } catch (error) {
+      logger.error({ err: error, trainingId: id }, "Error cancelando evento de calendario");
+    }
+  }
+  if (current.status !== "draft") await notifyTrainingCancelled(current, reason);
   return { ok: true };
 }
 
@@ -583,6 +732,11 @@ async function addAttendees(trainingId, attendees, user) {
     err.status = 422;
     throw err;
   }
+  const { rows: prevRows } = await db.query(
+    "SELECT user_id FROM training_attendees WHERE training_id = $1 AND user_id IS NOT NULL",
+    [trainingId]
+  );
+  const prevUserIds = new Set(prevRows.map((r) => r.user_id));
 
   const client = await db.getClient();
   try {
@@ -597,6 +751,12 @@ async function addAttendees(trainingId, attendees, user) {
     client.release();
   }
 
+  const updated = await fetchTrainingById(trainingId);
+  if (updated.status === "scheduled") {
+    await syncTrainingCalendarEvent(updated);
+    const newUserIds = (updated.attendees || []).map((a) => a.user_id).filter((uid) => uid && !prevUserIds.has(uid));
+    if (newUserIds.length) await notifyTrainingParticipants(updated, { userIds: newUserIds });
+  }
   return fetchTrainingById(trainingId);
 }
 
@@ -622,7 +782,9 @@ async function removeAttendee(trainingId, attendeeId, user) {
   );
   await db.query("UPDATE trainings SET updated_at = NOW() WHERE id = $1", [trainingId]);
 
-  return fetchTrainingById(trainingId);
+  const updated = await fetchTrainingById(trainingId);
+  if (updated.status === "scheduled") await syncTrainingCalendarEvent(updated);
+  return updated;
 }
 
 // ---------------------------------------------------------------------------

@@ -91,3 +91,23 @@ export const downloadProductInventoryReport = async ({ report, days } = {}) => {
   link.click();
   URL.revokeObjectURL(url);
 };
+
+// Toma física (Finance & Business Operations). El acceso lo decide el backend por el organigrama.
+export const getInventoryCountWorkspace = async () => (await api.get("/product-inventory/count/workspace")).data.data;
+export const addInventoryCountLine = async (payload) => (await api.post("/product-inventory/count/lines", payload)).data.data;
+export const updateInventoryCountLine = async (id, payload) => (await api.patch(`/product-inventory/count/lines/${id}`, payload)).data.data;
+export const deleteInventoryCountLine = async (id) => (await api.delete(`/product-inventory/count/lines/${id}`)).data.data;
+export const listInventoryCounts = async () => (await api.get("/product-inventory/count/sessions")).data.data;
+export const openInventoryCount = async (title) => (await api.post("/product-inventory/count/sessions", { title })).data.data;
+export const closeInventoryCount = async (id) => (await api.post(`/product-inventory/count/sessions/${id}/close`)).data.data;
+export const getInventoryCountDifferences = async (id) => (await api.get(`/product-inventory/count/sessions/${id}/differences`)).data.data;
+export const downloadInventoryCountReport = async (id) => {
+  const res = await api.get(`/product-inventory/count/sessions/${id}/export`, { responseType: "blob" });
+  const name = /filename="([^"]+)"/.exec(res.headers?.["content-disposition"] || "")?.[1] || `descuadres_toma_${id}.xlsx`;
+  const url = URL.createObjectURL(res.data);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
+};

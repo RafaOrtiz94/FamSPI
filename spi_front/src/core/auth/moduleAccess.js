@@ -55,6 +55,7 @@ export const MODULE_PATH_PREFIXES = [
   { key: "talento_reporte_documentacion", prefixes: ["/dashboard/talento-humano/reporte-documentacion"] },
   { key: "capacitaciones", prefixes: ["/dashboard/capacitaciones"] },
   { key: "signatures", prefixes: ["/dashboard/signatures"] },
+  { key: "sgd", prefixes: ["/dashboard/sgd"] },
   { key: "backoffice", prefixes: ["/dashboard/backoffice"] },
   { key: "crm_fam", prefixes: ["/dashboard/crm-fam"] },
   { key: "links_interes", prefixes: ["/dashboard/links-interes"] },
@@ -126,9 +127,13 @@ export const getModuleStatusForPath = ({ pathname, moduleGlobalStatus, moduleCat
   return map.get(key) || { stage: 'production', in_whitelist: false };
 };
 
+// Módulos cuya etapa aplica también a TI (pedido 2026-12-15: el SGD en construcción lo ven todos).
+const NO_TI_BYPASS = new Set(["sgd"]);
+
 // Returns true if the user should see the "under construction" page
 export const isModuleUnderConstruction = ({ pathname, moduleGlobalStatus, moduleCatalog, isTiAdmin = false }) => {
-  if (isTiAdmin) return false; // TI always passes through
+  const key = resolveModuleKeyForPath(pathname, moduleCatalog);
+  if (isTiAdmin && !NO_TI_BYPASS.has(key)) return false; // TI always passes through, salvo estos módulos
   const { stage, in_whitelist } = getModuleStatusForPath({ pathname, moduleGlobalStatus, moduleCatalog });
   if (stage === 'construction') return true;
   if (stage === 'testing' && !in_whitelist) return true;

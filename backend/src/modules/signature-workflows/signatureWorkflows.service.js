@@ -91,6 +91,17 @@ const canViewCollabDeliveryActaWorkflow = (workflow = {}, user = {}) => {
   return roles.has("financiero") || roles.has("jefe_financiero");
 };
 
+// jefe_calidad consulta (solo lectura + PDFs) los workflows de capacitaciones
+// de todos los colaboradores: los del módulo Capacitaciones y los subidos a mano
+// en FamSign marcados meta.document_category = 'capacitacion'. No firma ni
+// administra.
+const isQualityAuditor = (user = {}) => collectUserRoles(user).has("jefe_calidad");
+const isTrainingWorkflow = (workflow = {}) =>
+  normalizeRoleName(workflow.source_module) === "trainings" ||
+  workflow.meta?.document_category === "capacitacion";
+const canAuditWorkflow = (workflow = {}, user = {}) =>
+  isQualityAuditor(user) && isTrainingWorkflow(workflow);
+
 const buildWorkflowCode = () =>
   `FSW-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
 
@@ -356,6 +367,12 @@ async function syncSourceRecord(client, workflow, currentDocument = null, signer
     return;
   }
 
+  if (workflow.source_module === "sgd" && workflow.source_entity === "document_version") {
+    // SGD: al completarse la versión queda vigente; si rechazan una firma vuelve a corrección.
+    await require("../sgd/sgd.service").onSignatureWorkflowSynced(client, workflow, currentDocument, signers);
+    return;
+  }
+
   if (workflow.source_module === "collab-deliveries" && workflow.source_entity === "acta") {
     const { rowCount } = await client.query(
       `UPDATE collab_delivery_actas
@@ -587,7 +604,11 @@ function ensureCanViewWorkflow(workflowData, user) {
     error.status = 404;
     throw error;
   }
-  if (isAdminLike(user) || canViewCollabDeliveryActaWorkflow(workflowData.workflow, user)) return;
+  if (
+    isAdminLike(user) ||
+    canViewCollabDeliveryActaWorkflow(workflowData.workflow, user) ||
+    canAuditWorkflow(workflowData.workflow, user)
+  ) return;
 
   const userId = Number(user?.id || 0);
   const email = String(user?.email || "").trim().toLowerCase();
@@ -770,8 +791,12 @@ async function listWorkflows({ user, filters = {} }) {
   if (!isAdminLike(user)) {
     params.push(Number(user.id || 0));
     params.push(String(user.email || "").trim().toLowerCase());
+    const auditClause = isQualityAuditor(user)
+      ? `(LOWER(COALESCE(sw.source_module, '')) = 'trainings'
+          OR sw.meta->>'document_category' = 'capacitacion') OR `
+      : "";
     clauses.push(`(
-      sw.created_by = $${params.length - 1}
+      ${auditClause}sw.created_by = $${params.length - 1}
       OR EXISTS (
         SELECT 1
           FROM signature_workflow_signers s

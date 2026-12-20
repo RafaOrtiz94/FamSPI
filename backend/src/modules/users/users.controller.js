@@ -228,7 +228,8 @@ const getUsers = async (req, res) => {
     }
 
     const selectClause = canSeeFullUsers
-      ? `u.id, u.google_id, u.email, COALESCE(NULLIF(u.fullname, ''), CONCAT('Usuario #', u.id)) AS fullname, u.role, u.active, u.department_id, u.created_at, u.updated_at, d.name AS department_name`
+      ? `u.id, u.google_id, u.email, COALESCE(NULLIF(u.fullname, ''), CONCAT('Usuario #', u.id)) AS fullname, u.role, u.active, u.department_id, u.created_at, u.updated_at, d.name AS department_name,
+         EXISTS (SELECT 1 FROM collaborator_profiles cpx WHERE cpx.user_id = u.id) AS has_collaborator_profile`
       : `u.id, u.email, COALESCE(NULLIF(u.fullname, ''), CONCAT('Usuario #', u.id)) AS fullname, u.role, u.active, d.name AS department_name`;
     const filters = [];
     const values = [];
@@ -731,7 +732,31 @@ const updateUser = async (req, res) => {
     }
   };
 
+  const registerCollaborator = async (req, res) => {
+    try {
+      const userId = Number(req.params.id);
+      if (!Number.isInteger(userId) || userId <= 0) {
+        return res.status(400).json({ ok: false, message: "Usuario inválido" });
+      }
+      const role = normalizeRole(req.body?.role);
+      if (!ALLOWED_USER_ROLES.has(role)) {
+        return res.status(400).json({ ok: false, message: "Rol no permitido" });
+      }
+      if (role === "pasante" && !isJefeTi(req)) {
+        return res.status(403).json({ ok: false, message: "Solo jefe_ti puede asignar el rol pasante" });
+      }
+      const { registerCollaborator: register } = require("./collaboratorRegistration.service");
+      const data = await register({ userId, body: { ...req.body, role }, actor: req.user });
+      return res.status(200).json({ ok: true, data });
+    } catch (err) {
+      if (err.status) return res.status(err.status).json({ ok: false, message: err.message });
+      logger.error({ err }, "Error registrando colaborador");
+      return res.status(500).json({ ok: false, message: "Error registrando colaborador" });
+    }
+  };
+
   module.exports = {
+    registerCollaborator,
     getUsers,
     getUserById,
     createUser,

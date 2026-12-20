@@ -2093,6 +2093,7 @@ async function sendAndArchive({
   // Todo correo del expediente queda tambien como nota del proceso (best-effort, nunca lanza).
   await processNotesService.recordOutboundEmail({
     entityType: "public_purchase", entityId: request?.id, author: user, to, cc, subject, html,
+    rfc822MessageIds: [sendResult?.rfc822MessageId],
   });
   return {
     fileId,

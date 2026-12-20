@@ -139,6 +139,7 @@ async function sendToSuppliers({ id, user, providerEmails, notes }) {
 
   const subject = `Solicitud de disponibilidad - ${request.equipment_name || "Equipo"} (#${request.id})`;
   const sent = [];
+  const messageIds = [];
   for (const email of emails) {
     const result = await sendMail({
       to: email,
@@ -154,12 +155,13 @@ async function sendToSuppliers({ id, user, providerEmails, notes }) {
       [id, email, result?.providerThreadId || null],
     );
     sent.push(rows[0]);
+    messageIds.push(result?.rfc822MessageId);
   }
 
   // Constancia en las notas del proceso (best-effort, nunca lanza): una nota por envio, con todos los proveedores.
   try {
     const thread = await processNotesService.resolveBusinessCaseThread(request.business_case_id);
-    await processNotesService.recordOutboundEmail({ ...thread, author: user, to: emails, subject, html });
+    await processNotesService.recordOutboundEmail({ ...thread, author: user, to: emails, subject, html, rfc822MessageIds: messageIds });
   } catch (error) {
     logger.warn({ error: error?.message, id }, "No se pudo dejar nota del correo de disponibilidad BC");
   }

@@ -15,6 +15,7 @@ import {
   FiSend,
   FiThumbsDown,
   FiThumbsUp,
+  FiZap,
 } from "react-icons/fi";
 import {
   createBusinessCaseOfferDraft,
@@ -23,6 +24,7 @@ import {
   getBusinessCaseOfferPdfObjectUrl,
   getBusinessCaseOfferWorkspace,
   publishBusinessCaseOfferVersion,
+  requestBusinessCaseOfferUpdate,
   sendSignedBusinessCaseOfferVersion,
   regenerateBusinessCaseOfferVersion,
   syncBusinessCaseOfferPricing,
@@ -70,6 +72,65 @@ function formatDate(value) {
     hour: "2-digit",
     minute: "2-digit",
   }).format(date);
+}
+
+const OFFER_OPEN_STATUSES = new Set(["draft", "ready_to_send", "sent"]);
+const formatShortDate = (value) =>
+  new Date(value).toLocaleDateString("es-EC", { weekday: "short", day: "2-digit", month: "short" });
+
+// Oferta de BC privado: vigencia de 30 dias. Antes de caducar muestra cuanto queda;
+// caducada no se envia ni se acepta: el comercial pide actualizacion y backoffice genera otra.
+function OfferValidityNotice({ offer, canRequestUpdates, canManage, busy, onRequestUpdate, onCreateVersion }) {
+  if (!offer?.expires_at || !OFFER_OPEN_STATUSES.has(offer.status)) return null;
+
+  if (!offer.is_expired) {
+    const daysLeft = Math.max(0, Math.ceil((new Date(offer.expires_at).getTime() - Date.now()) / 86400000));
+    const urgent = daysLeft <= 5;
+    return (
+      <div className="mt-4">
+        <span
+          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${
+            urgent ? "border-amber-200 bg-amber-50 text-amber-800" : "border-sky-100 bg-white text-slate-600"
+          }`}
+        >
+          <FiClock size={12} aria-hidden="true" />
+          Vigente hasta {formatShortDate(offer.expires_at)} · {daysLeft === 1 ? "queda 1 día" : `quedan ${daysLeft} días`}
+        </span>
+      </div>
+    );
+  }
+
+  const requested = Boolean(offer.update_requested_at);
+  const canRequest = canRequestUpdates && !requested;
+  return (
+    <div className="mt-5 rounded-2xl border border-amber-200 bg-amber-50 p-4">
+      {canManage && requested ? (
+        <p className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-700">
+          <FiZap size={14} aria-hidden="true" />
+          Te toca: actualizar la oferta
+        </p>
+      ) : (
+        <p className="text-sm font-semibold text-amber-900">Oferta caducada el {formatShortDate(offer.expires_at)}</p>
+      )}
+      <p className="mt-1 text-sm leading-6 text-amber-800">
+        Pasaron 30 días desde que se generó: ya no se puede enviar ni aceptar.
+        {requested ? ` El comercial pidió una versión actualizada el ${formatShortDate(offer.update_requested_at)}.` : ""}
+        {canManage ? " Genera una versión nueva con los precios al día." : ""}
+        {!canManage && requested ? " Backoffice ya recibió el aviso." : ""}
+      </p>
+      {(canRequest || canManage) && (
+        <button
+          type="button"
+          onClick={() => (canManage ? onCreateVersion() : onRequestUpdate(offer))}
+          disabled={busy}
+          className="mt-3 inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-700 active:scale-[0.97] disabled:opacity-60"
+        >
+          <FiRefreshCw size={15} aria-hidden="true" />
+          {canManage ? "Generar versión actualizada" : "Solicitar actualización"}
+        </button>
+      )}
+    </div>
+  );
 }
 
 function StatusBadge({ status }) {
@@ -333,6 +394,19 @@ export default function OfferWorkspaceSection({ businessCase, permissions, owner
     }
   };
 
+  const handleRequestUpdate = async (offer = latestOffer) => {
+    setBusyAction("request-update");
+    try {
+      await requestBusinessCaseOfferUpdate(businessCaseId, offer.id);
+      showToast("Se pidió a backoffice una versión actualizada de la oferta", "success");
+      await loadWorkspace();
+    } catch (error) {
+      showToast(error?.response?.data?.message || "No se pudo solicitar la actualización", "error");
+    } finally {
+      setBusyAction("");
+    }
+  };
+
   const handleDecision = async (decision, offer = latestOffer, clientSignedFile = null) => {
     if (!offer?.id) return;
     setBusyAction(`${decision}:${offer.id}`);
@@ -553,7 +627,8 @@ export default function OfferWorkspaceSection({ businessCase, permissions, owner
 
                       <div className="mt-4 flex flex-wrap gap-2">
                         <OfferToolbar offer={offer} />
-                        {canManage && ["draft", "rejected"].includes(offer.status) && (
+
+                        {canManage && !offer.is_expired && ["draft", "rejected"].includes(offer.status) && (
                           <button
                             type="button"
                             onClick={() => openPublishModal(offer)}
@@ -564,7 +639,7 @@ export default function OfferWorkspaceSection({ businessCase, permissions, owner
                             Generar documento
                           </button>
                         )}
-                        {canManage && offer.status === "ready_to_send" && (
+                        {canManage && !offer.is_expired && offer.status === "ready_to_send" && (
                           <button
                             type="button"
                             onClick={() => openSignModal(offer)}
@@ -577,7 +652,16 @@ export default function OfferWorkspaceSection({ businessCase, permissions, owner
                         )}
                       </div>
 
-                      {canDecide && offer.status === "sent" && (
+                      <OfferValidityNotice
+                        offer={offer}
+                        canRequestUpdates={workspace?.permissions?.canRequestUpdates === true}
+                        canManage={canManage}
+                        busy={busyAction !== ""}
+                        onRequestUpdate={handleRequestUpdate}
+                        onCreateVersion={handleCreateDraft}
+                      />
+
+                      {canDecide && !offer.is_expired && offer.status === "sent" && (
                         <div className="mt-4 rounded-xl border border-slate-200 bg-white p-3">
                           <textarea
                             value={decisionReason}
@@ -657,7 +741,16 @@ export default function OfferWorkspaceSection({ businessCase, permissions, owner
                 <OfferToolbar offer={latestOffer} />
               </div>
 
-              {canManage && ["draft", "rejected"].includes(latestOffer.status) && (
+              <OfferValidityNotice
+                offer={latestOffer}
+                canRequestUpdates={workspace?.permissions?.canRequestUpdates === true}
+                canManage={canManage}
+                busy={busyAction !== ""}
+                onRequestUpdate={handleRequestUpdate}
+                onCreateVersion={handleCreateDraft}
+              />
+
+              {canManage && !latestOffer.is_expired && ["draft", "rejected"].includes(latestOffer.status) && (
                 <div className="mt-5 rounded-2xl border border-slate-200 bg-slate-50 p-4">
                   <p className="text-sm leading-6 text-slate-600">
                     Sube la propuesta específica para generar el documento unido (propuesta de valor + propuesta
@@ -675,7 +768,7 @@ export default function OfferWorkspaceSection({ businessCase, permissions, owner
                 </div>
               )}
 
-              {canManage && latestOffer.status === "ready_to_send" && (
+              {canManage && !latestOffer.is_expired && latestOffer.status === "ready_to_send" && (
                 <div className="mt-5 rounded-2xl border border-amber-200 bg-amber-50 p-4">
                   <p className="text-sm leading-6 text-amber-800">
                     Descarga el documento unido de arriba ("Abrir PDF"), fírmalo electrónicamente fuera del SPI y
@@ -693,7 +786,7 @@ export default function OfferWorkspaceSection({ businessCase, permissions, owner
                 </div>
               )}
 
-              {canDecide && latestOffer.status === "sent" && (
+              {canDecide && !latestOffer.is_expired && latestOffer.status === "sent" && (
                 <div className="mt-5 rounded-2xl border border-slate-200 bg-slate-50 p-4">
                   <p className="text-sm font-medium text-slate-700">Decisión del comercial creador</p>
                   <div className="mt-4 flex flex-wrap gap-2">

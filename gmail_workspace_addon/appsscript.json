@@ -17,8 +17,8 @@
       "name": "FamSPI",
       "logoUrl": "https://fam-spi-front.web.app/logo192.png",
       "layoutProperties": {
-        "primaryColor": "#182838",
-        "secondaryColor": "#2458D3"
+        "primaryColor": "#2563EB",
+        "secondaryColor": "#0EA5E9"
       },
       "homepageTrigger": {
         "runFunction": "onHomepage"

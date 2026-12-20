@@ -255,6 +255,10 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
     : null;
   // Comodato con BC: la disponibilidad va en paralelo a la oferta (availability_stage), no en el status.
   const availStatus = getAvailabilityStatus(purchase);
+  // Esperando respuesta del proveedor: privada usa acp_availability_requested; pública, waiting_provider_response.
+  const awaitingProviderResponse = isPrivate
+    ? availStatus === 'acp_availability_requested'
+    : purchase?.status === 'waiting_provider_response';
   // isSupplier: public uses availability_source; private infers from state machine
   const isSupplier  = purchase?.availability_source === 'supplier' ||
     (isPrivate && (Boolean(purchase?.provider_response_at) ||
@@ -1420,7 +1424,7 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
             actor="Jefe de Operaciones"
             status={roleStepStatus(
               Boolean(purchase?.provider_response_at),
-              Boolean(purchase?.availability_email_sent_at) && availStatus === 'acp_availability_requested',
+              Boolean(purchase?.availability_email_sent_at) && awaitingProviderResponse,
               AVAILABILITY_ROLES,
             )}
             completedAt={purchase?.provider_response_at || undefined}
@@ -1551,7 +1555,7 @@ const AvailabilityTab = ({ purchase, type, userRoles, hasRole, refresh }) => {
                     !responseNotes.trim() ||
                     !purchase?.availability_email_sent_at ||
                     Boolean(purchase?.provider_response_at) ||
-                    availStatus !== 'acp_availability_requested'
+                    !awaitingProviderResponse
                   }
                   className="min-h-10 inline-flex items-center justify-center gap-2 px-4 rounded-xl bg-operative-green text-white text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.97] transition"
                 >

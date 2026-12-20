@@ -65,6 +65,8 @@ router.post("/erp-dispatches/:docId/resolve-annulment", verifyToken, requireRole
 router.get("/erp-dispatches/reconciliation", verifyToken, requireRole(["backoffice_comercial", "jefe_operaciones", "operaciones", "gerencia"]), ctrl.getErpReconciliation);
 // Valores y precios: solo operaciones y gerencia.
 router.get("/kpis", verifyToken, requireRole(viewerRoles), ctrl.getKpis);
+router.get("/supply/shortages", verifyToken, requireRole(["jefe_operaciones", "operaciones", "backoffice_comercial", "gerencia", "gerencia_general"]), ctrl.listShortages);
+router.put("/supply/eta/:rootId", verifyToken, requireRole(["jefe_operaciones"]), ctrl.setSupplyEta);
 router.get("/reports/lead-times", verifyToken, requireRole(["jefe_operaciones", "gerencia", "gerencia_general"]), ctrl.getLeadTimes);
 router.get("/economics", verifyToken, requireRole(["jefe_operaciones", "operaciones", "jefe_financiero", "gerencia", "gerencia_general"]), ctrl.getEconomics);
 router.get("/catalog/search", verifyToken, requireRole(viewerRoles), ctrl.searchCatalog);

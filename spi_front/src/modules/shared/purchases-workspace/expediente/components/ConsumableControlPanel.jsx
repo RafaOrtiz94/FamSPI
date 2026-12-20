@@ -309,6 +309,11 @@ const ConsumableControlPanel = ({ control = [], onExport, canEditPrice = false, 
                               {row.product_code}
                             </span>
                           )}
+                          {!row.product_code && (
+                            <span className="whitespace-nowrap rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-xs font-normal text-amber-800" title="Sin enlace al catalogo: usa Enlazar en Bodega para ver su codigo y su stock">
+                              sin código
+                            </span>
+                          )}
                         </p>
                         <KitSize perKit={row.units_per_box} baseLabel={row.base_unit_label} />
                         <p className="text-xs text-warm-ash">{row.item_type}</p>

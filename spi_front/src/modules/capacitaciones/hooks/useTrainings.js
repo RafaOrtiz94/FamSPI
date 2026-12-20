@@ -116,7 +116,7 @@ export function useTrainingActions(onSuccess) {
     error,
     create:              (payload)        => wrap(createTraining, payload),
     update:              (id, payload)    => wrap(updateTraining, id, payload),
-    cancel:              (id)             => wrap(cancelTraining, id),
+    cancel:              (id, reason)     => wrap(cancelTraining, id, reason),
     addAttendees:        (id, attendees)  => wrap(addAttendees, id, attendees),
     removeAttendee:      (id, attendeeId) => wrap(removeAttendee, id, attendeeId),
     markAttendance:      (id, attendance) => wrap(markAttendance, id, attendance),

@@ -535,6 +535,28 @@ function resolveRequestUserId(req) {
   return Number.isInteger(userId) && userId > 0 ? userId : null;
 }
 
+// Ventana de inversiones adicionales = SLA de 48 h habiles post-estadisticas
+// (businessCaseWorkflowSla). Vencida, la lista queda bloqueada sin reapertura.
+function getInvestmentWindowState(businessCase) {
+  const sla = workflowSlaService.getPostStatisticsSla(preflowService.toObject(businessCase?.modern_bc_metadata));
+  const deadlineAt = sla?.deadline_at || null;
+  const closed = Boolean(deadlineAt && Date.now() > new Date(deadlineAt).getTime());
+  const hoursLeft = deadlineAt && !closed
+    ? workflowSlaService.countWeekdayHoursBetween(new Date(), new Date(deadlineAt))
+    : null;
+  return { deadlineAt, closed, hoursLeft };
+}
+
+function assertInvestmentWindowOpen(businessCase) {
+  const { deadlineAt, closed } = getInvestmentWindowState(businessCase);
+  if (!closed) return;
+  const error = new Error("Pasaron las 48 horas del Business Case: las inversiones adicionales estan bloqueadas.");
+  error.status = 409;
+  error.code = "INVESTMENT_WINDOW_CLOSED";
+  error.deadlineAt = deadlineAt;
+  throw error;
+}
+
 // Carrito eliminado: acp_comercial, jefe_comercial,
 // jefe_operaciones, jefe_servicio y jefe_logistica editan la lista de
 // inversiones en paralelo, sin dueno por item ni confirmacion que bloquee.
@@ -559,6 +581,7 @@ async function assertInvestmentsEditable(businessCase, role = "unknown", extraRo
     error.code = "INVESTMENT_ROLE_REQUIRED";
     throw error;
   }
+  assertInvestmentWindowOpen(businessCase);
   return { documentUploaded: true, determinationsGate };
 }
 
@@ -2424,6 +2447,15 @@ async function update(req, res) {
     let sheetSync = null;
     if (hasGeneralSavePayload(value)) {
       try {
+        // El objeto de contrato manda sobre "Determinacion efectiva" de Requerimiento.
+        await bcDeliveriesService.syncEffectiveDeterminationFromContract(req.params.id);
+      } catch (deliveriesError) {
+        logger.warn(
+          { error: deliveriesError?.message, businessCaseId: req.params.id },
+          "No se pudo alinear determinacion efectiva con el objeto de contrato",
+        );
+      }
+      try {
         sheetSync = await sheetGenerationService.syncGeneralDataToSheet(req.params.id);
       } catch (syncError) {
         logger.warn(
@@ -2711,6 +2743,45 @@ async function submitFeasibilityDecision(req, res) {
   }
 }
 
+// Cambio de factibilidad por negociacion (jefe_comercial, una sola vez, factible -> no factible).
+async function changeFeasibilityByNegotiation(req, res) {
+  try {
+    const reason = String(req.body?.reason || "").trim();
+    const { businessCase: updated, cancelled } = await businessCaseService.changeFeasibilityByNegotiation(
+      req.params.id,
+      { reason },
+      req.user,
+    );
+    await noteProcessEvent({
+      businessCaseId: req.params.id,
+      user: req.user,
+      body: `Factibilidad cambiada de factible a no factible por negociacion.\nMotivo: ${reason}${
+        cancelled.length ? `\nExpedientes de compra cancelados: ${cancelled.map((r) => `#${r.id}`).join(", ")}` : ""
+      }`,
+    });
+    await notifyNonFeasibleDecision({
+      businessCaseId: req.params.id,
+      bc: updated,
+      reason: `Cambio por negociacion. ${reason}`,
+      actorEmail: req.user?.email || null,
+    });
+    await notifyLinkedExpedientOwners(cancelled, {
+      title: "Expediente cancelado: BC no factible",
+      message: `Tu expediente de compra vinculado al Business Case ${req.params.id} fue cancelado: la factibilidad cambio a no factible por negociacion. Motivo: ${reason}`,
+      source: "business_case.feasibility.negotiation_change",
+    });
+    try {
+      await crmPurchaseSyncService.syncBusinessCaseNotFeasible(req.params.id, req.user, reason);
+    } catch (crmSyncError) {
+      logger.warn({ crmSyncError, businessCaseId: req.params.id }, "No se pudo sincronizar el cambio de factibilidad con CRM");
+    }
+    res.json({ ok: true, data: updated });
+  } catch (err) {
+    logger.error(err);
+    res.status(err.status || 500).json({ ok: false, message: err.message || "No se pudo cambiar la factibilidad" });
+  }
+}
+
 async function updateEconomicData(req, res) {
   try {
     const schema = Joi.object({
@@ -2753,6 +2824,7 @@ async function addInvestment(req, res) {
   try {
     const { id } = req.params;
     await businessCaseService.assertModernBusinessCase(id);
+    assertInvestmentWindowOpen(await businessCaseService.getBusinessCaseById(id));
 
     const investment = await investmentsService.addInvestment(id, req.body);
     res.json({ ok: true, data: investment });
@@ -2781,7 +2853,8 @@ async function getInvestments(req, res) {
 
 async function updateInvestment(req, res) {
   try {
-    const { invId } = req.params;
+    const { id, invId } = req.params;
+    assertInvestmentWindowOpen(await businessCaseService.getBusinessCaseById(id));
     const investment = await investmentsService.updateInvestment(invId, req.body);
     res.json({ ok: true, data: investment });
   } catch (error) {
@@ -2795,7 +2868,8 @@ async function updateInvestment(req, res) {
 
 async function deleteInvestment(req, res) {
   try {
-    const { invId } = req.params;
+    const { id, invId } = req.params;
+    assertInvestmentWindowOpen(await businessCaseService.getBusinessCaseById(id));
     await investmentsService.deleteInvestment(invId);
     res.json({ ok: true, message: "Investment deleted" });
   } catch (error) {
@@ -3012,7 +3086,7 @@ async function saveInvestmentSelection(req, res) {
   } catch (error) {
     await failIdempotentWrite(idempotencySession, error);
     logger.error({ error: error.message }, 'Error saving investment selection');
-    res.status(error.status || 500).json({ ok: false, message: error.message });
+    res.status(error.status || 500).json({ ok: false, message: error.message, code: error.code || null });
   }
 }
 
@@ -4576,9 +4650,11 @@ async function getUIGuidance(req, res) {
       role: resolveRequestRole({ user: bcActingUser }) || userRole,
       currentDocument: currentStatDocument,
     });
+    const investmentWindow = getInvestmentWindowState(bc);
     const canEditInvestments = Boolean(
       determinationsGate.documentUploaded
-      && hasInvestmentEditRole(userRole, req.user?.extra_roles),
+      && hasInvestmentEditRole(userRole, req.user?.extra_roles)
+      && !investmentWindow.closed,
     );
     const canEditDeterminations = Boolean(determinationsGate.permissions.canEditDeterminations);
     const offerGroups = Array.isArray(offerWorkspace?.offer_groups) ? offerWorkspace.offer_groups : [];
@@ -4741,6 +4817,9 @@ async function getUIGuidance(req, res) {
       ...(ownershipRules.investments.metadata || {}),
       requires_stat_document: true,
       stat_document_uploaded: determinationsGate.documentUploaded,
+      investment_window_deadline_at: investmentWindow.deadlineAt,
+      investment_window_closed: investmentWindow.closed,
+      investment_window_hours_left: investmentWindow.hoursLeft,
       cart_confirmed: investmentCartStatus.confirmed,
       cart_acp_confirmed: investmentCartStatus.acpConfirmed,
       cart_service_confirmed: investmentCartStatus.serviceConfirmed,
@@ -5019,6 +5098,16 @@ async function decideOfferVersion(req, res) {
     res.json({ ok: true, data });
   } catch (error) {
     logger.error({ error: error.message, businessCaseId: req.params.id, offerId: req.params.offerId }, "Error deciding BC offer version");
+    res.status(error.status || 500).json({ ok: false, message: error.message, code: error.code || null });
+  }
+}
+
+async function requestOfferUpdate(req, res) {
+  try {
+    const data = await businessCaseOfferService.requestOfferUpdate(req.params.id, Number(req.params.offerId), req.user);
+    res.json({ ok: true, data });
+  } catch (error) {
+    logger.error({ error: error.message, businessCaseId: req.params.id, offerId: req.params.offerId }, "Error requesting BC offer update");
     res.status(error.status || 500).json({ ok: false, message: error.message, code: error.code || null });
   }
 }
@@ -7937,6 +8026,7 @@ module.exports = {
   regenerateOfferVersion,
   syncOfferPricingAndPdf,
   decideOfferVersion,
+  requestOfferUpdate,
   getDeterminationsGateInfo,
   requestEnvironmentInspection,
   reviewEnvironmentInspectionRequest,
@@ -7959,6 +8049,7 @@ module.exports = {
   resolvePreflowReopen,
   requestFeasibilityAppeal,    // BC-16
   resolveFeasibilityAppeal,    // BC-16
+  changeFeasibilityByNegotiation,
   // Manual BC Form endpoints
   saveLabEnvironment,
   getLabEnvironment,

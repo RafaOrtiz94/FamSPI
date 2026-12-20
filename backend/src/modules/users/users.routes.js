@@ -99,6 +99,8 @@ router.get("/", allowSignerDirectoryLookup, controller.getUsers);
 router.get("/:id", requireRole(USER_ADMIN_ROLES), controller.getUserById);
 router.post("/", requireRole(USER_ADMIN_ROLES), controller.createUser);
 router.put("/:id", requireRole(USER_ADMIN_ROLES), controller.updateUser);
+// Primer login sin contratación: TI crea la ficha básica de colaborador.
+router.post("/:id/register-collaborator", requireRole(["ti", "jefe_ti"]), controller.registerCollaborator);
 router.delete("/:id", requireRole(USER_ADMIN_ROLES), controller.deleteUser);
 
 module.exports = router;

@@ -74,7 +74,7 @@ async function updateTrainingController(req, res) {
 
 async function cancelTrainingController(req, res) {
   try {
-    const result = await service.cancelTraining(parseInt(req.params.id, 10), req.user);
+    const result = await service.cancelTraining(parseInt(req.params.id, 10), req.user, req.body?.reason);
     ok(res, result);
   } catch (err) {
     fail(res, err);
@@ -250,9 +250,27 @@ async function listParticipantsController(req, res) {
     let query = `
       SELECT u.id, u.fullname, u.email, u.role,
              cp.profile->'laboral'->>'cargo' AS cargo,
-             cp.profile->'laboral'->>'area'  AS area
+             cp.profile->'laboral'->>'area'  AS area,
+             org.area_name   AS org_area,
+             org.area_name_es AS org_area_es,
+             org.position_title    AS org_position,
+             org.position_title_es AS org_position_es,
+             org.area_sort AS org_area_sort
       FROM users u
       LEFT JOIN collaborator_profiles cp ON cp.user_id = u.id
+      -- Área y cargo del organigrama (fuente de verdad, mig 375/381). Si ocupa
+      -- varios cargos se toma el primero; sin cargo => null ("Fuera del organigrama").
+      LEFT JOIN LATERAL (
+        SELECT COALESCE(a.name, 'Dirección general') AS area_name, a.name_es AS area_name_es,
+               p.title AS position_title, p.title_es AS position_title_es,
+               COALESCE(a.sort, -1) AS area_sort
+          FROM org_position_holders h
+          JOIN org_positions p ON p.id = h.position_id
+          LEFT JOIN org_areas a ON a.id = p.area_id
+         WHERE h.user_id = u.id
+         ORDER BY p.id
+         LIMIT 1
+      ) org ON true
       WHERE u.active = true
     `;
     const params = [];

@@ -1287,7 +1287,7 @@ class NotificationManager {
       ? `<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%; border-collapse:collapse; margin:4px 0 8px; border:1px solid #e2e8f0; border-radius:12px;">${detailRows
         .map((row, index) => `<tr style="background:${index % 2 ? "#f8fafc" : "#ffffff"};">
           <td style="padding:10px 14px; font-size:14px; font-weight:700; color:#0f172a; border-bottom:1px solid #e2e8f0;">${escapeHtml(normalizeHumanText(row?.label))}</td>
-          <td style="padding:10px 14px; font-size:14px; color:#334155; text-align:right; border-bottom:1px solid #e2e8f0;">${escapeHtml(normalizeHumanText(row?.value))}</td>
+          <td style="padding:10px 14px; font-size:14px; color:#334155; text-align:right; white-space:pre-line; border-bottom:1px solid #e2e8f0;">${escapeHtml(normalizeHumanText(row?.value))}</td>
         </tr>`)
         .join("")}</table>`
       : "";

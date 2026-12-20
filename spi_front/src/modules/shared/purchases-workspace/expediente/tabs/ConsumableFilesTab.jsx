@@ -123,6 +123,33 @@ const orderBadge = (order) => {
 const formatMoney = (value) => Number(value || 0).toLocaleString("es-EC", { style: "currency", currency: "USD" });
 const formatNumber = fmtQty;
 
+// Frascos de Silver que son N unidades del pedido, cuando el kit se abre en sueltas -FAM1/-FAM2 (niveles).
+// Ej. PreciControl: kit = 4 frascos (2 nivel 1 + 2 nivel 2) y en SPI kit = 2 u => 1 u = 1 frasco nivel 1 + 1 nivel 2.
+const looseText = (fileLine, units) => {
+  const codes = fileLine?.loose_codes || [];
+  const perUnit = Number(fileLine?.kit_loose_total || 0) / Number(fileLine?.units_per_box || 0);
+  const n = Number(units || 0);
+  if (!codes.length || !(perUnit > 0) || !(n > 0)) return null;
+  const total = Math.round(perUnit * n * 1000) / 1000;
+  if (!Number.isInteger(total)) return null;
+  const each = total / codes.length;
+  const level = (code) => { const m = /FAM(\d+)$/i.exec(code); return m ? `nivel ${m[1]}` : "suelto"; };
+  if (codes.length > 1 && Number.isInteger(each)) return codes.map((c) => `${each} frasco${each === 1 ? "" : "s"} ${level(c)}`).join(" + ");
+  return `${total} frasco${total === 1 ? "" : "s"}`;
+};
+
+// Regla de abastecimiento: lo que no hay en bodega se pide al proveedor; si el pedido entra hasta el lunes a las
+// 12:00 (hora de Ecuador) probablemente llegue el miercoles de esa semana; despues del corte puede demorar mas de 8 dias.
+const supplyHint = (when = new Date()) => {
+  const t = new Date(new Date(when).toLocaleString("en-US", { timeZone: "America/Guayaquil" }));
+  if (t.getDay() === 1 && t.getHours() < 12) {
+    const wednesday = new Date(t);
+    wednesday.setDate(t.getDate() + 2);
+    return { onTime: true, text: `Antes del corte del lunes 12:00: lo que no hay en bodega probablemente llegue el miércoles ${wednesday.toLocaleDateString("es-EC", { day: "numeric", month: "long" })}.` };
+  }
+  return { onTime: false, text: "Después del corte (lunes 12:00): lo que no hay en bodega puede demorar más de 8 días." };
+};
+
 const STATUS_LABELS = {
   draft: "borrador",
   registered: "registrado",
@@ -1308,7 +1335,8 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
           const asked = orderableLines.filter((line) => units(line) > 0);
           const extra = asked.filter((line) => Number(extraDrafts[line.id] || 0) > 0).length;
           const detailText = asked.slice(0, 8).map((line) => `${line.item_name}: ${presentationText(line, units(line))}`).join("; ");
-          return `Periodo ${orderPeriod}: ${asked.length} item(s). ${detailText}${asked.length > 8 ? ` y ${asked.length - 8} mas` : ""}${extra ? `. ${extra} con excedente (espera la aprobacion de operaciones)` : ""}. El pedido no se puede editar; podras cancelarlo mientras no tenga despachos.`;
+          const noStock = asked.some((line) => ["none", "low"].includes(stockLevels?.[line.id]));
+          return `Periodo ${orderPeriod}: ${asked.length} item(s). ${detailText}${asked.length > 8 ? ` y ${asked.length - 8} mas` : ""}${extra ? `. ${extra} con excedente (espera la aprobacion de operaciones)` : ""}.${noStock ? ` Lleva productos sin stock. ${supplyHint().text}` : ""} El pedido no se puede editar; podras cancelarlo mientras no tenga despachos.`;
         })()}
         onConfirm={() => { setOrderConfirmOpen(false); handleCreateOrder(); }}
         onCancel={() => setOrderConfirmOpen(false)}
@@ -1714,6 +1742,15 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
               </tbody>
             </table>
           </div>
+          {orderableLines.some((line) => ["none", "low"].includes(stockLevels?.[line.id]) && (Number(orderDrafts[line.id] || 0) > 0 || Number(extraDrafts[line.id] || 0) > 0)) && (() => {
+            const hint = supplyHint();
+            return (
+              <p className={`mt-4 flex items-start gap-2 rounded-2xl border px-4 py-3 text-sm ${hint.onTime ? "border-sky-200 bg-sky-50 text-sky-800" : "border-amber-200 bg-amber-50 text-amber-800"}`}>
+                <FiAlertCircle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+                <span>Este pedido lleva productos sin stock en bodega. {hint.text}</span>
+              </p>
+            );
+          })()}
           <div className="mt-4 flex flex-wrap items-center justify-end gap-3">
             {orderableLines.some((line) => Number(extraDrafts[line.id] || 0) > 0) && (
               <p className="text-xs text-alert-red">El pedido lleva excedente: quedara en "excedente por aprobar" hasta que operaciones lo revise.</p>
@@ -1862,6 +1899,10 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                       )}
                     </div>
                     <p className="mt-1 text-xs text-warm-ash">Periodo {order.period}</p>
+                    {['approved', 'partially_dispatched'].includes(order.status) && ['none', 'partial'].includes(order.stock_status) && (() => {
+                      const hint = supplyHint(order.submitted_at || order.created_at);
+                      return <p className={`mt-1 max-w-xl text-xs font-semibold ${hint.onTime ? "text-sky-700" : "text-amber-700"}`}>{hint.text}</p>;
+                    })()}
                     {order.notes && (() => {
                       // El backend agrega la cancelacion al final de las notas: se muestra aparte de la nota del asesor.
                       const [advisorNote, ...rest] = String(order.notes).split(/\n\n(?=Cancelado )/);
@@ -2051,10 +2092,16 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                                 )}
                               </div>
                               <div className="text-xs text-warm-ash">{sourceLine?.item_type || "sin tipo"}{sourceLine?.section_label ? ` · ${sourceLine.section_label}` : ""} · <KitSize perKit={sourceLine?.units_per_box} baseLabel={sourceLine?.base_unit_label} /></div>
+                              {sourceLine?.supply_eta && Number(line.remaining_dispatch_units || 0) > 0 && (
+                                <div className="mt-1 inline-flex rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-800" title={sourceLine.supply_note || "Fecha informada por operaciones"}>
+                                  Sin stock · llega aprox. {new Date(`${sourceLine.supply_eta}T12:00:00`).toLocaleDateString("es-EC", { day: "numeric", month: "short" })}
+                                </div>
+                              )}
                             </td>
                             {/* A entregar = nuevo + pendiente del pedido anterior + extra aprobado; el desglose va en notas solo si aplica. */}
                             <td className="px-[8px] py-[6px] text-left font-mono text-ink-slate sm:px-6 sm:py-4 sm:text-right"><span className="block font-sans text-xs font-normal text-warm-ash sm:hidden">Pidió</span>
                               <OrderQty line={sourceLine} units={line.approved_units} />
+                              {looseText(sourceLine, line.approved_units) && <div className="font-sans text-xs font-normal text-warm-ash">= {looseText(sourceLine, line.approved_units)}</div>}
                               {Number(line.carryover_units || 0) > 0 && (
                                 <div className="font-sans text-xs text-caution-amber">incluye {formatNumber(line.carryover_units)} del pedido anterior</div>
                               )}
@@ -2073,7 +2120,8 @@ const ConsumableFilesTab = ({ purchase, type, userRoles = [], fileId = null, onC
                                 </div>
                               )}
                             </td>
-                            <td className="px-[8px] py-[6px] text-left font-mono sm:px-6 sm:py-4 sm:text-right"><span className="block font-sans text-xs font-normal text-warm-ash sm:hidden">Egresó</span><OrderQty line={sourceLine} units={line.dispatched_units} color={"text-ink-slate"} /></td>
+                            <td className="px-[8px] py-[6px] text-left font-mono sm:px-6 sm:py-4 sm:text-right"><span className="block font-sans text-xs font-normal text-warm-ash sm:hidden">Egresó</span><OrderQty line={sourceLine} units={line.dispatched_units} color={"text-ink-slate"} />
+                              {looseText(sourceLine, line.dispatched_units) && <div className="font-sans text-xs font-normal text-warm-ash">= {looseText(sourceLine, line.dispatched_units)}</div>}</td>
                             <td className="px-[8px] py-[6px] text-left font-mono sm:px-6 sm:py-4 sm:text-right"><span className="block font-sans text-xs font-normal text-warm-ash sm:hidden">Despachado</span><OrderQty line={sourceLine} units={shippedUnits} color={"text-teal-700"} /></td>
                             <td className="px-[8px] py-[6px] text-left font-mono sm:px-6 sm:py-4 sm:text-right"><span className="block font-sans text-xs font-normal text-warm-ash sm:hidden">Por despachar</span><OrderQty line={sourceLine} units={awaitingShip} color={awaitingShip > 0 ? "font-semibold text-caution-amber" : "text-warm-ash"} /></td>
                             <td className="px-[8px] py-[6px] text-left font-mono sm:px-6 sm:py-4 sm:text-right"><span className="block font-sans text-xs font-normal text-warm-ash sm:hidden">Falta egresar</span>

@@ -365,3 +365,14 @@ export const getConsumableLeadTimes = async (params) => {
   const { data } = await api.get("/consumable-files/reports/lead-times", { params });
   return data.data;
 };
+
+// Productos sin stock para pedidos abiertos y fecha estimada de llegada (jefe_operaciones).
+export const getSupplyShortages = async () => {
+  const { data } = await api.get("/consumable-files/supply/shortages");
+  return data.data;
+};
+
+export const setSupplyEta = async (rootId, payload) => {
+  const { data } = await api.put(`/consumable-files/supply/eta/${rootId}`, payload);
+  return data.data;
+};

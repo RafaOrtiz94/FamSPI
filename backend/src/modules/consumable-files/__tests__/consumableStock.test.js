@@ -28,4 +28,16 @@ describe("allocateStock (estado de stock por pedido)", () => {
   test("lo ya egresado (pendiente 0) queda sin estado: no avisa", () => {
     expect(allocateStock([{ order_id: "1", root: 7, per_box: 1, remaining: 0 }], []).get("1")).toBeNull();
   });
+
+  test("lo que falta por producto y pedido (para avisar a jefe_operaciones)", () => {
+    const short = [];
+    allocateStock([
+      { order_id: "1", root: 7, per_box: 100, remaining: 150 },
+      { order_id: "2", root: 7, per_box: 100, remaining: 100 },
+      { order_id: "2", root: 8, per_box: 1, remaining: 3 },
+    ], [{ root: 7, code: "K7", stock: 2, upp: null }, { root: 8, code: "K8", stock: 3, upp: null }], short);
+    expect(short).toEqual([
+      { order_id: "2", root: 7, missing: 50 },
+    ]);
+  });
 });

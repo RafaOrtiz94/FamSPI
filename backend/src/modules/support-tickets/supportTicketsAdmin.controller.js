@@ -2,6 +2,7 @@ const kpiService = require("./supportTicketsKpi.service");
 const reportsService = require("./supportTicketsReports.service");
 const exportService = require("./supportTicketsExport.service");
 const db = require("../../config/db");
+const ticketsService = require("./supportTickets.service");
 
 const handleError = (res, error, fallbackMessage) => {
   const status = error?.status || 500;
@@ -108,7 +109,26 @@ async function exportMonthlyReport(req, res) {
   }
 }
 
+async function listSlaPolicies(req, res) {
+  try {
+    return res.status(200).json({ ok: true, data: await ticketsService.listSlaPolicies() });
+  } catch (error) {
+    return handleError(res, error, "No se pudieron leer los tiempos de respuesta");
+  }
+}
+
+async function updateSlaPolicies(req, res) {
+  try {
+    const data = await ticketsService.updateSlaPolicies({ policies: req.body?.policies, actorUserId: req.user.id });
+    return res.status(200).json({ ok: true, data });
+  } catch (error) {
+    return handleError(res, error, "No se pudieron guardar los tiempos de respuesta");
+  }
+}
+
 module.exports = {
+  listSlaPolicies,
+  updateSlaPolicies,
   listKpiDefinitions,
   getKpiMetricCatalog,
   createKpiDefinition,

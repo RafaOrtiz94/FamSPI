@@ -74,6 +74,7 @@ const GROUP_META = {
   collab: { label: "Entregas Colaboradores", icon: FiTruck },
   capacitaciones: { label: "Capacitaciones", icon: FiBookOpen },
   signatures: { label: "Firmas (FamSign)", icon: FiEdit3 },
+  sgd: { label: "SGD (Gestión documental)", icon: FiBookOpen },
   backoffice: { label: "Backoffice", icon: FiServer },
   "crm-fam": { label: "CRM Fam", icon: FiPhoneCall },
   "links-interes": { label: "Links de Interés", icon: FiLink },

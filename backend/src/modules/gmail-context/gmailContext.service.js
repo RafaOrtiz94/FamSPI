@@ -44,6 +44,12 @@ function formatCommunication(row) {
   };
 }
 
+// Cabecera Message-ID (igual en todos los buzones). Se guarda sin <> ni espacios.
+function normalizeRfcMessageId(value) {
+  const clean = String(value || "").trim().replace(/^<|>$/g, "").trim();
+  return clean ? clean.slice(0, 998) : null;
+}
+
 function normalizeMatchText(value) {
   return String(value || "")
     .normalize("NFD")
@@ -148,13 +154,14 @@ async function registerCommunication({ user, payload }) {
     payload.received_at || null,
     payload.body_preview || null,
     Number(user.id),
+    normalizeRfcMessageId(payload.rfc_message_id),
   ];
 
   const inserted = await db.query(
     `INSERT INTO gmail_context_communications (
        mailbox_email, gmail_message_id, gmail_thread_id, sender_email,
-       recipient_emails, subject, received_at, body_preview, registered_by_user_id
-     ) VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9)
+       recipient_emails, subject, received_at, body_preview, registered_by_user_id, rfc_message_id
+     ) VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10)
      ON CONFLICT (lower(mailbox_email), gmail_message_id) DO NOTHING
      RETURNING *`,
     params,
@@ -164,13 +171,14 @@ async function registerCommunication({ user, payload }) {
     return { communication: formatCommunication(inserted.rows[0]), created: true };
   }
 
+  // Ya registrado: se completa el Message-ID si se registró con una versión anterior del add-on.
   const { rows } = await db.query(
-    `SELECT *
-       FROM gmail_context_communications
+    `UPDATE gmail_context_communications
+        SET rfc_message_id = COALESCE(rfc_message_id, $3)
       WHERE lower(mailbox_email) = lower($1)
         AND gmail_message_id = $2
-      LIMIT 1`,
-    [mailboxEmail, payload.gmail_message_id],
+      RETURNING *`,
+    [mailboxEmail, payload.gmail_message_id, params[9]],
   );
   return { communication: formatCommunication(rows[0]), created: false };
 }
@@ -304,9 +312,98 @@ async function getProcessCandidates({ id, user, clientRequestId }) {
   return filterAccessibleProcesses(await findClientProcesses(normalizedClientId), user);
 }
 
+// Estado del correo abierto en Gmail, para que el add-on no ofrezca registrar uno ya registrado.
+// Mismo alcance que registerCommunication: el buzón es el del usuario autenticado.
+async function findCommunicationByMessage({ user, gmailMessageId }) {
+  assertUser(user);
+  const messageId = String(gmailMessageId || "").trim();
+  if (!messageId) return null;
+  const { rows } = await db.query(
+    `SELECT *
+       FROM gmail_context_communications
+      WHERE lower(mailbox_email) = lower($1)
+        AND gmail_message_id = $2
+      LIMIT 1`,
+    [normalizeEmail(user.email), messageId.slice(0, 500)],
+  );
+  return formatCommunication(rows[0]);
+}
+
+// Otro correo del mismo hilo en este buzón ya vinculado (los ids de hilo de Gmail son por buzón).
+async function findLinkedThreadSibling(communication) {
+  if (!communication?.gmail_thread_id) return null;
+  const { rows } = await db.query(
+    `SELECT linked_entity_type, linked_entity_id, client_request_id
+       FROM gmail_context_communications
+      WHERE lower(mailbox_email) = lower($1)
+        AND gmail_thread_id = $2
+        AND id <> $3
+        AND status = 'linked'
+        AND linked_entity_type IS NOT NULL
+      ORDER BY linked_at DESC NULLS LAST
+      LIMIT 1`,
+    [communication.mailbox_email, communication.gmail_thread_id, communication.id],
+  );
+  return rows[0] || null;
+}
+
+// Notas de correo de cualquier proceso que ya contienen este mismo correo (mismo Message-ID):
+// - registrado desde Gmail por otra persona (otro buzón), o
+// - enviado desde SPI (chat del proceso o flujos de compras/BC), que guardan su Message-ID.
+// Los Message-ID se comparan sin <> ni mayúsculas. entityType/entityId acotan a un proceso.
+async function findEmailNotesByMessageId(communication, { entityType = null, entityId = null } = {}) {
+  if (!communication?.rfc_message_id) return [];
+  const { rows } = await db.query(
+    `SELECT pn.id, pn.entity_type, pn.entity_id
+       FROM process_notes pn
+      WHERE pn.note_type = 'email'
+        AND ($3::text IS NULL OR (pn.entity_type = $3 AND pn.entity_id = $4))
+        AND (
+          pn.source_communication_id IN (
+            SELECT gc.id FROM gmail_context_communications gc
+             WHERE lower(gc.rfc_message_id) = lower($1) AND gc.id <> $2
+          )
+          OR lower(btrim(pn.email_meta->>'rfc822_message_id', '<> ')) = lower($1)
+          OR EXISTS (
+            SELECT 1
+              FROM jsonb_array_elements_text(
+                CASE WHEN jsonb_typeof(pn.email_meta->'rfc822_message_ids') = 'array'
+                     THEN pn.email_meta->'rfc822_message_ids' ELSE '[]'::jsonb END
+              ) AS mid(value)
+             WHERE lower(btrim(mid.value, '<> ')) = lower($1)
+          )
+        )
+      ORDER BY pn.id ASC
+      LIMIT 10`,
+    [communication.rfc_message_id, communication.id, entityType, entityId == null ? null : String(entityId)],
+  );
+  return rows;
+}
+
 async function autoLinkCommunication({ id, user }) {
   const communication = await getCommunicationOrThrow(id, user);
   if (communication.status === "linked" && communication.process_note_id) return communication;
+
+  // 1) El mismo correo ya está en un proceso (otro buzón o enviado desde SPI).
+  // 2) Las respuestas de una conversación ya vinculada en este buzón van al mismo proceso.
+  const known = (await findEmailNotesByMessageId(communication))
+    .map((note) => ({ linked_entity_type: note.entity_type, linked_entity_id: note.entity_id, client_request_id: null }));
+  const sibling = await findLinkedThreadSibling(communication);
+  if (sibling) known.push(sibling);
+  for (const target of known) {
+    try {
+      return await linkCommunication({
+        id,
+        user,
+        entityType: target.linked_entity_type,
+        entityId: target.linked_entity_id,
+        clientRequestId: target.client_request_id || null,
+      });
+    } catch (error) {
+      // Sin acceso a ese proceso: se prueba el siguiente y luego la detección por cliente.
+      if (![403, 404].includes(error?.status)) throw error;
+    }
+  }
 
   const suggestions = await suggestClientsForCommunication({ user, communication });
   if (suggestions.length !== 1) {
@@ -368,25 +465,33 @@ async function searchProcesses({ user, entityType, q }) {
 async function linkCommunication({ id, user, entityType, entityId, clientRequestId = null }) {
   assertUser(user);
   const communication = await getCommunicationOrThrow(id, user);
-  if (communication.status === "linked" && communication.process_note_id) return communication;
+  if (communication.status === "linked" && communication.process_note_id) {
+    if (communication.linked_entity_type === entityType && String(communication.linked_entity_id) === String(entityId)) {
+      await markAvailabilityRequestedFromLink({ entityType, entityId, user, communication, noteId: communication.process_note_id });
+    }
+    return communication;
+  }
 
   await processNotesService.assertParticipantAccess(entityType, entityId, user);
-  let note;
-  try {
-    note = await processNotesService.recordInboundEmail({
-      entityType,
-      entityId,
-      author: user,
-      communication,
-    });
-  } catch (error) {
-    if (error?.code !== "23505") throw error;
-    const { rows } = await db.query(
-      `SELECT id FROM process_notes WHERE source_communication_id = $1 LIMIT 1`,
-      [communication.id],
-    );
-    note = rows[0];
-    if (!note) throw error;
+  // El mismo correo ya está en el chat del proceso (lo registró otra persona o salió desde SPI): no se repite.
+  let note = (await findEmailNotesByMessageId(communication, { entityType, entityId }))[0] || null;
+  if (!note) {
+    try {
+      note = await processNotesService.recordInboundEmail({
+        entityType,
+        entityId,
+        author: user,
+        communication,
+      });
+    } catch (error) {
+      if (error?.code !== "23505") throw error;
+      const { rows } = await db.query(
+        `SELECT id FROM process_notes WHERE source_communication_id = $1 LIMIT 1`,
+        [communication.id],
+      );
+      note = rows[0];
+      if (!note) throw error;
+    }
   }
 
   const { rows } = await db.query(
@@ -403,7 +508,37 @@ async function linkCommunication({ id, user, entityType, entityId, clientRequest
       RETURNING *`,
     [id, clientRequestId, entityType, String(entityId), note.id, Number(user.id)],
   );
+  await markAvailabilityRequestedFromLink({ entityType, entityId, user, communication, noteId: note.id });
   return formatCommunication(rows[0]);
+}
+
+// La solicitud de disponibilidad se envió fuera de SPI (Gmail) y se vinculó con el add-on:
+// se registra en la compra como si hubiera salido del chat, para poder registrar la respuesta.
+// Solo aplica si la compra espera ese correo y quien vincula puede enviarlo (validateNotesEmail).
+async function markAvailabilityRequestedFromLink({ entityType, entityId, user, communication, noteId }) {
+  const handler = entityType === "private_purchase"
+    ? require("../private-purchases/privatePurchases.service")
+    : entityType === "public_purchase"
+      ? require("../equipment-purchases/equipmentPurchases.service")
+      : null;
+  if (!handler) return;
+  try {
+    await handler.validateNotesEmail("availability_request", entityId, user);
+  } catch {
+    return; // ya enviado, otra etapa o rol sin permiso: el vínculo queda solo en el chat
+  }
+  const sender = normalizeEmail(communication.sender_email);
+  const recipients = (communication.recipient_emails || []).map(normalizeEmail).filter(Boolean);
+  // Correo propio (solicitud) → proveedor = destinatarios; respuesta del proveedor → proveedor = remitente.
+  const to = sender && sender !== normalizeEmail(user.email) ? [sender] : recipients;
+  if (!to.length) return;
+  await handler.completeNotesEmail("availability_request", entityId, user, {
+    to,
+    body: communication.subject || "",
+    threadId: communication.gmail_thread_id || null,
+    messageId: null,
+    noteId: noteId || null,
+  });
 }
 
 async function discardCommunication({ id, user }) {
@@ -432,6 +567,7 @@ module.exports = {
   extractClientSearchTerms,
   suggestClientsForCommunication,
   getCommunicationOrThrow,
+  findCommunicationByMessage,
   registerCommunication,
   listCommunications,
   searchClients,

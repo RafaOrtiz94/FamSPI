@@ -122,7 +122,11 @@ const drive = {
     async delete() { return { data: {} }; },
     async list() { return { data: { files: [] } }; },
   },
-  permissions: { async create() { return { data: { id: "sim-anyone" } }; } },
+  permissions: {
+    async create() { return { data: { id: "sim-anyone" } }; },
+    async list() { return { data: { permissions: [] } }; },
+    async update({ permissionId } = {}) { return { data: { id: permissionId } }; },
+  },
 };
 
 const docs = {

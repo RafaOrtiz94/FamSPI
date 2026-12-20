@@ -1,6 +1,7 @@
 import React, { forwardRef, useImperativeHandle, useMemo, useRef, useState } from "react";
 import {
   FiAlertCircle,
+  FiClock,
   FiCamera,
   FiCheckCircle,
   FiChevronDown,
@@ -18,6 +19,8 @@ import {
 import {
   closeSupportTicketByRequester,
   createSupportTicket,
+  getSupportTicketSlaInfo,
+  listSupportTicketEvents,
   getSupportTicketEvidenceFile,
   listMySupportTickets,
   listSupportTicketComments,
@@ -30,6 +33,33 @@ import Button from "./Button";
 import Modal from "./Modal";
 
 const DRAFT_STORAGE_KEY = "support_ticket_draft";
+
+// Plazo legible en días laborables (9 h = 1 día).
+const formatSlaHours = (hours, hoursPerDay = 9) => {
+  const h = Number(hours);
+  if (!(h > 0)) return null;
+  if (h < hoursPerDay) return `${h} ${h === 1 ? "hora laborable" : "horas laborables"}`;
+  const days = Math.round((h / hoursPerDay) * 10) / 10;
+  return `${String(days).replace(".", ",")} ${days === 1 ? "día laborable" : "días laborables"}`;
+};
+
+// Historial que ve el solicitante (sin comentarios internos: el backend ya los filtra).
+const REQUESTER_EVENT_LABEL = {
+  created: "Ticket creado",
+  assigned: "TI tomó tu ticket",
+  status_changed: "Cambió de estado",
+  progress: "Avance",
+  commented: "Nuevo comentario",
+  due_date_changed: "Nueva fecha de entrega",
+  closed_by_requester: "Lo cerraste",
+  reopened: "Reabierto",
+};
+
+const formatDueDate = (value) => {
+  const d = value ? new Date(value) : null;
+  if (!d || Number.isNaN(d.getTime())) return null;
+  return d.toLocaleString("es-EC", { weekday: "short", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+};
 const DRAFT_FIELDS = ["ticket_type", "priority", "impact", "urgency", "category", "subcategory", "title", "description"];
 
 const saveDraftToStorage = (formData) => {
@@ -118,6 +148,34 @@ function FieldShell({ children, label, hint, error, className = "" }) {
   );
 }
 
+// Aviso al usuario: plazo de atención según tipo y prioridad, y que TI atiende solo en horario laboral.
+function SlaNotice({ info, ticketType, priority }) {
+  if (!info) return null;
+  const noSla = (info.no_sla_types || []).includes(ticketType);
+  const policy = (info.policies || []).find((p) => p.ticket_type === ticketType && p.priority === priority);
+  const plazo = policy ? formatSlaHours(policy.resolution_hours, info.hours_per_day) : null;
+  return (
+    <div className="flex items-start gap-3 rounded-2xl border border-sky-100 bg-sky-50 px-4 py-3 text-sm text-slate-700">
+      <FiClock size={18} className="mt-0.5 shrink-0 text-sky-600" aria-hidden="true" />
+      <div className="space-y-1">
+        <p className="font-semibold text-slate-900">
+          {noSla
+            ? "Las implementaciones no tienen plazo fijo"
+            : plazo
+              ? `Plazo de atención: hasta ${plazo}`
+              : "TI revisará tu ticket lo antes posible"}
+        </p>
+        <p className="text-xs text-slate-600">
+          {noSla
+            ? "Dependen de lo que el equipo de desarrollo pueda solventar según su carga; TI te confirmará la fecha de entrega. "
+            : "El plazo empieza a contar desde que envías el ticket. "}
+          TI atiende {info.business_hours}: fuera de ese horario el plazo no corre.
+        </p>
+      </div>
+    </div>
+  );
+}
+
 const HelpTicketFab = forwardRef(function HelpTicketFab(props, ref) {
   const { showToast } = useUI();
   const fileInputRef = useRef(null);
@@ -132,6 +190,8 @@ const HelpTicketFab = forwardRef(function HelpTicketFab(props, ref) {
   const [commentsLoading, setCommentsLoading] = useState(null);
   const [photoPreviews, setPhotoPreviews] = useState([]);
   const [form, setForm] = useState(EMPTY_FORM);
+  const [slaInfo, setSlaInfo] = useState(null);
+  const [ticketEvents, setTicketEvents] = useState({});
 
   const canSubmit = useMemo(() => {
     return form.title.trim().length >= 5 && form.description.trim().length >= 10 && !submitting;
@@ -155,6 +215,11 @@ const HelpTicketFab = forwardRef(function HelpTicketFab(props, ref) {
       return;
     }
     setExpandedTicketId(ticketId);
+    if (!ticketEvents[ticketId]) {
+      listSupportTicketEvents(ticketId)
+        .then((events) => setTicketEvents((prev) => ({ ...prev, [ticketId]: Array.isArray(events) ? events : [] })))
+        .catch(() => setTicketEvents((prev) => ({ ...prev, [ticketId]: [] })));
+    }
     if (!ticketComments[ticketId]) {
       setCommentsLoading(ticketId);
       try {
@@ -178,6 +243,7 @@ const HelpTicketFab = forwardRef(function HelpTicketFab(props, ref) {
         showToast("Se recupero tu borrador guardado", "info");
       }
     }
+    if (!slaInfo) getSupportTicketSlaInfo().then(setSlaInfo).catch(() => null);
     await loadMyTickets();
   };
 
@@ -249,8 +315,9 @@ const HelpTicketFab = forwardRef(function HelpTicketFab(props, ref) {
 
     setSubmitting(true);
     try {
-      await createSupportTicket(form);
-      showToast("Ticket enviado a TI", "success");
+      const created = await createSupportTicket(form);
+      const due = formatDueDate(created?.resolution_due_at);
+      showToast(due ? `Ticket enviado a TI. Plazo de atención: hasta el ${due}` : "Ticket enviado a TI. Te confirmarán la fecha de entrega.", "success");
       resetForm();
       await loadMyTickets();
     } catch (error) {
@@ -435,6 +502,8 @@ const HelpTicketFab = forwardRef(function HelpTicketFab(props, ref) {
                 </FieldShell>
               </div>
 
+              <SlaNotice info={slaInfo} ticketType={form.ticket_type} priority={form.priority} />
+
               <FieldShell label="Asunto" hint="Resume el problema en una línea clara.">
                 <input
                   value={form.title}
@@ -596,6 +665,20 @@ const HelpTicketFab = forwardRef(function HelpTicketFab(props, ref) {
 
                     {expandedTicketId === ticket.id && (
                       <div className="mt-3 space-y-3 border-t border-[#E5E7EB] pt-3">
+                        <div className="rounded-2xl border border-emerald-100 bg-emerald-50/50 p-3">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-semibold uppercase tracking-wide text-slate-600">Avance</span>
+                            <span className="font-semibold text-slate-800">
+                              {ticket.progress_pct !== null && ticket.progress_pct !== undefined ? `${ticket.progress_pct} %` : "—"}
+                            </span>
+                          </div>
+                          <div className="mt-2 h-2 overflow-hidden rounded-full bg-white" aria-hidden="true">
+                            <div className="h-full rounded-full bg-emerald-500" style={{ width: `${ticket.progress_pct || 0}%` }} />
+                          </div>
+                          <p className="mt-2 text-sm text-slate-700">{ticket.last_progress_note || "TI todavía no publica avances de este ticket."}</p>
+                          {ticket.last_progress_at ? <p className="text-xs text-slate-600">{formatDueDate(ticket.last_progress_at)}</p> : null}
+                        </div>
+
                         <div>
                           <div className="mb-1 text-[10px] font-semibold uppercase tracking-widest text-[#94A3B8]">Descripción</div>
                           <p className="whitespace-pre-wrap text-sm leading-relaxed text-[#374151]">{ticket.description}</p>
@@ -620,6 +703,12 @@ const HelpTicketFab = forwardRef(function HelpTicketFab(props, ref) {
                             <span className="font-semibold text-[#6B7280]">Impacto: </span>
                             <span className="capitalize text-[#1F2937]">{ticket.impact || "-"}</span>
                           </div>
+                          <div className="col-span-2">
+                            <span className="font-semibold text-[#6B7280]">Atención hasta: </span>
+                            <span className="text-[#1F2937]">
+                              {formatDueDate(ticket.resolution_due_at) || (ticket.ticket_type === "implementacion" ? "Sin plazo fijo: TI te confirmará la fecha" : "-")}
+                            </span>
+                          </div>
                           <div>
                             <span className="font-semibold text-[#6B7280]">Asignado a: </span>
                             <span className="text-[#1F2937]">{ticket.assigned_ti_name || "Sin asignar"}</span>
@@ -633,6 +722,31 @@ const HelpTicketFab = forwardRef(function HelpTicketFab(props, ref) {
                           )}
                           {ticket.on_hold_reason && (
                             <div><span className="font-semibold">Motivo en espera: </span>{ticket.on_hold_reason}</div>
+                          )}
+                        </div>
+
+                        <div>
+                          <div className="mb-1 text-[10px] font-semibold uppercase tracking-widest text-[#94A3B8]">Historial</div>
+                          {!ticketEvents[ticket.id] ? (
+                            <div className="h-10 animate-pulse rounded-xl bg-slate-100" />
+                          ) : ticketEvents[ticket.id].length === 0 ? (
+                            <p className="text-xs text-slate-600">Sin movimientos todavía.</p>
+                          ) : (
+                            <ol className="space-y-2 border-l border-slate-200 pl-3">
+                              {ticketEvents[ticket.id].slice(0, 15).map((event) => (
+                                <li key={event.id} className="text-xs">
+                                  <p className="font-semibold text-slate-800">
+                                    {REQUESTER_EVENT_LABEL[event.event_type] || "Movimiento"}
+                                    {event.progress_pct !== null && event.progress_pct !== undefined ? ` · ${event.progress_pct} %` : ""}
+                                    {event.event_type === "status_changed" && event.new_status ? ` · ${statusLabel(event.new_status)}` : ""}
+                                  </p>
+                                  {["progress", "due_date_changed"].includes(event.event_type) && event.comment ? (
+                                    <p className="whitespace-pre-line text-slate-700">{event.comment}</p>
+                                  ) : null}
+                                  <p className="text-slate-500">{formatDueDate(event.created_at)}</p>
+                                </li>
+                              ))}
+                            </ol>
                           )}
                         </div>
 

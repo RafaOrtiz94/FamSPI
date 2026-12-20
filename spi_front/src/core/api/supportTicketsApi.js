@@ -105,6 +105,16 @@ export const updateSupportTicketStatus = async (ticketId, payload) => {
  return data?.data || data;
 };
 
+export const setSupportTicketDueDate = async (ticketId, payload) => {
+ const { data } = await api.patch(`/support-tickets/${ticketId}/due-date`, payload);
+ return data?.data || data;
+};
+
+export const postSupportTicketProgress = async (ticketId, payload) => {
+ const { data } = await api.post(`/support-tickets/${ticketId}/progress`, payload);
+ return data?.data || data;
+};
+
 export const reopenSupportTicket = async (ticketId, payload = {}) => {
  const { data } = await api.post(`/support-tickets/${ticketId}/reopen`, payload);
  return data?.data || data;
@@ -173,4 +183,22 @@ export const exportTiMonthlyReport = async ({ year, month, format }) => {
   (response.headers["content-disposition"] || "").match(/filename="?([^"]+)"?/)?.[1] ||
   `reporte-ti-${year}-${String(month).padStart(2, "0")}.${format}`;
  return { blob: response.data, filename };
+};
+
+// ── Tiempos de respuesta (SLA) por prioridad (jefe_ti) ──────────────────
+
+export const getTiSlaPolicies = async () => {
+ const { data } = await api.get("/support-tickets/admin/sla-policies");
+ return data?.data || [];
+};
+
+export const updateTiSlaPolicies = async (policies) => {
+ const { data } = await api.put("/support-tickets/admin/sla-policies", { policies });
+ return data?.data || [];
+};
+
+// Plazos y horario de atención, para quien crea el ticket.
+export const getSupportTicketSlaInfo = async () => {
+ const { data } = await api.get("/support-tickets/sla-info");
+ return data?.data || null;
 };

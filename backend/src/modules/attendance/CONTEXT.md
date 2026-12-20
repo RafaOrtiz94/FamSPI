@@ -152,6 +152,7 @@ Módulo de control de asistencia. Permite a colaboradores marcar entrada/salida,
 
 - **POST /internal/jobs/attendance/overtime** (job periódico, `x-jobs-key`)
   - Job: `jobs/attendanceOvertimeScheduler.js → runOnce`.
+  - **2026-12-18:** este job nunca estuvo en Cloud Scheduler (avisos 8 h, recordatorio de almuerzo y cierre automático jamás corrieron en prod). `runOnce` ahora deja el cierre automático de turnos apagado salvo `ATTENDANCE_AUTO_CLOSE_ENABLED=true` (había 222 turnos viejos que cerraría con la hora actual). Nuevo `processStaleOperationalExitReminders`: salida operacional abierta desde un día anterior → push diario al colaborador + un aviso único a talento_humano; nunca cierra.
   - Además del cierre automático y alertas operacionales, revisa pausas de almuerzo activas. Entre los minutos 50 y 60 crea una única notificación de retorno por registro de asistencia, solo por Web Push (sin correo). Requiere que el colaborador haya autorizado y mantenga una suscripción push activa.
 
 ## 3. Flujo principal
@@ -208,9 +209,22 @@ Módulo de control de asistencia. Permite a colaboradores marcar entrada/salida,
 
 `attendanceWorkspace.service.js → evaluateRowBreaches` decide los incumplimientos de cada día; la usan los indicadores, la lista y el expediente, así siempre cuadran (2026-12-11).
 - Atraso: entrada después de 09:00 + tolerancia de Puntualidad (`PUNCTUALITY_TOLERANCE_MINUTES`, 6 min: 09:06 a tiempo, 09:07 atraso).
-- El atraso no cuenta si ese día hay justificación de atraso aprobada o permiso aprobado por días, o por horas que empieza hasta 09:06 (`getPermissionLateExemptions`).
+- El atraso no cuenta si ese día hay justificación de atraso aprobada o permiso aprobado por días, o por horas que empieza hasta 09:06 (`getPermissionLateExemptions`). Con permiso por horas la entrada tiene la misma tolerancia sobre el fin del permiso: permiso 09:00–10:00 → entrada hasta 10:06 sin atraso, 10:07 es atraso (2026-12-14). Permiso por días y justificación aprobada eximen todo el día.
 - Almuerzo > 60 min, salida irregular/imprevista y jornada abierta. La jornada de hoy sin salida no cuenta: solo desde el día siguiente.
 - `normalizeDateKey` convierte los `Date` de pg (columnas date) a AAAA-MM-DD.
+
+## Horas por dia calendario (salidas, teletrabajo y horas extra)
+
+Regla (2026-12-11): todo tramo se parte a medianoche (Ecuador) y cada parte cuenta en su dia; nada se repite.
+Ej.: teletrabajo mie 21:00 -> jue 03:00 y jue 20:00 -> vie 05:00 = mie 3 h, jue 7 h, vie 5 h.
+- Horas extra: `buildReportModel` (`splitByDay`) da un registro por dia; lee desde el dia anterior al periodo y recorta a [from, to).
+  Lo usan el informe PDF de horas extras, el PDF/Excel mensual y la pestana "Horas extra" del expediente.
+- Horas oper. / Horas teletrabajo: `attendanceWorkspace.service.js → loadExitSegments` lee attendance_exceptions directo
+  (la fila diaria muestra una sola salida por dia) y devuelve `exit_segments` en el expediente. El teletrabajo
+  (operational_category = teletrabajo) va separado: pestana "Teletrabajo" e indicador "Horas teletrabajo".
+- `operational_elapsed_hours` de la fila diaria sigue siendo la duracion total de esa salida: no sumarlo por dia.
+- Limite 16 h (`MAX_EXIT_SECONDS`, el mismo del informe de horas extra): una salida o teletrabajo de mas de 16 h, o sin regreso,
+  no suma horas (`too_long` / `open` en exit_segments) y se muestra para declarar las horas reales.
 
 ## Reporte de salidas operacionales (Asistencia por expediente)
 - `GET /attendance/workspace/operational-exits?start&end&search` (solo `hasHrDashboardAccess`): lee `attendance_exceptions` directo
@@ -219,3 +233,26 @@ Módulo de control de asistencia. Permite a colaboradores marcar entrada/salida,
   esas muestran una sola salida por dia y requieren marcacion de jornada.
 - UI: boton "Salidas operacionales" en `talento/pages/AsistenciaReportes.jsx` -> modal con una fila por marcacion
   (colaborador, fecha, marcacion, modalidad, ciudad, hora, ubicacion con enlace a Google Maps) y descarga CSV/PDF.
+
+## Excel mensual (desde 2026-12-11)
+Hojas: Como leer, Resumen (columnas numeradas que se suman en orden: 1+2+3=4 extra total; 6..9 por recargo = 4-5; 11 a pagar = 6+7+8+9-10; 12 KPI = 4-10), Horas extra por registro, Salidas por declarar (>16 h o sin regreso), una hoja por colaborador. Horas como número de Excel con formato [h]:mm:ss.
+
+## Salida a permiso y cierre de jornada (2026-12-14)
+- `POST /exception` con tipo `permiso`/`medico`: si el permiso aprobado activo termina a las 18:00 o despues (`permissionEndsWithWorkdayClose`), la jornada se cierra en ese momento (`closeWorkdayAtPermissionExit`: cierra almuerzo abierto, calcula horas/extras) y la salida queda COMPLETED; respuesta con `workday_closed: true`. Si termina antes, la salida queda ACTIVE y el usuario marca su regreso.
+- `POST /permission-exit-finish` (boton anterior) usa el mismo `closeWorkdayAtPermissionExit`.
+- Incumplimientos: una salida `permiso`/`medico` con permiso aprobado ese dia (`time_off_type = 'permiso'`) no es "salida irregular".
+
+## Llegada con permiso al inicio de la jornada (2026-12-14)
+- Con un permiso por horas que empieza a la hora de entrada (09:00), `clock-in` ya no se bloquea por ese permiso (`findStartOfDayPermissionToday` + `allowTimeOffId`): la entrada se marca con la hora real, también durante el permiso.
+- El corte de marcación (09:20) se corre a fin del permiso + 20 min (`getEntryCutoffMinutes`); `/today` lo expone en `late_policy.entryCutoff` / `entryCutoffMinutes` / `startOfDayPermission` y el reloj lo usa.
+- El reloj muestra «Registrar llegada» (antes «Entrada + salida a permiso», que abría una salida a permiso y no servía para quien ya llegó). `permission-entry-start` queda sin uso desde el reloj.
+- Bloqueo por permiso activo dice hasta qué hora: «Tienes permiso aprobado hasta las 10:00. Podrás marcar desde esa hora.»
+- `regularize-entry` acepta `arrivalTime` (HH:MM) y lo antepone al motivo («Hora de llegada indicada: …»).
+- Salida a permiso que termina ≥ 18:00: el botón dice «Salida a permiso y fin de jornada» y pide confirmar.
+- Si marcar la entrada da 5xx, el reloj abre la regularización con la hora del intento.
+
+## "En camino a…" en salidas operacionales (2026-12-14, mig 396)
+- Tras salir de un cliente/destino (ON_SITE, sin visita abierta) el reloj pregunta «¿A dónde vas ahora?»: Otro cliente (selector de clientes en el flujo comercial, texto en los demás), Otra gestión (texto), Almuerzo, Retorno a base (clave interna `oficina`), o «Terminar la salida aquí» (cierre con evidencia de siempre).
+- `POST /attendance/exception/status` acepta `heading_kind` (cliente|gestion|almuerzo|oficina), `heading_label`, `heading_city`. Cliente/gestión exigen destino. Oficina → RETURNING; el resto → ACTIVE. Se guarda en `attendance_exceptions.heading_*` (mig 396 + `ensureOperationalDestinationColumns`), aparte de las consultas de respaldo y sin bloquear la marca.
+- Vale solo en ACTIVE/RETURNING. Se limpia al llegar (`clockInDestino`, entrada a cliente `clockInField`), al iniciar el almuerzo de campo (`clockOutOperationalLunch`) y en cualquier cambio de estado sin destino (`clearExceptionHeading`).
+- Reloj: «En camino a Clínica X» / «al almuerzo» / «Retorno a base» (oficina o casa: fuera de horario muchos vuelven directo a casa); llegada según destino (entrada a cliente, «Llegué», «Llegué: iniciar almuerzo», «Cerrar operación»). Presencia en vivo: `status_key = en_route`, etiqueta y destino/ciudad del tramo. El mapa en vivo (`getLiveMap`) aún no lo muestra.

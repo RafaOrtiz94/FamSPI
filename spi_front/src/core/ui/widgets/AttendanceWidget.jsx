@@ -51,7 +51,6 @@ import {
   requestEntryRegularization,
   requestExitRegularization,
   registerException,
-  startPermissionEntry,
   finishPermissionExit,
   updateExceptionStatus,
   getActiveException,
@@ -70,6 +69,7 @@ import { fetchClients } from "../../api/clientsApi";
 import ECUADOR_LOCATIONS from "../../../data/ecuadorGeography";
 import { formatTimeSafe, toDate } from "../../../shared/utils/dateUtils";
 import { useAuth } from "../../auth/useAuth";
+import { useConfirmDialog } from "../components/ReasonModal";
 import {
   getLocationForAction as getSharedLocation,
   startLocationPrewarm,
@@ -77,6 +77,16 @@ import {
 } from "../../../shared/utils/attendanceLocationCache";
 
 const CATEGORY_ICONS = { operacional: FiBriefcase, teletrabajo: FiHome };
+// "En camino a…" del tramo actual de una salida (mismo texto que el panel de presencia del backend).
+const describeHeading = (kind, label) => {
+  const k = String(kind || "").trim().toLowerCase();
+  if (k === "almuerzo") return "En camino al almuerzo";
+  // Al final del dia unos vuelven a la oficina y otros, fuera de horario, directo a casa.
+  if (k === "oficina") return "Retorno a base";
+  if (k !== "cliente" && k !== "gestion") return null;
+  const name = String(label || "").trim();
+  return name ? `En camino a ${name}` : k === "cliente" ? "En camino a otro cliente" : "En camino a otra gestión";
+};
 const VISIT_TYPE_ICONS = { cronograma: FiCalendar, cliente: FiBriefcase, prospecto: FiUserPlus, otra: FiMapPin };
 
 const LIVE_PRESENCE_CARD_PAGE_SIZE = 4;
@@ -385,6 +395,7 @@ const AttendanceWidget = () => {
   const [, setCachedLocationAccuracy] = useState(null);
   const [, setLocationTimestamp] = useState(null);
   const [widgetModalOpen, setWidgetModalOpen] = useState(false);
+  const [confirm, confirmDialog] = useConfirmDialog();
   const [livePresence, setLivePresence] = useState([]);
   const [selectedPresenceCity, setSelectedPresenceCity] = useState("");
   const [presenceOpen, setPresenceOpen] = useState(false);
@@ -397,6 +408,9 @@ const AttendanceWidget = () => {
   const [lateJustificationSubmitting, setLateJustificationSubmitting] = useState(false);
   const [entryRegularizationOpen, setEntryRegularizationOpen] = useState(false);
   const [entryRegularizationReason, setEntryRegularizationReason] = useState("");
+  const [entryRegularizationCause, setEntryRegularizationCause] = useState("late");
+  const [entryRegularizationArrival, setEntryRegularizationArrival] = useState("");
+  const nowHHMM = () => new Date().toLocaleTimeString("es-EC", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "America/Guayaquil" });
   const [entryRegularizationLoading, setEntryRegularizationLoading] = useState(false);
   const [entryRegularizationSent, setEntryRegularizationSent] = useState(false);
   const [exitRegularization, setExitRegularization] = useState(null); // { date, exitTime, reason }
@@ -415,7 +429,9 @@ const AttendanceWidget = () => {
   const [visitOutcomeOpen, setVisitOutcomeOpen] = useState(false);
   const [visitOutcome, setVisitOutcome] = useState(emptyOutcome);
   const [visitOutcomeError, setVisitOutcomeError] = useState("");
-  const [destinationExitMode, setDestinationExitMode] = useState("continue_operation");
+  // Tras salir de un cliente/destino: a donde va (cliente, gestion, almuerzo, oficina) o "fin" (cerrar aqui).
+  const [nextHeading, setNextHeading] = useState(null);
+  const [nextHeadingLabel, setNextHeadingLabel] = useState("");
   const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
   const doClockOutRef = useRef(null);
   const [scheduledLeadsToday, setScheduledLeadsToday] = useState([]);
@@ -808,11 +824,25 @@ const AttendanceWidget = () => {
           return;
         }
       }
+      if (options?.syncTarget === "entry" && offerEntryRegularizationOnServerError(err, "la entrada")) return;
       const info = getAttendanceErrorInfo(err, "Error registrando asistencia", "error");
       showToast(info.message, info.type);
     } finally {
       setLoading(false);
     }
+  };
+
+  // Si marcar la entrada falla por un error del sistema (5xx), la persona no queda bloqueada:
+  // se abre la solicitud de regularización con la hora del intento para Talento Humano.
+  const offerEntryRegularizationOnServerError = (err, accion) => {
+    if (Number(err?.response?.status || 0) < 500) return false;
+    const hora = nowHHMM();
+    setEntryRegularizationCause("error");
+    setEntryRegularizationArrival(hora);
+    setEntryRegularizationReason(`El sistema dio un error al marcar ${accion} a las ${hora}. Pido registrar mi entrada a esa hora.`);
+    setEntryRegularizationOpen(true);
+    showToast("No se pudo marcar por un error del sistema. Envía la solicitud a Talento Humano con la hora de tu intento.", "error");
+    return true;
   };
 
   /**
@@ -873,6 +903,15 @@ const AttendanceWidget = () => {
       showToast("No tienes un permiso activo para marcar.", "warning");
       return;
     }
+    // Un permiso hasta las 18:00 o despues cierra la jornada al salir: que la persona lo sepa antes.
+    if (permissionEndsWithWorkdayClose(attendance?.active_time_off)) {
+      const ok = await confirm({
+        title: "Salida a permiso y fin de jornada",
+        description: `Tu permiso dura hasta las ${formatTimeSafe(attendance?.active_time_off?.fecha_fin_hora, "HH:mm")}, así que al salir tu jornada de hoy quedará cerrada. No tendrás que volver a marcar.`,
+        confirmLabel: "Salir y cerrar jornada",
+      });
+      if (!ok) return;
+    }
 
     setLoading(true);
     let actionLocation = null;
@@ -881,33 +920,18 @@ const AttendanceWidget = () => {
       const res = await registerException(preset.type, preset.description, actionLocation, { isJustified: true });
       if (res?.ok) {
         await ensureSyncExceptionTargetLocation("start", actionLocation);
-        showToast(`Salida a permiso registrada a las ${formatTimeSafe(new Date(), "HH:mm")}.`, "success");
+        showToast(
+          res?.workday_closed
+            ? `Salida a permiso registrada a las ${formatTimeSafe(new Date(), "HH:mm")}. Tu permiso dura hasta el cierre: la jornada quedó cerrada.`
+            : `Salida a permiso registrada a las ${formatTimeSafe(new Date(), "HH:mm")}.`,
+          "success",
+        );
         await refreshAll();
       } else {
         showToast("No se pudo registrar la salida a permiso.", "error");
       }
     } catch (err) {
       const info = getAttendanceErrorInfo(err, "Error registrando salida a permiso", "error");
-      showToast(info.message, info.type);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleStartPermissionWithEntry = async () => {
-    setLoading(true);
-    let actionLocation = null;
-    try {
-      actionLocation = await getLocationForAction();
-      const res = await startPermissionEntry(actionLocation);
-      if (res?.ok) {
-        showToast("Entrada y salida a permiso registradas.", "success");
-        await refreshAll();
-      } else {
-        showToast("No se pudo registrar la entrada y salida a permiso.", "error");
-      }
-    } catch (err) {
-      const info = getAttendanceErrorInfo(err, "Error registrando entrada y salida a permiso", "error");
       showToast(info.message, info.type);
     } finally {
       setLoading(false);
@@ -1042,8 +1066,10 @@ const AttendanceWidget = () => {
   };
 
   const renderRegisteredVisitSummary = ({ title = "Destino y visita a cliente", stepLabel = "Registrado", allowCityFix = false } = {}) => {
+    const headingIsClient = String(activeException?.heading_kind || "").toLowerCase() === "cliente";
     const destinationLabel = String(
-      activeException?.operational_destination_label
+      (headingIsClient ? activeException?.heading_label : null)
+      || activeException?.operational_destination_label
       || selectedAgendaClient?.name
       || fieldUnplannedClient?.name
       || fieldProspectName
@@ -1522,7 +1548,8 @@ const AttendanceWidget = () => {
     setFieldProspectName("");
     setFieldLeadId("");
     setFieldVisitNotes("");
-    setDestinationExitMode("continue_operation");
+    setNextHeading(null);
+    setNextHeadingLabel("");
   }, []);
 
   const openOperationalModal = useCallback((phase) => {
@@ -1854,40 +1881,46 @@ const AttendanceWidget = () => {
     }
   };
 
-  const handleSalidaDestino = async () => {
+  // Sale del destino declarando a donde va: queda "En camino a…" hasta marcar la llegada.
+  const handleHeadingDeparture = async ({ kind, label = "", city = "" }) => {
     if (!isFieldOperationFlow) {
       showToast("No tienes una salida operacional activa.", "warning");
       return;
     }
-    if (destinationExitMode === "end_jornada") {
+    if (kind === "fin") {
       setTripClosureReason(String(fieldVisitNotes || "").trim());
       openOperationalModal("close");
+      return;
+    }
+    const cleanLabel = String(label || "").trim();
+    if ((kind === "cliente" || kind === "gestion") && !cleanLabel) {
+      showToast(kind === "cliente" ? "Elige el cliente al que vas." : "Escribe a dónde vas.", "warning");
       return;
     }
     setFieldVisitSubmitting(true);
     let actionLocation = null;
     try {
       actionLocation = await getLocationForAction();
-      const res = await updateExceptionStatus("ACTIVE", actionLocation);
+      const res = await updateExceptionStatus(kind === "oficina" ? "RETURNING" : "ACTIVE", actionLocation, {
+        heading_kind: kind,
+        heading_label: cleanLabel || undefined,
+        heading_city: String(city || "").trim() || undefined,
+      });
       if (res?.ok) {
         if (res.queued) {
           showToast(res.message || "Sin conexión: se guardó y se enviará automáticamente.", "warning");
           return;
         }
         await ensureSyncExceptionTargetLocation("departure", actionLocation);
-        showToast("Salida del destino registrada. Puedes continuar con otra gestión.", "success");
+        showToast(`${describeHeading(kind, cleanLabel)}. Marca la llegada cuando estés allí.`, "success");
+        setNextHeading(null);
+        setNextHeadingLabel("");
         await refreshAll();
       } else {
-        showToast("No se pudo registrar la salida del destino.", "error");
+        showToast("No se pudo registrar la salida.", "error");
       }
     } catch (err) {
-      const recovered = await resolveExceptionConflict("departure", actionLocation || cachedLocation || null);
-      if (recovered) {
-        showToast("La salida del destino ya existia. Estado operativo sincronizado.", "warning");
-        await refreshAll();
-        return;
-      }
-      const info = getAttendanceErrorInfo(err, "Error registrando salida del destino", "error");
+      const info = getAttendanceErrorInfo(err, "Error registrando la salida", "error");
       showToast(info.message, info.type);
     } finally {
       setFieldVisitSubmitting(false);
@@ -2028,7 +2061,7 @@ const AttendanceWidget = () => {
     }
     setEntryRegularizationLoading(true);
     try {
-      const res = await requestEntryRegularization({ reason: normalizedReason });
+      const res = await requestEntryRegularization({ reason: normalizedReason, arrivalTime: entryRegularizationArrival || undefined });
       if (res?.ok) {
         showToast("Solicitud enviada a Talento Humano.", "success");
         setEntryRegularizationOpen(false);
@@ -2119,6 +2152,8 @@ const AttendanceWidget = () => {
 
   const progress = calculateProgress();
   const latePolicy = attendance?.late_policy || null;
+  // El corte de 09:20 se corre si hay permiso al inicio de la jornada (fin del permiso + 20 min, lo calcula el backend).
+  const entryCutoffMinutes = Number(latePolicy?.entryCutoffMinutes) || ENTRY_MARK_CUTOFF_MINUTES;
   const shouldPromptLateJustification = Boolean(latePolicy?.justification?.canJustify);
 
   const livePresenceGroups = useMemo(() => {
@@ -2438,7 +2473,7 @@ const AttendanceWidget = () => {
         return {
           icon,
           badgeText: "Salida operacional",
-          statusText: "Salida operacional: cerrando",
+          statusText: String(activeException?.heading_kind || "").toLowerCase() === "oficina" ? "Retorno a base" : "Salida operacional: cerrando",
           actionLabel: "Cerrar operación",
           actionDetail: "Cuando llegues al lugar donde terminas la gestión, marca el cierre de la operación.",
         };
@@ -2452,12 +2487,16 @@ const AttendanceWidget = () => {
           actionDetail: "Registra la salida cuando termines la gestión en el destino.",
         };
       }
+      const headingKindNow = String(activeException?.heading_kind || "").toLowerCase();
+      const headingNow = describeHeading(headingKindNow, activeException?.heading_label);
       return {
         icon,
         badgeText: "Salida operacional",
-        statusText: "Salida operacional: en camino",
-        actionLabel: "Llegada a destino",
-        actionDetail: "Confirma la llegada cuando completes el traslado.",
+        statusText: headingNow || "Salida operacional: en camino",
+        actionLabel: headingKindNow === "almuerzo" ? "Iniciar almuerzo" : "Llegada a destino",
+        actionDetail: headingKindNow === "almuerzo"
+          ? "Al llegar, marca el inicio del almuerzo."
+          : "Confirma la llegada cuando completes el traslado.",
       };
     }
 
@@ -2478,8 +2517,8 @@ const AttendanceWidget = () => {
         icon: <FiTrendingUp className="text-sky-500" />,
         badgeText: "Permiso activo al iniciar jornada",
         statusText: "Permiso activo al iniciar jornada",
-        actionLabel: "Entrada + salida a permiso",
-        actionDetail: "Tu permiso coincide con el inicio de jornada. Esta acción registra ambas marcaciones.",
+        actionLabel: "Registrar llegada",
+        actionDetail: `Tu permiso es hasta las ${formatTimeSafe(activeTimeOff?.fecha_fin_hora, "HH:mm")}. Marca tu llegada cuando estés en la oficina (puedes hacerlo hasta las ${latePolicy?.entryCutoff || "09:20"}).`,
       };
     }
 
@@ -2553,6 +2592,10 @@ const AttendanceWidget = () => {
       actionDetail: "Tu siguiente paso operativo es registrar la salida a almuerzo.",
     };
   }, [
+    activeException?.heading_kind,
+    activeException?.heading_label,
+    activeTimeOff?.fecha_fin_hora,
+    latePolicy?.entryCutoff,
     attendance?.entry_time,
     attendance?.exit_time,
     attendance?.lunch_end_time,
@@ -2965,22 +3008,40 @@ const AttendanceWidget = () => {
         (fieldVisitType === "prospecto" && !fieldProspectName.trim()) ||
         !currentVisitCity;
 
+      // Tramo declarado al salir del destino anterior ("En camino a…"); sin el, es el primer tramo.
+      const activeHeadingKind = String(activeException?.heading_kind || "").toLowerCase();
+      const activeHeadingText = describeHeading(activeHeadingKind, activeException?.heading_label);
+      const goesToClientWithVisit = activeOperationRequiresClientVisitFlow && (!activeHeadingKind || activeHeadingKind === "cliente");
+      const clientPickerEmpty = !fieldClientId && !fieldUnplannedClient?.id && !String(fieldProspectName || "").trim();
       return (
         <div className="space-y-5">
           {renderStageHeading({
-            icon: FiNavigation,
+            icon: activeHeadingKind === "almuerzo" ? FiCoffee : FiNavigation,
             illustrationTone: "sky",
             accents: [FiMapPin, FiTruck],
-            title: "En camino al destino",
-            subtitle: activeOperationRequiresClientVisitFlow
-              ? "Al llegar, registra en una sola acción la llegada y la entrada al cliente."
-              : "Registra la llegada cuando completes el traslado.",
+            title: activeHeadingText || "En camino al destino",
+            subtitle: activeHeadingKind === "almuerzo"
+              ? "Al llegar, marca el inicio del almuerzo. El traslado no cuenta como almuerzo."
+              : goesToClientWithVisit
+                ? "Al llegar, registra en una sola acción la llegada y la entrada al cliente."
+                : "Registra la llegada cuando completes el traslado.",
             meta: tripTypeLabel,
           })}
           {renderTripSteps(tripSteps.slice(0, 2))}
-            {activeOperationRequiresClientVisitFlow ? (
+            {activeHeadingKind === "almuerzo" ? (
+              <Button
+                variant="primary"
+                onClick={() => handleOperationalLunchMark("out")}
+                disabled={fieldVisitSubmitting}
+                className={ACTION_BTN_BASE_CLASS}
+              >
+                {fieldVisitSubmitting ? "Registrando..." : "Llegué: iniciar almuerzo"}
+              </Button>
+            ) : goesToClientWithVisit ? (
               <>
-                {renderRegisteredVisitSummary({ title: "Destino y visita a cliente", stepLabel: "Registrado", allowCityFix: true })}
+                {activeHeadingKind === "cliente" && clientPickerEmpty
+                  ? renderClientPickerSection({ title: "Confirma el cliente", stepLabel: null, allowCronogramCitySelection: true, showObservations: false })
+                  : renderRegisteredVisitSummary({ title: "Destino y visita a cliente", stepLabel: "Registrado", allowCityFix: true })}
                 <Button
                   variant="primary"
                   onClick={handleLlegadaDestinoConVisita}
@@ -2998,10 +3059,21 @@ const AttendanceWidget = () => {
                   disabled={fieldVisitSubmitting}
                   className={ACTION_BTN_BASE_CLASS}
                 >
-                  {fieldVisitSubmitting ? "Registrando..." : "Llegada a destino"}
+                  {fieldVisitSubmitting ? "Registrando..." : activeHeadingKind ? "Llegué" : "Llegada a destino"}
                 </Button>
               </>
             )}
+            {/* Sin esto, en "En camino" solo habia botones de llegada: quien ya no iba a
+                ningun cliente (p. ej. tras almorzar, que borra el tramo) no podia cerrar
+                la salida sin inventar una visita. Caso 2026-12-18, salida #956. */}
+            <button
+              type="button"
+              onClick={() => handleHeadingDeparture({ kind: "fin" })}
+              disabled={fieldVisitSubmitting}
+              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+            >
+              <FiFlag size={14} aria-hidden="true" /> Ya terminé: cerrar la salida
+            </button>
             {renderOperationalLunchCard()}
         </div>
       );
@@ -3037,6 +3109,82 @@ const AttendanceWidget = () => {
                 ? "Elige la ciudad de la visita."
                 : "";
 
+
+      // Tras salir del cliente/destino: a donde va ahora. Queda "En camino a…" hasta marcar la llegada.
+      const headingKind = nextHeading || (activeOperationRequiresClientVisitFlow ? "cliente" : "gestion");
+      const pickedClientName = String(selectedAgendaClient?.name || fieldUnplannedClient?.name || fieldProspectName || "").trim();
+      const usesClientPicker = headingKind === "cliente" && activeOperationRequiresClientVisitFlow;
+      const headingLabel = usesClientPicker ? pickedClientName : nextHeadingLabel;
+      const departureDisabled = fieldVisitSubmitting
+        || ((headingKind === "cliente" || headingKind === "gestion") && !String(headingLabel || "").trim());
+      const departureLabel = headingKind === "fin"
+        ? "Terminar la salida aquí"
+        : (() => {
+          const text = describeHeading(headingKind, headingLabel) || "";
+          return `Salir · ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
+        })();
+      const renderNextHeadingChooser = () => (
+        <>
+          <div className="space-y-2">
+            <p className="text-sm font-semibold text-slate-900">¿A dónde vas ahora?</p>
+            <div className="grid grid-cols-2 gap-2">
+              <ChoiceCard icon={FiUserPlus} active={headingKind === "cliente"} title="Otro cliente" helper="Visitas a otro cliente." onClick={() => setNextHeading("cliente")} />
+              <ChoiceCard icon={FiNavigation} active={headingKind === "gestion"} title="Otra gestión" helper="Banco, proveedor, trámite." onClick={() => setNextHeading("gestion")} />
+              <ChoiceCard icon={FiCoffee} active={headingKind === "almuerzo"} title="Almuerzo" helper="Al llegar marcas el inicio." onClick={() => setNextHeading("almuerzo")} />
+              <ChoiceCard icon={FiHome} active={headingKind === "oficina"} title="Retorno a base" helper="Oficina o casa; al llegar cierras la salida." onClick={() => setNextHeading("oficina")} />
+            </div>
+            <button
+              type="button"
+              onClick={() => setNextHeading(headingKind === "fin" ? null : "fin")}
+              className={`flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border px-3 text-sm font-semibold ${headingKind === "fin" ? "border-blue-300 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}
+            >
+              <FiFlag size={14} aria-hidden="true" /> Terminar la salida aquí
+            </button>
+          </div>
+          {usesClientPicker
+            ? renderClientPickerSection({ title: "¿A qué cliente vas?", stepLabel: null, allowCronogramCitySelection: true, showObservations: false })
+            : (headingKind === "cliente" || headingKind === "gestion") ? (
+              <div>
+                <label htmlFor="next-heading-label" className="mb-2 block text-sm font-semibold text-slate-800">
+                  {headingKind === "cliente" ? "¿A qué cliente vas?" : "¿A dónde vas?"}
+                </label>
+                <input
+                  id="next-heading-label"
+                  className={CONTROL_INPUT_CLASS}
+                  value={nextHeadingLabel}
+                  maxLength={200}
+                  placeholder={headingKind === "cliente" ? "Nombre del cliente" : "Ej.: Banco Pichincha, proveedor, SRI"}
+                  onChange={(e) => setNextHeadingLabel(e.target.value)}
+                />
+              </div>
+            ) : null}
+          {renderStickyAction(
+            <>
+              <Button
+                variant="primary"
+                onClick={() => handleHeadingDeparture({ kind: headingKind, label: headingLabel, city: usesClientPicker ? currentVisitCity : "" })}
+                disabled={departureDisabled}
+                className={ACTION_BTN_BASE_CLASS}
+              >
+                {fieldVisitSubmitting ? "Registrando..." : departureLabel}
+              </Button>
+              {usesClientPicker ? (
+                <button
+                  type="button"
+                  onClick={() => handleFieldVisitMark("entry")}
+                  disabled={clientEntryDisabled}
+                  className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                >
+                  Ya estoy en el cliente: registrar entrada
+                </button>
+              ) : null}
+              {usesClientPicker && clientEntryMissing ? (
+                <p className="text-center text-xs text-slate-600" role="status">Para continuar: {clientEntryMissing.charAt(0).toLowerCase() + clientEntryMissing.slice(1)}</p>
+              ) : null}
+            </>,
+          )}
+        </>
+      );
       return (
         <div className="space-y-5">
           {renderStageHeading({
@@ -3078,97 +3226,10 @@ const AttendanceWidget = () => {
                   </Button>
                 </>
               ) : (
-                <>
-                  {/* Eleccion explicita como dos tarjetas, no un select secundario
-                      escondido -- la salida del cliente ya no decide nada por su
-                      cuenta, esta es la unica pantalla donde se elige que sigue. */}
-                  <div className="space-y-2">
-                    <p className="text-sm font-semibold text-slate-900">¿Qué sigue?</p>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      <ChoiceCard
-                        icon={FiUserPlus}
-                        active={destinationExitMode === "continue_operation"}
-                        title="Entrar a otro cliente"
-                        helper="Sigues la salida con otra visita."
-                        onClick={() => setDestinationExitMode("continue_operation")}
-                      />
-                      <ChoiceCard
-                        icon={FiFlag}
-                        active={destinationExitMode === "end_jornada"}
-                        title="Terminar operaciones"
-                        helper="Cierras la salida desde aquí."
-                        onClick={() => setDestinationExitMode("end_jornada")}
-                      />
-                    </div>
-                  </div>
-
-                  {destinationExitMode === "continue_operation" ? (
-                    <>
-                      <div className="space-y-3">
-                      {renderClientPickerSection({ title: "Siguiente visita", stepLabel: null, allowCronogramCitySelection: true, showObservations: false })}
-                      {renderStickyAction(
-                        <>
-                          <Button
-                            variant="primary"
-                            onClick={() => handleFieldVisitMark("entry")}
-                            disabled={clientEntryDisabled}
-                            className={ACTION_BTN_BASE_CLASS}
-                          >
-                            {fieldVisitSubmitting ? "Registrando..." : "Entrada a cliente"}
-                          </Button>
-                          {clientEntryMissing ? (
-                            <p className="text-center text-xs text-slate-600" role="status">Para continuar: {clientEntryMissing.charAt(0).toLowerCase() + clientEntryMissing.slice(1)}</p>
-                          ) : null}
-                        </>,
-                      )}
-                      </div>
-                    </>
-                  ) : (
-                    <Button
-                      variant="primary"
-                      onClick={handleSalidaDestino}
-                      disabled={fieldVisitSubmitting}
-                      className={ACTION_BTN_BASE_CLASS}
-                    >
-                      {fieldVisitSubmitting ? "Registrando..." : "Terminar operación"}
-                    </Button>
-                  )}
-                </>
+                renderNextHeadingChooser()
               )
             ) : (
-              <>
-                <div className="space-y-2">
-                  <p className="text-sm font-semibold text-slate-900">¿Qué sigue?</p>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    <ChoiceCard
-                      icon={FiNavigation}
-                      active={destinationExitMode === "continue_operation"}
-                      title="Seguir a otro destino"
-                      helper="La salida continúa en otro lugar."
-                      onClick={() => setDestinationExitMode("continue_operation")}
-                    />
-                    <ChoiceCard
-                      icon={FiFlag}
-                      active={destinationExitMode === "end_jornada"}
-                      title="Terminar operaciones"
-                      helper="Cierras la salida desde aquí."
-                      onClick={() => setDestinationExitMode("end_jornada")}
-                    />
-                  </div>
-                </div>
-                <Button
-                  variant="primary"
-                  onClick={handleSalidaDestino}
-                  disabled={fieldVisitSubmitting}
-                  className={ACTION_BTN_BASE_CLASS}
-                >
-                  {fieldVisitSubmitting
-                    ? "Registrando..."
-                    : destinationExitMode === "continue_operation"
-                      ? "Salida del destino y continuar"
-                      : "Terminar operación"}
-                </Button>
-              </>
+              renderNextHeadingChooser()
             )}
             {renderOperationalLunchCard()}
         </div>
@@ -3182,8 +3243,8 @@ const AttendanceWidget = () => {
             icon: FiCornerDownLeft,
             illustrationTone: "sky",
             accents: [FiHome, FiClock],
-            title: "De regreso",
-            subtitle: "Cuando llegues al lugar donde terminas la gestión, cierra la operación.",
+            title: String(activeException?.heading_kind || "").toLowerCase() === "oficina" ? "Retorno a base" : "De regreso",
+            subtitle: "Cuando llegues a la oficina o a tu casa, cierra la salida.",
             meta: elapsedHours > 0 ? `${formatElapsedHours(elapsedHours)} en total` : null,
           })}
           {renderTripSteps(tripSteps)}
@@ -3226,7 +3287,7 @@ const AttendanceWidget = () => {
   // Estado visual unico (icono + tono) para el boton flotante y la cabecera del widget.
   // Refleja lo que la persona esta haciendo ahora, incluidas salidas, teletrabajo y permisos.
   const entryBlockedNow = !attendance?.entry_time && !attendance?.lunch_start_time && !attendance?.exit_time
-    && getEcuadorEntryMinutes(currentTime) >= ENTRY_MARK_CUTOFF_MINUTES;
+    && getEcuadorEntryMinutes(currentTime) >= entryCutoffMinutes;
   const launcherVisual = (() => {
     const v = (Icon, color, tone, accents, extra = {}) => ({
       Icon,
@@ -3275,7 +3336,9 @@ const AttendanceWidget = () => {
   })();
   const [launcherHintDismissed, setLauncherHintDismissed] = useState("");
   const launcherHintKey = `${launcherMode}-${getLocalDateKey(currentTime)}`;
-  const showLauncherHint = Boolean(launcherVisual.attention) && launcherHintDismissed !== launcherHintKey;
+  // La siguiente marca queda visible junto al boton (en el celular no hay tooltip) hasta que se abre el reloj.
+  const launcherHasNextStep = Boolean(primaryStepInfo?.actionLabel) && primaryStepInfo.actionLabel !== "Sin acciones pendientes";
+  const showLauncherHint = (Boolean(launcherVisual.attention) || launcherHasNextStep) && launcherHintDismissed !== launcherHintKey;
 
   const renderWidgetContent = () => {
     const isOnLunch = attendance?.lunch_start_time && !attendance?.lunch_end_time;
@@ -3292,7 +3355,7 @@ const AttendanceWidget = () => {
     const hasEntry = !!attendance?.entry_time;
     const hasRecordedFlow = hasEntry || Boolean(attendance?.lunch_start_time) || Boolean(attendance?.lunch_end_time);
     const ecCurrentMins = getEcuadorEntryMinutes(currentTime);
-    const isEntryCutoffPassed = !hasRecordedFlow && !isDayComplete && ecCurrentMins >= ENTRY_MARK_CUTOFF_MINUTES;
+    const isEntryCutoffPassed = !hasRecordedFlow && !isDayComplete && ecCurrentMins >= entryCutoffMinutes;
     const workedMinutes = (() => {
       if (!hasEntry || isDayComplete) return 0;
       let minutes = getElapsedMinutes(attendance.entry_time, currentTime);
@@ -3356,7 +3419,7 @@ const AttendanceWidget = () => {
       : locationLoading
         ? "Obteniendo ubicación..."
         : permissionNeedsEntryStart
-          ? "Entrada + salida a permiso"
+          ? "Registrar llegada"
         : isEntryCutoffPassed
           ? "Salida al almuerzo"
           : isOnLunch
@@ -3392,12 +3455,12 @@ const AttendanceWidget = () => {
 
     const handlePrimaryAction = isEntryCutoffPassed
       ? permissionNeedsEntryStart
-        ? handleStartPermissionWithEntry
+        ? () => handle(clockIn, "Llegada registrada", false, { syncTarget: "entry" })
         : () => handle(clockOutLunch, "Buen provecho", false, { syncTarget: "lunch_start" })
       : isOnLunch
         ? () => handle(clockInLunch, "Regresaste del almuerzo", false, { syncTarget: "lunch_end" })
         : permissionNeedsEntryStart
-          ? handleStartPermissionWithEntry
+          ? () => handle(clockIn, "Llegada registrada", false, { syncTarget: "entry" })
         : attendance?.lunch_end_time
           ? () => setExitConfirmOpen(true)
           : !hasEntry
@@ -3587,7 +3650,9 @@ const AttendanceWidget = () => {
                     {loading ? "Registrando..." : (
                       activeTimeOff?.is_upcoming
                         ? `Salida al permiso · ${formatTimeSafe(activeTimeOff.fecha_inicio_hora, "HH:mm")}`
-                        : (activeTimeOffPreset?.actionLabel || "Salida al permiso")
+                        : permissionEndsWithWorkdayClose(activeTimeOff)
+                          ? "Salida a permiso y fin de jornada"
+                          : (activeTimeOffPreset?.actionLabel || "Salida al permiso")
                     )}
                   </button>
                 )}
@@ -3655,7 +3720,7 @@ const AttendanceWidget = () => {
                 <div className="mt-2">
                   <button
                     type="button"
-                    onClick={() => setEntryRegularizationOpen(true)}
+                    onClick={() => { setEntryRegularizationCause("late"); setEntryRegularizationArrival(nowHHMM()); setEntryRegularizationOpen(true); }}
                     className="min-h-[48px] rounded-xl border border-amber-300 bg-white px-4 py-2 text-sm font-semibold text-amber-800 hover:bg-amber-50 active:scale-[0.98] [touch-action:manipulation]"
                   >
                     Solicitar regularización
@@ -3861,6 +3926,7 @@ const AttendanceWidget = () => {
                 className="absolute right-full top-1/2 mr-2 min-h-[40px] w-max max-w-[11rem] -translate-y-1/2 rounded-full border border-slate-200 bg-white px-3.5 py-2 text-left text-sm font-semibold leading-tight text-slate-800 shadow-lg shadow-slate-900/10"
                 style={{ touchAction: "manipulation" }}
               >
+                <span className="block text-xs font-medium text-slate-600">Sigue</span>
                 {primaryStepInfo.actionLabel}
               </motion.button>
             ) : null}
@@ -4258,9 +4324,23 @@ const AttendanceWidget = () => {
         <div className="space-y-4">
           <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-3">
             <p className="text-sm text-amber-900">
-              El plazo para marcar entrada (09:20) ya paso. Talento Humano recibira tu solicitud
-              y regularizara la entrada de hoy en el sistema.
+              {entryRegularizationCause === "error"
+                ? "El sistema no pudo registrar tu marca. Talento Humano recibirá tu solicitud con la hora de tu intento y regularizará la entrada de hoy."
+                : "El plazo para marcar entrada (09:20) ya pasó. Talento Humano recibirá tu solicitud y regularizará la entrada de hoy en el sistema."}
             </p>
+          </div>
+          <div>
+            <label htmlFor="entry-regularization-arrival" className="mb-2 block text-sm font-semibold text-slate-800">
+              Hora en que llegaste
+            </label>
+            <input
+              id="entry-regularization-arrival"
+              type="time"
+              className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-3 text-base text-slate-900 focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-100"
+              value={entryRegularizationArrival}
+              onChange={(e) => setEntryRegularizationArrival(e.target.value)}
+            />
+            <p className="mt-1 text-xs text-slate-600">Talento Humano registrará tu entrada con esta hora.</p>
           </div>
           <div>
             <label className="mb-2 block text-sm font-semibold text-slate-800">
@@ -4386,6 +4466,8 @@ const AttendanceWidget = () => {
           </div>
         </div>
       </Modal>
+      {/* Al final: misma capa que el modal del reloj, debe quedar encima. */}
+      {confirmDialog}
     </>
   );
 };

@@ -164,6 +164,9 @@ describe("process-notes service", () => {
     const sentArgs = mockSendMail.mock.calls[0][0];
     expect(sentArgs.to).toEqual(["cliente@externo.com", "otro@fam-project.com"]);
     expect(sentArgs.attachments).toHaveLength(1);
+    // Sale de la cuenta del autor: queda en sus Enviados de Gmail.
+    expect(sentArgs.from).toBe("autor@fam-project.com");
+    expect(sentArgs.delegatedUser).toBe("autor@fam-project.com");
 
     expect(emailNote.note_type).toBe("email");
     expect(emailNote.email_meta.to).toEqual(["cliente@externo.com", "otro@fam-project.com"]);

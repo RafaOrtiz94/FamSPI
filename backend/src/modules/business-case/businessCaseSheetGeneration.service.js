@@ -1763,6 +1763,13 @@ async function syncGeneralDataToSheet(businessCaseId, { backup = false } = {}) {
   const fields = Object.fromEntries(
     Object.entries(buildGeneralDataFields(bcRow)).map(([fieldKey, value]) => [fieldKey, hasValue(value) ? value : ""]),
   );
+  // Determinacion efectiva sale del objeto de contrato (ver bcDeliveries.service). Sin objeto de
+  // contrato no se toca la celda: vale lo que se guardo en Requerimiento.
+  const metadata = toObject(bcRow?.modern_bc_metadata);
+  const contractType = String(
+    pickFirst(toObject(metadata.general_data).contract_object_type, metadata.contract_object_type) || "",
+  ).trim().toUpperCase();
+  if (contractType) fields.DeterminacionEfectiva = contractType === "DETERMINACION EFECTIVA" ? "Si" : "No";
   const result = await syncGeneralFieldsToGoogleSheet({ sheetId, fields, backup });
   return { synced: true, ...result };
 }

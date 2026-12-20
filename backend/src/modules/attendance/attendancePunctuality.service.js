@@ -1,4 +1,5 @@
 const db = require("../../config/db");
+const { getHolidaysForYear } = require("../security/security.holidays.ec");
 
 const PUNCTUALITY_BASE_MINUTES = 9 * 60;
 const PUNCTUALITY_EARLY_WINDOW_MINUTES = 10;
@@ -196,6 +197,12 @@ async function getMonthlyPunctualitySummary(currentUserId) {
   for (const row of rows) {
     const userId = Number(row.user_id);
     if (shouldExcludeFromPunctualityRanking(row.email)) {
+      continue;
+    }
+    // Un feriado (incluidos los decretados, como el 20/11/2026) no es dia habil: no cuenta para puntualidad.
+    const rowDate = row.date instanceof Date ? row.date : new Date(`${String(row.date).slice(0, 10)}T00:00:00`);
+    const rowKey = `${rowDate.getFullYear()}-${String(rowDate.getMonth() + 1).padStart(2, "0")}-${String(rowDate.getDate()).padStart(2, "0")}`;
+    if (getHolidaysForYear(rowDate.getFullYear()).includes(rowKey)) {
       continue;
     }
     if (!grouped.has(userId)) {

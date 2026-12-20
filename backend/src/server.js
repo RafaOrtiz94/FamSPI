@@ -45,6 +45,8 @@ const { startSignatureWorkflowExpiryJob } = require("./jobs/signatureWorkflowExp
 const { startTrainingSignatureReminderJob } = require("./jobs/trainingSignatureReminderScheduler");
 const { startScheduleVisitCompletionReminderJob } = require("./jobs/scheduleVisitCompletionReminderScheduler");
 const { startConsumableRemindersJob } = require("./jobs/consumableRemindersScheduler");
+const { startSupportTicketSlaAlertsJob } = require("./jobs/supportTicketSlaAlertsScheduler");
+const { startSgdDeadlinesJob } = require("./jobs/sgdDeadlinesScheduler");
 const { startKickoffScheduler } = require("./modules/kickoff/kickoff.scheduler");
 const { startOffHoursCoordinator } = require("./jobs/offHoursCoordinator");
 
@@ -99,6 +101,8 @@ const server = app.listen(PORT, "0.0.0.0", async () => {
       { name: "training_signature_reminder", fn: startTrainingSignatureReminderJob },
       { name: "schedule_visit_completion_reminder", fn: startScheduleVisitCompletionReminderJob },
       { name: "consumable_reminders", fn: startConsumableRemindersJob },
+      { name: "support_ticket_sla_alerts", fn: startSupportTicketSlaAlertsJob },
+      { name: "sgd_deadlines", fn: startSgdDeadlinesJob },
       { name: "kickoff_autostart_overdue", fn: startKickoffScheduler },
     ];
 

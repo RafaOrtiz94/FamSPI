@@ -125,7 +125,9 @@ describe("tipo de dia y valor (Codigo del Trabajo art. 55)", () => {
       exceptions: [{ day: "2026-11-28", start_time: "2026-11-28T10:00:00-05:00", return_time: "2026-11-28T13:00:00-05:00" }], // sabado: 3 h E100
     });
     expect(model.totals.byRate).toEqual({ S50: 8 * 3600, S100: 3600, E100: 3 * 3600, F100: 4 * 3600 });
-    expect(model.rows.find((r) => r.key === "2026-11-10").rate).toBe("S50 + S100");
+    // Lo que pasa de medianoche va al dia siguiente: martes 6 h S50, miercoles 1 h S100.
+    expect(model.rows.find((r) => r.key === "2026-11-10").rate).toBe("S50");
+    expect(model.rows.find((r) => r.key === "2026-11-11")).toMatchObject({ rate: "S100", extraSeconds: 3600, entry: "00:00", exit: "01:00", continued: true });
 
     const value = valueOvertime(model.totals, 1200);
     expect(value.hourly).toBe(5);
@@ -139,8 +141,13 @@ describe("tipo de dia y valor (Codigo del Trabajo art. 55)", () => {
       attendance: [att("2026-11-04", "08:03", "18:14", "1.07")],
       exceptions: [{ day: "2026-11-04", operational_category: "teletrabajo", start_time: "2026-11-04T23:05:00-05:00", return_time: "2026-11-05T05:26:00-05:00" }],
     });
-    // Marcacion 1 h 11 m (08:03-09:00 + 18:00-18:14) y, aparte, 6 h 21 m de teletrabajo nocturno (55 m S50 + 5 h 26 m S100)
-    expect(model.rows.map((r) => [r.section, r.extraSeconds])).toEqual([["marcacion", 71 * 60], ["teletrabajo", 6 * 3600 + 21 * 60]]);
+    // Marcacion 1 h 11 m (08:03-09:00 + 18:00-18:14) y, aparte, teletrabajo nocturno partido a medianoche:
+    // 55 m (S50) el 04/11 y 5 h 26 m (S100) el 05/11.
+    expect(model.rows.map((r) => [r.key, r.section, r.extraSeconds])).toEqual([
+      ["2026-11-04", "marcacion", 71 * 60],
+      ["2026-11-04", "teletrabajo", 55 * 60],
+      ["2026-11-05", "teletrabajo", 5 * 3600 + 26 * 60],
+    ]);
     expect(model.totals.byRate.S100).toBe(5 * 3600 + 26 * 60);
   });
 
@@ -229,10 +236,10 @@ describe("salidas, teletrabajo y madrugada sin mezclar ni duplicar", () => {
         tele("2026-10-20", "2026-10-20T22:57:00-05:00", "2026-10-21T03:20:00-05:00"),
       ],
     });
-    const [salida, teletrabajo] = model.rows;
+    const [salida, noche, madrugada] = model.rows;
     expect(salida).toMatchObject({ section: "salida", extraSeconds: (6 * 60 + 33) * 60, kpiOnlySeconds: (6 * 60 + 33) * 60 });
-    expect(teletrabajo).toMatchObject({ section: "teletrabajo", entry: "22:57", exit: "03:20 (+1)", extraSeconds: (4 * 60 + 23) * 60, rate: "S50 + S100" });
-    expect(teletrabajo.byRate).toMatchObject({ S50: 63 * 60, S100: 200 * 60 });
+    expect(noche).toMatchObject({ key: "2026-10-20", section: "teletrabajo", entry: "22:57", exit: "24:00", extraSeconds: 63 * 60, rate: "S50" });
+    expect(madrugada).toMatchObject({ key: "2026-10-21", section: "teletrabajo", entry: "00:00", exit: "03:20", extraSeconds: 200 * 60, rate: "S100", continued: true, startedOn: "2026-10-20" });
     expect(model.totals).toMatchObject({ operationalSeconds: 393 * 60, teleworkSeconds: 263 * 60, payableSeconds: 263 * 60 });
   });
 
@@ -242,8 +249,10 @@ describe("salidas, teletrabajo y madrugada sin mezclar ni duplicar", () => {
       exceptions: [tele("2026-10-12", "2026-10-12T21:50:00-05:00", "2026-10-13T02:26:00-05:00")],
     });
     // Union 21:50 (12/10) -> 18:10 (13/10) fuera de jornada = 2h10 + 9h + 10m = 11h20, contada una sola vez.
+    // Teletrabajo partido a medianoche: 2 h 10 m el 12/10 y 2 h 26 m el 13/10.
     expect(model.rows.map((r) => [r.key, r.section, r.extraSeconds])).toEqual([
-      ["2026-10-12", "teletrabajo", (4 * 60 + 36) * 60],
+      ["2026-10-12", "teletrabajo", (2 * 60 + 10) * 60],
+      ["2026-10-13", "teletrabajo", (2 * 60 + 26) * 60],
       ["2026-10-13", "marcacion", (6 * 60 + 44) * 60],
     ]);
     expect(model.totals.netSeconds).toBe((11 * 60 + 20) * 60);
@@ -260,10 +269,35 @@ describe("salidas, teletrabajo y madrugada sin mezclar ni duplicar", () => {
     expect(model.totals.declaredSeconds).toBe(3 * 3600);
   });
 
+  it("reparte el teletrabajo nocturno por dia calendario sin duplicar (mie 3 h, jue 7 h, vie 5 h)", () => {
+    const model = buildReportModel({
+      exceptions: [
+        tele("2026-11-18", "2026-11-18T21:00:00-05:00", "2026-11-19T03:00:00-05:00"),
+        tele("2026-11-19", "2026-11-19T20:00:00-05:00", "2026-11-20T05:00:00-05:00"),
+      ],
+    });
+    const byDay = model.rows.reduce((map, r) => ({ ...map, [r.key]: (map[r.key] || 0) + r.extraSeconds }), {});
+    expect(byDay).toEqual({ "2026-11-18": 3 * 3600, "2026-11-19": 7 * 3600, "2026-11-20": 5 * 3600 });
+    expect(model.totals.teleworkSeconds).toBe(15 * 3600);
+  });
+
+  it("del periodo solo cuenta lo que cae dentro: la madrugada del 1 de diciembre entra en diciembre", () => {
+    const exceptions = [tele("2026-11-30", "2026-11-30T21:00:00-05:00", "2026-12-01T03:00:00-05:00")];
+    const dec = buildReportModel({ exceptions, range: { from: "2026-12-01", to: "2027-01-01" } });
+    const nov = buildReportModel({ exceptions, range: { from: "2026-11-01", to: "2026-12-01" } });
+    expect(dec.rows.map((r) => [r.key, r.extraSeconds])).toEqual([["2026-12-01", 3 * 3600]]);
+    expect(nov.rows.map((r) => [r.key, r.extraSeconds])).toEqual([["2026-11-30", 3 * 3600]]);
+  });
+
+  it("el 20/11/2026 (decreto 507) es feriado: el teletrabajo en jornada es extra F100", () => {
+    const model = buildReportModel({ exceptions: [tele("2026-11-20", "2026-11-20T13:00:00-05:00", "2026-11-20T15:12:00-05:00")] });
+    expect(model.rows[0]).toMatchObject({ key: "2026-11-20", extraSeconds: (2 * 60 + 12) * 60, rate: "F100" });
+  });
+
   it("cobra la madrugada segun el dia en que cae, no segun el dia de inicio (feriado 07/10 -> jueves 08/10)", () => {
     const model = buildReportModel({ exceptions: [tele("2026-10-07", "2026-10-07T23:36:00-05:00", "2026-10-08T04:06:00-05:00")] });
-    expect(model.rows[0].byRate).toEqual({ S50: 0, S100: (4 * 60 + 6) * 60, E100: 0, F100: 24 * 60 });
-    expect(model.rows[0].exit).toBe("04:06 (+1)");
+    expect(model.rows[0]).toMatchObject({ key: "2026-10-07", exit: "24:00", byRate: { S50: 0, S100: 0, E100: 0, F100: 24 * 60 } });
+    expect(model.rows[1]).toMatchObject({ key: "2026-10-08", entry: "00:00", exit: "04:06", byRate: { S50: 0, S100: (4 * 60 + 6) * 60, E100: 0, F100: 0 } });
   });
 
   it("en fin de semana o feriado la marcacion cuenta completa (sin tope de 8 h)", () => {

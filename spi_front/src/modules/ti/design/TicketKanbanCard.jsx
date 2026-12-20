@@ -25,7 +25,7 @@ const PRIORITY_TONE = {
 const TicketKanbanCard = ({ ticket, selected = false, onClick }) => {
   const priorityTone = PRIORITY_TONE[String(ticket.priority || "").toLowerCase()] || "neutral";
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({ id: ticket.id });
-  const late = ticket.sla_response_overdue || ticket.sla_resolution_overdue;
+  const late = ticket.sla_resolution_overdue;
 
   return (
     <button
@@ -52,9 +52,6 @@ const TicketKanbanCard = ({ ticket, selected = false, onClick }) => {
 
       {late ? (
         <div className="flex flex-wrap gap-1">
-          {ticket.sla_response_overdue ? (
-            <TicketBadge tone="warning"><FiAlertTriangle size={10} /> Sin responder a tiempo</TicketBadge>
-          ) : null}
           {ticket.sla_resolution_overdue ? (
             <TicketBadge tone="danger"><FiAlertTriangle size={10} /> Resolución vencida</TicketBadge>
           ) : null}

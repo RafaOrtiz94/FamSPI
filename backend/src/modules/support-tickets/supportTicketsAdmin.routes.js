@@ -16,6 +16,9 @@ router.put("/kpi-definitions/:id", controller.updateKpiDefinition);
 router.delete("/kpi-definitions/:id", controller.deleteKpiDefinition);
 router.patch("/kpi-definitions/reorder", controller.reorderKpiDefinitions);
 
+router.get("/sla-policies", controller.listSlaPolicies);
+router.put("/sla-policies", controller.updateSlaPolicies);
+
 router.get("/reports/monthly", controller.getMonthlyReport);
 router.get("/reports/monthly/export", controller.exportMonthlyReport);
 

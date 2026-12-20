@@ -587,6 +587,47 @@ async function ensureOfferTable() {
       ON public.bc_offer_versions (business_case_id, offer_key, status, version_number DESC)
       WHERE business_case_id IS NOT NULL;
   `);
+
+  // Solicitud de actualizacion de una oferta privada caducada (mig 401).
+  await db.query(`
+    ALTER TABLE public.bc_offer_versions
+      ADD COLUMN IF NOT EXISTS update_requested_at timestamptz NULL,
+      ADD COLUMN IF NOT EXISTS update_requested_by integer NULL;
+  `);
+}
+
+// Oferta de BC privado: caduca a los 30 dias de generada (la fecha de
+// "Vigencia" impresa en la oferta). Vencida no se envia ni se acepta: el
+// comercial solicita actualizacion y backoffice genera una version nueva.
+const OFFER_VALIDITY_DAYS = 30;
+const OFFER_EXPIRABLE_STATUSES = new Set(["draft", "ready_to_send", "sent"]);
+
+function getOfferExpiry(context, offer) {
+  if (!offer || context?.source_type === "private_purchase" || !isPrivatePurchaseType(context?.bc_purchase_type)) {
+    return { expires_at: null, is_expired: false };
+  }
+  const printed = new Date(offer.template_payload?.validUntil || "");
+  const expiresAt = Number.isNaN(printed.getTime())
+    ? new Date(new Date(offer.created_at).getTime() + OFFER_VALIDITY_DAYS * 86400000)
+    : printed;
+  if (Number.isNaN(expiresAt.getTime())) return { expires_at: null, is_expired: false };
+  const status = String(offer.status || "").trim().toLowerCase();
+  return {
+    expires_at: expiresAt.toISOString(),
+    is_expired: OFFER_EXPIRABLE_STATUSES.has(status) && Date.now() > expiresAt.getTime(),
+  };
+}
+
+function withOfferExpiry(context, offer) {
+  return offer ? { ...offer, ...getOfferExpiry(context, offer) } : offer;
+}
+
+function assertOfferNotExpired(context, offer, action) {
+  if (!getOfferExpiry(context, offer).is_expired) return;
+  const error = new Error(`La oferta caduco (pasaron ${OFFER_VALIDITY_DAYS} dias desde que se genero): no se puede ${action}. Solicita una actualizacion.`);
+  error.status = 409;
+  error.code = "BC_OFFER_EXPIRED";
+  throw error;
 }
 
 async function getBusinessCaseOfferContext(businessCaseId) {
@@ -2447,6 +2488,8 @@ function mapOfferRow(row) {
     sent_at: toIso(row.sent_at),
     decided_at: toIso(row.decided_at),
     updated_at: toIso(row.updated_at),
+    update_requested_at: toIso(row.update_requested_at),
+    update_requested_by: row.update_requested_by || null,
   };
 }
 
@@ -2829,6 +2872,9 @@ function deriveOfferPermissions(context, user, latestOffer) {
       isFeasibleBusinessCase(context) &&
       latestOffer &&
       String(latestOffer.status || "").trim().toLowerCase() === "sent",
+    canRequestUpdate: Boolean(isCreatorCommercial && latestOffer?.is_expired && !latestOffer?.update_requested_at),
+    // Por oferta (BC con varios equipos): la UI lo cruza con is_expired y update_requested_at de cada una.
+    canRequestUpdates: Boolean(isCreatorCommercial),
   };
 }
 
@@ -2837,7 +2883,7 @@ async function getOfferWorkspace(businessCaseId, user) {
   const context = await getBusinessCaseOfferContext(businessCaseId);
   assertOfferViewer(context, user);
 
-  const offers = await listOfferVersions(context);
+  const offers = (await listOfferVersions(context)).map((offer) => withOfferExpiry(context, offer));
   const latestOffer = offers[0] || null;
   const items = await loadOfferItemsForContext(context);
   const offerTargets = buildOfferTargetsForContext(context, items);
@@ -3146,7 +3192,11 @@ async function createOfferDraftForContext(context, user, target = null) {
   const allItems = target?.items ? target.items : await loadOfferItemsForContext(context, { forceTemplateReload: true });
   const offerTarget = target || buildDefaultOfferTarget(allItems);
   const latest = await getLatestOfferVersion(context, offerTarget.offerKey);
-  if (latest && !OFFER_CREATOR_ALLOWED_STATUSES.has(String(latest.status || "").trim().toLowerCase())) {
+  if (
+    latest &&
+    !OFFER_CREATOR_ALLOWED_STATUSES.has(String(latest.status || "").trim().toLowerCase()) &&
+    !getOfferExpiry(context, latest).is_expired
+  ) {
     const error = new Error("Ya existe una oferta activa. Debe publicarla o esperar decisión del comercial.");
     error.status = 409;
     error.code = "BC_OFFER_ACTIVE_VERSION_EXISTS";
@@ -3323,6 +3373,7 @@ async function publishOfferVersionForContext(context, offerId, user, specificPro
     error.code = "BC_OFFER_INVALID_PUBLISH_STATE";
     throw error;
   }
+  assertOfferNotExpired(context, offer, "publicar");
   if (!offer.sheet_file_id) {
     const error = new Error("La oferta no tiene hoja editable asociada");
     error.status = 409;
@@ -3506,6 +3557,7 @@ async function sendSignedOfferForContext(context, offerId, user, signedFile) {
     error.code = "BC_OFFER_NOT_READY_FOR_SIGNATURE";
     throw error;
   }
+  assertOfferNotExpired(context, offer, "enviar al cliente");
   if (!signedFile?.buffer?.length) {
     const error = new Error("Debes subir el documento firmado para enviar la oferta.");
     error.status = 400;
@@ -3888,6 +3940,48 @@ async function regenerateOfferVersionForContext(context, offerId, user) {
   return mapOfferRow(rows[0]);
 }
 
+async function requestOfferUpdate(businessCaseId, offerId, user) {
+  await ensureOfferTable();
+  const context = await getBusinessCaseOfferContext(businessCaseId);
+  assertOfferDecisionUser(context, user);
+  const offer = await getOfferVersionById(businessCaseId, offerId);
+  if (!getOfferExpiry(context, offer).is_expired) {
+    const error = new Error("Solo se puede pedir actualizacion de una oferta caducada.");
+    error.status = 409;
+    error.code = "BC_OFFER_NOT_EXPIRED";
+    throw error;
+  }
+  if (offer.update_requested_at) return withOfferExpiry(context, offer);
+
+  const { rows } = await db.query(
+    `UPDATE bc_offer_versions
+        SET update_requested_at = NOW(), update_requested_by = $3, updated_at = NOW()
+      WHERE business_case_id = $1 AND id = $2
+      RETURNING *`,
+    [businessCaseId, offerId, Number(user?.id) || null],
+  );
+  const managerIds = await getManagerUserIds(context);
+  await notifyUsers(managerIds, (userId) => ({
+    userId,
+    template: "custom_html",
+    customTitle: "Actualizar oferta caducada",
+    customMessage:
+      `La oferta V${offer.version_number} del BC ${context.client_name || "Cliente"} caduco (${OFFER_VALIDITY_DAYS} dias). ` +
+      `${user?.fullname || user?.name || user?.email || "El comercial"} solicita una version actualizada.`,
+    email: true,
+    chat: false,
+    priority: 2,
+    source: "business_case.offer.update_requested",
+    meta: { businessCaseId, offerVersionId: offer.id, versionNumber: offer.version_number },
+    data: {
+      business_case_id: businessCaseId,
+      target_path: `/dashboard/business-case/workspace/${businessCaseId}?section=offer_workspace`,
+      cta_label: "Abrir la oferta",
+    },
+  }));
+  return withOfferExpiry(context, mapOfferRow(rows[0]));
+}
+
 async function decideOfferVersion(businessCaseId, offerId, { decision, reason = "" } = {}, user, clientSignedFile = null) {
   await ensureOfferTable();
   const context = await getBusinessCaseOfferContext(businessCaseId);
@@ -3915,6 +4009,7 @@ async function decideOfferVersion(businessCaseId, offerId, { decision, reason = 
     error.code = "BC_OFFER_DECISION_STATE_INVALID";
     throw error;
   }
+  if (normalizedDecision === "accepted") assertOfferNotExpired(context, offer, "aceptar");
 
   // Aceptar = el cliente firmo la oferta. Es la misma evidencia que pide compras privadas
   // ("Subir oferta firmada del cliente"), asi la aceptacion se registra una sola vez.
@@ -4019,6 +4114,8 @@ module.exports = {
   publishPrivatePurchaseOfferVersion,
   sendSignedOfferVersion,
   decideOfferVersion,
+  requestOfferUpdate,
+  getOfferExpiry,
   syncSentOffersToLinkedPurchases,
   applyPurchaseOfferDecisionToBusinessCase,
   ensureOfferTable,

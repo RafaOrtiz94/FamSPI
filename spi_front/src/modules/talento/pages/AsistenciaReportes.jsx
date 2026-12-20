@@ -58,6 +58,7 @@ const TABS = Object.freeze({
   PERMISSIONS: "permissions",
   BREACHES: "breaches",
   OVERTIME: "overtime",
+  TELEWORK: "telework",
   EXITS: "exits",
   MAP: "map",
   GESTION: "gestion",
@@ -119,6 +120,19 @@ const fmtHours = (v) => {
   const n = Number(v || 0);
   return n > 0 ? `${n.toFixed(2)}h` : "--";
 };
+
+// Dia calendario de Ecuador de una marca: cada dia muestra solo lo que paso ese dia.
+const ecDayKey = (v) => {
+  const d = new Date(v);
+  return isNaN(d) ? "" : new Intl.DateTimeFormat("en-CA", { timeZone: "America/Guayaquil" }).format(d);
+};
+
+// Horas por dia de los tramos de salida (backend exit_segments), separando teletrabajo.
+const segmentSecondsByDay = (segments = [], telework) => segments.reduce((map, seg) => {
+  if (Boolean(seg.telework) !== telework) return map;
+  map.set(seg.day, (map.get(seg.day) || 0) + Number(seg.seconds || 0));
+  return map;
+}, new Map());
 
 const fmtDuration = ({ seconds, hours } = {}) => {
   const rawSeconds = Number.isFinite(Number(seconds))
@@ -249,16 +263,24 @@ const buildRealMarks = (row = {}) => ([
       label: "Regreso de almuerzo real",
     }),
   },
-  {
-    key: "exit",
-    time: row.return_time || row.exit_time || null,
-    point: resolvePoint({
-      location: row.return_location || row.exit_location,
-      time: row.return_time || row.exit_time || null,
-      type: "exit",
-      label: "Salida real",
-    }),
-  },
+  (() => {
+    // El regreso de la salida solo es la salida del dia si es de ese mismo dia y no es teletrabajo
+    // (un teletrabajo nocturno terminaba mostrando las 05:00 del dia siguiente como salida).
+    const useReturn = Boolean(row.return_time)
+      && normalizeToken(row.operational_category) !== "teletrabajo"
+      && ecDayKey(row.return_time) === String(row.date || "").slice(0, 10);
+    const time = (useReturn ? row.return_time : row.exit_time) || null;
+    return {
+      key: "exit",
+      time,
+      point: resolvePoint({
+        location: useReturn ? row.return_location : row.exit_location,
+        time,
+        type: "exit",
+        label: "Salida real",
+      }),
+    };
+  })(),
 ]);
 
 const getInitials = (name = "") => {
@@ -278,15 +300,14 @@ const buildPeriodLabel = (mode, range) => {
 // ─── CSV export ───────────────────────────────────────────────────────────────
 
 const exportCsv = (rows, fileName) => {
-  const headers = ["Colaborador", "Cedula", "Fecha", "Tipo", "Detalle", "Entrada", "Salida alm.", "Entrada alm.", "Salida", "Min. atraso", "Extra real", "Horas oper.", "Estado"];
+  const headers = ["Colaborador", "Cedula", "Fecha", "Tipo", "Detalle", "Entrada", "Salida alm.", "Entrada alm.", "Salida", "Min. atraso", "Estado"];
   const lines = [
     headers.join(";"),
     ...rows.map((r) =>
       [
         r.fullname || "", r.cedula || "", fmtDate(r.date), r.breach_label || r.breach_type || "",
         r.detail || "", fmtTime(r.entry_time), fmtTime(r.lunch_start_time), fmtTime(r.lunch_end_time),
-        fmtTime(r.exit_time), r.late_minutes ?? "", fmtOvertime(r),
-        Number(r.operational_hours || 0).toFixed(2), r.attendance_status || "",
+        fmtTime(r.exit_time), r.late_minutes ?? "", r.attendance_status || "",
       ].map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(";")
     ),
   ];
@@ -782,9 +803,9 @@ const MarksTable = ({ rows = [], onMarkClick = null, overtimeByDay = null }) => 
                 <td className="px-3 py-2">
                   {row.exception_type ? (
                     <div className="space-y-0.5">
-                      <Badge tone="neutral">{String(row.exception_type).replace(/_/g, " ")}</Badge>
+                      <Badge tone={normalizeToken(row.operational_category) === "teletrabajo" ? "blue" : "neutral"}>{normalizeToken(row.operational_category) === "teletrabajo" ? "Teletrabajo" : String(row.exception_type).replace(/_/g, " ")}</Badge>
                       {row.operational_start_date && String(row.operational_start_date).slice(0, 10) !== String(row.date || "").slice(0, 10) && (
-                        <p className="text-xs leading-tight text-amber-700">Continúa la salida del {fmtDate(row.operational_start_date)}; sus horas están en ese día.</p>
+                        <p className="text-xs leading-tight text-amber-700">Continúa la salida del {fmtDate(row.operational_start_date)}; aquí solo cuentan las horas de este día.</p>
                       )}
                       {row.exception_description && (
                         <p className="text-[11px] leading-tight text-[#6B7280]">{row.exception_description}</p>
@@ -911,9 +932,6 @@ const BreachRow = ({ breach, onSchedule }) => {
           {Number(breach.late_minutes || 0) > 0 && (
             <span className="font-semibold text-[#DC2626]">Atraso: {breach.late_minutes} min</span>
           )}
-          {Number(breach.real_overtime_hours || 0) > 0 && (
-            <span>Extra: {fmtOvertime(breach)}</span>
-          )}
         </div>
         {meeting ? (
           <div className="mt-2 inline-flex flex-wrap items-center gap-1.5 rounded-[10px] border border-[#BBF7D0] bg-[#F0FDF4] px-2.5 py-1 text-[11px] font-semibold text-[#15803D]">
@@ -956,14 +974,50 @@ const OVERTIME_SECTIONS = [
 const OVERTIME_TH = "px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-slate-600";
 const OVERTIME_TD = "px-3 py-2 text-xs text-slate-700";
 
-// Un registro por salida, teletrabajo o marcación, con la misma regla del informe de horas extras:
-// cada minuto se cuenta una vez y la salida que termina de madrugada aparece solo en su día de inicio, con (+1).
+// Tipo de dia (backend dayType/day_type): TH ve feriados y fines de semana por separado.
+const DAY_TYPES = [
+  { key: "habil", label: "Días hábiles", short: "Hábil", tone: "neutral" },
+  { key: "fin_de_semana", label: "Fines de semana", short: "Fin de semana", tone: "blue" },
+  { key: "feriado", label: "Feriados", short: "Feriado", tone: "amber" },
+];
+const DAY_TYPE_BY_KEY = Object.fromEntries(DAY_TYPES.map((t) => [t.key, t]));
+
+const DayTypeBadge = ({ type }) => {
+  const meta = DAY_TYPE_BY_KEY[type];
+  return meta ? <Badge tone={meta.tone}>{meta.short}</Badge> : <span className="text-slate-400">--</span>;
+};
+
+// Totales por tipo de dia: items = [{ type, seconds }].
+const DayTypeTotals = ({ items = [], title }) => {
+  const totals = DAY_TYPES.map((t) => ({
+    ...t,
+    seconds: items.filter((i) => i.type === t.key).reduce((sum, i) => sum + Number(i.seconds || 0), 0),
+  }));
+  return (
+    <div className="mb-3">
+      {title ? <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">{title}</p> : null}
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        {totals.map((t) => (
+          <div key={t.key} className="rounded-2xl border border-slate-200 bg-white px-4 py-2.5">
+            <p className="text-[11px] font-medium text-slate-500">{t.label}</p>
+            <p className={`font-mono text-sm font-semibold ${t.key === "feriado" ? "text-amber-700" : t.key === "fin_de_semana" ? "text-sky-700" : "text-slate-800"}`}>
+              {fmtDuration({ seconds: t.seconds })}
+            </p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+// Un registro por salida, teletrabajo o marcación y por día, con la misma regla del informe de horas extras:
+// cada minuto se cuenta una vez y lo que pasa de medianoche cuenta en el día siguiente.
 const OvertimeRecordsTable = ({ records }) => (
   <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
     <table className="min-w-[760px] w-full text-sm">
       <thead className="bg-slate-50">
         <tr>
-          {["Fecha", "Inicio", "Fin", "Horas extra", "Recargo", "Tipo", "Destino / motivo"].map((h) => (
+          {["Fecha", "Día", "Inicio", "Fin", "Horas extra", "Recargo", "Tipo", "Destino / motivo"].map((h) => (
             <th key={h} className={OVERTIME_TH}>{h}</th>
           ))}
         </tr>
@@ -971,7 +1025,11 @@ const OvertimeRecordsTable = ({ records }) => (
       <tbody>
         {records.map((r, idx) => (
           <tr key={`${r.key}-${r.entry}-${idx}`} className="border-t border-slate-100 hover:bg-slate-50">
-            <td className={`${OVERTIME_TD} whitespace-nowrap font-mono`}>{fmtDate(r.key)}</td>
+            <td className={`${OVERTIME_TD} whitespace-nowrap font-mono`}>
+              {fmtDate(r.key)}
+              {r.continued && r.startedOn ? <span className="block font-sans text-[10px] text-slate-500">continúa del {fmtDate(r.startedOn)}</span> : null}
+            </td>
+            <td className={OVERTIME_TD}><DayTypeBadge type={r.dayType} /></td>
             <td className={`${OVERTIME_TD} font-mono`}>{r.entry}</td>
             <td className={`${OVERTIME_TD} whitespace-nowrap font-mono`}>{r.exit}</td>
             <td className={`${OVERTIME_TD} whitespace-nowrap font-mono font-semibold text-emerald-700`}>{r.extra}</td>
@@ -985,19 +1043,16 @@ const OvertimeRecordsTable = ({ records }) => (
   </div>
 );
 
-const OvertimeTab = ({ records, openExits, incidents }) => {
+const OvertimeTab = ({ records, openExits }) => {
   const withHours = useMemo(() => records.filter((r) => Number(r.extraSeconds || 0) > 0), [records]);
 
-  const unauthorized = useMemo(
-    () => incidents.filter((i) => Number(i.real_overtime_hours || 0) > 0),
-    [incidents]
-  );
 
   return (
     <div className="p-4 space-y-0">
       <p className="mb-3 rounded-2xl border border-sky-100 bg-sky-50 px-4 py-3 text-xs text-slate-700">
-        Cada salida, teletrabajo y marcación se muestra por separado, con su hora real de inicio y fin. (+1) indica que terminó al día siguiente; ese tiempo no se repite en el otro día. Si dos registros se cruzan, el tiempo compartido se cuenta una sola vez.
+        Cada salida, teletrabajo y marcación se muestra por separado y por día. Lo que pasa de medianoche cuenta en el día siguiente (por ejemplo, 21:00 a 03:00 = 3 h un día y 3 h el siguiente). Si dos registros se cruzan, el tiempo compartido se cuenta una sola vez.
       </p>
+      <DayTypeTotals title="Horas extra por tipo de día" items={withHours.map((r) => ({ type: r.dayType, seconds: r.extraSeconds }))} />
       {OVERTIME_SECTIONS.map((section) => {
         const list = withHours.filter((r) => r.section === section.key);
         return (
@@ -1025,33 +1080,6 @@ const OvertimeTab = ({ records, openExits, incidents }) => {
         </>
       )}
 
-      <SectionDivider label="Sin permiso (detectadas por el sistema)" count={unauthorized.length} />
-      {unauthorized.length ? (
-        <div className="overflow-x-auto rounded-[12px] border border-[#F3F4F6]">
-          <table className="min-w-full text-sm">
-            <thead>
-              <tr className="border-b border-[#F3F4F6]">
-                {["Fecha", "Horas extra", "Entrada", "Salida", "Novedad"].map((h) => (
-                  <th key={h} className="px-3 py-2 text-left text-[10px] font-semibold uppercase tracking-wider text-[#6B7280]">{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#F9FAFB]">
-              {unauthorized.map((i, idx) => (
-                <tr key={`${i.date}-${idx}`} className="hover:bg-[#F9FAFB]">
-                  <td className="px-3 py-2 font-mono text-xs text-[#1F2937]">{fmtDate(i.date)}</td>
-                  <td className="px-3 py-2 font-mono text-xs font-semibold text-[#DC2626]">{fmtOvertime(i)}</td>
-                  <td className="px-3 py-2 font-mono text-xs text-[#6B7280]">{fmtTime(i.entry_time)}</td>
-                  <td className="px-3 py-2 font-mono text-xs text-[#6B7280]">{fmtTime(i.exit_time)}</td>
-                  <td className="px-3 py-2 text-xs text-[#6B7280]">{i.breach_label || "--"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : (
-        <EmptySection icon={FiCheck} title="Sin horas extra no autorizadas" description="El sistema no detecto horas extra sin permiso en este periodo." />
-      )}
     </div>
   );
 };
@@ -1107,18 +1135,30 @@ const buildOperationalMarks = (row = {}) => {
     .sort((a, b) => new Date(a.time || 0) - new Date(b.time || 0));
 };
 
-const ExitsTab = ({ rows, onMarkClick = null }) => {
-  const operationalDays = useMemo(
-    () =>
-      rows
-        .map((r) => ({ row: r, marks: buildOperationalMarks(r) }))
-        .filter(({ row, marks }) => marks.length > 0 || Number(row.operational_elapsed_hours || 0) > 0),
-    [rows]
-  );
+const ExitsTab = ({ rows, segments = [], onMarkClick = null }) => {
+  const operationalDays = useMemo(() => {
+    const hoursByDay = segmentSecondsByDay(segments, false);
+    return rows
+      // El teletrabajo tiene su propia pestaña.
+      .filter((r) => normalizeToken(r.operational_category) !== "teletrabajo")
+      .map((r) => {
+        const day = String(r.date || "").slice(0, 10);
+        // Una salida de varios días repetía sus marcas en cada día: cada día muestra solo las suyas.
+        const marks = buildOperationalMarks(r).filter((mark) => !mark.time || ecDayKey(mark.time) === day);
+        return { row: r, marks, dayHours: (hoursByDay.get(day) || 0) / 3600 };
+      })
+      .filter(({ marks, dayHours }) => marks.length > 0 || dayHours > 0);
+  }, [rows, segments]);
 
   return (
     <div className="p-4 space-y-0">
       <SectionDivider label="Marcaciones operacionales" count={operationalDays.length} />
+      {segments.some((seg) => seg.too_long && !seg.telework) ? (
+        <p className="mb-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
+          {segments.filter((seg) => seg.too_long && !seg.telework).map((seg) => `${fmtDate(seg.day)} ${fmtTime(seg.start)} → ${fmtDate(seg.end)} ${fmtTime(seg.end)}`).join(" · ")}
+          : salidas de más de 16 h. No se suman a las horas operacionales; declarar las horas reales.
+        </p>
+      ) : null}
       {operationalDays.length ? (
         <div className="overflow-x-auto rounded-[12px] border border-[#F3F4F6]">
           <table className="min-w-full text-sm">
@@ -1135,14 +1175,14 @@ const ExitsTab = ({ rows, onMarkClick = null }) => {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#F9FAFB]">
-              {operationalDays.map(({ row, marks }) => (
+              {operationalDays.map(({ row, marks, dayHours }) => (
                 <React.Fragment key={`${row.user_id}-${row.date}`}>
                   <tr className="bg-[#F9FAFB]">
                     <td colSpan={6} className="px-3 py-1.5 text-[11px] font-semibold text-[#1F2937]">
                       {fmtDate(row.date)}
                       {row.fullname ? <span className="ml-2 font-normal text-[#6B7280]">{row.fullname}</span> : null}
-                      {Number(row.operational_elapsed_hours || 0) > 0 ? (
-                        <span className="ml-2 font-mono text-[#2563EB]">{fmtHours(row.operational_elapsed_hours)} oper.</span>
+                      {dayHours > 0 ? (
+                        <span className="ml-2 font-mono text-[#2563EB]">{fmtHours(dayHours)} oper.</span>
                       ) : null}
                     </td>
                   </tr>
@@ -1150,7 +1190,7 @@ const ExitsTab = ({ rows, onMarkClick = null }) => {
                     <tr key={`${row.user_id}-${row.date}-${mark.key}`} className="hover:bg-[#F9FAFB]">
                       <td className="px-3 py-2" />
                       <td className="px-3 py-2 text-xs text-[#1F2937]">{mark.label}</td>
-                      <td className="px-3 py-2"><Badge tone={normalizeToken(row.operational_category) === "teletrabajo" ? "blue" : "neutral"}>{normalizeToken(row.operational_category) === "teletrabajo" ? "Teletrabajo" : "Presencial / campo"}</Badge></td>
+                      <td className="px-3 py-2"><Badge tone="neutral">Presencial / campo</Badge></td>
                       <td className="px-3 py-2 text-xs text-[#1F2937]">{row.operational_destination_city || "--"}</td>
                       <td className="px-3 py-2 font-mono text-xs text-[#1F2937]">{fmtTime(mark.time)}</td>
                       <td className="px-3 py-2">
@@ -1193,6 +1233,78 @@ const ExitsTab = ({ rows, onMarkClick = null }) => {
         </div>
       ) : (
         <EmptySection icon={FiCalendar} title="Sin marcaciones operacionales" description="No se registraron salidas operacionales en el periodo." />
+      )}
+    </div>
+  );
+};
+
+// ─── Teletrabajo tab ─────────────────────────────────────────────────────────
+
+// Un tramo por día: el teletrabajo de 21:00 a 03:00 son 3 h ese día y 3 h el siguiente.
+const TeleworkTab = ({ segments = [] }) => {
+  const list = useMemo(() => segments.filter((seg) => seg.telework), [segments]);
+  const byDay = useMemo(() => {
+    const map = new Map();
+    list.forEach((seg) => {
+      if (!map.has(seg.day)) map.set(seg.day, []);
+      map.get(seg.day).push(seg);
+    });
+    return [...map.entries()].sort(([a], [b]) => a.localeCompare(b));
+  }, [list]);
+  const totalSeconds = list.reduce((sum, seg) => sum + Number(seg.seconds || 0), 0);
+
+  return (
+    <div className="p-4 space-y-0">
+      <p className="mb-3 rounded-2xl border border-sky-100 bg-sky-50 px-4 py-3 text-xs text-slate-700">
+        Horas de teletrabajo por día. Lo que pasa de medianoche cuenta en el día siguiente, nunca dos veces.
+        Total del periodo: <span className="font-mono font-semibold">{fmtDuration({ seconds: totalSeconds })}</span>
+      </p>
+      <DayTypeTotals title="Teletrabajo por tipo de día" items={list.map((seg) => ({ type: seg.day_type, seconds: seg.seconds }))} />
+      <SectionDivider label="Teletrabajo" count={byDay.length} />
+      {byDay.length ? (
+        <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
+          <table className="min-w-[640px] w-full text-sm">
+            <thead className="bg-slate-50">
+              <tr>
+                {["Fecha", "Día", "Inicio", "Fin", "Horas", "Ciudad", "Nota"].map((h) => (
+                  <th key={h} className={OVERTIME_TH}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {byDay.map(([day, items]) => (
+                <React.Fragment key={day}>
+                  {items.map((seg, idx) => (
+                    <tr key={`${seg.exception_id}-${day}-${idx}`} className="border-t border-slate-100 hover:bg-slate-50">
+                      <td className={`${OVERTIME_TD} whitespace-nowrap font-mono`}>{idx === 0 ? fmtDate(day) : ""}</td>
+                      <td className={OVERTIME_TD}>{idx === 0 ? <DayTypeBadge type={seg.day_type} /> : null}</td>
+                      <td className={`${OVERTIME_TD} font-mono`}>{fmtTime(seg.start)}</td>
+                      <td className={`${OVERTIME_TD} font-mono`}>
+                        {seg.open ? "Sin cierre" : seg.too_long ? `${fmtDate(seg.end)} ${fmtTime(seg.end)}` : seg.ends_at_midnight ? "24:00" : fmtTime(seg.end)}
+                      </td>
+                      <td className={`${OVERTIME_TD} whitespace-nowrap font-mono font-semibold text-sky-700`}>{seg.open || seg.too_long ? "--" : fmtDuration({ seconds: seg.seconds })}</td>
+                      <td className={OVERTIME_TD}>{seg.city || "--"}</td>
+                      <td className={OVERTIME_TD}>
+                        {seg.open ? "Sin cierre registrado: no se suma" : seg.too_long ? "Más de 16 h: no se suma, declarar las horas reales" : seg.continued ? `Continúa del ${fmtDate(seg.started_on)}` : "--"}
+                      </td>
+                    </tr>
+                  ))}
+                  {items.length > 1 ? (
+                    <tr className="border-t border-slate-100 bg-slate-50/60">
+                      <td colSpan={4} className={`${OVERTIME_TD} text-right font-semibold`}>Total del día</td>
+                      <td className={`${OVERTIME_TD} font-mono font-semibold text-sky-700`}>
+                        {fmtDuration({ seconds: items.reduce((sum, seg) => sum + Number(seg.seconds || 0), 0) })}
+                      </td>
+                      <td colSpan={2} />
+                    </tr>
+                  ) : null}
+                </React.Fragment>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <EmptySection icon={FiCalendar} title="Sin teletrabajo" description="No se registró teletrabajo en el periodo." />
       )}
     </div>
   );
@@ -1923,6 +2035,8 @@ const ExpedientePanel = ({ detail, loading, onScheduleMeeting, onDownloadRh, pLa
   const rows = Array.isArray(detail.data.rows) ? detail.data.rows : [];
   const incidents = Array.isArray(detail.data.incidents) ? detail.data.incidents : [];
   const permissions = Array.isArray(detail.data.permissions) ? detail.data.permissions : [];
+  const exitSegments = Array.isArray(detail.data.exit_segments) ? detail.data.exit_segments : [];
+  const teleworkDays = new Set(exitSegments.filter((seg) => seg.telework).map((seg) => seg.day)).size;
   const breachCount = Number(summary.breaches_total || 0);
 
   const STATS = [
@@ -1932,8 +2046,11 @@ const ExpedientePanel = ({ detail, loading, onScheduleMeeting, onDownloadRh, pLa
     { label: "Extra por marcación", value: fmtDuration({ seconds: summary.system_overtime_seconds }), tone: "default" },
     { label: "Extra en salidas operacionales", value: fmtDuration({ seconds: summary.operational_overtime_seconds }), tone: "default" },
     { label: "Extra en teletrabajo", value: fmtDuration({ seconds: summary.telework_overtime_seconds }), tone: "default" },
+    { label: "Extra en fines de semana", value: fmtDuration({ seconds: summary.weekend_overtime_seconds }), tone: "default" },
+    { label: "Extra en feriados", value: fmtDuration({ seconds: summary.holiday_overtime_seconds }), tone: Number(summary.holiday_overtime_seconds || 0) > 0 ? "amber" : "default" },
     { label: "Total horas extra", value: fmtDuration({ seconds: summary.report_overtime_seconds }), tone: "default" },
     { label: "Horas oper.",     value: fmtHours(summary.operational_hours),   tone: "default" },
+    { label: "Horas teletrabajo", value: fmtHours(summary.telework_hours),     tone: "default" },
   ];
 
   const VAL_COLOR = { red: "text-[#DC2626]", green: "text-[#16A34A]", amber: "text-[#D97706]", default: "text-[#1F2937]" };
@@ -1968,11 +2085,11 @@ const ExpedientePanel = ({ detail, loading, onScheduleMeeting, onDownloadRh, pLa
       </div>
 
       {/* Mini stats */}
-      <div className="flex divide-x divide-[#F3F4F6] overflow-x-auto border-b border-[#F3F4F6]">
+      <div className="grid grid-cols-2 gap-px border-b border-[#F3F4F6] bg-[#F3F4F6] sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-6">
         {STATS.map((s) => (
-          <div key={s.label} className="flex min-w-[90px] flex-col gap-0.5 px-4 py-3">
+          <div key={s.label} className="flex flex-col gap-0.5 bg-white px-4 py-3">
             <span className="text-[10px] font-semibold uppercase tracking-wider text-[#6B7280]">{s.label}</span>
-            <span className={`font-mono text-base font-semibold ${VAL_COLOR[s.tone]}`}>{s.value}</span>
+            <span className={`whitespace-nowrap font-mono text-base font-semibold ${VAL_COLOR[s.tone]}`}>{s.value}</span>
           </div>
         ))}
       </div>
@@ -1985,6 +2102,7 @@ const ExpedientePanel = ({ detail, loading, onScheduleMeeting, onDownloadRh, pLa
           { key: TABS.BREACHES, label: breachCount > 0 ? `Incumplimientos (${breachCount})` : "Incumplimientos" },
           { key: TABS.OVERTIME, label: "Horas extra" },
           { key: TABS.EXITS,    label: "Marcaciones operacionales" },
+          { key: TABS.TELEWORK, label: teleworkDays > 0 ? `Teletrabajo (${teleworkDays})` : "Teletrabajo" },
           { key: TABS.MAP,      label: "Mapa" },
           { key: TABS.GESTION,  label: "Gestión" },
         ].map((tab) => (
@@ -2054,11 +2172,11 @@ const ExpedientePanel = ({ detail, loading, onScheduleMeeting, onDownloadRh, pLa
           <OvertimeTab
             records={Array.isArray(detail.data.overtime_records) ? detail.data.overtime_records : []}
             openExits={Array.isArray(detail.data.overtime_open_exits) ? detail.data.overtime_open_exits : []}
-            incidents={incidents}
           />
         )}
 
-        {activeTab === TABS.EXITS && <ExitsTab rows={rows} onMarkClick={setSelectedMark} />}
+        {activeTab === TABS.EXITS && <ExitsTab rows={rows} segments={exitSegments} onMarkClick={setSelectedMark} />}
+        {activeTab === TABS.TELEWORK && <TeleworkTab segments={exitSegments} />}
 
         {activeTab === TABS.MAP && (
           <div className="p-4">
@@ -2443,9 +2561,10 @@ const AsistenciaReportes = () => {
     { label: "Expedientes",      value: s.collaborators_total ?? "--",        tone: "default" },
     { label: "Con incumpl.",     value: s.collaborators_with_breaches ?? "--", tone: Number(s.collaborators_with_breaches || 0) > 0 ? "amber" : "default" },
     { label: "Incumplimientos",  value: s.breaches_total ?? "--",              tone: Number(s.breaches_total || 0) > 0 ? "red" : "default" },
-    { label: "Extra por marcación", value: fmtOvertime(s),       tone: "default" },
+    { label: "Extra por marcación", value: fmtDuration({ seconds: s.system_overtime_seconds }), tone: "default" },
     { label: "Total horas extra", value: fmtDuration({ seconds: s.report_overtime_seconds }), tone: "default" },
     { label: "Horas oper.",      value: fmtHours(s.operational_hours),         tone: "default" },
+    { label: "Horas teletrabajo", value: fmtHours(s.telework_hours),           tone: "default" },
   ];
   const STAT_COLOR = { red: "text-[#DC2626]", amber: "text-[#D97706]", default: "text-[#1F2937]" };
 
@@ -2552,7 +2671,7 @@ const AsistenciaReportes = () => {
       </div>
 
       {/* Indicadores del periodo */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7">
         {OVERVIEW_STATS.map((stat, i) => (
           <motion.div key={stat.label} {...fadeUp(reduce, i)} className="rounded-2xl border border-slate-200 bg-white px-4 py-3">
             <span className="text-[10px] font-semibold uppercase tracking-wider text-[#6B7280]">{stat.label}</span>

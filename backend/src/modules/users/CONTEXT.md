@@ -43,3 +43,10 @@ Módulo CRUD de usuarios del sistema. Permite listar, crear, actualizar y elimin
 
 ## 9. Notas técnicas
 - `users.routes.js` referenciado dos veces en registerRoutes: `/api/v1/users` y `/api/v1/users` (user-certifications monta en el mismo prefijo)
+
+## Registro como colaborador tras el primer login (2026-12-17)
+- Primer login con Google crea `users.role='pendiente'` sin ficha; `auth.controller` llama `notifyNewLoginToTi` (push+correo a `ti`/`jefe_ti`, enlace a `/dashboard/talento-humano/usuarios?ficha=sin`).
+- `GET /users` devuelve `has_collaborator_profile` (solo roles de administración).
+- `POST /users/:id/register-collaborator` (`ti`, `jefe_ti`; `pasante` solo `jefe_ti`) → `collaboratorRegistration.service.js`: valida cédula única, asigna rol + nombre, agrega a la persona como titular del cargo en `org_position_holders`, crea la ficha con `upsertCollaboratorProfile` (personal: cédula/nombres/apellidos; laboral: fecha_ingreso, tipo_contrato, estatus ACTIVO, email) y corre `sync_departments_from_org()` (departamento + área/cargo). Avisa a `talento_humano`/`jefe_talento_humano` con enlace a la ficha. 409 si ya tiene ficha.
+- UI: `talento/pages/Usuarios.jsx` (aviso "Te toca", filtro `?ficha=sin`, etiqueta "Sin ficha") + `talento/components/RegisterCollaboratorModal.jsx`.
+- El usuario debe volver a iniciar sesión para que su JWT tome el nuevo rol.

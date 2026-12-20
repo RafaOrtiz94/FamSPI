@@ -61,6 +61,7 @@ const MODULE_CATALOG = [
   { key: "talento_reporte_documentacion", label: "Talento Reporte de Documentacion", path_prefixes: ["/dashboard/talento-humano/reporte-documentacion"] },
   { key: "capacitaciones", label: "Capacitaciones", path_prefixes: ["/dashboard/capacitaciones"] },
   { key: "signatures", label: "Firmas (FamSign)", path_prefixes: ["/dashboard/signatures"] },
+  { key: "sgd", label: "SGD Gestion Documental", path_prefixes: ["/dashboard/sgd"] },
   { key: "backoffice", label: "Backoffice Comercial", path_prefixes: ["/dashboard/backoffice"] },
   { key: "crm_fam", label: "CRM Fam", path_prefixes: ["/dashboard/crm-fam"] },
   { key: "links_interes", label: "Links de Interes", path_prefixes: ["/dashboard/links-interes"] },

@@ -545,3 +545,23 @@ exports.getLeadTimes = async (req, res, next) => {
     next(error);
   }
 };
+
+// Productos sin stock para pedidos abiertos y fecha estimada de llegada (jefe_operaciones).
+exports.listShortages = async (req, res, next) => {
+  try {
+    res.json({ ok: true, data: await require("./consumableStock.service").listShortages() });
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.setSupplyEta = async (req, res, next) => {
+  try {
+    const data = await require("./consumableStock.service").setSupplyEta({
+      rootId: req.params.rootId, eta: req.body?.eta, note: req.body?.note, user: req.user,
+    });
+    res.json({ ok: true, data });
+  } catch (error) {
+    next(error);
+  }
+};

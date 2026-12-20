@@ -30,6 +30,31 @@ describe("evaluateRowBreaches", () => {
     expect(types(evaluateRowBreaches(row, new Set(["7:2026-12-10"]), TODAY))).toEqual([]);
   });
 
+  test("permiso por horas: la entrada tiene la misma tolerancia sobre el fin del permiso", () => {
+    const base = { user_id: 7, date: "2026-12-10", attendance_status: "completed" };
+    const permiso = new Map([["7:2026-12-10", 10 * 60 + 6]]); // permiso 09:00-10:00 + 6 min
+    expect(types(evaluateRowBreaches({ ...base, entry_time: at("2026-12-10", "10:06") }, permiso, TODAY))).toEqual([]);
+    expect(types(evaluateRowBreaches({ ...base, entry_time: at("2026-12-10", "10:07") }, permiso, TODAY)))
+      .toEqual(["late_without_justification"]);
+    const todoElDia = new Map([["7:2026-12-10", Infinity]]);
+    expect(types(evaluateRowBreaches({ ...base, entry_time: at("2026-12-10", "15:00") }, todoElDia, TODAY))).toEqual([]);
+  });
+
+  test("la salida por permiso aprobado no es salida irregular; sin permiso aprobado si", () => {
+    const base = { user_id: 9, date: "2026-11-12", entry_time: at("2026-11-12", "09:01"), attendance_status: "completed" };
+    expect(types(evaluateRowBreaches({ ...base, exception_type: "permiso", time_off_type: "permiso" }, new Set(), TODAY))).toEqual([]);
+    expect(types(evaluateRowBreaches({ ...base, exception_type: "medico", time_off_type: "permiso" }, new Set(), TODAY))).toEqual([]);
+    expect(types(evaluateRowBreaches({ ...base, exception_type: "permiso" }, new Set(), TODAY))).toEqual(["irregular_exit"]);
+    expect(types(evaluateRowBreaches({ ...base, exception_type: "personal", time_off_type: "permiso" }, new Set(), TODAY))).toEqual(["irregular_exit"]);
+  });
+
+  test("en feriado (20/11/2026, decreto 507) o fin de semana no hay atraso", () => {
+    const feriado = { user_id: 1, date: "2026-11-20", entry_time: at("2026-11-20", "11:00"), attendance_status: "completed" };
+    const sabado = { user_id: 1, date: "2026-11-21", entry_time: at("2026-11-21", "11:00"), attendance_status: "completed" };
+    expect(types(evaluateRowBreaches(feriado, new Set(), TODAY))).toEqual([]);
+    expect(types(evaluateRowBreaches(sabado, new Set(), TODAY))).toEqual([]);
+  });
+
   test("las fechas Date de pg se convierten a AAAA-MM-DD", () => {
     expect(normalizeDateKey(new Date(2026, 11, 5))).toBe("2026-12-05");
     expect(normalizeDateKey("2026-12-05")).toBe("2026-12-05");

@@ -123,6 +123,15 @@ async function collectDigest(ctx) {
   if (c.extras + c.swaps) add(operations, `${c.extras} excedente(s) y ${c.swaps} canje(s) llevan mas de ${REVIEW_WAIT_DAYS} dias sin tu revision.`, `${WORKSPACE}?tab=extra`);
   if (c.annul) add([...operations, ...backoffice], `${c.annul} egreso(s) anulados en Silver despues del despacho siguen sin resolver.`, `${WORKSPACE}?tab=silver`);
 
+  // Productos sin stock para pedidos abiertos que aun no tienen fecha de llegada informada.
+  try {
+    const shortages = await require("../modules/consumable-files/consumableStock.service").listShortages();
+    const noEta = shortages.filter((x) => !x.eta).length;
+    if (noEta) add(operations, `${noEta} producto(s) sin stock para pedidos abiertos no tienen fecha de llegada: informala en SPI.`, `${WORKSPACE}?tab=shortage`);
+  } catch (error) {
+    logger.warn({ error: error.message }, "[consumables] resumen: productos sin stock");
+  }
+
   if (ctx.day >= ORDER_REMINDER_FROM_DAY) {
     const { rows: owners } = await db.query(
       `SELECT f.created_by AS user_id, COUNT(*)::int AS total

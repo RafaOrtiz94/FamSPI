@@ -95,11 +95,16 @@ describe("attendanceMonthlyReport.service telework columns", () => {
       ],
     });
 
-    const workbook = XLSX.read(buffer, { type: "buffer" });
+    const workbook = XLSX.read(buffer, { type: "buffer", cellNF: true });
     const rows = XLSX.utils.sheet_to_json(workbook.Sheets.Resumen);
 
-    expect(rows[0].Colaborador).toBe("TOTAL MENSUAL");
-    expect(rows[0]["Extra real"]).toBe("1h 30m 15s");
-    expect(rows[0]["Extra real (segundos)"]).toBe(5415);
+    const total = rows[rows.length - 1];
+    expect(total.Colaborador).toBe("TOTAL");
+    // Horas como numero de Excel (fraccion de dia) con formato [h]:mm:ss.
+    expect(Math.round(total["(12) Extra para KPI = 4-10"] * 86400)).toBe(5415);
+    const ref = Object.keys(workbook.Sheets.Resumen).find((k) => workbook.Sheets.Resumen[k].v === "(12) Extra para KPI = 4-10");
+    const totalCell = workbook.Sheets.Resumen[ref.replace(/\d+$/, String(rows.length + 1))];
+    expect(totalCell.z).toBe("[h]:mm:ss");
+    expect(workbook.SheetNames.slice(0, 4)).toEqual(["Como leer", "Resumen", "Horas extra por registro", "Salidas por declarar"]);
   });
 });
