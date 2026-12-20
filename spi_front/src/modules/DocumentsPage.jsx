@@ -1,17 +1,15 @@
 import React from "react";
 import { motion } from "framer-motion";
-import DashboardLayout from "../core/layout/DashboardLayout";
 import { FiAlertCircle } from "react-icons/fi";
 import Card from "../core/ui/components/Card";
 
 const DocumentsPage = () => {
   return (
-    <DashboardLayout>
       <motion.div
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         transition={{ duration: 0.3 }}
-        className="p-6 space-y-6"
+        className="mx-auto w-full max-w-7xl space-y-6"
       >
         <div>
           <h1 className="text-2xl font-bold text-gray-900 dark:text-white">
@@ -39,7 +37,6 @@ const DocumentsPage = () => {
           </div>
         </Card>
       </motion.div>
-    </DashboardLayout>
   );
 };
 

@@ -1,49 +1,105 @@
-import React, { useMemo, useState } from "react";
-import { FiActivity, FiCheckCircle, FiAlertTriangle, FiShield, FiMap, FiThermometer } from "react-icons/fi";
-import { useAuth } from "../../../core/auth/useAuth";
-import CA0114Stepper from "../components/CA0114Stepper";
+import React from "react";
+import { FiAlertTriangle, FiCalendar, FiDownload, FiMap, FiThermometer, FiWind } from "react-icons/fi";
+import QualityRecordsModule from "../components/QualityRecordsModule";
+import { dateLabel } from "../components/QualityModuleWorkspace";
 
-const laneCards = [
-  { key: "areas", title: "Áreas", description: "Áreas calificadas", accent: "from-blue-500 to-cyan-600", icon: FiMap },
-  { key: "params", title: "Parámetros", description: "Parámetros de calificación", accent: "from-green-500 to-emerald-600", icon: FiThermometer },
-  { key: "monitoring", title: "Monitoreo", description: "Resultados de monitoreo", accent: "from-violet-500 to-purple-600", icon: FiActivity },
-  { key: "deviations", title: "Desviaciones", description: "Desviaciones y acciones", accent: "from-red-500 to-rose-600", icon: FiAlertTriangle },
-];
+/*
+ * CA-01-14 Calificación de áreas de ambiente controlado (V04).
+ * Mapeos (F.CA-19/20/24): mínimo 9 sensores, 7 días seguidos; recalificación cada 3 años o tras modificar el área.
+ * Descarga mensual (7.3.4): en los 5 primeros días hábiles, revisada y firmada por el Responsable Técnico.
+ * Desviaciones (F.CA-21): excursiones de más de 30 minutos.
+ */
+const AREA = { bodega: "Bodega", camara: "Cámara de frío", refrigerador_r3: "Refrigerador R3", oficina: "Oficina" };
+const TYPE = { calificacion: "Calificación", recalificacion: "Recalificación", modificacion: "Por modificación" };
+const DEV = { temp_alta: "Temperatura alta", temp_baja: "Temperatura baja", hr_alta: "Humedad alta", hr_baja: "Humedad baja" };
+const today = () => new Date().toLocaleDateString("en-CA");
+const plusYears = (iso, n) => `${Number(iso.slice(0, 4)) + n}${iso.slice(4)}`;
+// Vigencia de cada área: la última calificación aprobada + 3 años.
+const validity = (list) => Object.keys(AREA).map((area) => {
+  const last = (list || []).filter((r) => r.area === area && r.status === "aprobado").map((r) => r.fecha_fin || r.fecha_programada).sort().pop();
+  return { area, last, until: last ? plusYears(last, 3) : null };
+}).filter((v) => v.last);
+const lateMaps = (list) => validity(list).filter((v) => v.until < today());
+const late = (r) => r.status === "programado" && r.fecha_programada < today();
 
-const summaryCards = [
-  { title: "Flujos activos", value: "4", helper: "Áreas, parámetros, monitoreo, desviaciones", icon: FiActivity },
-  { title: "RBAC", value: "Privado", helper: "Rutas protegidas", icon: FiShield },
-  { title: "Trazabilidad", value: "GXP", helper: "Workflow y SLAs listos", icon: FiActivity },
-  { title: "Integración", value: "Áreas", helper: "Calificación de áreas", icon: FiCheckCircle },
-];
+const presentation = {
+  eyebrow: "CA-01-14 · Calidad",
+  title: "Áreas de ambiente controlado",
+  subtitle: "El mapeo de temperatura y humedad de cada área, la descarga mensual de los registradores y las desviaciones fuera de rango.",
+  icon: FiThermometer,
+  accents: [FiMap, FiDownload, FiWind],
+  chips: (d) => {
+    const expiredAreas = lateMaps(d.mapeo);
+    const month = today().slice(0, 7);
+    const downloaded = (d.revision || []).some((r) => String(r.fecha).startsWith(month));
+    return [
+      expiredAreas.length ? { icon: FiAlertTriangle, label: `Calificación vencida: ${expiredAreas.map((v) => AREA[v.area]).join(", ")}` } : null,
+      downloaded ? null : { icon: FiDownload, label: "Falta la descarga de este mes" },
+    ];
+  },
+  indicators: (d) => {
+    const valid = validity(d.mapeo);
+    const month = today().slice(0, 7);
+    const downloaded = (d.revision || []).filter((r) => String(r.fecha).startsWith(month));
+    return [
+      { label: "Áreas calificadas", value: valid.filter((v) => v.until >= today()).length, hint: valid.length ? `Próxima: ${dateLabel(valid.map((v) => v.until).sort()[0])}` : "Sin calificaciones aprobadas", icon: FiMap, tone: lateMaps(d.mapeo).length ? "bg-rose-50 text-rose-600" : "bg-emerald-50 text-emerald-600", lane: "mapeo" },
+      { label: "Descargas del mes", value: downloaded.length, hint: `${downloaded.filter((r) => r.status === "descargada").length} sin verificar`, icon: FiDownload, tone: downloaded.length ? "bg-sky-50 text-sky-600" : "bg-amber-50 text-amber-600", lane: "revision" },
+      { label: "Desviaciones abiertas", value: (d.desviacion || []).filter((r) => r.status === "abierta").length, hint: "En análisis", icon: FiAlertTriangle, tone: "bg-rose-50 text-rose-600", lane: "desviacion" },
+      { label: "Mapeos atrasados", value: (d.mapeo || []).filter(late).length, hint: "Pasó la fecha programada", icon: FiCalendar, tone: "bg-indigo-50 text-indigo-600", lane: "mapeo" },
+    ];
+  },
+  kinds: {
+    mapeo: {
+      icon: FiMap,
+      description: "Calificación y recalificación de cada área (cronograma F.CA-24)",
+      empty: "No hay mapeos programados",
+      formIntro: "Mínimo 9 sensores (cada esquina arriba y abajo y uno al centro) durante 7 días seguidos, leyendo cada 15 minutos. Al terminar, los monitores fijos van al punto más frío y al más caliente.",
+      row: (r) => {
+        const until = r.status === "aprobado" ? plusYears(r.fecha_fin || r.fecha_programada, 3) : null;
+        return {
+          title: `${TYPE[r.tipo] || r.tipo} · ${AREA[r.area] || r.area}`,
+          detail: [`Programada para el ${dateLabel(r.fecha_programada)}`, r.proveedor, r.sensores ? `${r.sensores} sensores` : ""].filter(Boolean).join(" · "),
+          note: [r.rango, r.punto_frio ? `Frío: ${r.punto_frio}` : "", r.punto_caliente ? `Caliente: ${r.punto_caliente}` : ""].filter(Boolean).join(" · "),
+          link: r.reporte_url,
+          tags: [
+            late(r) ? { label: "Atrasado", tone: "bg-rose-50 text-rose-700", alert: true } : null,
+            r.sensores !== undefined && Number(r.sensores) < 9 ? { label: "Menos de 9 sensores", tone: "bg-amber-50 text-amber-700", alert: true } : null,
+            until ? { label: `Vigente hasta el ${dateLabel(until)}`, tone: until < today() ? "bg-rose-50 text-rose-700" : "bg-emerald-50 text-emerald-700", alert: until < today() } : null,
+          ],
+        };
+      },
+    },
+    revision: {
+      icon: FiDownload,
+      description: "Descarga y revisión mensual de los registradores",
+      empty: "No hay descargas registradas",
+      formIntro: "Descarga las lecturas en los 5 primeros días hábiles del mes, busca excursiones y compara los promedios con el rango. El Responsable Técnico verifica y firma.",
+      row: (r) => ({
+        title: `${AREA[r.area] || r.area} · ${dateLabel(r.fecha)}`,
+        detail: [r.temp_promedio !== undefined ? `${String(r.temp_promedio).replace(".", ",")} °C` : "", r.hr_promedio !== undefined ? `${r.hr_promedio} % HR` : "", r.responsable].filter(Boolean).join(" · "),
+        note: r.observaciones,
+        link: r.archivo_url,
+        tags: [{ label: Number(r.excursiones) ? `${r.excursiones} excursiones` : "Sin excursiones", tone: Number(r.excursiones) ? "bg-amber-50 text-amber-700" : "bg-emerald-50 text-emerald-700" }],
+      }),
+    },
+    desviacion: {
+      icon: FiWind,
+      description: "Reporte de desviaciones (F.CA-21)",
+      empty: "No hay desviaciones registradas",
+      formIntro: "Cuando la temperatura o la humedad salen del rango por más tiempo del permitido, analiza el área de inmediato y responde: hora, alta o baja, duración, si volvió al rango y qué se hizo.",
+      row: (r) => ({
+        title: `${DEV[r.tipo] || r.tipo} · ${AREA[r.area] || r.area}`,
+        detail: [`${dateLabel(r.fecha)} ${r.hora || ""}`.trim(), r.responsable].filter(Boolean).join(" · "),
+        note: r.acciones,
+        tags: [
+          { label: `${r.duracion} min`, tone: Number(r.duracion) > 30 ? "bg-rose-50 text-rose-700" : "bg-slate-100 text-slate-700", alert: Number(r.duracion) > 30 },
+          r.regreso === "no" ? { label: "No regresó al rango", tone: "bg-rose-50 text-rose-700", alert: true } : null,
+        ],
+      }),
+    },
+  },
+};
 
 export default function CA0114Workspace() {
-  const { user } = useAuth();
-  const [selectedLane, setSelectedLane] = useState(null);
-  const [expandedRecord, setExpandedRecord] = useState(null);
-
-  const userRoles = useMemo(() => user?.roles || [], [user]);
-  const canWrite = useMemo(() => userRoles.includes("calidad") || userRoles.includes("gerencia"), [userRoles]);
-
-  const handleLaneClick = (lane) => setSelectedLane(lane.key === selectedLane ? null : lane.key);
-  const handleExpandRecord = (record) => setExpandedRecord(record?.id === expandedRecord?.id ? null : record);
-
-  return (
-    <div className="flex flex-col min-h-screen bg-gray-50">
-      <header className="bg-white border-b border-gray-200 px-6 py-4">
-        <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2"><FiMap className="text-blue-600" />Calificación Áreas Controladas</h1>
-        <p className="text-sm text-gray-600 mt-1">Sistema de calificación de áreas GXP.</p>
-      </header>
-      <div className="flex-1 p-6">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-          {summaryCards.map((card, i) => (<div key={i} className="bg-white rounded-lg border border-gray-200 p-4 shadow-sm"><div className="flex items-center justify-between"><span className="text-sm font-medium text-gray-600">{card.title}</span><card.icon className="w-5 h-5 text-gray-400" /></div><p className="text-2xl font-bold text-gray-900 mt-2">{card.value}</p><p className="text-xs text-gray-500 mt-1">{card.helper}</p></div>))}
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-          {laneCards.map((lane) => (<button key={lane.key} onClick={() => handleLaneClick(lane)} className={`relative overflow-hidden rounded-lg border p-5 text-left transition-all ${selectedLane === lane.key ? "border-blue-500 ring-2 ring-blue-500/20" : "border-gray-200 hover:border-gray-300 hover:shadow-md"}`}><div className={`absolute inset-0 bg-gradient-to-br opacity-10 ${lane.accent}`} /><div className="relative"><div className="flex items-center justify-between mb-3"><lane.icon className="w-6 h-6 text-gray-700" />{canWrite && <span className="text-xs text-green-600 font-medium">Editable</span>}</div><h3 className="font-semibold text-gray-900">{lane.title}</h3><p className="text-sm text-gray-600 mt-1 line-clamp-2">{lane.description}</p></div></button>))}
-        </div>
-        {selectedLane && (<div className="bg-white rounded-lg border border-gray-200 shadow-sm overflow-hidden"><div className="border-b border-gray-200 px-4 py-3 bg-gray-50 flex items-center justify-between"><h3 className="font-semibold text-gray-900 capitalize">{laneCards.find(l => l.key === selectedLane)?.title || selectedLane}</h3>{canWrite && <button className="px-3 py-1.5 text-sm bg-blue-600 text-white rounded-md hover:bg-blue-700">+ Nuevo</button>}</div><div className="p-4"><div className="text-center py-8 text-gray-500"><FiActivity className="w-12 h-12 mx-auto mb-3 text-gray-300" /><p className="text-sm">Conecta los hooks/queries del endpoint REST.</p></div></div></div>)}
-        {expandedRecord && (<div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50"><div className="bg-white rounded-lg shadow-xl max-w-2xl w-full mx-4 max-h-[90vh] overflow-y-auto"><CA0114Stepper record={expandedRecord} onClose={() => handleExpandRecord(null)} /></div></div>)}
-      </div>
-    </div>
-  );
+  return <QualityRecordsModule module="CA0114" presentation={presentation} />;
 }

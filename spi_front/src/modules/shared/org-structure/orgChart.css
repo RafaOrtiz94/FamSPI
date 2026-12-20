@@ -1,0 +1,40 @@
+/* Organigrama: árbol horizontal con conectores punteados (como el organigrama oficial).
+   Colores claros fijos (skill diseno-ui-spi: sin variables de tema). */
+.org-stage {
+  background: radial-gradient(circle at 1px 1px, #dbe4ee 1px, transparent 0) 0 0 / 22px 22px, #ffffff;
+}
+.org-tree, .org-tree ul { list-style: none; margin: 0; padding: 0; }
+.org-tree li { display: flex; align-items: center; position: relative; padding-block: 7px; }
+.org-tree li > ul { display: flex; flex-direction: column; padding-left: 44px; position: relative; }
+.org-tree li > ul::before { content: ""; position: absolute; left: 0; top: 50%; width: 22px; border-top: 2px dashed #b8c6d8; }
+.org-tree li > ul > li::before { content: ""; position: absolute; left: -22px; top: 50%; width: 22px; border-top: 2px dashed #b8c6d8; }
+.org-tree li > ul > li::after { content: ""; position: absolute; left: -22px; top: 0; bottom: 0; border-left: 2px dashed #b8c6d8; }
+.org-tree li > ul > li:first-child::after { top: 50%; }
+.org-tree li > ul > li:last-child::after { bottom: 50%; }
+.org-tree li > ul > li:only-child::after { display: none; }
+
+.org-node { animation: org-pop 0.36s cubic-bezier(.2,.8,.2,1) both; animation-delay: calc(var(--i, 0) * 40ms); }
+.org-ring { background: conic-gradient(from 200deg, var(--geo) 0 52%, transparent 52%); }
+.org-ring-multi { background: color-mix(in srgb, var(--geo) 70%, transparent); }
+.org-node.org-ping .org-ring, .org-node.org-ping .org-ring-multi { animation: org-ping 1.2s ease-out 2; }
+
+.org-overview-bus { border-top: 2px dashed #b8c6d8; }
+
+@keyframes org-pop { from { opacity: 0; transform: translateX(-10px) scale(.97); } to { opacity: 1; transform: none; } }
+@keyframes org-ping { 0% { box-shadow: 0 0 0 0 rgba(37, 99, 235, .5); } 100% { box-shadow: 0 0 0 18px rgba(37, 99, 235, 0); } }
+@media (prefers-reduced-motion: reduce) {
+  .org-node, .org-node .org-ring { animation: none !important; }
+}
+
+@media (max-width: 720px) {
+  .org-tree li { flex-direction: column; align-items: stretch; }
+  .org-tree .org-ring { width: 52px !important; height: 52px !important; padding: 4px !important; }
+  .org-tree .org-ring-multi > span { width: 40px !important; height: 40px !important; }
+  .org-tree li > ul { padding-left: 14px; margin-left: 18px; }
+  .org-tree li > ul::before { display: none; }
+  .org-tree li > ul > li::before { left: -14px; top: 37px; width: 12px; }
+  .org-tree li > ul > li::after { left: -14px; top: 0; bottom: 0; }
+  .org-tree li > ul > li:first-child::after { top: 0; }
+  .org-tree li > ul > li:last-child::after, .org-tree li > ul > li:only-child::after { display: block; bottom: auto; height: 37px; }
+  .org-overview-bus { border-top: 0; }
+}

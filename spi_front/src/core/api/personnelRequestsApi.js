@@ -42,6 +42,14 @@ export const getPersonnelRequestApplicants = async (id, params = {}) => {
 };
 
 /**
+ * Enlace publico de postulacion de la vacante (se genera la primera vez)
+ */
+export const getPersonnelRequestPublicLink = async (id) => {
+ const response = await api.post(`/personnel-requests/${id}/public-link`);
+ return response.data;
+};
+
+/**
  * Actualizar estado de solicitud
  */
 export const updatePersonnelRequestStatus = async (id, status, notes = null) => {
@@ -115,7 +123,7 @@ export const hirePersonnelRequest = async (id) => {
  return response.data;
 };
 
-export default {
+const personnelRequestsApi = {
  createPersonnelRequest,
  getPersonnelRequests,
  getPersonnelRequestById,
@@ -129,11 +137,21 @@ export default {
  uploadPersonnelRequestDocument,
  hirePersonnelRequest,
 };
+
+export default personnelRequestsApi;
 /**
  * Vincular colaborador a solicitud de personal
  */
 export const linkPersonnelRequestCollaborator = async (id, collaborator_user_id) => {
  const response = await api.patch(`/personnel-requests/${id}/collaborator`, { collaborator_user_id });
+ return response.data;
+};
+
+/**
+ * Reasignar solicitante/jefe de area de una solicitud de personal
+ */
+export const linkPersonnelRequestRequester = async (id, requester_id) => {
+ const response = await api.patch(`/personnel-requests/${id}/requester`, { requester_id });
  return response.data;
 };
 

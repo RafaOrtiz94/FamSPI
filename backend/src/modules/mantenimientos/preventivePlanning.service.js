@@ -820,7 +820,8 @@ const listPreventiveAnnualPlans = async ({
   const filters = [];
   const params = [];
 
-  if (Number.isFinite(Number(year))) {
+  // year=null llegaba como Number(null) = 0 y filtraba plan_year = 0: el listado salía siempre vacío.
+  if (year !== null && year !== undefined && year !== "" && Number.isFinite(Number(year))) {
     params.push(Number(year));
     filters.push(`p.plan_year = $${params.length}`);
   }

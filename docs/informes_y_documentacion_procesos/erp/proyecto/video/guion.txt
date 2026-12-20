@@ -1,0 +1,12 @@
+FAM ERP. Un sistema propio para Famproject, que une la contabilidad, el inventario regulado y la facturación electrónica, en un solo lugar.
+Hoy la información vive en demasiados lugares: la contabilidad en Oracle, el inventario en archivos y hojas, y controles que dependen de la disciplina de cada usuario. Eso cuesta tiempo, genera reprocesos, y expone a la empresa ante el SRI y ARCSA.
+FAM ERP lo une todo: contabilidad y cierres, cuentas por cobrar y por pagar, crédito, facturación electrónica, inventario por lote, compras y ventas. Y cada persona ve solo lo que su rol le permite.
+Es confiable por diseño. Las reglas críticas viven en la base de datos: partida doble, períodos cerrados, y segregación de funciones. Quien registra no aprueba, y nada contabilizado se puede borrar.
+Cumple con ARCSA. Sin registro sanitario vigente, el producto no se despacha. Cada lote pasa por cuarentena y lo libera Calidad. Y ante un retiro de mercado, sabemos en minutos a qué clientes llegó cada lote.
+Cumple con el SRI. Cada comprobante se aprueba, se verifica antes de enviarse, y se reintenta solo si el SRI no responde. Si el SRI lo devuelve, se corrige con la misma clave, y el sistema lo reenvía automáticamente.
+En ventas, se separan las existencias en tiempo real, se revisa el crédito antes de despachar, y se vende por determinaciones o por kits completos, con listas de precios propias para cada cliente.
+El plan es de doce meses, con una entrega cada mes. Cada etapa la prueba y la acepta el área dueña, con su firma. Oracle sigue siendo el libro oficial, hasta lograr dos cierres en paralelo sin diferencias.
+La inversión es de unos once mil dólares el primer año, todo incluido, y unos ciento treinta y cinco dólares al mes después. Un equipo tradicional costaría cerca de ciento treinta mil dólares, y las licencias de un ERP comercial, entre cincuenta y seis y ciento diez mil en cinco años.
+El compromiso es claro: el desarrollo se hace cien por ciento fuera del horario laboral, sin afectar la operación. El bono se paga solo por cada etapa aceptada, y nunca pasa más de un mes sin una entrega.
+Y no es una promesa. El SPI, con sesenta y siete módulos en producción, se construyó así, en doce meses, y hoy ahorra más de cuarenta mil dólares al año en herramientas.
+Con su firma, FAM ERP empieza el próximo mes. El sistema que Famproject necesita, construido en casa.

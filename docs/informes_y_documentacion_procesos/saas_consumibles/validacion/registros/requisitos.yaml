@@ -1,0 +1,477 @@
+# Fuente única de requisitos (URS) y trazabilidad de FAM LabControl.
+# De aquí se generan VAL-LC-02_URS.md y RTM.md (scripts/generar_paquete.py). No editar esos .md a mano.
+#
+# criticidad: Crítica | Mayor | Menor   (VAL-LC-03 justifica la criticidad por riesgo)
+# di: true si el requisito protege integridad de datos (WHO TRS 1033 Annex 4, ALCOA+)
+# verificaciones[].estado: pendiente | preliminar_pasa | pasa | falla | na
+#   preliminar_pasa = ejecutado sobre un borrador antes de la ejecución formal (no cuenta para liberación)
+# dq.estado: pendiente | revisado_ti | aprobado
+
+documento: VAL-LC-02
+version: 0.7
+fecha: 2026-11-22
+
+requisitos:
+  # --- Multicliente y seguridad -------------------------------------------------
+  - id: URS-LC-SEC-001
+    cat: Seguridad
+    req: "El sistema debe impedir que un usuario de un cliente lea, cree, modifique o elimine datos de otro cliente, también ante errores del programa."
+    just: "Plataforma multicliente con datos comerciales y de inventario de terceros."
+    criticidad: Crítica
+    di: true
+    criterio: "Prueba de fuga con 9 casos PASS y 0 tablas con tenant_id sin RLS forzada, en cada despliegue."
+    fuente: "Plan §1 regla 1; Propuesta §7.2"
+    fase: 1
+    diseno: [ADR-001, LC-001]
+    dq: { estado: revisado_ti, evidencia: [VAL-LC-05 §DQ-01] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-LC-SEC-001, estado: pasa, evidencia: evidencias/oq-formal-v0.2.0/OQ-LC-SEC-001_20261122T004910.log }
+      - { etapa: OQ, prueba: OQ-LC-SEC-001-API (fuga por cada endpoint), estado: pasa, evidencia: evidencias/oq-formal-v0.2.0/OQ-FORMAL_vitest_20261122T004829.json }
+  - id: URS-LC-SEC-002
+    cat: Seguridad
+    req: "El sistema debe exigir doble factor de autenticación a los administradores del cliente y al personal de Famproject."
+    just: "Cuentas con capacidad de cambiar configuración y aprobar pedidos."
+    criticidad: Crítica
+    di: true
+    criterio: "Un administrador sin segundo factor no puede iniciar sesión; evento registrado."
+    fuente: "Propuesta §7.2"
+    fase: 1
+    diseno: [ADR-001]
+    dq: { estado: revisado_ti, evidencia: [VAL-LC-05 §DQ-01] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-LC-SEC-002, estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-LC-SEC-002_03_movil_pide_codigo_en_cada_ingreso.png }
+      - { etapa: OQ, prueba: OQ-LC-SEC-002-API (bloqueo y revocación), estado: pasa, evidencia: evidencias/oq-formal-v0.2.0/OQ-FORMAL_vitest_20261122T004829.json }
+  - id: URS-LC-SEC-003
+    cat: Seguridad
+    req: "El sistema debe asignar permisos por rol (administrador, jefe de laboratorio, analista, bodega, lectura y roles de Famproject) y negar toda acción no permitida."
+    just: "Segregación de funciones (aprobar pedidos, ajustar inventario)."
+    criticidad: Crítica
+    di: true
+    criterio: "Matriz rol × acción probada; toda acción no permitida responde 403 y se registra."
+    fuente: "Modelo de configuración §Roles"
+    fase: 1
+    diseno: [ADR-001, modelo_configuracion_cliente]
+    dq: { estado: revisado_ti, evidencia: [VAL-LC-05 §DQ-02] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-LC-SEC-003, estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-LC-SEC-003_movil_mi_equipo_corregido.png }
+      - { etapa: OQ, prueba: OQ-LC-SEC-003-API (matriz rol × acción), estado: pasa, evidencia: evidencias/oq-formal-v0.2.0/OQ-FORMAL_vitest_20261122T004829.json }
+  - id: URS-LC-SEC-004
+    cat: Seguridad
+    req: "La comunicación con el SPI debe autenticarse con token OIDC de la cuenta de servicio y firma HMAC, rechazando firmas inválidas o de más de 5 minutos."
+    just: "La API interna del SPI expone datos comerciales y crea pedidos."
+    criticidad: Crítica
+    di: true
+    criterio: "Peticiones sin token, con firma inválida o vencida reciben 401; cliente no habilitado recibe 403."
+    fuente: "ADR-002 §2"
+    fase: 1
+    diseno: [ADR-002, OPENAPI-v0]
+    dq: { estado: revisado_ti, evidencia: [VAL-LC-05 §DQ-03, evidencias/fase0/DQ-LC-INT-001_20261121T110158.log] }
+    verificaciones: [ { etapa: OQ, prueba: OQ-LC-INT-002, estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-LC-INT-002_jest_spi_bridge_20261121T115809.json } ]
+  - id: URS-LC-PRIV-001
+    cat: Privacidad
+    req: "El sistema no debe recibir ni almacenar datos de pacientes; el conector del LIS debe rechazar archivos con columnas de identificación."
+    just: "LOPDP; reducción de riesgo; Famproject como encargado del tratamiento."
+    criticidad: Crítica
+    di: true
+    criterio: "Archivo con columnas de identificación es rechazado y registrado; esquema de base sin columnas de paciente (inspección)."
+    fuente: "Propuesta §8; Acuerdo de datos §3"
+    fase: 4
+    diseno: [ADR-001, acuerdo_tratamiento_datos_borrador]
+    dq: { estado: revisado_ti, evidencia: [VAL-LC-05 §DQ-01] }
+    verificaciones: [ { etapa: OQ, prueba: OQ-LC-LIS-002, estado: pendiente } ]
+
+  # --- Integridad de datos y auditoría ----------------------------------------------
+  - id: URS-LC-DI-001
+    cat: Integridad de datos
+    req: "Los movimientos de inventario deben ser inmutables; una corrección debe hacerse con un movimiento de reversa que conserve el original, autor, fecha y motivo."
+    just: "ALCOA+ (original, perdurable); trazabilidad por lote."
+    criticidad: Crítica
+    di: true
+    criterio: "UPDATE y DELETE sobre inv.movements son rechazados por la base; la reversa conserva el original."
+    fuente: "Plan §1 regla 3; ADR-001 decisión 7"
+    fase: 2
+    diseno: [ADR-001]
+    dq: { estado: revisado_ti, evidencia: [VAL-LC-05 §DQ-01] }
+    verificaciones: [ { etapa: OQ, prueba: OQ-LC-INV-001, estado: pasa, evidencia: evidencias/oq-formal-v0.2.0/OQ-FORMAL_vitest_20261122T004829.json } ]
+  - id: URS-LC-DI-002
+    cat: Integridad de datos
+    req: "El sistema debe registrar en una pista de auditoría toda creación, modificación y eliminación (quién, qué, cuándo, valor anterior y nuevo), sin que la aplicación pueda borrarla."
+    just: "WHO TRS 1033 Annex 4 (audit trail)."
+    criticidad: Crítica
+    di: true
+    criterio: "Cada escritura genera registro en audit.logs; DELETE sobre audit.logs por la aplicación es denegado."
+    fuente: "Plan §3.4; ADR-001"
+    fase: 1
+    diseno: [ADR-001, LC-001]
+    dq: { estado: revisado_ti, evidencia: [VAL-LC-05 §DQ-01] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-LC-SEC-001 (C8), estado: pasa, evidencia: evidencias/oq-formal-v0.2.0/OQ-LC-SEC-001_20261122T004910.log }
+      - { etapa: OQ, prueba: OQ-LC-AUD-001, estado: pasa, evidencia: evidencias/oq-formal-v0.2.0/OQ-FORMAL_vitest_20261122T004829.json }
+  - id: URS-LC-DI-003
+    cat: Integridad de datos
+    req: "Toda escritura originada en escaneo, evento o SPI debe ser idempotente; un reintento no debe duplicar movimientos ni pedidos."
+    just: "Conexión móvil intermitente y reintentos del outbox."
+    criticidad: Crítica
+    di: true
+    criterio: "Reenviar la misma operación N veces produce un solo registro; el SPI responde con el resultado original."
+    fuente: "Plan S5; ADR-002 §2"
+    fase: 1
+    diseno: [ADR-002, OPENAPI-v0]
+    dq: { estado: revisado_ti, evidencia: [evidencias/fase0/DQ-LC-INT-001_20261121T110158.log] }
+    verificaciones: [ { etapa: OQ, prueba: OQ-LC-INT-003, estado: pasa, evidencia: evidencias/oq-formal-v0.2.0/OQ-FORMAL_vitest_20261122T004829.json } ]
+  - id: URS-LC-DI-004
+    cat: Integridad de datos
+    req: "Las horas deben guardarse con zona horaria y mostrarse en la zona del cliente; las fechas de vencimiento como fecha sin hora."
+    just: "ALCOA+ (contemporáneo, exacto)."
+    criticidad: Mayor
+    di: true
+    criterio: "Inspección del esquema (timestamptz / date) y prueba de visualización en dos zonas."
+    fuente: "Plan S6"
+    fase: 1
+    diseno: [ADR-001, LC-001]
+    dq: { estado: revisado_ti, evidencia: [VAL-LC-05 §DQ-01] }
+    verificaciones:
+      - { etapa: IQ, prueba: IQ-LC-DB-002, estado: pendiente }
+      - { etapa: OQ, prueba: OQ-LC-DI-004 (tipos timestamptz/date), estado: pasa, evidencia: evidencias/oq-formal-v0.2.0/OQ-FORMAL_vitest_20261122T004829.json }
+
+  # --- Configuración ---------------------------------------------------------------
+  - id: URS-LC-CFG-001
+    cat: Funcional
+    req: "El sistema debe permitir configurar por cliente sedes, áreas, ubicaciones con temperatura, equipos, procesos y condiciones del proceso sin programar."
+    just: "Cada cliente tiene estructura y contratos distintos."
+    criticidad: Mayor
+    di: false
+    criterio: "Un cliente piloto queda configurado con el asistente de 6 pasos en menos de 30 minutos."
+    fuente: "Propuesta §5.1; modelo de configuración"
+    fase: 1
+    diseno: [modelo_configuracion_cliente, BOCETOS]
+    dq: { estado: revisado_ti, evidencia: [evidencias/fase0/DQ-LC-UI-001_06_escritorio_asistente_paso1.png] }
+    verificaciones:
+      - { etapa: PQ, prueba: PQ-LC-CFG-001, estado: pendiente }
+      - { etapa: OQ, prueba: OQ-LC-CFG-001 (asistente de 6 pasos guarda en base), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-LC-CFG-001_04_verificacion_base_20261121T115203.log }
+  - id: URS-LC-CFG-002
+    cat: Funcional
+    req: "El asistente debe precargar desde el SPI los datos del cliente, sus equipos, procesos y techos, indicando el origen de cada dato."
+    just: "Evitar recaptura y errores de transcripción."
+    criticidad: Mayor
+    di: true
+    criterio: "Los datos precargados coinciden con el SPI (comparación campo a campo) y muestran su origen."
+    fuente: "Modelo de configuración §Principio"
+    fase: 1
+    diseno: [ADR-002, OPENAPI-v0, modelo_configuracion_cliente]
+    dq: { estado: revisado_ti, evidencia: [VAL-LC-05 §DQ-03] }
+    verificaciones: [ { etapa: OQ, prueba: OQ-LC-INT-001, estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-LC-INT-001_01_movil_asistente_paso1_precarga_spi.png } ]
+  - id: URS-LC-CFG-003
+    cat: Funcional
+    req: "El sistema debe soportar varios procesos simultáneos sobre los mismos equipos, con saldo separado por proceso e inventario físico único."
+    just: "Clientes con contrato público y compra privada a la vez."
+    criticidad: Mayor
+    di: true
+    criterio: "Escenario de dos procesos sobre un equipo: saldos independientes y existencias únicas correctas."
+    fuente: "Propuesta §5.1; modelo de configuración caso 1"
+    fase: 2
+    diseno: [ADR-001, modelo_configuracion_cliente]
+    dq: { estado: revisado_ti, evidencia: [VAL-LC-05 §DQ-02] }
+    verificaciones: [ { etapa: OQ, prueba: OQ-LC-INV-004, estado: pendiente } ]
+
+  # --- Inventario -------------------------------------------------------------------
+  - id: URS-LC-INV-001
+    cat: Funcional
+    req: "Cada despacho de Famproject debe aparecer como recepción pendiente con producto, lote, vencimiento y cantidad tomados del SPI."
+    just: "Trazabilidad por lote (ARCSA) y entrada automática."
+    criticidad: Crítica
+    di: true
+    criterio: "Cada despacho del SPI genera una recepción pendiente con sus líneas; si el despacho no trae lote, LabControl exige lote y vencimiento al recibir y nunca registra envases sin lote (CC-LC-009)."
+    fuente: "Propuesta §5.2; ADR-002 §3"
+    fase: 2
+    diseno: [ADR-002, OPENAPI-v0, spi-bridge.v1.yaml v0.3.0]
+    dq: { estado: revisado_ti, evidencia: [VAL-LC-05 §DQ-03, VAL-LC-05 §DQ-09, evidencias/fase3/DQ-LC-INT-001_reejecucion_contrato_v0.3.0.log] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-LC-REC-001, estado: pasa, evidencia: evidencias/oq-formal-v0.2.0/OQ-FORMAL_vitest_20261122T004829.json }
+      - { etapa: OQ, prueba: OQ-LC-REC-003 (lote obligatorio si el despacho no lo trae), estado: pasa, evidencia: evidencias/oq-formal-v0.2.0/OQ-FORMAL_vitest_20261122T004829.json }
+  - id: URS-LC-INV-002
+    cat: Funcional
+    req: "La confirmación de recepción en LabControl debe registrarse también en el SPI como respuesta de recepción (recibido o con diferencia)."
+    just: "Un solo registro de recepción para Famproject y el cliente."
+    criticidad: Mayor
+    di: true
+    criterio: "La recepción confirmada actualiza consumable_dispatch_receipts.status en el SPI."
+    fuente: "ADR-002 §3"
+    fase: 2
+    diseno: [ADR-002, OPENAPI-v0, spi-bridge.v1.yaml v0.3.0]
+    dq: { estado: revisado_ti, evidencia: [VAL-LC-05 §DQ-03, VAL-LC-05 §DQ-09, evidencias/fase3/DQ-LC-INT-001_reejecucion_contrato_v0.3.0.log] }
+    verificaciones: [ { etapa: OQ, prueba: OQ-LC-REC-002, estado: pasa, evidencia: evidencias/oq-formal-v0.2.0/OQ-FORMAL_vitest_20261122T004829.json } ]
+  - id: URS-LC-INV-003
+    cat: Funcional
+    req: "El sistema debe registrar la apertura de un kit por escaneo GS1 (GTIN, lote, vencimiento), validar contra lo recibido y controlar la estabilidad desde la apertura."
+    just: "Consumo real y estabilidad a bordo."
+    criticidad: Mayor
+    di: true
+    criterio: "Escaneo de un kit recibido descuenta 1 envase del lote correcto; lote o vencimiento no coincidentes generan advertencia."
+    fuente: "Propuesta §5.2; ADR-002 (GTIN)"
+    fase: 2
+    diseno: [ADR-002, BOCETOS]
+    dq: { estado: revisado_ti, evidencia: [evidencias/fase0/DQ-LC-UI-001_02_movil_escaneo_recepcion.png] }
+    verificaciones: [ { etapa: OQ, prueba: OQ-LC-INV-002, estado: pasa, evidencia: evidencias/oq-formal-v0.2.0/OQ-FORMAL_vitest_20261122T004829.json } ]
+  - id: URS-LC-INV-004
+    cat: Funcional
+    req: "Las existencias por producto, lote y ubicación deben ser iguales a la suma de entradas menos salidas en cualquier fecha."
+    just: "Conciliación exacta (criterio F1)."
+    criticidad: Crítica
+    di: true
+    criterio: "Consulta de conciliación sin diferencias sobre los datos del piloto durante un mes."
+    fuente: "Plan F1"
+    fase: 2
+    diseno: [ADR-001]
+    dq: { estado: revisado_ti, evidencia: [VAL-LC-05 §DQ-01] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-LC-INV-003, estado: pasa, evidencia: evidencias/oq-formal-v0.2.0/OQ-FORMAL_vitest_20261122T004829.json }
+      - { etapa: PQ, prueba: PQ-LC-INV-001, estado: pendiente }
+  - id: URS-LC-INV-005
+    cat: Funcional
+    req: "El sistema debe sugerir usar primero el lote que vence primero (FEFO) y alertar lotes que vencerán antes de usarse al ritmo actual."
+    just: "Evitar vencidos."
+    criticidad: Mayor
+    di: false
+    criterio: "Con dos lotes, la apertura sugiere el de vencimiento más próximo."
+    fuente: "Plan F4"
+    fase: 2
+    diseno: [BOCETOS]
+    dq: { estado: revisado_ti, evidencia: [evidencias/fase0/DQ-LC-UI-001_08_escritorio_inventario_oscuro_corregido.png] }
+    verificaciones: [ { etapa: OQ, prueba: OQ-LC-INV-005, estado: pasa, evidencia: evidencias/oq-formal-v0.2.0/OQ-FORMAL_vitest_20261122T004829.json } ]
+  - id: URS-LC-INV-006
+    cat: Funcional
+    req: "El sistema debe permitir conteos por ubicación y ajustes o traspasos con motivo obligatorio."
+    just: "Correcciones trazables."
+    criticidad: Mayor
+    di: true
+    criterio: "Un ajuste sin motivo es rechazado; el ajuste queda como movimiento con motivo y autor."
+    fuente: "Propuesta §5.2"
+    fase: 2
+    diseno: [ADR-001]
+    dq: { estado: revisado_ti, evidencia: [VAL-LC-05 §DQ-01] }
+    verificaciones: [ { etapa: OQ, prueba: OQ-LC-INV-006, estado: pasa, evidencia: evidencias/oq-formal-v0.2.0/OQ-FORMAL_vitest_20261122T004829.json } ]
+
+  # --- Consumo, LIS y predicción ------------------------------------------------------
+  - id: URS-LC-CONS-001
+    cat: Funcional
+    req: "El sistema debe calcular el consumo conciliado del período (existencia inicial + recepciones − existencia final − bajas) por producto, equipo y proceso, guardando su fuente."
+    just: "Base del motor de predicción (criterio F2)."
+    criticidad: Crítica
+    di: true
+    criterio: "Cálculo coincide con el recálculo manual en un caso de prueba controlado."
+    fuente: "Plan F2; Propuesta §5.3"
+    fase: 2
+    diseno: [ADR-001]
+    dq: { estado: revisado_ti, evidencia: [VAL-LC-05 §DQ-01] }
+    verificaciones: [ { etapa: OQ, prueba: OQ-LC-CONS-001, estado: pasa, evidencia: evidencias/oq-formal-v0.2.0/OQ-FORMAL_vitest_20261122T004829.json } ]
+  - id: URS-LC-LIS-001
+    cat: Funcional
+    req: "El sistema debe recibir totales diarios de pruebas por prueba y equipo desde el LIS (archivo diario o servicio) y comparar consumo teórico con real."
+    just: "Causa principal del consumo."
+    criticidad: Mayor
+    di: true
+    criterio: "30 días de datos del LIS de un piloto cargados sin errores."
+    fuente: "Propuesta §5.3; Plan Fase 4"
+    fase: 4
+    diseno: [PLAN-F4]
+    dq: { estado: pendiente }
+    verificaciones: [ { etapa: PQ, prueba: PQ-LC-LIS-001, estado: pendiente } ]
+  - id: URS-LC-PRED-001
+    cat: Funcional
+    req: "Cada pronóstico debe guardar método, versión del modelo, rango P10–P90 y, después, el error medido."
+    just: "Trazabilidad del motor; metas medibles."
+    criticidad: Mayor
+    di: true
+    criterio: "Inspección de forecast.values y forecast.metrics tras una corrida."
+    fuente: "Plan P3"
+    fase: 5
+    diseno: [PLAN-F5]
+    dq: { estado: pendiente }
+    verificaciones: [ { etapa: OQ, prueba: OQ-LC-PRED-001, estado: pendiente } ]
+  - id: URS-LC-PRED-002
+    cat: Funcional
+    req: "La precisión debe medirse cada mes con el método fijo M1 (±10 %, WAPE, sesgo, RMSSE), cuyo cambio requiere aprobación del GM y del SM."
+    just: "Evitar metas manipulables."
+    criticidad: Mayor
+    di: true
+    criterio: "Informe mensual generado con M1; cambio de método sin aprobación bloqueado."
+    fuente: "Plan P1–P2; linea_base_precision"
+    fase: 5
+    diseno: [linea_base_precision]
+    dq: { estado: revisado_ti, evidencia: [VAL-LC-05 §DQ-04] }
+    verificaciones: [ { etapa: PQ, prueba: PQ-LC-PRED-001, estado: pendiente } ]
+
+  # --- Alertas, push y pedidos -------------------------------------------------------------
+  - id: URS-LC-ALR-001
+    cat: Funcional
+    req: "El cliente debe poder configurar alertas de cobertura, consumo anómalo, vencimiento, estabilidad, pedido y contrato con umbral, destinatarios, canal, horario y escalamiento."
+    just: "Cada laboratorio decide qué y a quién avisar."
+    criticidad: Mayor
+    di: false
+    criterio: "Cada tipo dispara con su umbral en un escenario controlado y respeta destinatario, horario y escalamiento."
+    fuente: "Propuesta §5.4; modelo de configuración"
+    fase: 3
+    diseno: [modelo_configuracion_cliente, ADR-003]
+    dq: { estado: revisado_ti, evidencia: [VAL-LC-05 §DQ-02] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-LC-ALR-001 (motor — umbrales, sin repetición, escalamiento, silencio por zona horaria), estado: preliminar_pasa, evidencia: evidencias/fase3/OQ-LC-F3_vitest_api_20261122T012152.json }
+      - { etapa: OQ, prueba: OQ-LC-ALR-001 (centro de avisos en pantalla), estado: preliminar_pasa, evidencia: evidencias/fase3/OQ-LC-ALR-001_01_centro_avisos_movil.png }
+      - { etapa: OQ, prueba: OQ-LC-ALR-002 (reglas por cliente y permisos), estado: preliminar_pasa, evidencia: evidencias/fase3/OQ-LC-ALR-002_01_reglas_movil.png }
+  - id: URS-LC-PUSH-001
+    cat: Funcional
+    req: "El sistema debe enviar notificaciones push a navegadores compatibles e iPhone/iPad con iOS 16.4+ con la app instalada, pidiendo permiso solo tras un gesto del usuario."
+    just: "Aviso oportuno fuera de la app."
+    criticidad: Mayor
+    di: false
+    criterio: "Push recibido y abierto en 2 iPhone reales y 1 Android; tasa de entrega ≥ 95 %."
+    fuente: "ADR-003"
+    fase: 3
+    diseno: [ADR-003, BOCETOS]
+    dq: { estado: revisado_ti, evidencia: [evidencias/fase0/DQ-LC-UI-001_03_movil_guia_ios.png] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-LC-PUSH-001a (emisor — sin topic a Apple, 410 desactiva, TTL/urgencia, agrupación; envío simulado), estado: preliminar_pasa, evidencia: evidencias/fase3/OQ-LC-F3_vitest_api_20261122T012152.json }
+      - { etapa: OQ, prueba: OQ-LC-PUSH-001b (recepción en 2 iPhone y 1 Android reales), estado: pendiente }
+  - id: URS-LC-ORD-001
+    cat: Funcional
+    req: "El pedido sugerido debe calcularse como consumo pronosticado + stock de seguridad − existencias − en camino, redondeado a empaques, y nunca superar el saldo del proceso leído del SPI."
+    just: "Pedido correcto y dentro del contrato."
+    criticidad: Crítica
+    di: true
+    criterio: "Casos de cálculo controlados coinciden; una cantidad mayor al saldo es rechazada por LabControl y por el SPI."
+    fuente: "Propuesta §5.5; Plan F3"
+    fase: 3
+    diseno: [ADR-002, OPENAPI-v0, BOCETOS, spi-bridge.v1.yaml v0.3.0]
+    dq: { estado: revisado_ti, evidencia: [evidencias/fase0/DQ-LC-UI-001_04_movil_pedido_sugerido.png, VAL-LC-05 §DQ-09] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-LC-ORD-001 (caso de cálculo controlado, tope por saldo, descuento de lo en camino), estado: preliminar_pasa, evidencia: evidencias/fase3/OQ-LC-F3_vitest_api_20261122T012152.json }
+      - { etapa: OQ, prueba: OQ-LC-ORD-001 (explicación, ajuste y recálculo en pantalla), estado: preliminar_pasa, evidencia: evidencias/fase3/OQ-LC-ORD-001_02_sugerido_con_explicacion.png }
+  - id: URS-LC-ORD-002
+    cat: Funcional
+    req: "Un pedido aprobado en LabControl debe crearse en el expediente del SPI siguiendo sus reglas (período mensual, extras) y mostrar su estado al cliente."
+    just: "El SPI es la fuente de verdad comercial."
+    criticidad: Crítica
+    di: true
+    criterio: "Ciclo pedido → despacho → recepción completo desde LabControl en un piloto."
+    fuente: "ADR-002 §4"
+    fase: 3
+    diseno: [ADR-002, OPENAPI-v0, spi-bridge.v1.yaml v0.3.0]
+    dq: { estado: revisado_ti, evidencia: [VAL-LC-05 §DQ-03, VAL-LC-05 §DQ-09, evidencias/fase3/DQ-LC-INT-001_reejecucion_contrato_v0.3.0.log] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-LC-ORD-002 (aprobación → un solo pedido en el SPI aunque falle el primer intento; seguimiento de estado), estado: preliminar_pasa, evidencia: evidencias/fase3/OQ-LC-F3_vitest_api_20261122T012152.json }
+      - { etapa: OQ, prueba: OQ-LC-ORD-002 (bridge del SPI — saldo, pedido idempotente, usuario técnico), estado: preliminar_pasa, evidencia: evidencias/fase3/OQ-LC-ORD-002_jest_spi_bridge_20261122T012152.json }
+      - { etapa: OQ, prueba: OQ-LC-ORD-002 (recorrido en pantalla y auditoría), estado: preliminar_pasa, evidencia: evidencias/fase3/OQ-LC-ORD-002_03_verificacion_spi_y_auditoria_20261122T012038.log }
+      - { etapa: PQ, prueba: PQ-LC-ORD-001, estado: pendiente }
+
+  # --- UI, PWA y rendimiento ------------------------------------------------------------
+  - id: URS-LC-UI-001
+    cat: Usabilidad
+    req: "Un usuario nuevo debe poder recibir un despacho, consultar la cobertura, aprobar un pedido, identificar el lote FEFO y activar avisos sin ayuda."
+    just: "Adopción por personal de laboratorio no técnico."
+    criticidad: Mayor
+    di: false
+    criterio: "≥ 4 de 5 tareas sin ayuda en la prueba de bocetos (Fase 0) y en la PQ."
+    fuente: "Plan §4.1; guía de usabilidad"
+    fase: 0
+    diseno: [BOCETOS, guia_prueba_usabilidad]
+    dq: { estado: revisado_ti, evidencia: [evidencias/fase0/DQ-LC-UI-001_01_movil_inicio.png] }
+    verificaciones:
+      - { etapa: DQ, prueba: DQ-LC-UI-002 (usabilidad con usuarios), estado: pendiente }
+      - { etapa: PQ, prueba: PQ-LC-UI-001, estado: pendiente }
+  - id: URS-LC-UI-002
+    cat: Usabilidad
+    req: "La interfaz debe ser responsive (360, 768 y 1280 px), cumplir WCAG 2.2 AA y no usar solo el color para comunicar estado."
+    just: "Uso en teléfono, tablet y escritorio; accesibilidad."
+    criticidad: Menor
+    di: false
+    criterio: "axe sin violaciones AA; capturas en 3 anchos; estados con icono y texto."
+    fuente: "Plan U2, U4, U10"
+    fase: 1
+    diseno: [BOCETOS]
+    dq: { estado: revisado_ti, evidencia: [evidencias/fase0/DQ-LC-UI-001_05_escritorio_mi_laboratorio.png] }
+    verificaciones: [ { etapa: OQ, prueba: OQ-LC-UI-002, estado: pendiente } ]
+  - id: URS-LC-PWA-001
+    cat: Funcional
+    req: "La aplicación debe poder instalarse como PWA en iOS y Android y guardar los escaneos sin conexión para enviarlos al volver la red sin duplicar."
+    just: "Uso en laboratorio con señal irregular."
+    criticidad: Mayor
+    di: true
+    criterio: "Instalada en iPhone y Android; escaneo sin red se sincroniza una sola vez."
+    fuente: "ADR-003 §1"
+    fase: 1
+    diseno: [ADR-003]
+    dq: { estado: revisado_ti, evidencia: [VAL-LC-05 §DQ-05] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-LC-PWA-001, estado: pendiente }
+      - { etapa: OQ, prueba: OQ-LC-PWA-001a (manifest, SW activo, aviso de versión nueva), estado: preliminar_pasa, evidencia: evidencias/fase1/OQ-LC-PWA-001_build_produccion_20261121T115622.log }
+  - id: URS-LC-PERF-001
+    cat: Rendimiento
+    req: "La pantalla inicial debe cargar con LCP < 2,5 s en 4G y responder a interacciones con INP < 200 ms."
+    just: "Uso móvil."
+    criticidad: Menor
+    di: false
+    criterio: "Lighthouse CI dentro de umbrales en cada versión."
+    fuente: "Plan U11"
+    fase: 1
+    diseno: [PLAN-5.2]
+    dq: { estado: revisado_ti, evidencia: [VAL-LC-05 §DQ-05] }
+    verificaciones: [ { etapa: OQ, prueba: OQ-LC-PERF-001, estado: pendiente } ]
+
+  # --- Continuidad e infraestructura ----------------------------------------------------------
+  - id: URS-LC-CONT-001
+    cat: Continuidad
+    req: "Los datos deben respaldarse diariamente con recuperación a un punto en el tiempo de al menos 7 días y probarse la restauración cada mes."
+    just: "WHO TRS 1033 (backup y restauración)."
+    criticidad: Crítica
+    di: true
+    criterio: "Restauración mensual exitosa documentada en una rama de Neon."
+    fuente: "Plan §10; checklist de infraestructura"
+    fase: 1
+    diseno: [checklist_infraestructura]
+    dq: { estado: revisado_ti, evidencia: [VAL-LC-05 §DQ-06] }
+    verificaciones:
+      - { etapa: IQ, prueba: IQ-LC-DB-003, estado: pendiente }
+      - { etapa: PQ, prueba: PQ-LC-CONT-001, estado: pendiente }
+  - id: URS-LC-INF-001
+    cat: Infraestructura
+    req: "La aplicación debe conectarse a la base con un rol sin superusuario ni BYPASSRLS, y los secretos deben vivir solo en Secret Manager."
+    just: "Un rol privilegiado anula RLS."
+    criticidad: Crítica
+    di: true
+    criterio: "SELECT current_user devuelve lc_app_login; rolbypassrls = false; sin secretos en el repositorio (escaneo)."
+    fuente: "ADR-001 decisión 4; checklist de infraestructura"
+    fase: 1
+    diseno: [ADR-001, checklist_infraestructura]
+    dq: { estado: revisado_ti, evidencia: [VAL-LC-05 §DQ-06] }
+    verificaciones:
+      - { etapa: IQ, prueba: IQ-LC-DB-001, estado: pendiente }
+      - { etapa: OQ, prueba: OQ-LC-INF-001 (roles sin superusuario ni BYPASSRLS), estado: pasa, evidencia: evidencias/oq-formal-v0.2.0/OQ-FORMAL_vitest_20261122T004829.json }
+  - id: URS-LC-INT-001
+    cat: Interfaz
+    req: "Los despachos del SPI deben aparecer en LabControl como recepciones pendientes en 10 minutos o menos, sin pérdidas ni duplicados, aunque una de las partes haya estado caída (enmienda 1 del ADR-002)."
+    just: "No perder despachos."
+    criticidad: Crítica
+    di: true
+    criterio: "Un despacho nuevo aparece tras la siguiente sincronización (cada 5 min); reejecutar no duplica; tras una caída se recupera desde el último cursor."
+    fuente: "ADR-002 §3 y enmienda 1 (CC-LC-006)"
+    fase: 2
+    diseno: [ADR-002, OPENAPI-v0, spi-bridge.v1.yaml v0.3.0]
+    dq: { estado: revisado_ti, evidencia: [VAL-LC-05 §DQ-03, VAL-LC-05 §DQ-09, evidencias/fase3/DQ-LC-INT-001_reejecucion_contrato_v0.3.0.log] }
+    verificaciones: [ { etapa: OQ, prueba: OQ-LC-INT-004, estado: pasa, evidencia: evidencias/oq-formal-v0.2.0/OQ-FORMAL_vitest_20261122T004829.json } ]
+  - id: URS-LC-ORD-003
+    cat: Funcional
+    req: "Antes de aprobar un pedido sugerido, LabControl consulta el estado de crédito del cliente en FAM ERP; si está bloqueado (mora sobre su plazo de gracia, cupo superado o cartera castigada) no se aprueba ni se envía y se muestra el motivo; lo que respondió el ERP queda en el pedido. Si el ERP no responde se permite y se registra. El SPI aplica la misma verificación al crear pedidos (apagada por omisión)."
+    just: "Solicitud de TI del 22/11/2026: prohibir la generación de pedidos de clientes en mora o con cartera castigada que vienen de LabControl o del SPI."
+    criticidad: Crítica
+    di: true
+    criterio: "ERP bloqueado → 409 CREDIT_BLOCKED, pedido en borrador; excepción vigente → se envía; ERP caído → se envía con credit_status erp_unreachable; SPI con bandera → 409 CREDIT_BLOCKED y ROLLBACK."
+    fuente: "CC-LC-012; CC-ERP-009"
+    fase: 3
+    diseno: [LC-005, ERP-009]
+    dq: { estado: revisado_ti, evidencia: [VAL-ERP-05 §DQ-10] }
+    verificaciones:
+      - { etapa: OQ, prueba: OQ-LC-CRE-001 (API LabControl contra ERP simulado), estado: preliminar_pasa, evidencia: evidencias/credito/OQ-LC-CRE_vitest_api_20261122T184500.json }
+      - { etapa: OQ, prueba: OQ-LC-CRE-002 (SPI createOrder y puente), estado: preliminar_pasa, evidencia: evidencias/credito/OQ-LC-CRE_jest_spi_20261122T184500.json }
+      - { etapa: OQ, prueba: OQ-LC-CRE-001-UI (bloqueado), estado: preliminar_pasa, evidencia: evidencias/credito/OQ-LC-CRE-001_01_labcontrol_pedido_bloqueado_por_credito.png }
+      - { etapa: OQ, prueba: OQ-LC-CRE-001-UI (con excepción), estado: preliminar_pasa, evidencia: evidencias/credito/OQ-LC-CRE-001_02_labcontrol_pedido_enviado_con_excepcion.png }
+      - { etapa: PQ, prueba: PQ-LC-CRE-001 (activación en producción con el ERP productivo), estado: pendiente }

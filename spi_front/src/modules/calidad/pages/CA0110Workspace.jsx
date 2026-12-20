@@ -1,49 +1,71 @@
-import React, { useMemo, useState } from "react";
-import { FiActivity, FiCheckCircle, FiAlertTriangle, FiTrendingUp, FiShield, FiTarget } from "react-icons/fi";
-import { useAuth } from "../../../core/auth/useAuth";
-import CA0110Stepper from "../components/CA0110Stepper";
+import React from "react";
+import { FiActivity, FiAlertTriangle, FiCheckCircle, FiGrid, FiShield, FiUsers } from "react-icons/fi";
+import QualityRecordsModule from "../components/QualityRecordsModule";
+import { dateLabel } from "../components/QualityModuleWorkspace";
 
-const laneCards = [
-  { key: "fmea", title: "FMEA", description: "Análisis de Modo de Falla", accent: "from-red-500 to-orange-600", icon: FiAlertTriangle },
-  { key: "mitigation", title: "Mitigación", description: "Acciones de mitigación", accent: "from-blue-500 to-cyan-600", icon: FiCheckCircle },
-  { key: "reviews", title: "Revisiones", description: "Revisiones periódicas", accent: "from-violet-500 to-purple-600", icon: FiActivity },
-  { key: "impact", title: "Impacto", description: "Evaluación de impacto", accent: "from-green-500 to-emerald-600", icon: FiTrendingUp },
-];
+/*
+ * CA-01-10 Gestión de riesgos (V04).
+ * Matriz F.CA-14: cada riesgo con probabilidad e impacto de 1 a 4; valor = probabilidad × impacto.
+ *   Hasta 4 aceptable, 6–8 tolerable (se vigila), 9 o más alto (acciones o CAPA F.CA-15).
+ * Revisión anual (7.2.6) con los jefes de área y el Responsable Técnico.
+ */
+const AREA = { gerencia: "Gerencia general", administrativa: "Administrativa y financiera", calidad: "Calidad", bodega: "Bodega y logística", comercial: "Comercial", servicio: "Servicio técnico", ti: "Tecnología" };
+const TYPE = { estrategico: "Estratégico", financiero: "Financiero", operacional: "Operacional", cumplimiento: "Cumplimiento" };
+const value = (r) => Number(r.probabilidad || 0) * Number(r.impacto || 0);
+const level = (v) =>
+  v >= 9 ? { label: `Alto · ${v}`, tone: "bg-rose-50 text-rose-700", alert: true }
+    : v >= 5 ? { label: `Tolerable · ${v}`, tone: "bg-amber-50 text-amber-700" }
+      : { label: `Aceptable · ${v}`, tone: "bg-emerald-50 text-emerald-700" };
+const active = (r) => r.status !== "retirado";
+const year = () => new Date().toLocaleDateString("en-CA").slice(0, 4);
 
-const summaryCards = [
-  { title: "Flujos activos", value: "4", helper: "FMEA, mitigación, revisiones, impacto", icon: FiActivity },
-  { title: "RBAC", value: "Privado", helper: "Rutas protegidas", icon: FiShield },
-  { title: "Trazabilidad", value: "GXP", helper: "Workflow y RPN listos", icon: FiTrendingUp },
-  { title: "Integración", value: "Riesgos", helper: "Gestión de riesgos", icon: FiTarget },
-];
+const presentation = {
+  eyebrow: "CA-01-10 · Calidad",
+  title: "Gestión de riesgos",
+  subtitle: "La matriz de riesgos por área con su probabilidad, impacto y control, y la revisión anual con los jefes de área.",
+  icon: FiShield,
+  accents: [FiGrid, FiAlertTriangle, FiUsers],
+  chips: (d) => {
+    const high = (d.riesgo || []).filter((r) => r.status === "tratamiento").length;
+    const reviewed = (d.revision || []).some((r) => String(r.fecha).startsWith(year()));
+    return [
+      high ? { icon: FiAlertTriangle, label: high === 1 ? "1 riesgo alto sin acciones" : `${high} riesgos altos sin acciones` } : null,
+      reviewed ? null : { icon: FiUsers, label: `Falta la revisión ${year()}` },
+    ];
+  },
+  indicators: (d) => {
+    const list = (d.riesgo || []).filter(active);
+    const reviewed = (d.revision || []).some((r) => String(r.fecha).startsWith(year()));
+    return [
+      { label: "Riesgos en la matriz", value: list.length, hint: `${new Set(list.map((r) => r.area)).size} áreas`, icon: FiGrid, tone: "bg-sky-50 text-sky-600", lane: "riesgo" },
+      { label: "Riesgos altos", value: list.filter((r) => value(r) >= 9).length, hint: "Valor 9 o más", icon: FiAlertTriangle, tone: "bg-rose-50 text-rose-600", lane: "riesgo" },
+      { label: "Tolerables", value: list.filter((r) => value(r) >= 5 && value(r) < 9).length, hint: "Se evalúan continuamente", icon: FiActivity, tone: "bg-amber-50 text-amber-600", lane: "riesgo" },
+      { label: `Revisión ${year()}`, value: reviewed ? "Hecha" : "Pendiente", hint: "Una vez al año", icon: FiCheckCircle, tone: reviewed ? "bg-emerald-50 text-emerald-600" : "bg-amber-50 text-amber-600", lane: "revision" },
+    ];
+  },
+  kinds: {
+    riesgo: {
+      icon: FiGrid,
+      description: "Identificación, valoración y control de cada riesgo",
+      empty: "No hay riesgos en la matriz",
+      formIntro: "El Responsable Técnico y el jefe del área identifican el riesgo y lo valoran de 1 a 4. Si el valor llega a 9, el riesgo queda pidiendo acciones hasta que se implementen o pase a CAPA.",
+      row: (r) => ({
+        title: r.riesgo,
+        detail: [AREA[r.area], r.proceso, r.responsable].filter(Boolean).join(" · "),
+        note: r.control ? `Control: ${r.control}` : "Sin control definido",
+        tags: [level(value(r)), { label: TYPE[r.tipo] || r.tipo, tone: "bg-slate-100 text-slate-700" }, r.documento ? { label: r.documento, tone: "bg-indigo-50 text-indigo-700" } : null],
+      }),
+    },
+    revision: {
+      icon: FiUsers,
+      description: "Reunión anual de seguimiento de la matriz",
+      empty: "No hay revisiones registradas",
+      formIntro: "Una vez al año se revisa con los jefes de área si los controles funcionan y si cambió la prioridad de los riesgos.",
+      row: (r) => ({ title: `Revisión del ${dateLabel(r.fecha)}`, detail: r.participantes, note: r.conclusiones, link: r.acta_url }),
+    },
+  },
+};
 
 export default function CA0110Workspace() {
-  const { user } = useAuth();
-  const [selectedLane, setSelectedLane] = useState(null);
-  const [expandedRecord, setExpandedRecord] = useState(null);
-
-  const userRoles = useMemo(() => user?.roles || [], [user]);
-  const canWrite = useMemo(() => userRoles.includes("calidad") || userRoles.includes("gerencia"), [userRoles]);
-
-  const handleLaneClick = (lane) => setSelectedLane(lane.key === selectedLane ? null : lane.key);
-  const handleExpandRecord = (record) => setExpandedRecord(record?.id === expandedRecord?.id ? null : record);
-
-  return (
-    <div className="flex flex-col min-h-screen bg-gray-50">
-      <header className="bg-white border-b border-gray-200 px-6 py-4">
-        <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2"><FiActivity className="text-red-600" />Gestión de Riesgos</h1>
-        <p className="text-sm text-gray-600 mt-1">Sistema de gestión de riesgos GXP/FMEA.</p>
-      </header>
-      <div className="flex-1 p-6">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-          {summaryCards.map((card, i) => (<div key={i} className="bg-white rounded-lg border border-gray-200 p-4 shadow-sm"><div className="flex items-center justify-between"><span className="text-sm font-medium text-gray-600">{card.title}</span><card.icon className="w-5 h-5 text-gray-400" />}</div><p className="text-2xl font-bold text-gray-900 mt-2">{card.value}</p><p className="text-xs text-gray-500 mt-1">{card.helper}</p></div>))}
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-          {laneCards.map((lane) => (<button key={lane.key} onClick={() => handleLaneClick(lane)} className={`relative overflow-hidden rounded-lg border p-5 text-left transition-all ${selectedLane === lane.key ? "border-red-500 ring-2 ring-red-500/20" : "border-gray-200 hover:border-gray-300 hover:shadow-md"}`}><div className={`absolute inset-0 bg-gradient-to-br opacity-10 ${lane.accent}`} /><div className="relative"><div className="flex items-center justify-between mb-3"><lane.icon className="w-6 h-6 text-gray-700" />{canWrite && <span className="text-xs text-green-600 font-medium">Editable</span>}</div><h3 className="font-semibold text-gray-900">{lane.title}</h3><p className="text-sm text-gray-600 mt-1 line-clamp-2">{lane.description}</p></div></button>))}
-        </div>
-        {selectedLane && (<div className="bg-white rounded-lg border border-gray-200 shadow-sm overflow-hidden"><div className="border-b border-gray-200 px-4 py-3 bg-gray-50 flex items-center justify-between"><h3 className="font-semibold text-gray-900 capitalize">{laneCards.find(l => l.key === selectedLane)?.title || selectedLane}</h3>{canWrite && <button className="px-3 py-1.5 text-sm bg-red-600 text-white rounded-md hover:bg-red-700">+ Nuevo</button>}</div><div className="p-4"><div className="text-center py-8 text-gray-500"><FiActivity className="w-12 h-12 mx-auto mb-3 text-gray-300" /><p className="text-sm">Conecta los hooks/queries del endpoint REST.</p></div></div></div>)}
-        {expandedRecord && (<div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50"><div className="bg-white rounded-lg shadow-xl max-w-2xl w-full mx-4 max-h-[90vh] overflow-y-auto"><CA0110Stepper record={expandedRecord} onClose={() => handleExpandRecord(null)} /></div></div>)}
-      </div>
-    </div>
-  );
+  return <QualityRecordsModule module="CA0110" presentation={presentation} />;
 }

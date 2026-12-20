@@ -9,6 +9,10 @@ const db = require("../../config/db");
 const { stringify } = require("csv-stringify/sync");
 const logger = require("../../config/logger");
 
+// Acciones de solo lectura que el middleware también registra; para gerencia no son "actividad".
+const READ_ACTION_SQL = "LOWER(a.accion) ~ '^(list|listar|meta|get|ver|view|read|consultar|buscar|search|export|descargar|download)'";
+const SENSITIVE_ACTION_SQL = "LOWER(a.accion) ~ '(eliminar|delete|remove|cancel|rechaz|reject|desactiv|deactivate|emergency|anular|revert|reopen|reabrir)'";
+
 /**
  * ============================================================
  * 📋 Listar registros de auditoría con paginación y filtros
@@ -29,6 +33,7 @@ async function listAudits(options = {}) {
     action,
     date_from,
     date_to,
+    only_changes,
     request_id,
     mantenimiento_id,
     inventario_id,
@@ -53,7 +58,10 @@ async function listAudits(options = {}) {
   const normalizedUser = toInt(user_id);
   if (normalizedUser !== null) pushCondition("a.usuario_id = ?", normalizedUser);
   if (email) pushCondition("LOWER(a.usuario_email) = LOWER(?)", email);
-  if (module) pushCondition("LOWER(a.modulo) = LOWER(?)", module);
+  // Los módulos se registran con guion o guion bajo según quién escribió el log (equipment-purchases / equipment_purchases).
+  if (module) pushCondition("REPLACE(LOWER(a.modulo), '-', '_') = REPLACE(LOWER(?), '-', '_')", module);
+  // Solo cambios: sin lecturas (list, meta, get_*...) que llenan el registro y esconden lo importante.
+  if (String(only_changes) === "true") conditions.push(`NOT (${READ_ACTION_SQL})`);
   if (action) pushCondition("LOWER(a.accion) = LOWER(?)", action);
   const normalizedRequest = toInt(request_id);
   if (normalizedRequest !== null) pushCondition("a.request_id = ?", normalizedRequest);
@@ -109,8 +117,10 @@ async function listAudits(options = {}) {
   const countSql = `SELECT COUNT(*) FROM auditoria.logs a ${where};`;
 
   const queryParams = [...params, limit, offset];
-  const { rows } = await db.query(sql, queryParams);
-  const { rows: totalRows } = await db.query(countSql, params);
+  const [{ rows }, { rows: totalRows }] = await Promise.all([
+    db.query(sql, queryParams),
+    db.query(countSql, params),
+  ]);
 
   const total = parseInt(totalRows[0]?.count || 0, 10);
 
@@ -172,7 +182,43 @@ async function exportCsv(filters = {}) {
   return csv;
 }
 
+// Resumen para gerencia: cambios reales, fallos y acciones sensibles del período, por módulo y por persona.
+async function getSummary({ days = 7 } = {}) {
+  const safeDays = Math.min(90, Math.max(1, parseInt(days, 10) || 7));
+  const since = `NOW() - INTERVAL '${safeDays} days'`;
+  const base = `FROM auditoria.logs a WHERE a.creado_en >= ${since}`;
+  const changes = `${base} AND NOT (${READ_ACTION_SQL}) AND LOWER(a.accion) NOT LIKE '%failed'`;
+  const [totals, byModule, byUser, failures, sensitive, modules] = await Promise.all([
+    db.query(`SELECT
+        COUNT(*) FILTER (WHERE NOT (${READ_ACTION_SQL}) AND LOWER(a.accion) NOT LIKE '%failed')::int AS changes,
+        COUNT(*) FILTER (WHERE LOWER(a.accion) LIKE '%failed')::int AS failures,
+        COUNT(*) FILTER (WHERE ${SENSITIVE_ACTION_SQL})::int AS sensitive,
+        COUNT(DISTINCT a.usuario_email) FILTER (WHERE NOT (${READ_ACTION_SQL}))::int AS active_users
+      ${base}`),
+    db.query(`SELECT REPLACE(LOWER(a.modulo), '-', '_') AS module, COUNT(*)::int AS total ${changes}
+      GROUP BY 1 ORDER BY 2 DESC LIMIT 8`),
+    db.query(`SELECT a.usuario_email AS email, MAX(a.rol) AS role, COUNT(*)::int AS total ${changes} AND a.usuario_email IS NOT NULL AND LOWER(a.usuario_email) NOT IN ('', 'anon', 'anonymous')
+      GROUP BY 1 ORDER BY 3 DESC LIMIT 8`),
+    db.query(`SELECT a.id, a.usuario_email, a.modulo, a.accion, a.descripcion, a.creado_en ${base}
+      AND LOWER(a.accion) LIKE '%failed' ORDER BY a.creado_en DESC LIMIT 8`),
+    db.query(`SELECT a.id, a.usuario_email, a.modulo, a.accion, a.descripcion, a.creado_en ${base}
+      AND ${SENSITIVE_ACTION_SQL} ORDER BY a.creado_en DESC LIMIT 8`),
+    db.query(`SELECT DISTINCT REPLACE(LOWER(a.modulo), '-', '_') AS module FROM auditoria.logs a
+      WHERE a.creado_en >= NOW() - INTERVAL '180 days' AND a.modulo IS NOT NULL ORDER BY 1`),
+  ]);
+  return {
+    days: safeDays,
+    totals: totals.rows[0] || { changes: 0, failures: 0, sensitive: 0, active_users: 0 },
+    by_module: byModule.rows,
+    by_user: byUser.rows,
+    failures: failures.rows,
+    sensitive: sensitive.rows,
+    modules: modules.rows.map((r) => r.module).filter(Boolean),
+  };
+}
+
 module.exports = {
+  getSummary,
   listAudits,
   getDetail,
   exportCsv,

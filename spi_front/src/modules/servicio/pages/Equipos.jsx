@@ -1,194 +1,165 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { FiRefreshCw, FiCpu, FiFileText, FiSearch } from "react-icons/fi";
-import Card from "../../../core/ui/components/Card";
-import Button from "../../../core/ui/components/Button";
+import { motion } from "framer-motion";
+import { FiCpu, FiFileText, FiMapPin, FiRefreshCw, FiUser, FiTool, FiCheckCircle, FiHelpCircle, FiExternalLink } from "react-icons/fi";
 import api from "../../../core/api";
+import { DashboardLayout } from "../../../core/ui/layouts/DashboardLayout";
+import { EquipmentIllustration, ClearDayIllustration } from "../workspace/ServiceIllustrations";
+import { EmptyState, FilterPill, LoadingState, PageHero, SearchField } from "../workspace/WorkspaceUi";
+import { TONE_STYLE } from "../workspace/activityModel";
+import "../design/tokens.css";
 
-const estadoChip = (estado) => {
- const value = (estado || "").toString().toLowerCase();
- if (["operativo", "ok"].includes(value)) return "bg-green-100 text-green-700";
- if (["en_mantenimiento", "maintenance"].includes(value)) return "bg-amber-100 text-amber-700";
- return "bg-gray-100 text-gray-700";
+const STATE = {
+  operativo: { label: "Operativo", tone: "success", Icon: FiCheckCircle },
+  en_mantenimiento: { label: "En mantenimiento", tone: "warning", Icon: FiTool },
+  otro: { label: "Otro estado", tone: "neutral", Icon: FiHelpCircle },
+};
+const stateOf = (row) => {
+  const value = String(row.estado || "").toLowerCase();
+  if (["operativo", "ok"].includes(value)) return "operativo";
+  if (["en_mantenimiento", "maintenance"].includes(value)) return "en_mantenimiento";
+  return "otro";
+};
+
+// Fichas técnicas, manuales y documentos vienen en varios formatos según el origen del registro.
+const docsOf = (row) => {
+  const docs = [];
+  const push = (label, value) => {
+    if (!value) return;
+    if (Array.isArray(value)) return value.filter(Boolean).forEach((v, i) => push(`${label} ${i + 1}`, v));
+    if (typeof value === "string") return docs.push({ label, url: value });
+    if (typeof value === "object" && (value.url || value.link || value.path)) docs.push({ label: value.name || value.label || label, url: value.url || value.link || value.path });
+    return undefined;
+  };
+  push("Ficha técnica", row.ficha_tecnica || row.fichaTecnica || row.ficha || row.fichas_tecnicas);
+  push("Manual", row.manual || row.manual_usuario || row.manuales);
+  push("Documento", row.documento || row.documentos);
+  return docs;
 };
 
 const EquiposPage = () => {
- const [rows, setRows] = useState([]);
- const [loading, setLoading] = useState(false);
- const [query, setQuery] = useState("");
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [query, setQuery] = useState("");
+  const [state, setState] = useState("all");
 
- const load = useCallback(async () => {
- setLoading(true);
- try {
- const { data } = await api.get("/servicio/equipos");
- if (Array.isArray(data?.rows)) return setRows(data.rows);
- if (Array.isArray(data?.result?.rows)) return setRows(data.result.rows);
- if (Array.isArray(data?.data)) return setRows(data.data);
- if (Array.isArray(data)) return setRows(data);
- setRows([]);
- } catch (err) {
- console.warn("No se pudieron cargar equipos", err);
- setRows([]);
- } finally {
- setLoading(false);
- }
- }, []);
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const { data } = await api.get("/servicio/equipos");
+      setRows(Array.isArray(data?.rows) ? data.rows : Array.isArray(data?.result?.rows) ? data.result.rows : Array.isArray(data?.data) ? data.data : Array.isArray(data) ? data : []);
+    } catch {
+      setRows([]);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
- useEffect(() => {
- load();
- }, [load]);
+  useEffect(() => {
+    load();
+  }, [load]);
 
- const operational = useMemo(
- () => rows.filter((r) => (r.estado || "").toLowerCase() === "operativo"),
- [rows]
- );
+  const counts = useMemo(() => rows.reduce((acc, row) => ({ ...acc, [stateOf(row)]: (acc[stateOf(row)] || 0) + 1 }), {}), [rows]);
+  const visible = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    return rows.filter((row) => {
+      if (state !== "all" && stateOf(row) !== state) return false;
+      if (!term) return true;
+      const text = [row.nombre, row.serial, row.modelo, row.fabricante, row.categoria, row.tipo, row.ubicacion, row.ubicacion_actual, row.responsable, ...docsOf(row).map((d) => d.label)]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return text.includes(term);
+    });
+  }, [rows, query, state]);
 
- const normalizeDocs = useCallback((row) => {
- const docs = [];
+  return (
+    <DashboardLayout includeWidgets={false}>
+      <div className="st-scope space-y-5">
+        <PageHero
+          eyebrow="Servicio técnico · Inventario"
+          title="Equipos de servicio"
+          description={rows.length ? `${counts.operativo || 0} de ${rows.length} equipos están operativos. Consulta su ubicación, responsable, fichas técnicas y manuales.` : "Inventario técnico del área con fichas técnicas y manuales."}
+          illustration={<EquipmentIllustration className="h-32 w-44" />}
+          actions={
+            <button type="button" onClick={load} className="inline-flex items-center gap-2 rounded-full px-3 py-2 text-sm" style={{ color: "var(--st-text-muted)" }}>
+              <FiRefreshCw size={14} className={loading ? "animate-spin" : ""} /> Actualizar
+            </button>
+          }
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <FilterPill active={state === "all"} onClick={() => setState("all")} count={rows.length}>Todos</FilterPill>
+            {Object.entries(STATE).filter(([key]) => counts[key]).map(([key, meta]) => (
+              <FilterPill key={key} tone={meta.tone} active={state === key} onClick={() => setState(key)} count={counts[key]}>
+                <meta.Icon size={12} /> {meta.label}
+              </FilterPill>
+            ))}
+            <SearchField value={query} onChange={setQuery} placeholder="Equipo, serie, ubicación o manual" />
+          </div>
+        </PageHero>
 
- const pushDoc = (label, value) => {
- if (!value) return;
- if (Array.isArray(value)) {
- value.filter(Boolean).forEach((entry, idx) => pushDoc(`${label} ${idx + 1}`, entry));
- return;
- }
-
- if (typeof value === "string") {
- docs.push({ label, url: value, name: value });
- return;
- }
-
- if (typeof value === "object") {
- const name = value.name || value.label || label;
- const url = value.url || value.link || value.path;
- if (url) docs.push({ label: name, url, name });
- }
- };
-
- pushDoc("Ficha técnica", row.ficha_tecnica || row.fichaTecnica || row.ficha || row.fichas_tecnicas);
- pushDoc("Manual", row.manual || row.manual_usuario || row.manuales);
- pushDoc("Documento", row.documento || row.documentos);
-
- return docs;
- }, []);
-
- const filteredRows = useMemo(() => {
- const term = query.trim().toLowerCase();
- if (!term) return rows;
-
- return rows.filter((row) => {
- const textFields = [
- row.nombre,
- row.serial,
- row.modelo,
- row.fabricante,
- row.categoria,
- row.descripcion,
- row.ubicacion,
- row.ubicacion_actual,
- row.responsable,
- row.estado,
- ]
- .filter(Boolean)
- .join(" ")
- .toLowerCase();
-
- const docs = normalizeDocs(row);
- const docText = docs.map((d) => `${d.label} ${d.name || ""}`).join(" ").toLowerCase();
-
- return textFields.includes(term) || docText.includes(term);
- });
- }, [normalizeDocs, query, rows]);
-
- return (
- <div className="space-y-6 p-6">
- <div className="flex items-center justify-between flex-wrap gap-3">
- <div>
- <p className="text-sm text-gray-500">Inventario técnico</p>
- <h1 className="text-2xl font-semibold text-gray-900">Equipos de servicio</h1>
- </div>
- <div className="flex flex-wrap items-center gap-3">
- <div className="relative">
- <FiSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
- <input
- value={query}
- onChange={(e) => setQuery(e.target.value)}
- placeholder="Buscar equipo, ficha técnica o manual"
- className="pl-9 pr-3 py-2 border rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
- />
- </div>
- <Button variant="secondary" icon={FiRefreshCw} onClick={load} disabled={loading}>
- Actualizar
- </Button>
- </div>
- </div>
-
- <Card className="p-5">
- {loading ? (
- <p className="text-sm text-gray-500">Cargando equipos...</p>
- ) : rows.length ? (
- <div className="space-y-2 mb-4">
- <p className="text-sm text-gray-600">
- {operational.length} operativos de {rows.length} en total.
- </p>
- {query ? (
- <p className="text-xs text-gray-500">{filteredRows.length} coincidencia(s) para "{query}".</p>
- ) : null}
- </div>
- ) : null}
-
- {rows.length ? (
- <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
- {filteredRows.map((eq) => {
- const docs = normalizeDocs(eq);
-
- return (
- <div key={eq.id || eq._id} className="border rounded-lg p-4 space-y-2 bg-white">
- <div className="flex items-center gap-2 text-blue-600 font-semibold">
- <FiCpu />
- <span>{eq.nombre || eq.serial || "Equipo"}</span>
- </div>
- <p className="text-sm text-gray-600">Tipo: {eq.tipo || eq.category || "—"}</p>
- <p className="text-sm text-gray-600">Ubicación: {eq.ubicacion || eq.location || "—"}</p>
- <p className="text-sm text-gray-600">Responsable: {eq.responsable || "—"}</p>
- <span className={`inline-flex px-2 py-1 rounded-full text-xs font-semibold ${estadoChip(eq.estado)}`}>
- {eq.estado || "Sin estado"}
- </span>
- <div className="pt-2 border-t text-sm text-gray-700 space-y-1">
- <p className="font-semibold text-gray-800">Fichas técnicas y manuales</p>
- {docs.length ? (
- <ul className="space-y-1">
- {docs.map((doc, idx) => (
- <li key={`${doc.url}-${idx}`} className="flex items-center gap-2 text-blue-600 truncate">
- <FiFileText className="shrink-0" />
- <a
- href={doc.url}
- target="_blank"
- rel="noreferrer"
- className="truncate hover:underline"
- title={doc.name || doc.label}
- >
- {doc.name || doc.label}
- </a>
- </li>
- ))}
- </ul>
- ) : (
- <p className="text-xs text-gray-500">Sin documentos asociados.</p>
- )}
- </div>
- </div>
- );
- })}
- </div>
- ) : (
- <p className="text-sm text-gray-500">No hay equipos registrados.</p>
- )}
- {rows.length && !filteredRows.length ? (
- <p className="text-sm text-gray-500 mt-4">No se encontraron equipos ni documentos que coincidan.</p>
- ) : null}
- </Card>
- </div>
- );
+        {loading ? (
+          <LoadingState label="Cargando el inventario…" />
+        ) : visible.length ? (
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {visible.map((eq, i) => {
+              const meta = STATE[stateOf(eq)];
+              const tone = TONE_STYLE[meta.tone];
+              const docs = docsOf(eq);
+              return (
+                <motion.article
+                  key={eq.id || eq._id || `${eq.nombre}-${i}`}
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: Math.min(i, 12) * 0.03 }}
+                  whileHover={{ y: -2 }}
+                  className="flex flex-col gap-3 rounded-[var(--st-radius-md)] border p-4"
+                  style={{ borderColor: "var(--st-border)", background: "var(--st-surface)", boxShadow: "var(--st-shadow-card)" }}
+                >
+                  <div className="flex items-start gap-3">
+                    <span className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl" style={{ background: tone.soft, color: tone.color }}>
+                      <FiCpu size={18} />
+                      {meta.tone === "success" ? (
+                        <motion.span
+                          className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full"
+                          style={{ background: tone.color }}
+                          animate={{ opacity: [1, 0.3, 1] }}
+                          transition={{ duration: 1.8, repeat: Infinity }}
+                        />
+                      ) : null}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <h3 className="line-clamp-2 text-sm font-semibold leading-snug" style={{ color: "var(--st-text)" }}>{eq.nombre || eq.serial || "Equipo"}</h3>
+                      <p className="mt-0.5 truncate text-xs" style={{ color: "var(--st-text-muted)" }}>{[eq.tipo || eq.categoria, eq.serial ? `Serie ${eq.serial}` : null].filter(Boolean).join(" · ") || "Sin tipo"}</p>
+                    </div>
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: tone.soft, color: tone.color }}>
+                      <meta.Icon size={11} /> {stateOf(eq) === "otro" ? eq.estado || meta.label : meta.label}
+                    </span>
+                  </div>
+                  <div className="space-y-1 text-xs" style={{ color: "var(--st-text-muted)" }}>
+                    <p className="flex items-center gap-1.5"><FiMapPin size={12} /> {eq.ubicacion || eq.ubicacion_actual || eq.location || "Ubicación no registrada"}</p>
+                    <p className="flex items-center gap-1.5"><FiUser size={12} /> {eq.responsable || "Sin responsable"}</p>
+                  </div>
+                  <div className="mt-auto flex flex-wrap gap-1.5 border-t pt-3" style={{ borderColor: "var(--st-border)" }}>
+                    {docs.length ? (
+                      docs.map((doc, idx) => (
+                        <a key={`${doc.url}-${idx}`} href={doc.url} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold" style={{ borderColor: "var(--st-border)", color: "var(--st-accent)" }}>
+                          <FiFileText size={11} className="shrink-0" /> <span className="truncate">{doc.label}</span> <FiExternalLink size={10} className="shrink-0" />
+                        </a>
+                      ))
+                    ) : (
+                      <span className="text-[11px]" style={{ color: "var(--st-text-faint)" }}>Sin fichas ni manuales cargados</span>
+                    )}
+                  </div>
+                </motion.article>
+              );
+            })}
+          </div>
+        ) : (
+          <EmptyState illustration={<ClearDayIllustration className="h-24 w-24" />} title={rows.length ? "Ningún equipo coincide" : "Aún no hay equipos registrados"} text={rows.length ? "Prueba otro estado o búsqueda." : null} />
+        )}
+      </div>
+    </DashboardLayout>
+  );
 };
 
 export default EquiposPage;

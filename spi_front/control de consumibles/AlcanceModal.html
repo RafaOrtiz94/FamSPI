@@ -1,0 +1,681 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+      :root {
+        --bg: #f4f7fb;
+        --card: #ffffff;
+        --line: #dce4ef;
+        --text: #1f2937;
+        --muted: #5b6472;
+        --brand: #0f766e;
+        --brand-dark: #115e59;
+        --warn: #b45309;
+        --error: #b91c1c;
+        --ok: #166534;
+        --row-ok: #ecfdf3;
+        --row-warn: #fff7ed;
+        --row-error: #fef2f2;
+      }
+
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 18px;
+        background: radial-gradient(circle at top right, #edf7ff, var(--bg));
+        color: var(--text);
+        font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+      }
+
+      .app { max-width: 1060px; margin: 0 auto; }
+      .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+      .title { font-size: 22px; font-weight: 700; margin: 0; }
+      .hint { color: var(--muted); font-size: 12px; }
+
+      .steps {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+        margin-bottom: 14px;
+      }
+      .step {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 10px 12px;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .step.active {
+        border-color: var(--brand);
+        color: var(--brand-dark);
+        box-shadow: 0 0 0 2px #d7f5f2 inset;
+      }
+
+      .card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 14px;
+        margin-bottom: 12px;
+      }
+
+      .grid {
+        display: grid;
+        gap: 10px;
+        grid-template-columns: repeat(12, 1fr);
+      }
+      .field { display: flex; flex-direction: column; gap: 4px; }
+      .f4 { grid-column: span 4; }
+      .f3 { grid-column: span 3; }
+      .f2 { grid-column: span 2; }
+
+      label { font-size: 12px; color: var(--muted); }
+      input, select, button {
+        border: 1px solid #c8d3e1;
+        border-radius: 8px;
+        padding: 8px 10px;
+        font-size: 14px;
+        background: #fff;
+      }
+      input:focus, select:focus {
+        outline: none;
+        border-color: var(--brand);
+        box-shadow: 0 0 0 2px #d7f5f2;
+      }
+      /* Quita spinners de number para carga directa de valores */
+      input[type="number"]::-webkit-outer-spin-button,
+      input[type="number"]::-webkit-inner-spin-button {
+        -webkit-appearance: none;
+        margin: 0;
+      }
+      input[type="number"] {
+        -moz-appearance: textfield;
+        appearance: textfield;
+      }
+
+      button { cursor: pointer; }
+      .btn-main {
+        background: var(--brand);
+        color: #fff;
+        border-color: var(--brand);
+      }
+      .btn-main:hover { background: var(--brand-dark); }
+      .btn-ghost { background: #fff; color: var(--text); }
+      .btn-danger { background: #ef4444; color: #fff; border-color: #ef4444; }
+      .btn[disabled], button[disabled] { opacity: .55; cursor: not-allowed; }
+
+      .kpis {
+        display: grid;
+        grid-template-columns: repeat(6, 1fr);
+        gap: 8px;
+      }
+      .kpi {
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 10px;
+        background: #fff;
+      }
+      .kpi .t { font-size: 11px; color: var(--muted); }
+      .kpi .v { font-size: 20px; font-weight: 700; margin-top: 2px; }
+
+      .table-wrap { max-height: 380px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+      table { width: 100%; border-collapse: collapse; background: #fff; }
+      thead th {
+        position: sticky;
+        top: 0;
+        background: #f3f7fc;
+        border-bottom: 1px solid var(--line);
+        font-size: 12px;
+        color: #334155;
+        padding: 9px;
+        text-align: left;
+      }
+      td { border-bottom: 1px solid #eef2f7; padding: 8px; font-size: 13px; }
+      tr.row-ok td { background: var(--row-ok); }
+      tr.row-warn td { background: var(--row-warn); }
+      tr.row-error td { background: var(--row-error); }
+
+      .num { text-align: right; font-variant-numeric: tabular-nums; }
+      .status { font-size: 12px; font-weight: 700; }
+      .status.ok { color: var(--ok); }
+      .status.warn { color: var(--warn); }
+      .status.error { color: var(--error); }
+
+      .footer {
+        display: flex;
+        gap: 8px;
+        justify-content: flex-end;
+        margin-top: 10px;
+      }
+      .msg { margin-top: 8px; font-size: 12px; min-height: 18px; }
+      .msg.muted { color: var(--muted); }
+      .msg.error { color: var(--error); }
+      .msg.ok { color: var(--ok); }
+
+      .pill {
+        display: inline-block;
+        background: #edf2f7;
+        border: 1px solid #d8e1ec;
+        border-radius: 999px;
+        padding: 2px 9px;
+        font-size: 12px;
+      }
+      .overlay {
+        position: fixed;
+        inset: 0;
+        background: rgba(255, 255, 255, 0.75);
+        display: none;
+        align-items: center;
+        justify-content: center;
+        z-index: 9999;
+      }
+      .overlay.show { display: flex; }
+      .loader {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 12px 14px;
+        box-shadow: 0 6px 20px rgba(0,0,0,.08);
+      }
+      .spinner {
+        width: 18px;
+        height: 18px;
+        border: 2px solid #cfe3f0;
+        border-top-color: var(--brand);
+        border-radius: 50%;
+        animation: spin 0.8s linear infinite;
+      }
+      @keyframes spin { to { transform: rotate(360deg); } }
+
+      @media (max-width: 900px) {
+        .f4, .f3, .f2 { grid-column: span 12; }
+        .kpis { grid-template-columns: repeat(2, 1fr); }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="overlay" class="overlay">
+      <div class="loader">
+        <div class="spinner"></div>
+        <div id="overlayText">Procesando...</div>
+      </div>
+    </div>
+
+    <div class="app">
+      <div class="header">
+        <h1 class="title">Registro de Envios</h1>
+        <span id="pillCol" class="pill">Columna: -</span>
+        <span id="pillEstadoColumna" class="pill">Estado: -</span>
+      </div>
+
+      <div class="steps">
+        <div id="step1" class="step active"><strong>Paso 1.</strong> Completa fecha y egreso, luego carga productos.</div>
+        <div id="step2" class="step"><strong>Paso 2.</strong> Ajusta cantidades, valida y confirma guardado.</div>
+      </div>
+
+      <div class="card">
+        <div class="grid">
+          <div class="field f3">
+            <label for="fechaEnvio">Fecha de envio</label>
+            <input id="fechaEnvio" type="date" required />
+          </div>
+          <div class="field f3">
+            <label for="numeroEgreso">Numero de egreso</label>
+            <input id="numeroEgreso" type="text" maxlength="50" placeholder="Ej: EG-10234" required />
+          </div>
+          <div class="field f3">
+            <label for="tipoEnvio">Tipo de envio</label>
+            <select id="tipoEnvio">
+              <option value="NORMAL">Envio normal</option>
+              <option value="ALCANCE">Envio por alcance</option>
+            </select>
+          </div>
+          <div class="field f3">
+            <label for="busqueda">Buscar producto / ID</label>
+            <input id="busqueda" type="text" placeholder="Buscar..." disabled />
+          </div>
+          <div class="field f3">
+            <label>&nbsp;</label>
+            <button id="btnCargar" class="btn-main">Cargar productos</button>
+          </div>
+          <div class="field f3">
+            <label for="envioRapido">Envio rapido (numero)</label>
+            <input id="envioRapido" type="number" min="0" step="any" placeholder="Ej: 5" disabled />
+          </div>
+          <div class="field f3">
+            <label>&nbsp;</label>
+            <button id="btnAplicarRapido" class="btn-ghost" disabled>Aplicar a visibles</button>
+          </div>
+        </div>
+
+        <div class="msg muted" id="msg">Selecciona una celda de la columna antes de cargar.</div>
+      </div>
+
+      <div class="card">
+        <div class="kpis">
+          <div class="kpi"><div class="t">Productos visibles</div><div class="v" id="kVisibles">0</div></div>
+          <div class="kpi"><div class="t">Productos a enviar</div><div class="v" id="kEnviar">0</div></div>
+          <div class="kpi"><div class="t">Solicitado visible</div><div class="v" id="kSolicitado">0</div></div>
+          <div class="kpi"><div class="t">Enviado visible</div><div class="v" id="kEnviado">0</div></div>
+          <div class="kpi"><div class="t">Pendiente visible</div><div class="v" id="kPendiente">0</div></div>
+          <div class="kpi"><div class="t">Filas con error</div><div class="v" id="kErrores">0</div></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Fila</th>
+                <th>ID</th>
+                <th>Producto</th>
+                <th class="num">Solicitado</th>
+                <th class="num">Pendiente</th>
+                <th class="num">Enviar</th>
+                <th class="num">Nuevo pendiente</th>
+                <th>Estado</th>
+              </tr>
+            </thead>
+            <tbody id="tbody"></tbody>
+          </table>
+        </div>
+
+        <div class="footer">
+          <button id="btnCerrar" class="btn-ghost">Cerrar</button>
+          <button id="btnGuardar" class="btn-main" disabled>Confirmar y guardar</button>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      let columna = null;
+      let productos = [];
+      let vista = [];
+      let busy = false;
+
+      const el = {
+        fechaEnvio: document.getElementById('fechaEnvio'),
+        numeroEgreso: document.getElementById('numeroEgreso'),
+        tipoEnvio: document.getElementById('tipoEnvio'),
+        busqueda: document.getElementById('busqueda'),
+        envioRapido: document.getElementById('envioRapido'),
+        btnCargar: document.getElementById('btnCargar'),
+        btnAplicarRapido: document.getElementById('btnAplicarRapido'),
+        btnGuardar: document.getElementById('btnGuardar'),
+        btnCerrar: document.getElementById('btnCerrar'),
+        tbody: document.getElementById('tbody'),
+        msg: document.getElementById('msg'),
+        pillCol: document.getElementById('pillCol'),
+        pillEstadoColumna: document.getElementById('pillEstadoColumna'),
+        step1: document.getElementById('step1'),
+        step2: document.getElementById('step2'),
+        kVisibles: document.getElementById('kVisibles'),
+        kEnviar: document.getElementById('kEnviar'),
+        kSolicitado: document.getElementById('kSolicitado'),
+        kEnviado: document.getElementById('kEnviado'),
+        kPendiente: document.getElementById('kPendiente'),
+        kErrores: document.getElementById('kErrores'),
+        overlay: document.getElementById('overlay'),
+        overlayText: document.getElementById('overlayText')
+      };
+
+      function writeDebug(lines, accion) {
+        const arr = Array.isArray(lines) ? lines : [String(lines || '')];
+        const text = arr.filter(Boolean).join(" | ");
+        if (!text) return;
+        google.script.run.registrarLogCliente({
+          modulo: "EnvioModal",
+          accion: accion || "INFO",
+          mensaje: text
+        });
+      }
+
+      function todayIso() {
+        const d = new Date();
+        const p = (v) => String(v).padStart(2, '0');
+        return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+      }
+
+      function setMsg(text, type) {
+        el.msg.textContent = text || '';
+        el.msg.className = `msg ${type || 'muted'}`;
+      }
+
+      function fmt(n) {
+        return Number(n || 0).toLocaleString('es-EC');
+      }
+
+      function setBusy(state, text) {
+        busy = !!state;
+        el.overlay.classList.toggle('show', busy);
+        if (text) el.overlayText.textContent = text;
+        if (busy) {
+          el.btnCargar.disabled = true;
+          el.btnAplicarRapido.disabled = true;
+          el.btnGuardar.disabled = true;
+          return;
+        }
+
+        el.btnCargar.disabled = false;
+        const toolsEnabled = productos.length > 0;
+        enableGridTools(toolsEnabled);
+        render();
+      }
+
+      function validateHeader() {
+        if (!el.fechaEnvio.value) return 'Debe ingresar la fecha de envio.';
+        if (!el.numeroEgreso.value.trim()) return 'Debe ingresar el numero de egreso.';
+        return '';
+      }
+
+      function getStatus(item) {
+        const enviado = Number(item.enviado || 0);
+        const pendiente = Number(item.pendienteActual || item.valor || 0);
+        if (enviado < 0) return { key: 'error', text: 'Error: negativo', cls: 'error', row: 'row-error' };
+        if (enviado > pendiente) return { key: 'error', text: 'Error: excede', cls: 'error', row: 'row-error' };
+        if (enviado === pendiente) return { key: 'ok', text: 'Completo', cls: 'ok', row: 'row-ok' };
+        return { key: 'warn', text: 'Parcial', cls: 'warn', row: 'row-warn' };
+      }
+
+      function applyFilters() {
+        const q = el.busqueda.value.trim().toLowerCase();
+        vista = productos.filter(p =>
+          !q || String(p.id).toLowerCase().includes(q) || String(p.nombre).toLowerCase().includes(q)
+        );
+        vista.sort((a, b) => a.fila - b.fila);
+      }
+
+      function render() {
+        applyFilters();
+        el.tbody.innerHTML = '';
+
+        vista.forEach(item => {
+          const solicitado = Number(item.solicitado || item.valor || 0);
+          const pendienteBase = Number(item.pendienteActual || item.valor || 0);
+          const enviado = Number(item.enviado || 0);
+          const nuevoPendiente = pendienteBase - enviado;
+          const st = getStatus(item);
+
+          const tr = document.createElement('tr');
+          tr.className = st.row;
+          tr.innerHTML = `
+            <td>${item.fila}</td>
+            <td>${item.id}</td>
+            <td>${item.nombre}</td>
+            <td class="num">${fmt(solicitado)}</td>
+            <td class="num" data-col="pendiente-base">${fmt(pendienteBase)}</td>
+            <td class="num">
+              <input
+                type="number"
+                min="0"
+                step="any"
+                value="${enviado}"
+                data-fila="${item.fila}"
+                style="width:100px;text-align:right;"
+              />
+            </td>
+            <td class="num" data-col="nuevo-pendiente">${fmt(Math.max(0, nuevoPendiente))}</td>
+            <td data-col="estado"><span class="status ${st.cls}">${st.text}</span></td>
+          `;
+          el.tbody.appendChild(tr);
+        });
+
+        refreshResumenUI();
+      }
+
+      function refreshResumenUI() {
+        let totalSolicitado = 0;
+        let totalEnviado = 0;
+        let totalPendiente = 0;
+        let totalErrores = 0;
+        let totalConEnvio = 0;
+        let pendientesReales = 0;
+
+        vista.forEach(item => {
+          const solicitado = Number(item.solicitado || item.valor || 0);
+          const pendienteBase = Number(item.pendienteActual || item.valor || 0);
+          const enviado = Number(item.enviado || 0);
+          const nuevoPendiente = pendienteBase - enviado;
+          const st = getStatus(item);
+
+          totalSolicitado += solicitado;
+          totalEnviado += enviado;
+          totalPendiente += Math.max(0, nuevoPendiente);
+          if (pendienteBase > 0) pendientesReales++;
+          if (st.key === 'error') totalErrores++;
+          if (enviado > 0) totalConEnvio++;
+        });
+
+        el.kVisibles.textContent = fmt(vista.length);
+        el.kEnviar.textContent = fmt(totalConEnvio);
+        el.kSolicitado.textContent = fmt(totalSolicitado);
+        el.kEnviado.textContent = fmt(totalEnviado);
+        el.kPendiente.textContent = fmt(totalPendiente);
+        el.kErrores.textContent = fmt(totalErrores);
+        el.pillEstadoColumna.textContent = pendientesReales > 0 ? 'Estado: PENDIENTE' : 'Estado: COMPLETO';
+
+        const hasData = productos.length > 0;
+        const hasErrors = totalErrores > 0;
+        const hasEnvios = productos.some(p => Number(p.enviado || 0) > 0);
+        el.btnGuardar.disabled = busy || !hasData || hasErrors || !hasEnvios;
+      }
+
+      function updateFilaUI(fila) {
+        const rowInput = el.tbody.querySelector(`input[data-fila="${fila}"]`);
+        if (!rowInput) return;
+        const tr = rowInput.closest('tr');
+        if (!tr) return;
+
+        const item = productos.find(p => p.fila === fila);
+        if (!item) return;
+
+        const pendienteBase = Number(item.pendienteActual || item.valor || 0);
+        const enviado = Number(item.enviado || 0);
+        const nuevoPendiente = Math.max(0, pendienteBase - enviado);
+        const st = getStatus(item);
+
+        const tdPendiente = tr.querySelector('[data-col="nuevo-pendiente"]');
+        if (tdPendiente) tdPendiente.textContent = fmt(nuevoPendiente);
+
+        const tdEstado = tr.querySelector('[data-col="estado"]');
+        if (tdEstado) tdEstado.innerHTML = `<span class="status ${st.cls}">${st.text}</span>`;
+
+        tr.className = st.row;
+      }
+
+      function updateSteps(loaded) {
+        el.step1.classList.toggle('active', !loaded);
+        el.step2.classList.toggle('active', loaded);
+      }
+
+      function enableGridTools(enabled) {
+        el.busqueda.disabled = !enabled;
+        el.envioRapido.disabled = !enabled;
+        el.btnAplicarRapido.disabled = !enabled;
+      }
+
+      function collectCurrentRows() {
+        const byFila = {};
+        productos.forEach(p => { byFila[p.fila] = p; });
+
+        el.tbody.querySelectorAll('input[data-fila]').forEach(inp => {
+          const fila = Number(inp.dataset.fila);
+          const item = byFila[fila];
+          if (!item) return;
+          item.enviado = Number(inp.value || 0);
+        });
+      }
+
+      function loadProductos() {
+        const err = validateHeader();
+        if (err) {
+          setMsg(err, 'error');
+          return;
+        }
+
+        setMsg('Cargando productos de la columna seleccionada...', 'muted');
+        setBusy(true, 'Cargando productos...');
+        const modo = String(el.tipoEnvio.value || 'NORMAL').toUpperCase();
+        writeDebug(`Cargando productos modo ${modo}...`, "CARGA_INICIO");
+
+        google.script.run
+          .withSuccessHandler(res => {
+            columna = res.columna;
+            productos = (res.productos || []).map(p => ({
+              ...p,
+              solicitado: Number(p.solicitado || p.valor || 0),
+              pendienteActual: Number(p.pendienteActual || p.valor || 0),
+              enviado: Number(p.pendienteActual || p.valor || 0)
+            }));
+            el.pillCol.textContent = `Columna: ${columna} | Modo: ${modo}`;
+            enableGridTools(true);
+            updateSteps(true);
+            render();
+            const etiqueta = modo === 'ALCANCE' ? 'alcance' : 'general';
+            setMsg(`Productos ${etiqueta} cargados: ${productos.length}. Ajusta y confirma.`, 'ok');
+            writeDebug(`Productos cargados: ${productos.length} | Columna ${columna} | Modo ${modo}`, "CARGA_OK");
+            setBusy(false);
+          })
+          .withFailureHandler(err => {
+            setMsg(err.message || String(err), 'error');
+            writeDebug(`Error carga: ${err.message || String(err)}`, "CARGA_ERROR");
+            setBusy(false);
+          })
+          .obtenerEnviosColumna(modo);
+      }
+
+      function save() {
+        collectCurrentRows();
+
+        const err = validateHeader();
+        if (err) {
+          setMsg(err, 'error');
+          return;
+        }
+
+        const envios = productos
+          .filter(p => Number(p.enviado || 0) > 0)
+          .map(p => ({
+            fila: p.fila,
+            nombre: p.nombre,
+            enviado: Number(p.enviado || 0)
+          }));
+
+        const totalSolicitado = productos.reduce((a, p) => a + Number(p.solicitado || p.valor || 0), 0);
+        const totalPendienteBase = productos.reduce((a, p) => a + Number(p.pendienteActual || p.valor || 0), 0);
+        const totalEnviado = envios.reduce((a, p) => a + Number(p.enviado || 0), 0);
+        const totalPendiente = Math.max(0, totalPendienteBase - totalEnviado);
+
+        if (!envios.length) {
+          setMsg('Debes enviar al menos un producto.', 'error');
+          return;
+        }
+
+        const resumen =
+          `Confirmar envio\n\n` +
+          `Productos con envio: ${envios.length}\n` +
+          `Total solicitado: ${fmt(totalSolicitado)}\n` +
+          `Total enviado: ${fmt(totalEnviado)}\n` +
+          `Total pendiente: ${fmt(totalPendiente)}\n\n` +
+          `Fecha: ${el.fechaEnvio.value}\n` +
+          `Egreso: ${el.numeroEgreso.value.trim()}`;
+
+        if (!window.confirm(resumen)) return;
+
+        setMsg('Guardando envio...', 'muted');
+        setBusy(true, 'Guardando envio...');
+        writeDebug(`Guardando envio para ${envios.length} producto(s)...`, "GUARDADO_INICIO");
+
+        google.script.run
+          .withSuccessHandler(res => {
+            let msg =
+              `Guardado correcto. Procesados: ${res.procesados}. ` +
+              `Completos: ${res.completos}. Parciales: ${res.parciales}.`;
+            if (res.avisoColor) {
+              msg += ` Aviso color: ${res.avisoColor}`;
+            }
+            if (res.avisoBloqueo) {
+              msg += ` Aviso bloqueo: ${res.avisoBloqueo}`;
+            }
+            setMsg(msg, (res.avisoColor || res.avisoBloqueo) ? 'error' : 'ok');
+            if (res.avisoColor) {
+              window.alert(`Aviso de color:\n${res.avisoColor}`);
+              setBusy(false);
+              writeDebug(`Aviso color: ${res.avisoColor}`, "GUARDADO_AVISO");
+              return;
+            }
+            if (res.avisoBloqueo) {
+              window.alert(`Aviso de bloqueo:\n${res.avisoBloqueo}`);
+              writeDebug(`Aviso bloqueo: ${res.avisoBloqueo}`, "GUARDADO_AVISO_BLOQUEO");
+            }
+            writeDebug(`Guardado OK. Completos: ${res.completos}, Parciales: ${res.parciales}, Pendiente total: ${res.totalPendiente}`, "GUARDADO_OK");
+            setTimeout(() => google.script.host.close(), 900);
+          })
+          .withFailureHandler(err => {
+            setMsg(err.message || String(err), 'error');
+            writeDebug(`Error guardado: ${err.message || String(err)}`, "GUARDADO_ERROR");
+            setBusy(false);
+          })
+          .registrarEnvioLote({
+            columna,
+            tipoCarga: String(el.tipoEnvio.value || 'NORMAL').toUpperCase(),
+            fechaEnvio: el.fechaEnvio.value,
+            numeroEgreso: el.numeroEgreso.value.trim(),
+            envios
+          });
+      }
+
+      function aplicarEnvioRapido() {
+        const valor = Number(el.envioRapido.value || 0);
+        if (!isFinite(valor) || valor < 0) {
+          setMsg('Ingrese un numero valido para envio rapido.', 'error');
+          return;
+        }
+
+        applyFilters();
+        const filasVisibles = {};
+        vista.forEach(v => { filasVisibles[v.fila] = true; });
+
+        productos.forEach(p => {
+          if (!filasVisibles[p.fila]) return;
+          const max = Number(p.pendienteActual || 0);
+          p.enviado = Math.min(valor, max);
+        });
+
+        render();
+      }
+
+      el.btnCargar.addEventListener('click', loadProductos);
+      el.btnAplicarRapido.addEventListener('click', aplicarEnvioRapido);
+      el.btnGuardar.addEventListener('click', save);
+      el.btnCerrar.addEventListener('click', () => google.script.host.close());
+
+      el.busqueda.addEventListener('input', render);
+
+      el.tbody.addEventListener('input', (e) => {
+        const target = e.target;
+        if (!target || !target.matches('input[data-fila]')) return;
+
+        const fila = Number(target.dataset.fila);
+        const item = productos.find(p => p.fila === fila);
+        if (!item) return;
+
+        // Actualiza fila y resumen en vivo sin perder foco/cursor.
+        item.enviado = Number(target.value || 0);
+        updateFilaUI(fila);
+        refreshResumenUI();
+      });
+
+      el.fechaEnvio.value = todayIso();
+      updateSteps(false);
+      enableGridTools(false);
+    </script>
+  </body>
+</html>

@@ -1,0 +1,4174 @@
+{
+  "leido_en": "2026-12-10T19:10:03.157Z",
+  "consulta_ms": 51,
+  "egresos": 53,
+  "por_tipo": {
+    "046": 10,
+    "002": 31,
+    "005": 8,
+    "010": 2,
+    "047": 2
+  },
+  "anulados": 3,
+  "sin_ruc": 0,
+  "sin_lineas": 0,
+  "egresos_detalle": [
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "15702",
+      "date": "2026-12-08T15:57:25.000Z",
+      "status": "VG",
+      "transaction_code": "046",
+      "client_silver_id": "2531",
+      "client_ruc": "1660003510001",
+      "invoice_number": null,
+      "observation": "INFIMA HEMATOLOGIA 2026 HGP JOSE MORALES",
+      "transformation_ref": null,
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 440544,
+          "product_code": "6510256001-FAM",
+          "quantity": 3,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "A6096",
+              "quantity": 3,
+              "expires_at": "2027-09-15"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 440545,
+          "product_code": "7837984001",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "P6018",
+              "quantity": 1,
+              "expires_at": "2027-08-26"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 440546,
+          "product_code": "6952291001-FAM",
+          "quantity": 20,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "A6196",
+              "quantity": 20,
+              "expires_at": "2027-08-06"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "15941",
+      "date": "2026-12-08T15:22:14.000Z",
+      "status": "VG",
+      "transaction_code": "046",
+      "client_silver_id": "1701",
+      "client_ruc": "1560500670001",
+      "invoice_number": null,
+      "observation": "HJMVI Consumibles Inmunoquimica 2025 solicitado por Jose Morales",
+      "transformation_ref": null,
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 441911,
+          "product_code": "4444191001",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "23065175",
+              "quantity": 1,
+              "expires_at": "2028-05-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 441912,
+          "product_code": "10825468001",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "IKH",
+              "quantity": 1,
+              "expires_at": "2027-11-15"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 441913,
+          "product_code": "10825441001",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "HVQ",
+              "quantity": 1,
+              "expires_at": "2027-08-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 441914,
+          "product_code": "3246353001",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "ILL",
+              "quantity": 1,
+              "expires_at": "2027-08-24"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "15952",
+      "date": "2026-12-08T15:39:08.000Z",
+      "status": "VG",
+      "transaction_code": "002",
+      "client_silver_id": null,
+      "client_ruc": null,
+      "invoice_number": null,
+      "observation": "Salida de Almacen #15952: Por Transformación # 5769",
+      "transformation_ref": "5769",
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 441916,
+          "product_code": "6510256001",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "A6096",
+              "quantity": 1,
+              "expires_at": "2027-09-15"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "15962",
+      "date": "2026-12-08T17:32:17.000Z",
+      "status": "VG",
+      "transaction_code": "005",
+      "client_silver_id": "1701",
+      "client_ruc": "1560500670001",
+      "invoice_number": null,
+      "observation": "Prestamo por mercaderia Jose Morales/ Galo Leon",
+      "transformation_ref": null,
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 441924,
+          "product_code": "12172828322",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "95137601",
+              "quantity": 1,
+              "expires_at": "2027-06-30"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "15966",
+      "date": "2026-12-08T17:41:34.000Z",
+      "status": "VG",
+      "transaction_code": "046",
+      "client_silver_id": "1471",
+      "client_ruc": "0260002540001",
+      "invoice_number": null,
+      "observation": " HANM Consumibles Química e Inmunologia 2026- Jose Morales",
+      "transformation_ref": null,
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 441926,
+          "product_code": "11731416190-FAM1",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "84410201",
+              "quantity": 1,
+              "expires_at": "2027-02-28"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 441927,
+          "product_code": "11731416190-FAM2",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "84410201",
+              "quantity": 1,
+              "expires_at": "2027-02-28"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "15973",
+      "date": "2026-12-08T17:48:07.000Z",
+      "status": "VG",
+      "transaction_code": "046",
+      "client_silver_id": "2531",
+      "client_ruc": "1660003510001",
+      "invoice_number": null,
+      "observation": "HGP Consumibles Inmunoquímica 2026 - QUIMICA Jose Morales \n",
+      "transformation_ref": null,
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 441928,
+          "product_code": "8063451190",
+          "quantity": 4,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "97003301",
+              "quantity": 4,
+              "expires_at": "2028-03-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 441931,
+          "product_code": "8302545190-FAM",
+          "quantity": 12,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "92168901",
+              "quantity": 1,
+              "expires_at": "2027-08-31"
+            },
+            {
+              "lot": "97771001",
+              "quantity": 11,
+              "expires_at": "2028-05-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 441932,
+          "product_code": "5870020001",
+          "quantity": 8,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "727904",
+              "quantity": 8,
+              "expires_at": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "15974",
+      "date": "2026-12-08T17:43:55.000Z",
+      "status": "VG",
+      "transaction_code": "002",
+      "client_silver_id": null,
+      "client_ruc": null,
+      "invoice_number": null,
+      "observation": "Salida de Almacen #15974: Por Transformación # 5770",
+      "transformation_ref": "8302545190",
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 441929,
+          "product_code": "8302545190",
+          "quantity": 6,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "97771001",
+              "quantity": 6,
+              "expires_at": "2028-05-31"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "15978",
+      "date": "2026-12-08T18:09:34.000Z",
+      "status": "VG",
+      "transaction_code": "046",
+      "client_silver_id": "2531",
+      "client_ruc": "1660003510001",
+      "invoice_number": null,
+      "observation": "HGP Consumibles Inmunoquímica 2026  INMUNOLOGIA Jose Morales",
+      "transformation_ref": null,
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 441933,
+          "product_code": "5341787190-FAM1",
+          "quantity": 2,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "89398002",
+              "quantity": 2,
+              "expires_at": "2027-09-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 441946,
+          "product_code": "5341787190-FAM2",
+          "quantity": 2,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "89398002",
+              "quantity": 2,
+              "expires_at": "2027-09-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 441947,
+          "product_code": "4880293190-FAM",
+          "quantity": 10,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "30061701",
+              "quantity": 8,
+              "expires_at": "2028-07-31"
+            },
+            {
+              "lot": "97785101",
+              "quantity": 2,
+              "expires_at": "2028-05-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 441948,
+          "product_code": "6908799190-FAM",
+          "quantity": 10,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "97155501",
+              "quantity": 2,
+              "expires_at": "2028-04-30"
+            },
+            {
+              "lot": "97709101",
+              "quantity": 8,
+              "expires_at": "2028-05-31"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "15979",
+      "date": "2026-12-08T17:53:43.000Z",
+      "status": "VG",
+      "transaction_code": "002",
+      "client_silver_id": null,
+      "client_ruc": null,
+      "invoice_number": null,
+      "observation": "Salida de Almacen #15979: Por Transformación # 8302545191",
+      "transformation_ref": "8302545191",
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 441934,
+          "product_code": "5341787190",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "89398002",
+              "quantity": 1,
+              "expires_at": "2027-09-30"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "15980",
+      "date": "2026-12-08T17:54:35.000Z",
+      "status": "VG",
+      "transaction_code": "002",
+      "client_silver_id": null,
+      "client_ruc": null,
+      "invoice_number": null,
+      "observation": "Salida de Almacen #15980: Por Transformación # 8302545192",
+      "transformation_ref": "8302545192",
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 441937,
+          "product_code": "4880293190",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "97785101",
+              "quantity": 1,
+              "expires_at": "2028-05-31"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "15981",
+      "date": "2026-12-08T17:55:37.000Z",
+      "status": "VG",
+      "transaction_code": "002",
+      "client_silver_id": null,
+      "client_ruc": null,
+      "invoice_number": null,
+      "observation": "Salida de Almacen #15981: Por Transformación # 8302545193",
+      "transformation_ref": "8302545193",
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 441939,
+          "product_code": "4880293190",
+          "quantity": 4,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "30061701",
+              "quantity": 4,
+              "expires_at": "2028-07-31"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "15982",
+      "date": "2026-12-08T17:56:12.000Z",
+      "status": "VG",
+      "transaction_code": "002",
+      "client_silver_id": null,
+      "client_ruc": null,
+      "invoice_number": null,
+      "observation": "Salida de Almacen #15982: Por Transformación # 8302545194",
+      "transformation_ref": "8302545194",
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 441941,
+          "product_code": "6908799190",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "97155501",
+              "quantity": 1,
+              "expires_at": "2028-04-30"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "15983",
+      "date": "2026-12-08T17:56:55.000Z",
+      "status": "VG",
+      "transaction_code": "002",
+      "client_silver_id": null,
+      "client_ruc": null,
+      "invoice_number": null,
+      "observation": "Salida de Almacen #15983: Por Transformación # 8302545195",
+      "transformation_ref": "8302545195",
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 441943,
+          "product_code": "6908799190",
+          "quantity": 4,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "97709101",
+              "quantity": 4,
+              "expires_at": "2028-05-31"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "15988",
+      "date": "2026-12-08T18:49:03.000Z",
+      "status": "VG",
+      "transaction_code": "002",
+      "client_silver_id": null,
+      "client_ruc": null,
+      "invoice_number": null,
+      "observation": "Salida de Almacen #15988: Por Transformación # 8302545196",
+      "transformation_ref": "8302545196",
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 441956,
+          "product_code": "8104697190",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "98064501",
+              "quantity": 1,
+              "expires_at": "2027-08-31"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "15989",
+      "date": "2026-12-08T18:50:52.000Z",
+      "status": "VG",
+      "transaction_code": "002",
+      "client_silver_id": null,
+      "client_ruc": null,
+      "invoice_number": null,
+      "observation": "Salida de Almacen #15989: Por Transformación # 8302545197",
+      "transformation_ref": "8302545197",
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 441958,
+          "product_code": "8104719190",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "97729201",
+              "quantity": 1,
+              "expires_at": "2027-08-31"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "15992",
+      "date": "2026-12-08T20:26:39.000Z",
+      "status": "VG",
+      "transaction_code": "002",
+      "client_silver_id": null,
+      "client_ruc": null,
+      "invoice_number": null,
+      "observation": "Salida de Almacen #15992: Por Transformación # 8302545198",
+      "transformation_ref": "8302545198",
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 441966,
+          "product_code": "4927931190",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "94761801",
+              "quantity": 1,
+              "expires_at": "2028-01-31"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "15993",
+      "date": "2026-12-08T20:39:31.000Z",
+      "status": "VG",
+      "transaction_code": "046",
+      "client_silver_id": "1701",
+      "client_ruc": "1560500670001",
+      "invoice_number": null,
+      "observation": "HJMVI Consumibles Inmunoquímica 2026 - SIE-HGJMVI-2025-0047 inmunologia Jose Morales",
+      "transformation_ref": null,
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 441969,
+          "product_code": "4927931190-FAM1",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "94761801",
+              "quantity": 1,
+              "expires_at": "2028-01-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 441970,
+          "product_code": "4927931190-FAM2",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "94761801",
+              "quantity": 1,
+              "expires_at": "2028-01-31"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "15996",
+      "date": "2026-12-08T20:35:13.000Z",
+      "status": "VG",
+      "transaction_code": "002",
+      "client_silver_id": null,
+      "client_ruc": null,
+      "invoice_number": null,
+      "observation": "Salida de Almacen #15996: Por Transformación # 8302545199",
+      "transformation_ref": "8302545199",
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 441971,
+          "product_code": "5031664190",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "89182602",
+              "quantity": 1,
+              "expires_at": "2028-06-30"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "15997",
+      "date": "2026-12-08T20:36:04.000Z",
+      "status": "VG",
+      "transaction_code": "002",
+      "client_silver_id": null,
+      "client_ruc": null,
+      "invoice_number": null,
+      "observation": "Salida de Almacen #15997: Por Transformación # 8302545200",
+      "transformation_ref": "8302545200",
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 441974,
+          "product_code": "4880293190",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "97785101",
+              "quantity": 1,
+              "expires_at": "2028-05-31"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "15998",
+      "date": "2026-12-08T20:36:53.000Z",
+      "status": "VG",
+      "transaction_code": "002",
+      "client_silver_id": null,
+      "client_ruc": null,
+      "invoice_number": null,
+      "observation": "Salida de Almacen #15998: Por Transformación # 8302545201",
+      "transformation_ref": "8302545201",
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 441976,
+          "product_code": "4880293190",
+          "quantity": 8,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "30061701",
+              "quantity": 8,
+              "expires_at": "2028-07-31"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "15999",
+      "date": "2026-12-08T20:38:12.000Z",
+      "status": "VG",
+      "transaction_code": "002",
+      "client_silver_id": null,
+      "client_ruc": null,
+      "invoice_number": null,
+      "observation": "Salida de Almacen #15999: Por Transformación # 8302545202",
+      "transformation_ref": "8302545202",
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 441978,
+          "product_code": "6908799190",
+          "quantity": 2,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "97709101",
+              "quantity": 2,
+              "expires_at": "2028-05-31"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "16000",
+      "date": "2026-12-08T20:39:02.000Z",
+      "status": "VG",
+      "transaction_code": "002",
+      "client_silver_id": null,
+      "client_ruc": null,
+      "invoice_number": null,
+      "observation": "Salida de Almacen #16000: Por Transformación # 8302545203",
+      "transformation_ref": "8302545203",
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 441980,
+          "product_code": "11731416190",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "84410201",
+              "quantity": 1,
+              "expires_at": "2027-02-28"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "16003",
+      "date": "2026-12-08T21:19:47.000Z",
+      "status": "VG",
+      "transaction_code": "046",
+      "client_silver_id": "1701",
+      "client_ruc": "1560500670001",
+      "invoice_number": null,
+      "observation": "HJMVI Consumibles Inmunoquimica 2025 INMUNO JOSE MORALES",
+      "transformation_ref": null,
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 441983,
+          "product_code": "5031664190-FAM1",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "89182602",
+              "quantity": 1,
+              "expires_at": "2028-06-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 441984,
+          "product_code": "5031664190-FAM2",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "89182602",
+              "quantity": 1,
+              "expires_at": "2028-06-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 441985,
+          "product_code": "5694302001",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "26041983",
+              "quantity": 1,
+              "expires_at": "2028-05-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 441986,
+          "product_code": "7299001190",
+          "quantity": 3,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "94844202",
+              "quantity": 1,
+              "expires_at": "2027-08-31"
+            },
+            {
+              "lot": "96224502",
+              "quantity": 2,
+              "expires_at": "2027-10-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 441987,
+          "product_code": "4880293190-FAM",
+          "quantity": 19,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "97785101",
+              "quantity": 3,
+              "expires_at": "2028-05-31"
+            },
+            {
+              "lot": "30061701",
+              "quantity": 16,
+              "expires_at": "2028-07-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 441988,
+          "product_code": "6908799190-FAM",
+          "quantity": 4,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "97709101",
+              "quantity": 4,
+              "expires_at": "2028-05-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 441989,
+          "product_code": "11731416190-FAM1",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "84410201",
+              "quantity": 1,
+              "expires_at": "2027-02-28"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 441990,
+          "product_code": "11731416190-FAM2",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "84410201",
+              "quantity": 1,
+              "expires_at": "2027-02-28"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "16008",
+      "date": "2026-12-08T21:06:28.000Z",
+      "status": "VG",
+      "transaction_code": "002",
+      "client_silver_id": null,
+      "client_ruc": null,
+      "invoice_number": null,
+      "observation": "Salida de Almacen #16008: Por Transformación # 8302545204",
+      "transformation_ref": "8302545204",
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 441992,
+          "product_code": "8302545190",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "97771001",
+              "quantity": 1,
+              "expires_at": "2028-05-31"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "16009",
+      "date": "2026-12-08T21:08:16.000Z",
+      "status": "VG",
+      "transaction_code": "002",
+      "client_silver_id": null,
+      "client_ruc": null,
+      "invoice_number": null,
+      "observation": "Salida de Almacen #16009: Por Transformación # 8302545205",
+      "transformation_ref": "8302545205",
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 441994,
+          "product_code": "11183974216",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "83122301",
+              "quantity": 1,
+              "expires_at": "2032-08-31"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "16010",
+      "date": "2026-12-08T21:09:05.000Z",
+      "status": "VG",
+      "transaction_code": "002",
+      "client_silver_id": null,
+      "client_ruc": null,
+      "invoice_number": null,
+      "observation": "Salida de Almacen #16010: Por Transformación # 8302545206",
+      "transformation_ref": "8302545206",
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 441996,
+          "product_code": "11183974216",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "83122601",
+              "quantity": 1,
+              "expires_at": "2032-09-30"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "16011",
+      "date": "2026-12-08T21:09:37.000Z",
+      "status": "VG",
+      "transaction_code": "002",
+      "client_silver_id": null,
+      "client_ruc": null,
+      "invoice_number": null,
+      "observation": "Salida de Almacen #16011: Por Transformación # 8302545207",
+      "transformation_ref": "8302545207",
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 441998,
+          "product_code": "11183982216",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "83126101",
+              "quantity": 1,
+              "expires_at": "2032-07-31"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "16012",
+      "date": "2026-12-08T21:09:58.000Z",
+      "status": "VG",
+      "transaction_code": "002",
+      "client_silver_id": null,
+      "client_ruc": null,
+      "invoice_number": null,
+      "observation": "Salida de Almacen #16012: Por Transformación # 8302545208",
+      "transformation_ref": "8302545208",
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 442000,
+          "product_code": "11183982216",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "83125801",
+              "quantity": 1,
+              "expires_at": "2032-08-31"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "16013",
+      "date": "2026-12-08T21:19:55.000Z",
+      "status": "VG",
+      "transaction_code": "046",
+      "client_silver_id": "1701",
+      "client_ruc": "1560500670001",
+      "invoice_number": null,
+      "observation": "HJMVI Consumibles Inmunoquimica 2025-QUIMICA Jose Morales",
+      "transformation_ref": null,
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 442002,
+          "product_code": "8302545190-FAM",
+          "quantity": 3,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "97771001",
+              "quantity": 3,
+              "expires_at": "2028-05-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442003,
+          "product_code": "4444191001",
+          "quantity": 4,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "23065175",
+              "quantity": 3,
+              "expires_at": "2028-05-31"
+            },
+            {
+              "lot": "23134175",
+              "quantity": 1,
+              "expires_at": "2028-10-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442004,
+          "product_code": "5870020001",
+          "quantity": 15,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "727904",
+              "quantity": 15,
+              "expires_at": null
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442005,
+          "product_code": "11183974216-FAM",
+          "quantity": 20,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "83122301",
+              "quantity": 10,
+              "expires_at": "2032-08-31"
+            },
+            {
+              "lot": "83122601",
+              "quantity": 10,
+              "expires_at": "2032-09-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442006,
+          "product_code": "FAM309",
+          "quantity": 17,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": []
+        },
+        {
+          "dtmv_id": 442007,
+          "product_code": "11183982216-FAM",
+          "quantity": 20,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "83126101",
+              "quantity": 10,
+              "expires_at": "2032-07-31"
+            },
+            {
+              "lot": "83125801",
+              "quantity": 10,
+              "expires_at": "2032-08-31"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "15823",
+      "date": "2026-12-09T21:22:45.000Z",
+      "status": "VG",
+      "transaction_code": "010",
+      "client_silver_id": "1701",
+      "client_ruc": "1560500670001",
+      "invoice_number": "001003-21248",
+      "observation": "SALIDAS de Almacen # 15823 - Por EGRESOS DE MERCADERIA POR VENTAS DIFERIDAS correspondiente a la factura # 001003-21248",
+      "transformation_ref": null,
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 441569,
+          "product_code": "8057443190-FAM",
+          "quantity": 480,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "98124101",
+              "quantity": 480,
+              "expires_at": "2027-05-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 441572,
+          "product_code": "9118551190-FAM",
+          "quantity": 300,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "96213301",
+              "quantity": 300,
+              "expires_at": "2027-07-31"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "16020",
+      "date": "2026-12-09T15:52:07.000Z",
+      "status": "VG",
+      "transaction_code": "005",
+      "client_silver_id": "2237",
+      "client_ruc": "1891716849001",
+      "invoice_number": null,
+      "observation": "AJUSTE DE LOTES. CCALAPIÑA",
+      "transformation_ref": null,
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 442013,
+          "product_code": "8429324190",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "95558501",
+              "quantity": 1,
+              "expires_at": "2027-03-31"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "16036",
+      "date": "2026-12-09T19:00:59.000Z",
+      "status": "AN",
+      "transaction_code": "002",
+      "client_silver_id": null,
+      "client_ruc": null,
+      "invoice_number": null,
+      "observation": "ANULA/CAMBIO/PRESENTACION:LCEPEDA FECHA: 2026/12/09 14:06:35 . / ",
+      "transformation_ref": "8302545212",
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 442258,
+          "product_code": "11930427122",
+          "quantity": 0,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "93657601",
+              "quantity": 1,
+              "expires_at": "2027-07-31"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "16037",
+      "date": "2026-12-09T19:09:33.000Z",
+      "status": "VG",
+      "transaction_code": "002",
+      "client_silver_id": null,
+      "client_ruc": null,
+      "invoice_number": null,
+      "observation": "Salida de Almacen #16037: Por Transformación # 8302545213",
+      "transformation_ref": "8302545213",
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 442263,
+          "product_code": "11930427122",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "93657601",
+              "quantity": 1,
+              "expires_at": "2027-07-31"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "16038",
+      "date": "2026-12-09T19:23:48.000Z",
+      "status": "VG",
+      "transaction_code": "002",
+      "client_silver_id": null,
+      "client_ruc": null,
+      "invoice_number": null,
+      "observation": "Salida de Almacen #16038: Por Transformación # 8302545214",
+      "transformation_ref": "8302545214",
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 442287,
+          "product_code": "12017717122",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "91866802",
+              "quantity": 1,
+              "expires_at": "2027-04-30"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "16039",
+      "date": "2026-12-09T19:26:13.000Z",
+      "status": "VG",
+      "transaction_code": "002",
+      "client_silver_id": null,
+      "client_ruc": null,
+      "invoice_number": null,
+      "observation": "Salida de Almacen #16039: Por Transformación # 8302545215",
+      "transformation_ref": "8302545215",
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 442290,
+          "product_code": "5401461190",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "98199401",
+              "quantity": 1,
+              "expires_at": "2027-05-31"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "16016",
+      "date": "2026-12-09T14:13:26.000Z",
+      "status": "VG",
+      "transaction_code": "046",
+      "client_silver_id": "2258",
+      "client_ruc": "1891749933001",
+      "invoice_number": null,
+      "observation": "CONSUMIBLES OCHOA Latacunga Consumibles Hematología 2025-JOSE MORALES",
+      "transformation_ref": null,
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 442008,
+          "product_code": "7837984001",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "P6018",
+              "quantity": 1,
+              "expires_at": "2027-08-26"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442009,
+          "product_code": "6510256001-FAM",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "A6096",
+              "quantity": 1,
+              "expires_at": "2027-09-15"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442010,
+          "product_code": "6510167001",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "P6296",
+              "quantity": 1,
+              "expires_at": "2028-01-26"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "16017",
+      "date": "2026-12-09T14:14:06.000Z",
+      "status": "VG",
+      "transaction_code": "005",
+      "client_silver_id": "2481",
+      "client_ruc": "0460003230001",
+      "invoice_number": null,
+      "observation": "CUSTODIA HG DAVILA-SIE-HLGD-2026-011  FACT20044 / LESLY RUIZ",
+      "transformation_ref": null,
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 442011,
+          "product_code": "8429324190",
+          "quantity": 2,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "95558501",
+              "quantity": 1,
+              "expires_at": "2027-03-31"
+            },
+            {
+              "lot": "97928901",
+              "quantity": 1,
+              "expires_at": "2027-06-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442012,
+          "product_code": "9043276190",
+          "quantity": 2,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "95886001",
+              "quantity": 2,
+              "expires_at": "2027-07-31"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "16029",
+      "date": "2026-12-09T14:22:33.000Z",
+      "status": "VG",
+      "transaction_code": "002",
+      "client_silver_id": null,
+      "client_ruc": null,
+      "invoice_number": null,
+      "observation": "Salida de Almacen #16029: Por Transformación # 8302545209",
+      "transformation_ref": "8302545209",
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 442015,
+          "product_code": "4880285190",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "96458901",
+              "quantity": 1,
+              "expires_at": "2028-03-31"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "16030",
+      "date": "2026-12-09T18:15:29.000Z",
+      "status": "VG",
+      "transaction_code": "046",
+      "client_silver_id": "2481",
+      "client_ruc": "0460003230001",
+      "invoice_number": null,
+      "observation": "Consumibles hospital Luis G Davila Inmuno 2026 Alex Fariño",
+      "transformation_ref": null,
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 442028,
+          "product_code": "5095107190-FAM1",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "95547301",
+              "quantity": 1,
+              "expires_at": "2027-10-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442029,
+          "product_code": "5095107190-FAM2",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "95547301",
+              "quantity": 1,
+              "expires_at": "2027-10-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442033,
+          "product_code": "9043292190-FAM1",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "97335401",
+              "quantity": 1,
+              "expires_at": "2027-11-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442034,
+          "product_code": "9043292190-FAM2",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "97335401",
+              "quantity": 1,
+              "expires_at": "2027-11-30"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "16031",
+      "date": "2026-12-09T15:56:55.000Z",
+      "status": "VG",
+      "transaction_code": "002",
+      "client_silver_id": null,
+      "client_ruc": null,
+      "invoice_number": null,
+      "observation": "Salida de Almacen #16031: Por Transformación # 8302545210",
+      "transformation_ref": "8302545210",
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 442030,
+          "product_code": "9043292190",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "97335401",
+              "quantity": 1,
+              "expires_at": "2027-11-30"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "16033",
+      "date": "2026-12-09T17:53:08.000Z",
+      "status": "AN",
+      "transaction_code": "002",
+      "client_silver_id": null,
+      "client_ruc": null,
+      "invoice_number": null,
+      "observation": "ANULA/CAMBIO/PRESENTACION:FACOSTA FECHA: 2026/12/09 12:55:09 . / ",
+      "transformation_ref": "8302545211",
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 442205,
+          "product_code": "3121305122",
+          "quantity": 0,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "94149201",
+              "quantity": 1,
+              "expires_at": "2027-09-30"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "16040",
+      "date": "2026-12-09T19:31:12.000Z",
+      "status": "VG",
+      "transaction_code": "002",
+      "client_silver_id": null,
+      "client_ruc": null,
+      "invoice_number": null,
+      "observation": "Salida de Almacen #16040: Por Transformación # 8302545216",
+      "transformation_ref": "8302545216",
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 442316,
+          "product_code": "3045846122",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "94660201",
+              "quantity": 1,
+              "expires_at": "2027-07-31"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "16041",
+      "date": "2026-12-09T19:55:16.000Z",
+      "status": "VG",
+      "transaction_code": "005",
+      "client_silver_id": "2237",
+      "client_ruc": "1891716849001",
+      "invoice_number": null,
+      "observation": "famp 9122026",
+      "transformation_ref": null,
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 442325,
+          "product_code": "3302652190-FAM2",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "88767004",
+              "quantity": 1,
+              "expires_at": "2027-01-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442326,
+          "product_code": "3302652190-FAM1",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "88767004",
+              "quantity": 1,
+              "expires_at": "2027-01-31"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "16042",
+      "date": "2026-12-09T19:51:18.000Z",
+      "status": "VG",
+      "transaction_code": "002",
+      "client_silver_id": null,
+      "client_ruc": null,
+      "invoice_number": null,
+      "observation": "Salida de Almacen #16042: Por Transformación # 8302545217",
+      "transformation_ref": "8302545217",
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 442327,
+          "product_code": "3302652190",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "95370502",
+              "quantity": 1,
+              "expires_at": "2027-09-30"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "16043",
+      "date": "2026-12-09T20:59:15.000Z",
+      "status": "VG",
+      "transaction_code": "002",
+      "client_silver_id": null,
+      "client_ruc": null,
+      "invoice_number": null,
+      "observation": "Salida de Almacen #16043: Por Transformación # 8302545218",
+      "transformation_ref": "8302545218",
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 442347,
+          "product_code": "3134466001",
+          "quantity": 3,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "6328",
+              "quantity": 3,
+              "expires_at": "2027-03-03"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "16045",
+      "date": "2026-12-09T21:42:13.000Z",
+      "status": "VG",
+      "transaction_code": "010",
+      "client_silver_id": "2282",
+      "client_ruc": "2160053920001",
+      "invoice_number": "001003-21067",
+      "observation": "SALIDAS de Almacen # 16045 - Por EGRESOS DE MERCADERIA POR VENTAS DIFERIDAS correspondiente a la factura # 001003-21067",
+      "transformation_ref": null,
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 442351,
+          "product_code": "3134466001-FAM",
+          "quantity": 4,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "6328",
+              "quantity": 4,
+              "expires_at": "2027-03-03"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "16051",
+      "date": "2026-12-09T23:32:38.000Z",
+      "status": "VG",
+      "transaction_code": "005",
+      "client_silver_id": "1701",
+      "client_ruc": "1560500670001",
+      "invoice_number": null,
+      "observation": "Excentede de tercera entrega Código de proceso: SIEHGJMVI-2025-0047 Contrato No.C-GAJHGJMVIT-2026-00047",
+      "transformation_ref": null,
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 442352,
+          "product_code": "8058679190-FAM",
+          "quantity": 350,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "98352701",
+              "quantity": 350,
+              "expires_at": "2027-12-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442353,
+          "product_code": "8058733190-FAM",
+          "quantity": 300,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "95656101",
+              "quantity": 300,
+              "expires_at": "2027-12-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442354,
+          "product_code": "8392013190-FAM1",
+          "quantity": 29700,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "97019301",
+              "quantity": 29700,
+              "expires_at": "2028-10-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442355,
+          "product_code": "9015051190-FAM",
+          "quantity": 250,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "95450401",
+              "quantity": 250,
+              "expires_at": "2027-06-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442356,
+          "product_code": "9038086190-FAM",
+          "quantity": 200,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "97628402",
+              "quantity": 200,
+              "expires_at": "2027-11-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442357,
+          "product_code": "9043284190-FAM",
+          "quantity": 200,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "97207702",
+              "quantity": 200,
+              "expires_at": "2027-09-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442371,
+          "product_code": "8443432190-FAM",
+          "quantity": 900,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "94758401",
+              "quantity": 900,
+              "expires_at": "2027-08-31"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "16052",
+      "date": "2026-12-09T22:30:20.000Z",
+      "status": "AN",
+      "transaction_code": "005",
+      "client_silver_id": "2531",
+      "client_ruc": "1660003510001",
+      "invoice_number": null,
+      "observation": "ANULACION POR ES/SA:AMOLINA FECHA: 2026/12/09 18:46:33 . / Excedente segunda entrega  21141 Contrato Nro.MSP-SIE-HGP 2026-013 PROCESO DE  CONTRATACIÓN Nro.SIE HGP-2025-042",
+      "transformation_ref": null,
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 442358,
+          "product_code": "8058776190-FAM",
+          "quantity": 0,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "96185101",
+              "quantity": 50,
+              "expires_at": "2029-03-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442359,
+          "product_code": "8443432190-FAM",
+          "quantity": 0,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "94758401",
+              "quantity": 900,
+              "expires_at": "2027-08-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442360,
+          "product_code": "8948852190.8948909190",
+          "quantity": 0,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "92055701",
+              "quantity": 45,
+              "expires_at": "2027-09-30"
+            },
+            {
+              "lot": "92685101",
+              "quantity": 55,
+              "expires_at": "2027-10-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442361,
+          "product_code": "9744436190-FAM",
+          "quantity": 0,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "95925301",
+              "quantity": 60,
+              "expires_at": "2027-09-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442365,
+          "product_code": "7027133190-FAM",
+          "quantity": 0,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "95739801",
+              "quantity": 50,
+              "expires_at": "2027-06-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442366,
+          "product_code": "7027737190-FAM",
+          "quantity": 0,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "95867401",
+              "quantity": 100,
+              "expires_at": "2027-11-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442367,
+          "product_code": "8056951190-FAM",
+          "quantity": 0,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "97682501",
+              "quantity": 310,
+              "expires_at": "2027-11-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442368,
+          "product_code": "8058733190-FAM",
+          "quantity": 0,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "95656101",
+              "quantity": 300,
+              "expires_at": "2027-12-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442369,
+          "product_code": "9043284190-FAM",
+          "quantity": 0,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "97207702",
+              "quantity": 200,
+              "expires_at": "2027-09-30"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "16053",
+      "date": "2026-12-09T22:45:28.000Z",
+      "status": "VG",
+      "transaction_code": "002",
+      "client_silver_id": null,
+      "client_ruc": null,
+      "invoice_number": null,
+      "observation": "Salida de Almacen #16053: Por Transformación # 8302545219",
+      "transformation_ref": "8302545219",
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 442362,
+          "product_code": "5007232190",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "93895801",
+              "quantity": 1,
+              "expires_at": "2027-04-30"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "16060",
+      "date": "2026-12-09T23:56:43.000Z",
+      "status": "VG",
+      "transaction_code": "005",
+      "client_silver_id": "2531",
+      "client_ruc": "1660003510001",
+      "invoice_number": null,
+      "observation": "Excedente segunda entrega  21141 Contrato Nro.MSP-SIE-HGP 2026-013 PROCESO DE  CONTRATACIÓN Nro.SIE HGP-2025-042",
+      "transformation_ref": null,
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 442372,
+          "product_code": "7027133190-FAM",
+          "quantity": 50,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "95739801",
+              "quantity": 50,
+              "expires_at": "2027-06-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442373,
+          "product_code": "7027737190-FAM",
+          "quantity": 100,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "95867401",
+              "quantity": 100,
+              "expires_at": "2027-11-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442374,
+          "product_code": "8056951190-FAM",
+          "quantity": 310,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "97682501",
+              "quantity": 310,
+              "expires_at": "2027-11-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442375,
+          "product_code": "8058776190-FAM",
+          "quantity": 50,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "96185101",
+              "quantity": 50,
+              "expires_at": "2029-03-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442376,
+          "product_code": "8948852190.8948909190",
+          "quantity": 100,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "92055701",
+              "quantity": 45,
+              "expires_at": "2027-09-30"
+            },
+            {
+              "lot": "92685101",
+              "quantity": 55,
+              "expires_at": "2027-10-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442377,
+          "product_code": "9744436190-FAM",
+          "quantity": 60,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "95925301",
+              "quantity": 60,
+              "expires_at": "2027-09-30"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "16065",
+      "date": "2026-12-10T00:43:08.000Z",
+      "status": "VG",
+      "transaction_code": "047",
+      "client_silver_id": "2237",
+      "client_ruc": "1891716849001",
+      "invoice_number": null,
+      "observation": "FAM CONSIGNADOS 09122026",
+      "transformation_ref": null,
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 442432,
+          "product_code": "7092547190-FAM2",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "93282901",
+              "quantity": 1,
+              "expires_at": "2027-05-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442433,
+          "product_code": "7439547190-FAM1",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "94816501",
+              "quantity": 1,
+              "expires_at": "2027-09-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442434,
+          "product_code": "7439547190-FAM2",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "94816501",
+              "quantity": 1,
+              "expires_at": "2027-09-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442435,
+          "product_code": "8324182190-FAM1",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "85560001",
+              "quantity": 1,
+              "expires_at": "2027-12-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442436,
+          "product_code": "8324182190-FAM2",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "85560001",
+              "quantity": 1,
+              "expires_at": "2027-12-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442437,
+          "product_code": "8324247190-FAM1",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "92600502",
+              "quantity": 1,
+              "expires_at": "2028-09-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442438,
+          "product_code": "8324247190-FAM2",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "92600502",
+              "quantity": 1,
+              "expires_at": "2028-09-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442440,
+          "product_code": "8851964190-FAM1",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "92608602",
+              "quantity": 1,
+              "expires_at": "2027-04-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442441,
+          "product_code": "8851964190-FAM2",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "92608602",
+              "quantity": 1,
+              "expires_at": "2027-04-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442442,
+          "product_code": "8959820190-FAM1",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "94680101",
+              "quantity": 1,
+              "expires_at": "2027-08-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442443,
+          "product_code": "8991405190-FAM1",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "92199201",
+              "quantity": 1,
+              "expires_at": "2027-04-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442444,
+          "product_code": "8991405190-FAM2",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "92199201",
+              "quantity": 1,
+              "expires_at": "2027-04-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442445,
+          "product_code": "9014926190-FAM",
+          "quantity": 260,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "93681701",
+              "quantity": 260,
+              "expires_at": "2027-06-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442446,
+          "product_code": "9038116190-FAM1",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "94692901",
+              "quantity": 1,
+              "expires_at": "2027-05-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442447,
+          "product_code": "9038116190-FAM2",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "94692901",
+              "quantity": 1,
+              "expires_at": "2027-05-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442448,
+          "product_code": "9315373190-FAM1",
+          "quantity": 2,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "90936001",
+              "quantity": 2,
+              "expires_at": "2027-03-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442449,
+          "product_code": "9315373190-FAM2",
+          "quantity": 2,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "90936001",
+              "quantity": 2,
+              "expires_at": "2027-03-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442450,
+          "product_code": "9787518190-FAM1",
+          "quantity": 3,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "96212402",
+              "quantity": 3,
+              "expires_at": "2027-06-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442451,
+          "product_code": "9787518190-FAM2",
+          "quantity": 3,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "96212402",
+              "quantity": 3,
+              "expires_at": "2027-06-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442452,
+          "product_code": "11355279216-FAM",
+          "quantity": 4,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "89375604",
+              "quantity": 4,
+              "expires_at": "2028-05-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442453,
+          "product_code": "11360981216-FAM",
+          "quantity": 4,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "82835701",
+              "quantity": 4,
+              "expires_at": "2026-12-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442454,
+          "product_code": "11447394216-FAM",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "91995701",
+              "quantity": 1,
+              "expires_at": "2027-11-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442455,
+          "product_code": "12172623122-FAM",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "94682801",
+              "quantity": 1,
+              "expires_at": "2027-09-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442456,
+          "product_code": "3121291122-FAM",
+          "quantity": 2,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "93876501",
+              "quantity": 2,
+              "expires_at": "2027-03-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442457,
+          "product_code": "3121305122-FAM",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "88933101",
+              "quantity": 1,
+              "expires_at": "2027-04-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442458,
+          "product_code": "3121313122-FAM",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "93876701",
+              "quantity": 1,
+              "expires_at": "2027-03-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442459,
+          "product_code": "3555941190-FAM",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "92899601",
+              "quantity": 1,
+              "expires_at": "2028-08-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442460,
+          "product_code": "4467493190-FAM",
+          "quantity": 425,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "93566701",
+              "quantity": 425,
+              "expires_at": "2027-04-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442461,
+          "product_code": "4657373190-FAM",
+          "quantity": 100,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "97408101",
+              "quantity": 100,
+              "expires_at": "2027-03-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442462,
+          "product_code": "4657586190-FAM",
+          "quantity": 200,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "93976501",
+              "quantity": 200,
+              "expires_at": "2027-04-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442463,
+          "product_code": "4663632190-FAM",
+          "quantity": 6,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "92771401",
+              "quantity": 6,
+              "expires_at": "2028-09-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442464,
+          "product_code": "4718569190-FAM",
+          "quantity": 300,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "94456201",
+              "quantity": 300,
+              "expires_at": "2027-05-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442465,
+          "product_code": "4774230190-FAM",
+          "quantity": 2,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "95919901",
+              "quantity": 2,
+              "expires_at": "2027-11-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442466,
+          "product_code": "4793773001-FAM",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "25003613",
+              "quantity": 1,
+              "expires_at": "2079-12-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442467,
+          "product_code": "4880285190-FAM",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "96458901",
+              "quantity": 1,
+              "expires_at": "2028-03-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442468,
+          "product_code": "4880455190-FAM",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "97274201",
+              "quantity": 1,
+              "expires_at": "2028-04-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442469,
+          "product_code": "5007232190-FAM",
+          "quantity": 8,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "93895801",
+              "quantity": 8,
+              "expires_at": "2027-04-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442470,
+          "product_code": "5117216190-FAM",
+          "quantity": 5,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "75874301",
+              "quantity": 5,
+              "expires_at": "2027-02-28"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442471,
+          "product_code": "5401461190-FAM",
+          "quantity": 200,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "98199401",
+              "quantity": 200,
+              "expires_at": "2027-05-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442472,
+          "product_code": "5401704190-FAM",
+          "quantity": 50,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "97610701",
+              "quantity": 50,
+              "expires_at": "2027-07-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442473,
+          "product_code": "6544410190-FAM",
+          "quantity": 12,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "93044301",
+              "quantity": 12,
+              "expires_at": "2027-01-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442474,
+          "product_code": "8056811190-FAM",
+          "quantity": 450,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "94822101",
+              "quantity": 450,
+              "expires_at": "2027-03-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442475,
+          "product_code": "8057443190-FAM",
+          "quantity": 2200,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "94616201",
+              "quantity": 80,
+              "expires_at": "2026-12-31"
+            },
+            {
+              "lot": "98124101",
+              "quantity": 2120,
+              "expires_at": "2027-05-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442476,
+          "product_code": "8057966190-FAM",
+          "quantity": 600,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "89399801",
+              "quantity": 600,
+              "expires_at": "2027-06-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442477,
+          "product_code": "8445672190-FAM",
+          "quantity": 50,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "98352401",
+              "quantity": 50,
+              "expires_at": "2027-04-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442478,
+          "product_code": "BK-21206-FAM",
+          "quantity": 8,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "22F1501",
+              "quantity": 8,
+              "expires_at": "2027-06-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442378,
+          "product_code": "6952291001-FAM",
+          "quantity": 20,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "A6196",
+              "quantity": 20,
+              "expires_at": "2027-08-06"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442379,
+          "product_code": "8959820190-FAM2",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "94680101",
+              "quantity": 1,
+              "expires_at": "2027-08-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442380,
+          "product_code": "11662970122-FAM",
+          "quantity": 6,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "96508301",
+              "quantity": 6,
+              "expires_at": "2028-03-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442381,
+          "product_code": "11662988122-FAM",
+          "quantity": 6,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "95639701",
+              "quantity": 6,
+              "expires_at": "2028-02-29"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442382,
+          "product_code": "11706799001-FAM",
+          "quantity": 26,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "24056915",
+              "quantity": 26,
+              "expires_at": "2029-04-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442383,
+          "product_code": "11706802001-FAM",
+          "quantity": 56,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "24077716",
+              "quantity": 56,
+              "expires_at": "2029-06-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442384,
+          "product_code": "11731416190-FAM1",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "84410201",
+              "quantity": 1,
+              "expires_at": "2027-02-28"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442385,
+          "product_code": "11731416190-FAM2",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "84410201",
+              "quantity": 1,
+              "expires_at": "2027-02-28"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442386,
+          "product_code": "11732277122-FAM",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "89589801",
+              "quantity": 1,
+              "expires_at": "2027-06-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442387,
+          "product_code": "11876317122-FAM1",
+          "quantity": 7,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "95961301",
+              "quantity": 7,
+              "expires_at": "2028-03-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442388,
+          "product_code": "11876317122-FAM2",
+          "quantity": 7,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "95961301",
+              "quantity": 7,
+              "expires_at": "2028-03-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442389,
+          "product_code": "11876376122-FAM1",
+          "quantity": 3,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "93137701",
+              "quantity": 3,
+              "expires_at": "2027-08-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442390,
+          "product_code": "11876376122-FAM2",
+          "quantity": 3,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "93137701",
+              "quantity": 3,
+              "expires_at": "2027-08-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442391,
+          "product_code": "11930427122-FAM1",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "93657601",
+              "quantity": 1,
+              "expires_at": "2027-07-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442392,
+          "product_code": "11930427122-FAM2",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "93657601",
+              "quantity": 1,
+              "expires_at": "2027-07-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442393,
+          "product_code": "12017717122-FAM1",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "91866802",
+              "quantity": 1,
+              "expires_at": "2027-04-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442394,
+          "product_code": "12017717122-FAM2",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "91866802",
+              "quantity": 1,
+              "expires_at": "2027-04-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442395,
+          "product_code": "3045846122-FAM1",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "94660201",
+              "quantity": 1,
+              "expires_at": "2027-07-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442396,
+          "product_code": "3045846122-FAM2",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "94660201",
+              "quantity": 1,
+              "expires_at": "2027-07-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442397,
+          "product_code": "3302652190-FAM1",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "95370502",
+              "quantity": 1,
+              "expires_at": "2027-09-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442398,
+          "product_code": "3302652190-FAM2",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "95370502",
+              "quantity": 1,
+              "expires_at": "2027-09-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442399,
+          "product_code": "3737586190-FAM1",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "93643801",
+              "quantity": 1,
+              "expires_at": "2028-05-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442400,
+          "product_code": "3737586190-FAM2",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "93643801",
+              "quantity": 1,
+              "expires_at": "2028-05-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442401,
+          "product_code": "4618807190-FAM1",
+          "quantity": 5,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "94736801",
+              "quantity": 5,
+              "expires_at": "2027-04-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442402,
+          "product_code": "4618807190-FAM2",
+          "quantity": 5,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "94736801",
+              "quantity": 5,
+              "expires_at": "2027-04-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442403,
+          "product_code": "4618823190-FAM1",
+          "quantity": 4,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "94189601",
+              "quantity": 4,
+              "expires_at": "2027-02-28"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442404,
+          "product_code": "4618823190-FAM2",
+          "quantity": 4,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "94189601",
+              "quantity": 4,
+              "expires_at": "2027-02-28"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442405,
+          "product_code": "4618866190-FAM1",
+          "quantity": 5,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "95453301",
+              "quantity": 5,
+              "expires_at": "2027-05-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442406,
+          "product_code": "4618866190-FAM2",
+          "quantity": 5,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "95453301",
+              "quantity": 5,
+              "expires_at": "2027-05-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442407,
+          "product_code": "4687876190-FAM1",
+          "quantity": 11,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "91836601",
+              "quantity": 11,
+              "expires_at": "2027-03-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442408,
+          "product_code": "4687876190-FAM2",
+          "quantity": 13,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "91836601",
+              "quantity": 13,
+              "expires_at": "2027-03-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442409,
+          "product_code": "4740955001-FAM",
+          "quantity": 1800,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "26014178",
+              "quantity": 1800,
+              "expires_at": "2031-01-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442410,
+          "product_code": "4784600190-FAM1",
+          "quantity": 3,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "92756301",
+              "quantity": 3,
+              "expires_at": "2027-07-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442411,
+          "product_code": "4784600190-FAM2",
+          "quantity": 3,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "92756301",
+              "quantity": 3,
+              "expires_at": "2027-07-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442412,
+          "product_code": "4784626190-FAM1",
+          "quantity": 3,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": []
+        },
+        {
+          "dtmv_id": 442413,
+          "product_code": "4784626190-FAM2",
+          "quantity": 3,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "93743001",
+              "quantity": 3,
+              "expires_at": "2027-04-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442414,
+          "product_code": "4917049190-FAM1",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "96091102",
+              "quantity": 1,
+              "expires_at": "2027-10-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442415,
+          "product_code": "4917049190-FAM2",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "96091102",
+              "quantity": 1,
+              "expires_at": "2027-10-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442416,
+          "product_code": "4927931190-FAM1",
+          "quantity": 7,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "94761801",
+              "quantity": 7,
+              "expires_at": "2028-01-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442417,
+          "product_code": "4927931190-FAM2",
+          "quantity": 7,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "94761801",
+              "quantity": 7,
+              "expires_at": "2028-01-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442418,
+          "product_code": "5031664190-FAM1",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "89182602",
+              "quantity": 1,
+              "expires_at": "2028-06-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442419,
+          "product_code": "5031664190-FAM2",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "89182602",
+              "quantity": 1,
+              "expires_at": "2028-06-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442420,
+          "product_code": "5042666191-FAM1",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "93807002",
+              "quantity": 1,
+              "expires_at": "2027-05-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442421,
+          "product_code": "5042666191-FAM2",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "93807002",
+              "quantity": 1,
+              "expires_at": "2027-05-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442422,
+          "product_code": "5109469190-FAM1",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "86957902",
+              "quantity": 1,
+              "expires_at": "2028-03-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442423,
+          "product_code": "5109469190-FAM2",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "86957902",
+              "quantity": 1,
+              "expires_at": "2028-03-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442424,
+          "product_code": "5202230190-FAM1",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "94678401",
+              "quantity": 1,
+              "expires_at": "2027-08-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442425,
+          "product_code": "5202230190-FAM2",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "94678401",
+              "quantity": 1,
+              "expires_at": "2027-08-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442426,
+          "product_code": "5341787190-FAM1",
+          "quantity": 2,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "89398002",
+              "quantity": 1,
+              "expires_at": "2027-09-30"
+            },
+            {
+              "lot": "89398003",
+              "quantity": 1,
+              "expires_at": "2027-09-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442427,
+          "product_code": "5341787190-FAM2",
+          "quantity": 2,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "89398002",
+              "quantity": 1,
+              "expires_at": "2027-09-30"
+            },
+            {
+              "lot": "89398003",
+              "quantity": 1,
+              "expires_at": "2027-09-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442428,
+          "product_code": "7027559190-FAM",
+          "quantity": 30,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "96577701",
+              "quantity": 30,
+              "expires_at": "2028-01-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442429,
+          "product_code": "7027699190-FAM",
+          "quantity": 150,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "93294401",
+              "quantity": 150,
+              "expires_at": "2027-02-28"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442430,
+          "product_code": "7027796190-FAM",
+          "quantity": 210,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "97431101",
+              "quantity": 210,
+              "expires_at": "2027-06-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442431,
+          "product_code": "7092547190-FAM1",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "93282901",
+              "quantity": 1,
+              "expires_at": "2027-05-31"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "16068",
+      "date": "2026-12-10T01:26:13.000Z",
+      "status": "VG",
+      "transaction_code": "005",
+      "client_silver_id": "2237",
+      "client_ruc": "1891716849001",
+      "invoice_number": null,
+      "observation": "FAMPROJECT CONSIGNACIÓN 09122026",
+      "transformation_ref": null,
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 442484,
+          "product_code": "1330057",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BC1",
+          "direction": "S",
+          "lots": []
+        },
+        {
+          "dtmv_id": 442485,
+          "product_code": "1330057-27777",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BC1",
+          "direction": "S",
+          "lots": []
+        },
+        {
+          "dtmv_id": 442486,
+          "product_code": "1330057-55643",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BC1",
+          "direction": "S",
+          "lots": []
+        },
+        {
+          "dtmv_id": 442487,
+          "product_code": "1330057-59824",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BC1",
+          "direction": "S",
+          "lots": []
+        },
+        {
+          "dtmv_id": 442488,
+          "product_code": "AP170148-C4909",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BC1",
+          "direction": "S",
+          "lots": []
+        },
+        {
+          "dtmv_id": 442489,
+          "product_code": "E3157334001-29096",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BC1",
+          "direction": "S",
+          "lots": []
+        },
+        {
+          "dtmv_id": 442490,
+          "product_code": "E3157334001-30055",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BC1",
+          "direction": "S",
+          "lots": []
+        },
+        {
+          "dtmv_id": 442491,
+          "product_code": "E3157334001-31977",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BC1",
+          "direction": "S",
+          "lots": []
+        },
+        {
+          "dtmv_id": 442492,
+          "product_code": "E4775201001-15D9-19",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BC1",
+          "direction": "S",
+          "lots": []
+        },
+        {
+          "dtmv_id": 442493,
+          "product_code": "E4775201001-8715-21",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BC1",
+          "direction": "S",
+          "lots": []
+        },
+        {
+          "dtmv_id": 442494,
+          "product_code": "E4775201001-8980-26",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BC1",
+          "direction": "S",
+          "lots": []
+        },
+        {
+          "dtmv_id": 442495,
+          "product_code": "E4826876001-17K0-10",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BC1",
+          "direction": "S",
+          "lots": []
+        }
+      ]
+    },
+    {
+      "company": "FAMP",
+      "office": "001",
+      "doc_type": "SA",
+      "number": "16067",
+      "date": "2026-12-10T01:26:07.000Z",
+      "status": "VG",
+      "transaction_code": "047",
+      "client_silver_id": "2237",
+      "client_ruc": "1891716849001",
+      "invoice_number": null,
+      "observation": "famproject consignacion 09122026",
+      "transformation_ref": null,
+      "annulled_at": null,
+      "lines": [
+        {
+          "dtmv_id": 442479,
+          "product_code": "9043292190-FAM1",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "97335401",
+              "quantity": 1,
+              "expires_at": "2027-11-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442480,
+          "product_code": "9043292190-FAM2",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "97335401",
+              "quantity": 1,
+              "expires_at": "2027-11-30"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442481,
+          "product_code": "4555040001-FAM",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "250805",
+              "quantity": 1,
+              "expires_at": "2027-08-25"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442482,
+          "product_code": "5947626190-FAM",
+          "quantity": 1,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "80537506",
+              "quantity": 1,
+              "expires_at": "2027-10-31"
+            }
+          ]
+        },
+        {
+          "dtmv_id": 442483,
+          "product_code": "5947774190-FAM",
+          "quantity": 3,
+          "unit": "UND",
+          "warehouse": "BG1",
+          "direction": "S",
+          "lots": [
+            {
+              "lot": "87330802",
+              "quantity": 3,
+              "expires_at": "2028-03-31"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

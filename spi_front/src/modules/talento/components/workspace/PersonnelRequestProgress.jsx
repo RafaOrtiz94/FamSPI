@@ -128,7 +128,7 @@ const PersonnelRequestProgress = ({ workflow, request }) => {
 
           <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-200">
             <div
-              className="h-full rounded-full bg-slate-900 transition-all"
+              className="h-full rounded-full bg-blue-600 transition-all"
               style={{ width: `${workflow.progress_percent || 0}%` }}
             />
           </div>
@@ -151,7 +151,7 @@ const PersonnelRequestProgress = ({ workflow, request }) => {
                 key={`${entry.status}-${entry.started_at}`}
                 className={`shrink-0 rounded-full border px-3 py-1 text-xs font-medium ${
                   entry.is_current
-                    ? "border-slate-900 bg-slate-900 text-white"
+                    ? "border-blue-600 bg-blue-600 text-white"
                     : "border-slate-300 bg-slate-50 text-slate-700"
                 }`}
                 title={`${entry.label} - ${entry.duration_label}`}

@@ -38,25 +38,6 @@ async function updateTask(req, res) {
   }
 }
 
-async function runLiquidation(req, res) {
-  try {
-    const data = await service.runLiquidation({
-      userId: req.params.userId,
-      departureDate: req.body?.departure_date,
-      salaryBase: req.body?.salary_base,
-      otherDeductions: req.body?.other_deductions || 0,
-      actor: req.user,
-    });
-    res.json({ ok: true, data });
-  } catch (err) {
-    logger.error({ err }, "Error ejecutando liquidacion de offboarding");
-    res.status(getErrorStatus(err, 400)).json({
-      ok: false,
-      message: err?.message || "No se pudo ejecutar la liquidacion",
-    });
-  }
-}
-
 async function startOffboarding(req, res) {
   try {
     const data = await service.startOffboarding({
@@ -90,10 +71,26 @@ async function closeOffboarding(req, res) {
   }
 }
 
+async function cancelOffboarding(req, res) {
+  try {
+    const data = await service.cancelOffboarding({
+      userId: req.params.userId,
+      actor: req.user,
+    });
+    res.json({ ok: true, data });
+  } catch (err) {
+    logger.error({ err }, "Error cancelando offboarding");
+    res.status(getErrorStatus(err, 400)).json({
+      ok: false,
+      message: err?.message || "No se pudo cancelar el offboarding",
+    });
+  }
+}
+
 module.exports = {
   getWorkspace,
   updateTask,
-  runLiquidation,
   startOffboarding,
+  cancelOffboarding,
   closeOffboarding,
 };

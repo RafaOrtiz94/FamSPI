@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Dialog } from '@headlessui/react';
-import { FiShoppingCart, FiBriefcase, FiArrowLeft, FiCheckCircle } from 'react-icons/fi';
+import { FiShoppingCart, FiBriefcase, FiArrowLeft, FiCheckCircle, FiCircle } from 'react-icons/fi';
 import {
  PRIVATE_PURCHASE_OPTIONS,
  PUBLIC_PURCHASE_OPTIONS,
@@ -12,12 +12,16 @@ import {
  */
 const PurchaseTypeSelector = ({ isOpen, onClose, origin = 'unknown', onSelect }) => {
  const [family, setFamily] = useState(null);
+ // Opción elegida: se confirma con "Continuar" (antes un clic creaba el BC al instante y cada
+ // opción mostraba un check fijo, como si todas estuvieran elegidas).
+ const [pendingOption, setPendingOption] = useState(null);
 
  const privateOptions = useMemo(() => PRIVATE_PURCHASE_OPTIONS, []);
  const publicOptions = useMemo(() => PUBLIC_PURCHASE_OPTIONS, []);
 
  const closeAll = () => {
  setFamily(null);
+ setPendingOption(null);
  onClose?.();
  };
 
@@ -111,7 +115,7 @@ const PurchaseTypeSelector = ({ isOpen, onClose, origin = 'unknown', onSelect })
  <div className="mb-4">
  <button
  type="button"
- onClick={() => setFamily(null)}
+ onClick={() => { setFamily(null); setPendingOption(null); }}
  className="inline-flex items-center gap-2 text-sm text-gray-600 hover:text-gray-900"
  >
  <FiArrowLeft size={14} />
@@ -130,8 +134,9 @@ const PurchaseTypeSelector = ({ isOpen, onClose, origin = 'unknown', onSelect })
  <button
  key={option.key}
  type="button"
- onClick={() => emitSelection(option)}
- className="flex items-center justify-between rounded-xl border border-gray-200 px-4 py-3 text-left hover:border-blue-300 hover:bg-blue-50"
+ onClick={() => setPendingOption(option)}
+ aria-pressed={pendingOption?.key === option.key}
+ className={`flex items-center justify-between rounded-xl border px-4 py-3 text-left transition-colors ${pendingOption?.key === option.key ? 'border-blue-500 bg-blue-50 ring-2 ring-blue-500/20' : 'border-gray-200 hover:border-blue-300 hover:bg-blue-50'}`}
  >
  <div>
  <p className="text-sm font-semibold text-gray-900">{option.title}</p>
@@ -141,20 +146,32 @@ const PurchaseTypeSelector = ({ isOpen, onClose, origin = 'unknown', onSelect })
  : 'Inicia Business Case con secciones comerciales previas'}
  </p>
  </div>
- <FiCheckCircle className="text-blue-600" />
+ {pendingOption?.key === option.key
+ ? <FiCheckCircle className="shrink-0 text-blue-600" />
+ : <FiCircle className="shrink-0 text-gray-300" />}
  </button>
  ))}
  </div>
  </>
  )}
 
- <div className="flex justify-end border-t border-gray-100 pt-6">
+ <div className="flex justify-end gap-2 border-t border-gray-100 pt-6">
  <button
  onClick={closeAll}
  className="rounded-lg bg-gray-100 px-4 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-200"
  >
  Cancelar
  </button>
+ {family && (
+ <button
+ type="button"
+ onClick={() => pendingOption && emitSelection(pendingOption)}
+ disabled={!pendingOption}
+ className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+ >
+ {pendingOption && pendingOption.startFrom !== 'existing_modal' ? 'Crear Business Case' : 'Continuar'}
+ </button>
+ )}
  </div>
  </div>
  </Dialog.Panel>

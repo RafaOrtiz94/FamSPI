@@ -58,13 +58,11 @@ router.get(
 
 router.get(
     '/:id/workspace',
-    requireRole(['talento_humano', 'gerencia', 'gerencia_general', 'admin']),
     personnelRequestsController.getRequestWorkspace
 );
 
 router.get(
     '/:id/applicants',
-    requireRole(['talento_humano', 'gerencia', 'gerencia_general', 'admin']),
     personnelRequestsController.getRequestApplicants
 );
 
@@ -91,9 +89,34 @@ router.patch(
 );
 
 router.patch(
+    '/:id/requester',
+    requireRole(['talento_humano', 'gerencia', 'gerencia_general', 'admin']),
+    personnelRequestsController.linkRequester
+);
+
+router.patch(
     '/:id/applicant',
     requireRole(['talento_humano', 'gerencia', 'gerencia_general', 'admin']),
     personnelRequestsController.linkApplicant
+);
+
+/**
+ * @route   POST /api/personnel-requests/:id/public-link
+ * @desc    Obtener (o generar la primera vez) el enlace publico de postulacion de la vacante
+ * @access  Talento Humano, Gerencia
+ */
+router.post(
+    '/:id/public-link',
+    requireRole(['talento_humano', 'jefe_talento_humano', 'gerencia', 'gerencia_general', 'admin']),
+    async (req, res) => {
+        try {
+            const { getOrCreatePublicLink } = require('../applicants/applicantsPublicLink.service');
+            const data = await getOrCreatePublicLink(Number(req.params.id));
+            return res.json({ ok: true, data });
+        } catch (err) {
+            return res.status(err.status || 500).json({ ok: false, message: err.status ? err.message : 'No se pudo generar el enlace' });
+        }
+    }
 );
 
 router.patch(

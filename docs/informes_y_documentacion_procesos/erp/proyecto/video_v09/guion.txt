@@ -1,0 +1,18 @@
+FAM ERP. Contabilidad, inventario regulado y facturación electrónica, en un solo sistema, construido para Famproject.
+Hoy la información vive en demasiados lugares: la contabilidad en Oracle, el inventario en archivos y hojas, y controles que dependen de la disciplina de cada persona.
+Imagine un solo sistema, pensado para nuestra forma de trabajar.
+Cada persona entra y ve lo que le toca: sus módulos, sus tareas del día y sus pendientes, en la computadora o en la tablet.
+La contabilidad se lleva con partida doble, y el libro diario, el mayor, el balance y los estados financieros están siempre al día.
+Cobrar, pagar y conciliar, sin hojas sueltas: cartera por antigüedad, cruce automático de cobros, conciliación bancaria y flujo de caja proyectado.
+El crédito se cuida solo. Si un cliente supera su límite, el pedido se detiene, y cualquier excepción queda autorizada y con fecha de vencimiento.
+El cierre de mes es guiado, paso a paso: la depreciación se calcula sola, y un período cerrado ya no se puede alterar.
+La facturación electrónica se emite en minutos: facturas, notas de crédito, guías y retenciones, con aprobación previa, y con la clave de acceso y el RIDE al instante.
+Y si el SRI devuelve un comprobante, se corrige con la misma clave, y el sistema lo reenvía y lo autoriza automáticamente.
+Las facturas de los proveedores entran directamente desde el SRI, se comparan con la orden de compra y la recepción, y generan su asiento contable.
+El inventario se controla por lote y ubicación. El sistema sugiere despachar primero lo que vence antes, y el kardex coincide siempre con la contabilidad.
+Calidad tiene la última palabra. El código de la caja se lee con el lector; ningún lote se libera sin registro sanitario, fechas y temperatura conformes; y ante un retiro de mercado, sabemos en minutos a qué clientes llegó cada lote.
+En ventas, cada vendedor ve en tiempo real lo que otros ya separaron, se vende por determinaciones o por kits completos, y cada cliente tiene su propia lista de precios.
+Y todo es confiable por diseño: doble factor, quien registra no aprueba, una bitácora que nadie puede alterar, y automatizaciones que avisan solas.
+El plan tiene doce fases, con una entrega en uso en cada fase, probada y aceptada por el área dueña. Oracle sigue siendo el libro oficial hasta lograr dos cierres en paralelo sin diferencias.
+Y no es una promesa. El SPI, con sesenta y siete módulos en producción, se construyó así, en doce meses, y hoy ahorra más de cuarenta mil dólares al año en herramientas.
+Con su firma, FAM ERP empieza el próximo mes. El sistema que Famproject necesita, construido en casa.

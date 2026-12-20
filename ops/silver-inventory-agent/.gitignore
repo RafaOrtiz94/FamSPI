@@ -1,0 +1,7 @@
+secrets.clixml
+logs/
+node_modules/
+node/
+instantclient/
+diagnostico-silver.json
+*.log

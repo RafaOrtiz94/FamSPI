@@ -56,10 +56,10 @@ const BaseSolicitudesView = ({
  {actionCards.length > 0 && (
  <section>
  <div className="mb-5">
- <h2 className="text-xl font-bold text-gray-900 dark:text-white mb-1">
+ <h2 className="text-xl font-bold text-gray-900 mb-1">
  {createSectionTitle}
  </h2>
- <p className="text-sm text-gray-600 dark:text-gray-400">
+ <p className="text-sm text-gray-600">
  {createSectionSubtitle}
  </p>
  </div>
@@ -78,10 +78,10 @@ const BaseSolicitudesView = ({
  {enableFilters && (
  <section>
  <div className="mb-5">
- <h2 className="text-xl font-bold text-gray-900 dark:text-white mb-1">
+ <h2 className="text-xl font-bold text-gray-900 mb-1">
  {filtersSectionTitle}
  </h2>
- <p className="text-sm text-gray-600 dark:text-gray-400">
+ <p className="text-sm text-gray-600">
  {filtersSectionSubtitle}
  </p>
  </div>
@@ -101,18 +101,18 @@ const BaseSolicitudesView = ({
  {enableGrid && (
  <section>
  <div className="mb-5">
- <h2 className="text-xl font-bold text-gray-900 dark:text-white mb-1">
+ <h2 className="text-xl font-bold text-gray-900 mb-1">
  {gridSectionTitle}
  </h2>
- <p className="text-sm text-gray-600 dark:text-gray-400">
+ <p className="text-sm text-gray-600">
  {gridSectionSubtitle}
  </p>
  </div>
  {loading ? (
- <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-100 dark:border-gray-700 p-12">
+ <div className="bg-white rounded-lg border border-gray-100 p-12">
  <div className="text-center">
  <div className="inline-block animate-spin rounded-full h-10 w-10 border-b-2 border-blue-600 mb-3"></div>
- <p className="text-gray-500 dark:text-gray-400">Cargando solicitudes...</p>
+ <p className="text-gray-500">Cargando solicitudes...</p>
  </div>
  </div>
  ) : (
@@ -134,11 +134,11 @@ const BaseSolicitudesView = ({
  <section key={section.id}>
  {section.title && (
  <div className="mb-5">
- <h2 className="text-xl font-bold text-gray-900 dark:text-white mb-1">
+ <h2 className="text-xl font-bold text-gray-900 mb-1">
  {section.title}
  </h2>
  {section.subtitle && (
- <p className="text-sm text-gray-600 dark:text-gray-400">
+ <p className="text-sm text-gray-600">
  {section.subtitle}
  </p>
  )}

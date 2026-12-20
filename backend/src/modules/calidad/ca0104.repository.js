@@ -18,7 +18,9 @@ const createTrapsMap = async (
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
       RETURNING *;
     `,
-    [areaName, trapCode, pestType, riskLevel, status, coordinates, description, createdBy],
+    // coordinates es JSONB: el formulario manda la ubicación como texto libre.
+    [areaName, trapCode, pestType, riskLevel, status,
+      coordinates ? JSON.stringify(typeof coordinates === "string" ? { texto: coordinates } : coordinates) : null, description, createdBy],
   );
   return rows[0];
 };
@@ -70,41 +72,46 @@ const softDeleteTrapsMap = async (id, client = db) => {
 };
 
 const createInspection = async (
-  { trapsMapId, inspectionDate, inspectorName, findings, pestEvidence = false, status = "draft", qaNotes = null, createdBy = null },
+  {
+    trapsMapId = null, inspectionDate, inspectorName, findings = null, pestEvidence = false, status = "draft", qaNotes = null, createdBy = null,
+    site = "bodega", visitType = "proveedor_externo", checks = {}, reportUrl = null,
+  },
   client = db,
 ) => {
   const { rows } = await client.query(
     `
       INSERT INTO public.ca0104_inspections (
-        traps_map_id, inspection_date, inspector_name, findings, pest_evidence, status, qa_notes, created_by
+        traps_map_id, inspection_date, inspector_name, findings, pest_evidence, status, qa_notes, created_by,
+        site, visit_type, checks, report_url
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12)
       RETURNING *;
     `,
-    [trapsMapId, inspectionDate, inspectorName, findings, pestEvidence, status, qaNotes, createdBy],
+    [trapsMapId || null, inspectionDate, inspectorName, findings, pestEvidence, status, qaNotes, createdBy,
+      site, visitType, JSON.stringify(checks || {}), reportUrl || null],
   );
   return rows[0];
 };
 
 const listInspections = async ({ trapsMapId, status } = {}, client = db) => {
-  const conditions = ["deleted_at IS NULL"];
+  const conditions = ["i.deleted_at IS NULL"];
   const values = [];
 
   if (trapsMapId) {
     values.push(trapsMapId);
-    conditions.push(`traps_map_id = $${values.length}`);
+    conditions.push(`i.traps_map_id = $${values.length}`);
   }
 
   if (status) {
     values.push(status);
-    conditions.push(`status = $${values.length}`);
+    conditions.push(`i.status = $${values.length}`);
   }
 
   const { rows } = await client.query(
     `
       SELECT i.*, t.area_name, t.trap_code, t.risk_level
       FROM public.ca0104_inspections i
-      INNER JOIN public.ca0104_traps_map t ON t.id = i.traps_map_id
+      LEFT JOIN public.ca0104_traps_map t ON t.id = i.traps_map_id
       WHERE ${conditions.join(" AND ")}
       ORDER BY i.created_at DESC;
     `,
@@ -209,17 +216,17 @@ const createToxicity = async (
 };
 
 const listToxicity = async ({ inspectionId, status } = {}, client = db) => {
-  const conditions = ["deleted_at IS NULL"];
+  const conditions = ["tox.deleted_at IS NULL"];
   const values = [];
 
   if (inspectionId) {
     values.push(inspectionId);
-    conditions.push(`inspection_id = $${values.length}`);
+    conditions.push(`tox.inspection_id = $${values.length}`);
   }
 
   if (status) {
     values.push(status);
-    conditions.push(`status = $${values.length}`);
+    conditions.push(`tox.status = $${values.length}`);
   }
 
   const { rows } = await client.query(
@@ -264,7 +271,34 @@ const softDeleteToxicity = async (id, client = db) => {
   return rows[0] || null;
 };
 
+// Cada flujo cambia de estado en SU tabla (antes traps_map y vendor_api escribian en otras tablas).
+const FLOW_TABLES = {
+  traps_map: { table: "ca0104_traps_map", hasQaNotes: false },
+  inspections: { table: "ca0104_inspections", hasQaNotes: true },
+  vendor_api: { table: "ca0104_vendor_api", hasQaNotes: false },
+  toxicity: { table: "ca0104_toxicity", hasQaNotes: true },
+};
+
+const getRecordByFlow = async (flowName, id, client = db) => {
+  const meta = FLOW_TABLES[flowName];
+  if (!meta) return null;
+  const { rows } = await client.query(`SELECT * FROM public.${meta.table} WHERE id = $1 AND deleted_at IS NULL`, [id]);
+  return rows[0] || null;
+};
+
+const updateStatusByFlow = async (flowName, id, { status, qaNotes }, client = db) => {
+  const meta = FLOW_TABLES[flowName];
+  if (!meta) return null;
+  const sql = meta.hasQaNotes
+    ? `UPDATE public.${meta.table} SET status = $2, qa_notes = COALESCE($3, qa_notes), updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL RETURNING *`
+    : `UPDATE public.${meta.table} SET status = $2, updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL RETURNING *`;
+  const { rows } = await client.query(sql, meta.hasQaNotes ? [id, status, qaNotes || null] : [id, status]);
+  return rows[0] || null;
+};
+
 module.exports = {
+  getRecordByFlow,
+  updateStatusByFlow,
   createTrapsMap,
   getTrapsMapById,
   listTrapsMaps,

@@ -1,177 +1,86 @@
 import React, { useMemo, useState } from "react";
-import { FiCheckCircle, FiRefreshCw } from "react-icons/fi";
-import Card from "../../../core/ui/components/Card";
+import { motion } from "framer-motion";
+import { FiAward, FiCheckCircle, FiClock, FiSend } from "react-icons/fi";
 import Button from "../../../core/ui/components/Button";
-import {
-  issueTrainingCertificate,
-  deliverTrainingCertificate,
-} from "../../../core/api/servicioApi";
+import { issueTrainingCertificate, deliverTrainingCertificate } from "../../../core/api/servicioApi";
 import { useUI } from "../../../core/ui/UIContext";
+import { Field, FormSection, StatChip, formatDateTime } from "../workspace/forms/FormKit";
 
-const formatDate = (value) => {
-  if (!value) return "N/D";
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return "N/D";
-  return parsed.toLocaleString("es-EC");
+const STATUS = {
+  issued: { label: "Emitido", tone: "info", Icon: FiAward },
+  delivered: { label: "Entregado", tone: "success", Icon: FiCheckCircle },
+  pending: { label: "Pendiente", tone: "neutral", Icon: FiClock },
 };
+const statusOf = (s) => STATUS[String(s || "").toLowerCase()] || { label: s || "Pendiente", tone: "neutral", Icon: FiClock };
 
-const TrainingCertificatePanel = ({
-  workflowContext = null,
-  workflow = null,
-  onRefresh = null,
-}) => {
+/** Certificado: emitir (30 días para entregarlo), registrar la entrega y ver el historial. */
+const TrainingCertificatePanel = ({ workflowContext = null, workflow = null, onRefresh = null }) => {
   const { showToast } = useUI();
-  const [certificateNumber, setCertificateNumber] = useState("");
-  const [participantName, setParticipantName] = useState("");
-  const [deliveryEvidence, setDeliveryEvidence] = useState("");
-  const [selectedCertificateId, setSelectedCertificateId] = useState("");
-  const [isIssuing, setIsIssuing] = useState(false);
-  const [isDelivering, setIsDelivering] = useState(false);
+  const [issue, setIssue] = useState({ certificate_number: "", participant_name: "" });
+  const [delivery, setDelivery] = useState({ certificate_id: "", delivery_evidence: "" });
+  const [busy, setBusy] = useState("");
+  const certificates = useMemo(() => (Array.isArray(workflow?.certificates) ? workflow.certificates : []), [workflow]);
+  const hasContext = Boolean(workflowContext?.source_type && workflowContext?.source_id);
 
-  const certificates = useMemo(
-    () => (Array.isArray(workflow?.certificates) ? workflow.certificates : []),
-    [workflow],
-  );
-
-  const certificateStatus = workflow?.event?.certificate_status || "pending";
-  const trainingStatus = workflow?.event?.status || "draft";
-
-  const handleIssue = async () => {
-    if (!workflowContext?.source_type || !workflowContext?.source_id) {
-      showToast("Define source_type y source_id para emitir certificado", "error");
-      return;
-    }
-    setIsIssuing(true);
+  const run = async (kind, call, payload, okMsg) => {
+    if (!hasContext) return showToast("Vincula el entrenamiento a su origen primero.", "error");
+    setBusy(kind);
     try {
-      const response = await issueTrainingCertificate(
-        {
-          certificate_number: certificateNumber || null,
-          participant_name: participantName || null,
-        },
-        workflowContext,
-      );
-      if (response?.ok) {
-        showToast("Certificado emitido correctamente", "success");
-        if (typeof onRefresh === "function") onRefresh();
-      } else {
-        showToast(response?.message || "No se pudo emitir certificado", "error");
-      }
+      const response = await call(Object.fromEntries(Object.entries(payload).map(([k, v]) => [k, String(v).trim() || null])), workflowContext);
+      if (!response?.ok) return showToast(response?.message || "No se pudo completar la acción.", "error");
+      showToast(okMsg, "success");
+      onRefresh?.();
     } catch (error) {
-      showToast(error?.response?.data?.message || "Error emitiendo certificado", "error");
+      showToast(error?.response?.data?.message || "Error con el certificado.", "error");
     } finally {
-      setIsIssuing(false);
-    }
-  };
-
-  const handleDeliver = async () => {
-    if (!workflowContext?.source_type || !workflowContext?.source_id) {
-      showToast("Define source_type y source_id para registrar entrega", "error");
-      return;
-    }
-    setIsDelivering(true);
-    try {
-      const response = await deliverTrainingCertificate(
-        {
-          certificate_id: selectedCertificateId || null,
-          delivery_evidence: deliveryEvidence || null,
-        },
-        workflowContext,
-      );
-      if (response?.ok) {
-        showToast("Entrega de certificado registrada", "success");
-        if (typeof onRefresh === "function") onRefresh();
-      } else {
-        showToast(response?.message || "No se pudo registrar entrega", "error");
-      }
-    } catch (error) {
-      showToast(error?.response?.data?.message || "Error registrando entrega", "error");
-    } finally {
-      setIsDelivering(false);
+      setBusy("");
     }
   };
 
   return (
-    <div className="space-y-4">
-      <Card className="p-4">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h3 className="text-base font-semibold text-slate-900">Certificación de entrenamiento</h3>
-            <p className="mt-1 text-xs text-slate-600">
-              Estado entrenamiento: <strong>{trainingStatus}</strong> · Estado certificado: <strong>{certificateStatus}</strong>
-            </p>
+    <div className="st-scope st-form space-y-4">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <FormSection icon={FiAward} title="Emitir certificado" description="Desde la emisión hay 30 días para entregarlo.">
+          <div className="space-y-3">
+            <Field label="Número de certificado"><input value={issue.certificate_number} onChange={(e) => setIssue((s) => ({ ...s, certificate_number: e.target.value }))} /></Field>
+            <Field label="Participante" hint="Opcional: déjalo vacío para el certificado general."><input value={issue.participant_name} onChange={(e) => setIssue((s) => ({ ...s, participant_name: e.target.value }))} /></Field>
+            <Button leftIcon={FiAward} loading={busy === "issue"} onClick={() => run("issue", issueTrainingCertificate, issue, "Certificado emitido")}>Emitir certificado</Button>
           </div>
-          <Button size="sm" variant="secondary" icon={FiRefreshCw} onClick={onRefresh}>
-            Recargar
-          </Button>
-        </div>
+        </FormSection>
+        <FormSection icon={FiSend} tone="success" title="Registrar entrega" description="Con la evidencia de que el cliente lo recibió.">
+          <div className="space-y-3">
+            <Field label="Certificado">
+              <select value={delivery.certificate_id} onChange={(e) => setDelivery((s) => ({ ...s, certificate_id: e.target.value }))}>
+                <option value="">Último emitido</option>
+                {certificates.map((c) => <option key={c.id} value={c.id}>{c.certificate_number || `#${c.id}`} · {statusOf(c.status).label}</option>)}
+              </select>
+            </Field>
+            <Field label="Evidencia de entrega" hint="Acta, enlace o archivo de Drive, u observación."><input value={delivery.delivery_evidence} onChange={(e) => setDelivery((s) => ({ ...s, delivery_evidence: e.target.value }))} /></Field>
+            <Button variant="success" leftIcon={FiSend} loading={busy === "deliver"} onClick={() => run("deliver", deliverTrainingCertificate, delivery, "Entrega registrada")}>Registrar entrega</Button>
+          </div>
+        </FormSection>
+      </div>
 
-        <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
-          <input
-            value={certificateNumber}
-            onChange={(event) => setCertificateNumber(event.target.value)}
-            placeholder="Número de certificado"
-            className="w-full rounded-lg border px-3 py-2 text-sm"
-          />
-          <input
-            value={participantName}
-            onChange={(event) => setParticipantName(event.target.value)}
-            placeholder="Participante (opcional)"
-            className="w-full rounded-lg border px-3 py-2 text-sm"
-          />
-        </div>
-        <div className="mt-3">
-          <Button icon={FiCheckCircle} onClick={handleIssue} loading={isIssuing}>
-            Emitir certificado (30 días para entrega)
-          </Button>
-        </div>
-      </Card>
-
-      <Card className="p-4">
-        <h4 className="text-sm font-semibold text-slate-900">Entrega de certificado</h4>
-        <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
-          <select
-            value={selectedCertificateId}
-            onChange={(event) => setSelectedCertificateId(event.target.value)}
-            className="w-full rounded-lg border px-3 py-2 text-sm"
-          >
-            <option value="">Último certificado emitido</option>
-            {certificates.map((certificate) => (
-              <option key={certificate.id} value={certificate.id}>
-                #{certificate.id} · {certificate.certificate_number || "SIN-NÚMERO"} · {certificate.status}
-              </option>
-            ))}
-          </select>
-          <input
-            value={deliveryEvidence}
-            onChange={(event) => setDeliveryEvidence(event.target.value)}
-            placeholder="Evidencia de entrega (drive id, acta, observación)"
-            className="w-full rounded-lg border px-3 py-2 text-sm"
-          />
-        </div>
-        <div className="mt-3">
-          <Button variant="success" icon={FiCheckCircle} onClick={handleDeliver} loading={isDelivering}>
-            Registrar entrega
-          </Button>
-        </div>
-      </Card>
-
-      <Card className="p-4">
-        <h4 className="text-sm font-semibold text-slate-900">Historial de certificados</h4>
-        {certificates.length === 0 ? (
-          <p className="mt-2 text-xs text-slate-600">Aún no existen certificados emitidos.</p>
+      <FormSection icon={FiClock} tone="neutral" title="Certificados del entrenamiento">
+        {!certificates.length ? (
+          <p className="py-3 text-center text-sm" style={{ color: "var(--st-text-faint)" }}>Aún no se emiten certificados.</p>
         ) : (
-          <div className="mt-2 space-y-2">
-            {certificates.slice(0, 6).map((certificate) => (
-              <div key={certificate.id} className="rounded-lg border border-slate-200 p-2 text-xs text-slate-700">
-                <p>
-                  <strong>#{certificate.id}</strong> · {certificate.certificate_number || "SIN-NÚMERO"} · Estado: {certificate.status}
-                </p>
-                <p>Emitido: {formatDate(certificate.issued_at)} · Entregado: {formatDate(certificate.delivered_at)}</p>
-              </div>
-            ))}
-          </div>
+          <ul className="space-y-2">
+            {certificates.slice(0, 8).map((c, i) => {
+              const s = statusOf(c.status);
+              return (
+                <motion.li key={c.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3" style={{ borderColor: "var(--st-border)" }}>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold" style={{ color: "var(--st-text)" }}>{c.certificate_number || `Certificado #${c.id}`}</p>
+                    <p className="text-xs" style={{ color: "var(--st-text-muted)" }}>Emitido {formatDateTime(c.issued_at)} · Entregado {formatDateTime(c.delivered_at)}</p>
+                  </div>
+                  <StatChip icon={s.Icon} value={s.label} tone={s.tone} />
+                </motion.li>
+              );
+            })}
+          </ul>
         )}
-      </Card>
+      </FormSection>
     </div>
   );
 };

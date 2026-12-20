@@ -1,0 +1,12 @@
+FAM LabControl. Una solución digital para que cada cliente de Famproject controle sus consumibles, y para que Famproject se adelante a su pedido.
+Hoy sabemos qué despachamos, pero no cuánto consume realmente el cliente. El laboratorio controla sus reactivos con hojas de cálculo o de memoria, y descubre el faltante cuando ya ocurrió. Por eso nuestro motor de predicción acierta dentro de un diez por ciento solo en el treinta y ocho al cuarenta y cuatro por ciento de los productos.
+FAM LabControl pone el laboratorio en el teléfono del cliente: inventario por lote y vencimiento, días de cobertura de cada producto, y los despachos de Famproject que llegan solos. Para todas las marcas, sin instalar nada.
+Al abrir cada kit, se escanea el envase, y la aplicación sugiere usar primero el lote que vence antes. Los avisos llegan como notificación al teléfono, a la tablet o a la computadora.
+El pedido sugerido se calcula con el consumo real, nunca supera el saldo del contrato, y explica cada cantidad. Lo aprueba el administrador del contrato, y llega directo al SPI, antes del quiebre.
+El asesor comercial ve toda su cartera de un vistazo: el pedido del mes, la cobertura más baja y el saldo de cada contrato. Y puede hacer un pedido asistido con un toque.
+Roche, Abbott, Siemens y Beckman Coulter ya entregan herramientas así a sus clientes. FAM LabControl hace lo mismo para todas las marcas que distribuimos, conectado a nuestros contratos.
+Con consumo real, la predicción mejora: la meta es pasar a más del sesenta por ciento de los productos a los tres meses, setenta y cinco a los seis, y ochenta y cinco al año. La meta comercial es cero quiebres evitables.
+El plan es de tres meses de desarrollo, con un acta cada mes, y un cuarto mes de validación. Si un acta no se firma, el proyecto se pausa, y la inversión en riesgo nunca supera la de un mes.
+La inversión es de unos tres mil ochocientos cincuenta dólares el primer año, para todos los clientes, y unos cuarenta y un dólares al mes después. Solo las licencias comerciales costarían desde dieciocho mil dólares al año. Se paga con las ventas de un solo contrato mediano.
+El desarrollo se hace fuera del horario laboral, y el bono se paga solo por acta firmada. Los datos de cada cliente están separados, con doble factor, y nunca se reciben datos de pacientes.
+Con su firma, FAM LabControl empieza el próximo mes. El servicio digital que fideliza a nuestros clientes.

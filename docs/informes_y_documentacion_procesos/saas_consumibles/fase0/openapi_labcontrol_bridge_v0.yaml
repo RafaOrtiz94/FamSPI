@@ -1,0 +1,480 @@
+openapi: 3.1.0
+info:
+  title: SPI · LabControl Bridge (interno)
+  version: 0.1.0
+  description: |
+    API interna del SPI para FAM LabControl. Solo la llama la cuenta de servicio de LabControl.
+    Rutas aceptadas por el EITOH el 21/11/2026. Campos verificados contra el código del SPI (ADR-001 y ADR-002).
+    `processId` = `consumable_files.id` (uuid). Cantidades en unidades del expediente (`presentation_unit`).
+servers:
+  - url: https://{spi-host}/internal/labcontrol/v1
+    variables:
+      spi-host: { default: spi-backend.example }
+security:
+  - oidc: []
+    hmac: []
+
+paths:
+  /clients/{clientId}:
+    get:
+      summary: Cliente y sedes
+      parameters: [ { $ref: '#/components/parameters/clientId' } ]
+      responses:
+        '200': { description: "OK", content: { application/json: { schema: { $ref: '#/components/schemas/Client' } } } }
+        '403': { $ref: '#/components/responses/NotEnabled' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /clients/{clientId}/equipment:
+    get:
+      summary: Equipos instalados del cliente (equipment_assets)
+      parameters: [ { $ref: '#/components/parameters/clientId' } ]
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Equipment' } } } }
+
+  /clients/{clientId}/processes:
+    get:
+      summary: Expedientes de consumibles del cliente (procesos)
+      parameters:
+        - { $ref: '#/components/parameters/clientId' }
+        - { name: status, in: query, schema: { type: string, enum: [registered, cancelled, draft] } }
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Process' } } } }
+
+  /processes/{processId}/limits:
+    get:
+      summary: Techos (cantidades máximas) por línea del expediente
+      parameters: [ { $ref: '#/components/parameters/processId' } ]
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/ProcessLimit' } } } }
+
+  /processes/{processId}/balance:
+    get:
+      summary: Saldo por línea (calculado por el SPI, no se recalcula en LabControl)
+      parameters: [ { $ref: '#/components/parameters/processId' } ]
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/LineBalance' } } } }
+
+  /processes/{processId}/predictions:
+    get:
+      summary: Predicción del motor del SPI para el business case del expediente
+      description: Envuelve determinationPredictions.getPredictions(business_case_id). 404 si el expediente no tiene business case.
+      parameters: [ { $ref: '#/components/parameters/processId' } ]
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Prediction' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /processes/{processId}/orders:
+    get:
+      summary: Pedidos y despachos del expediente
+      parameters:
+        - { $ref: '#/components/parameters/processId' }
+        - { name: since, in: query, schema: { type: string, format: date-time } }
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Order' } } } }
+    post:
+      summary: Crear o completar el pedido del período desde un pedido sugerido aprobado
+      description: |
+        Llama a consumableFiles.service.createOrder. Si hay un pedido draft del período, agrega o actualiza líneas.
+        Si ya fue enviado, se crea como extra y sigue la aprobación actual del SPI.
+      parameters:
+        - { $ref: '#/components/parameters/processId' }
+        - { $ref: '#/components/parameters/idempotencyKey' }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/OrderCreate' } } }
+      responses:
+        '201': { description: "Creado", content: { application/json: { schema: { $ref: '#/components/schemas/OrderCreated' } } } }
+        '200': { description: "Reintento idempotente (respuesta original)", content: { application/json: { schema: { $ref: '#/components/schemas/OrderCreated' } } } }
+        '422': { $ref: '#/components/responses/BusinessRule' }
+
+  /receipts:
+    post:
+      summary: Confirmar recepción de un despacho (equivale a la respuesta por QR)
+      parameters: [ { $ref: '#/components/parameters/idempotencyKey' } ]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ReceiptCreate' } } }
+      responses:
+        '200': { description: "Registrada" }
+        '409': { description: "La recepción ya fue respondida (se devuelve su estado)", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /consumption:
+    post:
+      summary: Consumo conciliado mensual (alimenta el aprendizaje del business case)
+      parameters: [ { $ref: '#/components/parameters/idempotencyKey' } ]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ConsumptionBatch' } } }
+      responses:
+        '202': { description: "Aceptado" }
+
+  /alerts:
+    post:
+      summary: Alerta para Famproject (notificación interna al asesor y a Operaciones)
+      parameters: [ { $ref: '#/components/parameters/idempotencyKey' } ]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/AlertForFam' } } }
+      responses:
+        '202': { description: "Aceptado" }
+
+  /catalog:
+    get:
+      summary: Catálogo de consumibles con versiones y especificaciones
+      parameters:
+        - { name: updated_since, in: query, schema: { type: string, format: date-time } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Product' } }
+                  next_cursor: { type: [string, 'null'] }
+
+  /catalog/{productId}/availability:
+    get:
+      summary: Existencias en bodega de Famproject (product_inventory_lots, última importación)
+      parameters: [ { name: productId, in: path, required: true, schema: { type: integer } } ]
+      responses:
+        '200': { description: "OK", content: { application/json: { schema: { $ref: '#/components/schemas/Availability' } } } }
+
+  /changes:
+    get:
+      summary: Conciliación nocturna. Eventos labcontrol.* desde una fecha (respaldo del webhook)
+      parameters:
+        - { name: since, in: query, required: true, schema: { type: string, format: date-time } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Event' } }
+                  next_cursor: { type: [string, 'null'] }
+
+components:
+  securitySchemes:
+    oidc:
+      type: http
+      scheme: bearer
+      bearerFormat: Google OIDC id_token (audiencia = URL del SPI; emisor = cuenta de servicio labcontrol-api)
+    hmac:
+      type: apiKey
+      in: header
+      name: X-LC-Signature
+      description: "t=<unix>,v1=<hex hmac_sha256(secret, t + '.' + body)>; tolerancia 300 s"
+
+  parameters:
+    clientId: { name: clientId, in: path, required: true, schema: { type: integer }, description: "public.clients.id" }
+    processId: { name: processId, in: path, required: true, schema: { type: string, format: uuid }, description: "public.consumable_files.id" }
+    idempotencyKey: { name: Idempotency-Key, in: header, required: true, schema: { type: string, maxLength: 128 } }
+
+  responses:
+    NotFound: { description: "No existe", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    NotEnabled: { description: "Cliente sin labcontrol_enabled", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    BusinessRule: { description: "Regla del SPI (saldo, estado, período)", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  schemas:
+    Error:
+      type: object
+      required: [ok, code, message]
+      properties:
+        ok: { const: false }
+        code: { type: string, examples: [LC_CLIENT_NOT_ENABLED, CONSUMABLE_ORDER_EXCEEDS_BALANCE] }
+        message: { type: string }
+        details: { type: object }
+
+    Client:
+      type: object
+      required: [id, razon_social, sites]
+      properties:
+        id: { type: integer }
+        razon_social: { type: string }
+        nombre_comercial: { type: [string, 'null'] }
+        ruc: { type: [string, 'null'] }
+        ciudad: { type: [string, 'null'] }
+        provincia: { type: [string, 'null'] }
+        client_sector: { type: [string, 'null'] }
+        sites:
+          type: array
+          items:
+            type: object
+            required: [id, name, is_main]
+            properties:
+              id: { type: integer, description: "client_locations.id" }
+              name: { type: string }
+              address: { type: [string, 'null'] }
+              city: { type: [string, 'null'] }
+              is_main: { type: boolean }
+
+    Equipment:
+      type: object
+      required: [id, equipment_model_id, model_name]
+      properties:
+        id: { type: integer, description: "equipment_assets.id" }
+        equipment_model_id: { type: integer }
+        model_name: { type: string }
+        serial_number: { type: [string, 'null'] }
+        client_location_id: { type: [integer, 'null'] }
+        current_status: { type: string }
+        installed_at: { type: [string, 'null'], format: date-time }
+
+    Process:
+      type: object
+      required: [id, purchase_type, status, areas]
+      properties:
+        id: { type: string, format: uuid }
+        purchase_type: { type: string, enum: [publica, privada], description: "Normalizado desde consumable_files.purchase_type" }
+        process_name: { type: [string, 'null'] }
+        process_code: { type: [string, 'null'] }
+        status: { type: string, enum: [draft, registered, cancelled] }
+        contract_start: { type: [string, 'null'], format: date }
+        contract_end: { type: [string, 'null'], format: date }
+        business_case_id: { type: [string, 'null'], format: uuid }
+        areas:
+          type: array
+          description: consumable_file_sections
+          items:
+            type: object
+            properties:
+              section_id: { type: integer }
+              area_code: { type: string }
+              label: { type: string }
+
+    ProcessLimit:
+      type: object
+      required: [line_id, section_id, item_name, max_units]
+      properties:
+        line_id: { type: integer, description: "consumable_file_lines.id" }
+        section_id: { type: integer }
+        catalog_consumable_id: { type: [integer, 'null'] }
+        item_name: { type: string }
+        item_type: { type: string }
+        equipment_model_id: { type: [integer, 'null'], description: "consumable_file_lines.equipment_id" }
+        presentation_unit: { type: [string, 'null'] }
+        units_per_box: { type: [number, 'null'] }
+        max_units: { type: number }
+        unit_price: { type: [number, 'null'], description: "Solo para valorizar vencidos (F5); no se muestra a todos los roles" }
+
+    LineBalance:
+      type: object
+      required: [line_id, max_units, consumed_units, available_units]
+      properties:
+        line_id: { type: integer }
+        max_units: { type: number }
+        consumed_units: { type: number, description: "Base consumida según el SPI (pedido aprobado + despachado)" }
+        available_units: { type: number }
+        pending_dispatch_units: { type: number }
+        exhausted: { type: boolean }
+
+    Prediction:
+      type: object
+      required: [equipment_id, item_type, supplier_code, predicted, basis]
+      description: Item de determinationPredictions.getPredictions
+      properties:
+        equipment_id: { type: integer }
+        equipment_name: { type: [string, 'null'] }
+        item_type: { type: string, enum: [reactivo, calibrador, control, material] }
+        supplier_code: { type: string }
+        name: { type: string }
+        unit: { type: string, const: presentacion }
+        predicted: { type: [number, 'null'] }
+        expected_consumption: { type: [number, 'null'] }
+        partial_deliveries: { type: integer }
+        basis: { type: string, examples: [learned_sheets, client_history, engine, rarely_delivered, not_required] }
+        basis_detail: { type: [string, 'null'] }
+        confidence: { type: string, enum: [high, review] }
+
+    Order:
+      type: object
+      required: [id, period, status, lines]
+      properties:
+        id: { type: integer }
+        period: { type: string, pattern: '^[0-9]{4}-[0-9]{2}$' }
+        status: { type: string, enum: [draft, submitted, extra_pending, approved, partially_dispatched, dispatched, cancelled] }
+        submitted_at: { type: [string, 'null'], format: date-time }
+        approved_at: { type: [string, 'null'], format: date-time }
+        source: { type: string, enum: [spi, labcontrol] }
+        lines:
+          type: array
+          items:
+            type: object
+            properties:
+              order_line_id: { type: integer }
+              line_id: { type: integer }
+              requested_units: { type: number }
+              extra_status: { type: [string, 'null'], enum: [pending, approved, rejected, null] }
+        dispatches: { type: array, items: { $ref: '#/components/schemas/Dispatch' } }
+
+    Dispatch:
+      type: object
+      required: [dispatch_batch_id, dispatch_date, lines]
+      properties:
+        dispatch_batch_id: { type: string, format: uuid }
+        dispatch_date: { type: string, format: date }
+        egreso_number: { type: [string, 'null'] }
+        receipt_status: { type: string, enum: [pending, received, discrepancy] }
+        lines:
+          type: array
+          items:
+            type: object
+            required: [order_line_id, sent_units]
+            properties:
+              order_line_id: { type: integer }
+              catalog_consumable_id: { type: [integer, 'null'], description: "Versión despachada (puede diferir de la línea)" }
+              packages: { type: [number, 'null'] }
+              units_per_box: { type: [number, 'null'] }
+              sent_units: { type: number }
+              lot: { type: [string, 'null'] }
+              lot_expires_at: { type: [string, 'null'], format: date }
+
+    OrderCreate:
+      type: object
+      required: [period, lines, suggestion_id]
+      properties:
+        period: { type: string, pattern: '^[0-9]{4}-[0-9]{2}$' }
+        suggestion_id: { type: string, format: uuid, description: "orders.suggestions.id en LabControl" }
+        approved_by: { type: string, description: "Nombre y correo del aprobador en el cliente (para la nota del pedido)" }
+        notes: { type: [string, 'null'], maxLength: 1000 }
+        lines:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [consumable_file_line_id, requested_new_units]
+            properties:
+              consumable_file_line_id: { type: integer }
+              requested_new_units: { type: number, minimum: 0 }
+
+    OrderCreated:
+      type: object
+      required: [order_id, status, balances]
+      properties:
+        order_id: { type: integer }
+        status: { type: string }
+        created_as_extra: { type: boolean }
+        balances: { type: array, items: { $ref: '#/components/schemas/LineBalance' } }
+
+    ReceiptCreate:
+      type: object
+      required: [dispatch_batch_id, status, receiver_name]
+      properties:
+        dispatch_batch_id: { type: string, format: uuid }
+        status: { type: string, enum: [received, discrepancy] }
+        receiver_name: { type: string }
+        notes: { type: [string, 'null'], maxLength: 1000 }
+        lines:
+          type: array
+          description: Solo si hay diferencia; cantidades recibidas por línea
+          items:
+            type: object
+            properties:
+              order_line_id: { type: integer }
+              received_units: { type: number }
+              lot: { type: [string, 'null'] }
+
+    ConsumptionBatch:
+      type: object
+      required: [client_id, process_id, period, items]
+      properties:
+        client_id: { type: integer }
+        process_id: { type: string, format: uuid }
+        period: { type: string, pattern: '^[0-9]{4}-[0-9]{2}$' }
+        items:
+          type: array
+          items:
+            type: object
+            required: [catalog_consumable_id, consumed_units, source]
+            properties:
+              catalog_consumable_id: { type: integer }
+              equipment_model_id: { type: [integer, 'null'] }
+              consumed_units: { type: number }
+              wasted_units: { type: number }
+              tests_run: { type: [integer, 'null'], description: "Desde el LIS, solo totales" }
+              source: { type: string, enum: [conciliacion, apertura, lis, manual] }
+
+    AlertForFam:
+      type: object
+      required: [client_id, type, severity, title]
+      properties:
+        client_id: { type: integer }
+        process_id: { type: [string, 'null'], format: uuid }
+        type: { type: string, enum: [cobertura, consumo_anomalo, vencimiento, pedido, contrato] }
+        severity: { type: string, enum: [info, atencion, critica] }
+        title: { type: string, maxLength: 140 }
+        body: { type: [string, 'null'], maxLength: 1000 }
+        deep_link: { type: [string, 'null'], format: uri }
+
+    Product:
+      type: object
+      required: [id, root_id, name, type]
+      properties:
+        id: { type: integer, description: "catalog_consumables.id" }
+        root_id: { type: integer, description: "COALESCE(product_root_id, id)" }
+        factor: { type: number, description: "catalog_consumable_family.factor respecto a la versión vigente" }
+        name: { type: string }
+        type: { type: string }
+        supplier_code: { type: [string, 'null'] }
+        units_per_kit: { type: [number, 'null'] }
+        valid_from: { type: [string, 'null'], format: date }
+        valid_to: { type: [string, 'null'], format: date }
+        specs:
+          type: [object, 'null']
+          description: catalog_consumable_specs vigente
+          properties:
+            tests_per_pack: { type: [integer, 'null'] }
+            containers_per_pack: { type: [number, 'null'] }
+            stability_open_days: { type: [number, 'null'] }
+            stability_onboard_days: { type: [number, 'null'] }
+            single_use: { type: boolean }
+            consumption_basis: { type: string }
+        gtin: { type: [string, 'null'], description: "No existe hoy en el SPI; LabControl lo resuelve con catalog.gtin_map (ADR-002)" }
+
+    Availability:
+      type: object
+      properties:
+        catalog_consumable_id: { type: integer }
+        imported_at: { type: string, format: date-time }
+        total_stock: { type: number }
+        lots:
+          type: array
+          items:
+            type: object
+            properties:
+              lot: { type: string }
+              expires_at: { type: [string, 'null'], format: date }
+              lot_stock: { type: number }
+
+    Event:
+      type: object
+      required: [id, event_type, occurred_at, payload]
+      properties:
+        id: { type: string }
+        event_type:
+          type: string
+          enum: [labcontrol.dispatch.created, labcontrol.order.status_changed, labcontrol.receipt.responded,
+                 labcontrol.file.line_changed, labcontrol.file.status_changed, labcontrol.catalog.version_created,
+                 labcontrol.equipment.status_changed]
+        occurred_at: { type: string, format: date-time }
+        idempotency_key: { type: string }
+        payload: { type: object }

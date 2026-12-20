@@ -9,6 +9,12 @@ export const getUsers = async (params = {}) => {
   return data.data;
 };
 
+/** Usuarios elegibles como firmantes (excluye pasivos y en desvinculación) */
+export const getSignerCandidates = async (params = {}) => {
+  const { data } = await api.get("/users", { params: { ...params, for_signers: true } });
+  return data.data;
+};
+
 /**
  * Crear usuario manualmente
  */
@@ -22,6 +28,12 @@ export const createUser = async (payload) => {
  */
 export const updateUser = async (id, payload) => {
   const { data } = await api.put(`/users/${id}`, payload);
+  return data.data;
+};
+
+/** TI registra como colaborador a un usuario que entró sin pasar por contratación */
+export const registerCollaborator = async (id, payload) => {
+  const { data } = await api.post(`/users/${id}/register-collaborator`, payload);
   return data.data;
 };
 

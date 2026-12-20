@@ -51,8 +51,8 @@ const CA0101Stepper = ({ alarm, currentUser, onTransitionSuccess }) => {
   };
 
   return (
-    <div className="mt-4 p-5 bg-black/30 rounded-xl border border-white/5 shadow-inner">
-      <h3 className="text-white text-md font-bold mb-6">Secuencia de Aprobación GXP</h3>
+    <div className="mt-4 p-5 bg-slate-50 rounded-xl border border-slate-200 shadow-inner">
+      <h3 className="text-slate-900 text-md font-bold mb-6">Secuencia de Aprobación GXP</h3>
       
       {/* Timeline Visual */}
       <div className="relative flex justify-between items-center w-full mb-8">
@@ -72,10 +72,10 @@ const CA0101Stepper = ({ alarm, currentUser, onTransitionSuccess }) => {
 
           return (
             <div key={stateInfo.id} className="flex flex-col items-center">
-              <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-white text-xs ${statusColors} ${pingEffect} transition-all duration-300`}>
+              <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-slate-900 text-xs ${statusColors} ${pingEffect} transition-all duration-300`}>
                 {isCompleted ? "✓" : idx + 1}
               </div>
-              <span className={`text-[10px] mt-2 uppercase tracking-tight font-bold ${isCompleted ? 'text-white' : 'text-gray-500'}`}>
+              <span className={`text-xs mt-2 uppercase tracking-tight font-bold ${isCompleted ? 'text-slate-900' : 'text-slate-600'}`}>
                 {stateInfo.label}
               </span>
             </div>
@@ -85,28 +85,27 @@ const CA0101Stepper = ({ alarm, currentUser, onTransitionSuccess }) => {
 
       {/* Controles Operativos (Si faltan pasos para Closed) */}
       {currentIndex > -1 && currentIndex < STATES.length - 1 && (
-        <div className="bg-white/5 p-4 rounded-lg flex flex-col space-y-3">
+        <div className="bg-white p-4 rounded-lg flex flex-col space-y-3">
           {errorDesc && (
-            <div className="bg-red-500/20 text-red-400 p-2 text-xs rounded border border-red-500/30">
+            <div className="bg-red-50 text-red-700 p-2 text-xs rounded border border-red-200">
               {errorDesc}
             </div>
           )}
-          <p className="text-xs text-gray-400 uppercase tracking-widest font-bold">
-            Acción Pendiente: <span className="text-white">{STATES[currentIndex + 1].label}</span>
+          <p className="text-xs text-slate-600 uppercase tracking-widest font-bold">
+            Acción Pendiente: <span className="text-slate-900">{STATES[currentIndex + 1].label}</span>
           </p>
           <textarea
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             placeholder="Observaciones GXP requeridas..."
-            className="w-full bg-black/40 border border-white/10 rounded p-2 text-sm text-white focus:outline-none focus:border-red-500 focus:ring-1 focus:ring-red-500 placeholder-gray-600 transition-all"
+            className="w-full bg-slate-50 border border-slate-200 rounded p-2 text-sm text-slate-900 focus:outline-none focus:border-red-500 focus:ring-1 focus:ring-red-500 placeholder-slate-400 transition-all"
             rows={2}
             disabled={loading}
           />
           <button
             onClick={() => requestTransition(STATES[currentIndex + 1].id)}
             disabled={loading}
-            className={`w-full py-2 rounded text-sm font-bold uppercase transition-all shadow-md
-              ${loading ? 'bg-gray-700 text-gray-500 cursor-not-allowed' : 'bg-red-600 hover:bg-red-500 text-white hover:shadow-red-500/50'}`}
+            className={`w-full py-2 rounded text-sm font-bold uppercase transition-all shadow-md ${loading ? 'bg-gray-700 text-slate-600 cursor-not-allowed' : 'bg-red-600 hover:bg-red-500 text-white hover:'}`}
           >
             {loading ? 'Aplicando firma criptográfica...' : `Confirmar > ${STATES[currentIndex + 1].label}`}
           </button>
@@ -114,11 +113,11 @@ const CA0101Stepper = ({ alarm, currentUser, onTransitionSuccess }) => {
       )}
       
       {currentIndex === STATES.length - 1 && (
-        <div className="text-center p-4 bg-green-500/10 text-green-400 border border-green-500/20 rounded-lg flex flex-col items-center">
+        <div className="text-center p-4 bg-green-50 text-green-700 border border-green-200 rounded-lg flex flex-col items-center">
           <p className="font-semibold text-sm mb-3">✓ Ciclo de Resolución CAPA Completado Definitivamente.</p>
           <button 
             onClick={() => generateCapaPdf(alarm)}
-            className="flex items-center space-x-2 bg-gray-800 hover:bg-gray-700 text-white px-4 py-2 rounded shadow transition-colors"
+            className="flex items-center space-x-2 bg-white hover:bg-gray-700 text-slate-900 px-4 py-2 rounded shadow transition-colors"
           >
             <svg className="w-4 h-4 text-red-500" fill="currentColor" viewBox="0 0 20 20">
               <path fillRule="evenodd" d="M4 4a2 2 0 012-2h4.586A2 2 0 0112 2.586L15.414 6A2 2 0 0116 7.414V16a2 2 0 01-2 2H6a2 2 0 01-2-2V4zm2 6a1 1 0 011-1h6a1 1 0 110 2H7a1 1 0 01-1-1zm1 3a1 1 0 100 2h6a1 1 0 100-2H7z" clipRule="evenodd" />

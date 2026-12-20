@@ -1,34 +1,37 @@
 const db = require("../../config/db");
 const notificationsService = require("../notifications/notifications.service");
 const notificationManager = require("../notifications/notificationManager");
+const { ensureFolderPath, uploadFileToDrive, downloadFileBuffer } = require("../../utils/drive");
+const { ROLE_GROUPS } = require("../../middlewares/roles");
+const { addBusinessHours, BUSINESS_HOURS_LABEL, HOURS_PER_DAY } = require("./supportTicketBusinessHours");
 
 const TICKET_TYPES = new Set(["fallo", "implementacion", "requerimiento", "problema"]);
 const TICKET_PRIORITIES = new Set(["baja", "media", "alta", "critica"]);
 const TICKET_STATUSES = new Set(["abierto", "triage", "en_progreso", "en_espera", "resuelto", "cerrado", "reabierto"]);
-const TI_ROLES = [
-  "ti",
-  "jefe_ti",
-  "admin_ti",
-  "jefe_de_ti",
-  "tecnico",
-  "jefe_tecnico",
-  "servicio_tecnico",
-  "jefe_servicio_tecnico",
-];
+// Fuente unica de verdad: backend/src/middlewares/roles.js (ROLE_GROUPS.support_ti).
+const TI_ROLES = ROLE_GROUPS.support_ti;
+// Roles que reciben notificaciones de tickets — solo personal de TI directo
+const TI_NOTIFICATION_ROLES = ["ti", "jefe_ti"];
 const STATUS_ALIASES = {
   terminado: "resuelto",
 };
 
 const ALLOWED_LVL = new Set(["bajo", "medio", "alto"]);
 const COMMENT_VISIBILITY = new Set(["public", "internal"]);
+const EVIDENCE_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+const MAX_EVIDENCE_FILE_SIZE = 8 * 1024 * 1024;
+const MAX_EVIDENCE_FILES = 5;
 let supportSchemaReadyPromise = null;
 
+// Respaldo si falta la tabla de plazos (mig 392/393). Horas LABORABLES (9 h = 1 dia).
 const SLA_HOURS_BY_PRIORITY = {
-  critica: { response: 1, resolution: 8 },
-  alta: { response: 4, resolution: 24 },
-  media: { response: 8, resolution: 72 },
-  baja: { response: 24, resolution: 120 },
+  critica: { resolution: 9 },
+  alta: { resolution: 18 },
+  media: { resolution: 27 },
+  baja: { resolution: 45 },
 };
+// Implementacion: sin SLA, depende de lo que desarrollo pueda solventar (TI puede fijar fecha comprometida).
+const NO_SLA_TYPES = new Set(["implementacion"]);
 
 const ALLOWED_TRANSITIONS = {
   abierto: new Set(["triage", "en_progreso", "en_espera", "resuelto", "cerrado"]),
@@ -123,6 +126,20 @@ async function ensureSupportSchema() {
     `);
 
     await db.query(`
+      CREATE TABLE IF NOT EXISTS support_ticket_attachments (
+        id BIGSERIAL PRIMARY KEY,
+        ticket_id BIGINT NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
+        drive_file_id TEXT,
+        drive_url TEXT,
+        file_name VARCHAR(255) NOT NULL,
+        mime_type VARCHAR(120) NOT NULL,
+        file_size_bytes INTEGER,
+        uploaded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+
+    await db.query(`
       DO $$
       BEGIN
         ALTER TABLE support_tickets DROP CONSTRAINT IF EXISTS support_tickets_status_check;
@@ -144,6 +161,9 @@ async function ensureSupportSchema() {
       CREATE INDEX IF NOT EXISTS idx_support_tickets_resolution_due ON support_tickets(resolution_due_at);
       CREATE INDEX IF NOT EXISTS idx_support_ticket_events_ticket_id ON support_ticket_events(ticket_id);
       CREATE INDEX IF NOT EXISTS idx_support_ticket_comments_ticket ON support_ticket_comments(ticket_id, created_at DESC);
+      DROP INDEX IF EXISTS idx_support_ticket_attachments_ticket_unique;
+      CREATE INDEX IF NOT EXISTS idx_support_ticket_attachments_ticket ON support_ticket_attachments(ticket_id, created_at, id);
+      CREATE INDEX IF NOT EXISTS idx_support_ticket_attachments_uploaded_by ON support_ticket_attachments(uploaded_by);
     `);
   })().catch((error) => {
     supportSchemaReadyPromise = null;
@@ -178,7 +198,32 @@ const toNumber = (value) => {
   return Number.isFinite(parsed) ? parsed : null;
 };
 
-const mapRow = (row) => ({
+const mapAttachment = (attachment) => attachment?.id ? ({
+  id: Number(attachment.id),
+  drive_file_id: attachment.drive_file_id || null,
+  drive_url: attachment.drive_url || null,
+  file_name: attachment.file_name || null,
+  mime_type: attachment.mime_type || null,
+  file_size_bytes: toNumber(attachment.file_size_bytes),
+  created_at: attachment.created_at || null,
+}) : null;
+
+const mapRow = (row) => {
+  const evidencePhotos = (Array.isArray(row.evidence_photos) ? row.evidence_photos : [])
+    .map(mapAttachment)
+    .filter(Boolean);
+  const legacyEvidence = mapAttachment(row.evidence_id ? {
+    id: row.evidence_id,
+    drive_file_id: row.evidence_drive_file_id,
+    drive_url: row.evidence_drive_url,
+    file_name: row.evidence_file_name,
+    mime_type: row.evidence_mime_type,
+    file_size_bytes: row.evidence_file_size_bytes,
+    created_at: row.evidence_created_at,
+  } : null);
+  const normalizedEvidencePhotos = evidencePhotos.length ? evidencePhotos : (legacyEvidence ? [legacyEvidence] : []);
+
+  return ({
   id: Number(row.id),
   code: row.code,
   ticket_type: row.ticket_type,
@@ -218,8 +263,14 @@ const mapRow = (row) => ({
   delivery_minutes: toNumber(row.delivery_minutes),
   sla_response_overdue: Boolean(row.sla_response_overdue),
   sla_resolution_overdue: Boolean(row.sla_resolution_overdue),
+  progress_pct: row.progress_pct === null || row.progress_pct === undefined ? null : Number(row.progress_pct),
+  last_progress_at: row.last_progress_at || null,
+  last_progress_note: row.last_progress_note || null,
   comments_count: toNumber(row.comments_count) || 0,
-});
+  evidence_photos: normalizedEvidencePhotos,
+  evidence_photo: normalizedEvidencePhotos[0] || null,
+  });
+};
 
 const mapEventRow = (row) => ({
   id: Number(row.id),
@@ -230,6 +281,7 @@ const mapEventRow = (row) => ({
   old_status: row.old_status,
   new_status: row.new_status,
   comment: row.comment,
+  progress_pct: row.progress_pct === null || row.progress_pct === undefined ? null : Number(row.progress_pct),
   created_at: row.created_at,
 });
 
@@ -306,6 +358,87 @@ function validateCreatePayload(payload = {}) {
   };
 }
 
+function sanitizeFileToken(value, fallback = "archivo") {
+  const normalized = String(value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-zA-Z0-9._-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+  return normalized || fallback;
+}
+
+function validateEvidencePhoto(file) {
+  if (!file) return null;
+
+  if (!EVIDENCE_MIME_TYPES.has(String(file.mimetype || "").toLowerCase())) {
+    const err = new Error("La evidencia debe ser una imagen JPG, PNG o WEBP");
+    err.status = 400;
+    throw err;
+  }
+
+  if (Number(file.size || 0) > MAX_EVIDENCE_FILE_SIZE) {
+    const err = new Error("La evidencia no puede superar 8 MB");
+    err.status = 400;
+    throw err;
+  }
+
+  return file;
+}
+
+function validateEvidencePhotos(files = []) {
+  const normalizedFiles = Array.isArray(files) ? files.filter(Boolean) : [];
+  if (normalizedFiles.length > MAX_EVIDENCE_FILES) {
+    const err = new Error(`Puedes adjuntar hasta ${MAX_EVIDENCE_FILES} evidencias`);
+    err.status = 400;
+    throw err;
+  }
+  return normalizedFiles.map(validateEvidencePhoto);
+}
+
+async function resolveSupportTicketEvidenceFolder(ticketCode) {
+  const rootFolderId = process.env.DRIVE_ROOT_FOLDER_ID || process.env.DRIVE_FOLDER_ID || null;
+  if (!rootFolderId) return null;
+
+  const folder = await ensureFolderPath(["Soporte TI", "Tickets", ticketCode], rootFolderId);
+  return folder?.id || null;
+}
+
+async function storeTicketEvidencePhoto({ client, ticketId, ticketCode, requester, file, sequence = 1 }) {
+  if (!file) return null;
+
+  const folderId = await resolveSupportTicketEvidenceFolder(ticketCode);
+  const extension = String(file.originalname || "").split(".").pop()?.toLowerCase();
+  const safeExtension = extension && extension.length <= 6 ? extension : (
+    file.mimetype === "image/png" ? "png" : file.mimetype === "image/webp" ? "webp" : "jpg"
+  );
+  const fileName = `${ticketCode}_${sanitizeFileToken(requester?.email || requester?.fullname || "solicitante", "solicitante")}_evidencia-${sequence}.${safeExtension}`;
+  const uploaded = await uploadFileToDrive(file, fileName, folderId || undefined);
+  const driveUrl = uploaded?.webContentLink || uploaded?.webViewLink || null;
+  const driveFileId = uploaded?.id || null;
+
+  const { rows } = await client.query(
+    `
+      INSERT INTO support_ticket_attachments (
+        ticket_id, drive_file_id, drive_url, file_name, mime_type, file_size_bytes, uploaded_by
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7)
+      RETURNING *
+    `,
+    [
+      ticketId,
+      driveFileId,
+      driveUrl,
+      String(file.originalname || fileName).slice(0, 255),
+      String(file.mimetype || "image/jpeg").slice(0, 120),
+      Number(file.size || 0) || null,
+      requester?.id || null,
+    ]
+  );
+
+  return rows[0] || null;
+}
+
 function assertTransition(fromStatus, toStatus) {
   const from = normalizeStatus(fromStatus);
   const to = normalizeStatus(toStatus);
@@ -335,9 +468,10 @@ async function getTIUsers(client) {
       SELECT id, email, fullname
       FROM users
       WHERE LOWER(COALESCE(role, '')) = ANY($1)
+        AND active = true
       ORDER BY id ASC
     `,
-    [TI_ROLES]
+    [TI_NOTIFICATION_ROLES]
   );
   return rows;
 }
@@ -373,12 +507,152 @@ async function notifyUsers({ userIds, title, message, source, priority = 1, meta
   }));
 }
 
-function buildSla(priority) {
+// SLA directo a resolucion por tipo x prioridad, en horas LABORABLES, editable por jefe_ti (mig 392/393).
+// Devuelve null si el tipo no tiene SLA (implementacion). Si falta la fila, usa el respaldo por prioridad.
+async function buildSla(ticketType, priority) {
+  if (NO_SLA_TYPES.has(ticketType)) return null;
   const cfg = SLA_HOURS_BY_PRIORITY[priority] || SLA_HOURS_BY_PRIORITY.media;
+  const { rows: [row] } = await db
+    .query(
+      "SELECT resolution_hours FROM public.support_ticket_sla_policies WHERE ticket_type = $1 AND priority = $2",
+      [ticketType, priority]
+    )
+    .catch(() => ({ rows: [] }));
+  return { resolutionHours: row ? Number(row.resolution_hours) : cfg.resolution };
+}
+
+// Para quien crea el ticket: plazos y horario de atencion.
+async function getSlaInfo() {
+  const policies = await listSlaPolicies().catch(() => []);
   return {
-    responseHours: cfg.response,
-    resolutionHours: cfg.resolution,
+    business_hours: BUSINESS_HOURS_LABEL,
+    hours_per_day: HOURS_PER_DAY,
+    no_sla_types: Array.from(NO_SLA_TYPES),
+    policies: policies.map(({ ticket_type, priority, resolution_hours }) => ({ ticket_type, priority, resolution_hours })),
   };
+}
+
+function describeDueForRequester(dueAt) {
+  const horario = `TI atiende ${BUSINESS_HOURS_LABEL}.`;
+  if (!dueAt) return `Las implementaciones no tienen plazo fijo: TI te confirmará la fecha según la disponibilidad del equipo de desarrollo. ${horario}`;
+  const fecha = new Date(dueAt).toLocaleString("es-EC", { timeZone: "America/Guayaquil", dateStyle: "full", timeStyle: "short" });
+  return `Plazo de atención: hasta el ${fecha} · ${horario}`;
+}
+
+async function listSlaPolicies() {
+  const { rows } = await db.query(
+    `SELECT ticket_type, priority, resolution_hours::float AS resolution_hours, updated_at
+       FROM public.support_ticket_sla_policies
+      WHERE ticket_type <> 'implementacion'
+      ORDER BY array_position(ARRAY['fallo','problema','requerimiento'], ticket_type::text),
+               array_position(ARRAY['critica','alta','media','baja'], priority::text)`
+  );
+  return rows;
+}
+
+// Solo aplica a tickets nuevos: los abiertos conservan su plazo (o la fecha comprometida que fije TI).
+async function updateSlaPolicies({ policies, actorUserId }) {
+  if (!Array.isArray(policies) || !policies.length) {
+    const err = new Error("policies requerido");
+    err.status = 400;
+    throw err;
+  }
+  for (const p of policies) {
+    const hours = Number(p?.resolution_hours);
+    if (!TICKET_TYPES.has(p?.ticket_type) || NO_SLA_TYPES.has(p?.ticket_type) || !TICKET_PRIORITIES.has(p?.priority) || !(hours > 0) || hours > 99999) {
+      const err = new Error(`Plazo invalido para ${p?.ticket_type || "?"} / ${p?.priority || "?"}`);
+      err.status = 400;
+      throw err;
+    }
+  }
+  for (const p of policies) {
+    await db.query(
+      `INSERT INTO public.support_ticket_sla_policies (ticket_type, priority, resolution_hours, updated_by, updated_at)
+       VALUES ($1, $2, $3, $4, NOW())
+       ON CONFLICT (ticket_type, priority) DO UPDATE SET resolution_hours = EXCLUDED.resolution_hours,
+         updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+      [p.ticket_type, p.priority, Number(p.resolution_hours), actorUserId || null]
+    );
+  }
+  return listSlaPolicies();
+}
+
+// Fecha comprometida de un ticket (alcance real, p. ej. una implementacion grande). Motivo obligatorio,
+// queda en el historial y reinicia los avisos de SLA del ticket. Si no la fija jefe_ti, se le avisa.
+async function setTicketDueDate({ ticketId, dueAt, reason, actorUser }) {
+  await ensureSupportSchema();
+  if (!isTIUser(actorUser)) {
+    const err = new Error("Solo TI puede cambiar la fecha comprometida");
+    err.status = 403;
+    throw err;
+  }
+  const due = new Date(dueAt);
+  const motivo = String(reason || "").trim();
+  if (Number.isNaN(due.getTime()) || due.getTime() <= Date.now()) {
+    const err = new Error("La fecha comprometida debe ser posterior a ahora");
+    err.status = 400;
+    throw err;
+  }
+  if (motivo.length < 10) {
+    const err = new Error("Explica el motivo (minimo 10 caracteres)");
+    err.status = 400;
+    throw err;
+  }
+
+  const client = await db.getClient();
+  let ticket;
+  try {
+    await client.query("BEGIN");
+    const previous = await getTicketBase(client, ticketId);
+    if (["resuelto", "cerrado"].includes(previous.status)) {
+      const err = new Error("El ticket ya esta resuelto o cerrado");
+      err.status = 409;
+      throw err;
+    }
+    const { rows } = await client.query(
+      `UPDATE support_tickets
+          SET resolution_due_at = $2,
+              first_response_due_at = CASE WHEN first_response_at IS NULL THEN $2 ELSE first_response_due_at END,
+              sla_resolution_breached = FALSE,
+              sla_response_breached = CASE WHEN first_response_at IS NULL THEN FALSE ELSE sla_response_breached END,
+              updated_at = NOW()
+        WHERE id = $1
+        RETURNING *`,
+      [ticketId, due.toISOString()]
+    );
+    ticket = rows[0];
+    await client.query("DELETE FROM public.support_ticket_sla_alerts WHERE ticket_id = $1", [ticketId]).catch(() => null);
+    const fmt = (d) => (d ? new Date(d).toLocaleString("es-EC", { timeZone: "America/Guayaquil", dateStyle: "short", timeStyle: "short" }) : "sin fecha");
+    await createEvent(client, {
+      ticketId,
+      actorUserId: actorUser.id,
+      eventType: "due_date_changed",
+      oldStatus: null,
+      newStatus: null,
+      comment: `Fecha comprometida: ${fmt(previous.resolution_due_at)} → ${fmt(due)} · Motivo: ${motivo}`,
+    });
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+
+  if (String(actorUser.role || "").toLowerCase() !== "jefe_ti") {
+    const { rows: jefes } = await db.query(
+      "SELECT id FROM users WHERE active = true AND (LOWER(role) = 'jefe_ti' OR 'jefe_ti' = ANY(COALESCE(extra_roles, '{}'::text[])))"
+    );
+    await notifyUsers({
+      userIds: jefes.map((j) => j.id).filter((id) => Number(id) !== Number(actorUser.id)),
+      title: `Nueva fecha comprometida en ${ticket.code}`,
+      message: `${actorUser.fullname || actorUser.email || "TI"} cambió el plazo. Motivo: ${motivo}`,
+      source: "support_tickets.due_date",
+      priority: 1,
+      meta: { ticket_id: ticket.id, ticket_code: ticket.code, target_path: `/dashboard/ti/workspace?ticketId=${ticket.id}` },
+    });
+  }
+  return ticket;
 }
 
 async function getTicketBase(client, ticketId) {
@@ -409,6 +683,43 @@ async function getTicketForActor(ticketId, actorUser) {
   }
 
   return { ticket, isOwner, isTi };
+}
+
+async function getTicketEvidenceFile({ attachmentId, actorUser }) {
+  await ensureSupportSchema();
+  const numericAttachmentId = Number(attachmentId);
+  if (!Number.isInteger(numericAttachmentId) || numericAttachmentId <= 0) {
+    const err = new Error("Evidencia invalida");
+    err.status = 400;
+    throw err;
+  }
+
+  const { rows } = await db.query(
+    `SELECT id, ticket_id, drive_file_id, file_name, mime_type
+       FROM support_ticket_attachments
+      WHERE id = $1
+      LIMIT 1`,
+    [numericAttachmentId]
+  );
+  const attachment = rows[0];
+  if (!attachment) {
+    const err = new Error("Evidencia no encontrada");
+    err.status = 404;
+    throw err;
+  }
+
+  await getTicketForActor(attachment.ticket_id, actorUser);
+  if (!attachment.drive_file_id) {
+    const err = new Error("La evidencia no tiene archivo asociado");
+    err.status = 404;
+    throw err;
+  }
+
+  return {
+    buffer: await downloadFileBuffer(attachment.drive_file_id),
+    filename: attachment.file_name || `evidencia-ticket-${attachment.ticket_id}.jpg`,
+    mimeType: attachment.mime_type || "image/jpeg",
+  };
 }
 
 async function recalcSlaFlags(client, ticketId) {
@@ -466,7 +777,15 @@ function workspaceBaseSelect(whereClause = "", extraOrder = "") {
       END AS delivery_minutes,
       (t.first_response_at IS NULL AND t.first_response_due_at IS NOT NULL AND NOW() > t.first_response_due_at) AS sla_response_overdue,
       (t.resolved_at IS NULL AND t.resolution_due_at IS NOT NULL AND NOW() > t.resolution_due_at) AS sla_resolution_overdue,
-      COALESCE(cm.comments_count, 0)::int AS comments_count
+      COALESCE(cm.comments_count, 0)::int AS comments_count,
+      att.id AS evidence_id,
+      att.drive_file_id AS evidence_drive_file_id,
+      att.drive_url AS evidence_drive_url,
+      att.file_name AS evidence_file_name,
+      att.mime_type AS evidence_mime_type,
+      att.file_size_bytes AS evidence_file_size_bytes,
+      att.created_at AS evidence_created_at,
+      att_list.evidence_photos
     FROM support_tickets t
     JOIN users rq ON rq.id = t.requester_id
     LEFT JOIN users ati ON ati.id = t.assigned_ti_user_id
@@ -483,6 +802,31 @@ function workspaceBaseSelect(whereClause = "", extraOrder = "") {
       FROM support_ticket_comments c
       WHERE c.ticket_id = t.id
     ) cm ON TRUE
+    LEFT JOIN LATERAL (
+      SELECT a.id, a.drive_file_id, a.drive_url, a.file_name, a.mime_type, a.file_size_bytes, a.created_at
+      FROM support_ticket_attachments a
+      WHERE a.ticket_id = t.id
+      ORDER BY a.created_at DESC
+      LIMIT 1
+    ) att ON TRUE
+    LEFT JOIN LATERAL (
+      SELECT COALESCE(
+        jsonb_agg(
+          jsonb_build_object(
+            'id', a.id,
+            'drive_file_id', a.drive_file_id,
+            'drive_url', a.drive_url,
+            'file_name', a.file_name,
+            'mime_type', a.mime_type,
+            'file_size_bytes', a.file_size_bytes,
+            'created_at', a.created_at
+          ) ORDER BY a.created_at, a.id
+        ),
+        '[]'::jsonb
+      ) AS evidence_photos
+      FROM support_ticket_attachments a
+      WHERE a.ticket_id = t.id
+    ) att_list ON TRUE
     ${whereClause}
     ORDER BY
       CASE t.priority
@@ -496,7 +840,7 @@ function workspaceBaseSelect(whereClause = "", extraOrder = "") {
   `;
 }
 
-function buildWorkspaceFilters({ status, ticket_type, q }) {
+function buildWorkspaceFilters({ status, ticket_type, q, priority, assigned_ti_user_id }) {
   const filters = [];
   const values = [];
 
@@ -511,6 +855,17 @@ function buildWorkspaceFilters({ status, ticket_type, q }) {
     filters.push(`t.ticket_type = $${values.length}`);
   }
 
+  if (priority && TICKET_PRIORITIES.has(normalize(priority))) {
+    values.push(normalize(priority));
+    filters.push(`t.priority = $${values.length}`);
+  }
+
+  const normalizedAssignedId = Number(assigned_ti_user_id);
+  if (Number.isInteger(normalizedAssignedId) && normalizedAssignedId > 0) {
+    values.push(normalizedAssignedId);
+    filters.push(`t.assigned_ti_user_id = $${values.length}`);
+  }
+
   if (q && String(q).trim()) {
     values.push(`%${String(q).trim()}%`);
     filters.push(`(t.code ILIKE $${values.length} OR t.title ILIKE $${values.length} OR rq.fullname ILIKE $${values.length})`);
@@ -522,10 +877,13 @@ function buildWorkspaceFilters({ status, ticket_type, q }) {
   };
 }
 
-async function createTicket({ requester, payload }) {
+async function createTicket({ requester, payload, evidencePhotos = [] }) {
   await ensureSupportSchema();
   const validated = validateCreatePayload(payload);
-  const sla = buildSla(validated.priority);
+  const validEvidencePhotos = validateEvidencePhotos(evidencePhotos);
+  const sla = await buildSla(validated.ticket_type, validated.priority);
+  // Plazo en horario laboral: no corre de noche, fines de semana ni feriados.
+  const dueAt = sla ? addBusinessHours(new Date(), sla.resolutionHours) : null;
   const client = await db.getClient();
 
   try {
@@ -541,8 +899,8 @@ async function createTicket({ requester, payload }) {
         VALUES (
           $1, $2, $3, $4, $5,
           $6, $7, $8, $9,
-          NOW() + ($10::text || ' hours')::interval,
-          NOW() + ($11::text || ' hours')::interval,
+          $10::timestamptz,
+          $10::timestamptz,
           'abierto'
         )
         RETURNING *
@@ -557,8 +915,7 @@ async function createTicket({ requester, payload }) {
         validated.urgency,
         validated.category,
         validated.subcategory,
-        String(sla.responseHours),
-        String(sla.resolutionHours),
+        dueAt ? dueAt.toISOString() : null,
       ]
     );
 
@@ -569,6 +926,17 @@ async function createTicket({ requester, payload }) {
       `UPDATE support_tickets SET code = $2, updated_at = NOW() WHERE id = $1 RETURNING *`,
       [created.id, ticketCode]
     );
+
+    for (const [index, evidencePhoto] of validEvidencePhotos.entries()) {
+      await storeTicketEvidencePhoto({
+        client,
+        ticketId: created.id,
+        ticketCode,
+        requester,
+        file: evidencePhoto,
+        sequence: index + 1,
+      });
+    }
 
     await createEvent(client, {
       ticketId: created.id,
@@ -587,7 +955,7 @@ async function createTicket({ requester, payload }) {
     await notifyUsers({
       userIds: [requester.id],
       title: `Ticket ${ticket.code} creado`,
-      message: "Tu ticket fue registrado y enviado al workspace de TI.",
+      message: `Tu ticket fue registrado y enviado a TI. ${describeDueForRequester(ticket.resolution_due_at)}`,
       source: "support_tickets.created",
       priority: 1,
       meta: { ticket_id: ticket.id, ticket_code: ticket.code },
@@ -607,7 +975,12 @@ async function createTicket({ requester, payload }) {
       },
     });
 
-    return ticket;
+    const { rows: hydratedRows } = await db.query(
+      workspaceBaseSelect("WHERE t.id = $1", "LIMIT 1"),
+      [ticket.id]
+    );
+
+    return hydratedRows[0] ? mapRow(hydratedRows[0]) : ticket;
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;
@@ -700,15 +1073,87 @@ async function getWorkspaceKpis(filters) {
   };
 }
 
+// Avance visible para el solicitante (mensaje + % opcional). Solo TI; queda como evento 'progress' del historial,
+// cuenta como respuesta de TI y avisa al solicitante.
+async function postTicketProgress({ ticketId, message, progressPct, actorUser }) {
+  await ensureSupportSchema();
+  if (!isTIUser(actorUser)) {
+    const err = new Error("Solo TI puede publicar avances");
+    err.status = 403;
+    throw err;
+  }
+  const text = String(message || "").trim();
+  if (text.length < 5) {
+    const err = new Error("Describe el avance (minimo 5 caracteres)");
+    err.status = 400;
+    throw err;
+  }
+  const hasPct = progressPct !== undefined && progressPct !== null && progressPct !== "";
+  const pct = hasPct ? Number(progressPct) : null;
+  if (hasPct && (!Number.isInteger(pct) || pct < 0 || pct > 100)) {
+    const err = new Error("El porcentaje debe ser un entero entre 0 y 100");
+    err.status = 400;
+    throw err;
+  }
+
+  const client = await db.getClient();
+  let ticket;
+  try {
+    await client.query("BEGIN");
+    const previous = await getTicketBase(client, ticketId);
+    if (previous.status === "cerrado") {
+      const err = new Error("El ticket ya esta cerrado");
+      err.status = 409;
+      throw err;
+    }
+    const { rows } = await client.query(
+      `UPDATE support_tickets
+          SET progress_pct = COALESCE($2, progress_pct),
+              last_progress_at = NOW(),
+              last_progress_note = $3,
+              first_response_at = COALESCE(first_response_at, NOW()),
+              updated_at = NOW()
+        WHERE id = $1
+        RETURNING *`,
+      [ticketId, pct, text]
+    );
+    ticket = rows[0];
+    await client.query(
+      `INSERT INTO support_ticket_events (ticket_id, actor_user_id, event_type, comment, progress_pct)
+       VALUES ($1, $2, 'progress', $3, $4)`,
+      [ticketId, actorUser.id, text, pct]
+    );
+    await recalcSlaFlags(client, ticketId);
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+
+  await notifyUsers({
+    userIds: [ticket.requester_id],
+    title: `Avance en tu ticket ${ticket.code}${pct !== null ? ` (${pct} %)` : ""}`,
+    message: text.slice(0, 160),
+    source: "support_tickets.progress",
+    priority: 1,
+    meta: { ticket_id: ticket.id, ticket_code: ticket.code, progress_pct: pct },
+  });
+  return ticket;
+}
+
 async function listTicketEvents(ticketId, actorUser) {
   await ensureSupportSchema();
-  await getTicketForActor(ticketId, actorUser);
+  const { isTi } = await getTicketForActor(ticketId, actorUser);
+  // El solicitante no ve los movimientos de comentarios internos.
   const { rows } = await db.query(
     `
       SELECT e.*, u.fullname AS actor_name
       FROM support_ticket_events e
       LEFT JOIN users u ON u.id = e.actor_user_id
       WHERE e.ticket_id = $1
+        ${isTi ? "" : "AND NOT (e.event_type = 'commented' AND e.comment = 'Comentario interno agregado')"}
       ORDER BY e.created_at DESC
       LIMIT 200
     `,
@@ -1169,9 +1614,12 @@ module.exports = {
   TICKET_TYPES: Array.from(TICKET_TYPES),
   TICKET_PRIORITIES: Array.from(TICKET_PRIORITIES),
   TICKET_STATUSES: Array.from(TICKET_STATUSES),
+  ALLOWED_LVL: Array.from(ALLOWED_LVL),
   TI_ROLES,
   isTIUser,
+  derivePriority,
   createTicket,
+  getTicketEvidenceFile,
   listMyTickets,
   listWorkspaceTickets,
   getWorkspaceKpis,
@@ -1183,4 +1631,9 @@ module.exports = {
   closeTicketByRequester,
   reopenTicket,
   rateTicketSatisfaction,
+  listSlaPolicies,
+  updateSlaPolicies,
+  setTicketDueDate,
+  postTicketProgress,
+  getSlaInfo,
 };

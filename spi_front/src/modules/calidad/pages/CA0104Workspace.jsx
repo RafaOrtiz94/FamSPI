@@ -1,288 +1,130 @@
-import React, { useMemo, useState } from "react";
-import { FiAlertCircle, FiLayers, FiShield, FiTarget, FiTool, FiTrendingUp } from "react-icons/fi";
-import { useAuth } from "../../../core/auth/useAuth";
-import CA0104Stepper from "../components/CA0104Stepper";
-import {
-  useGetInspections,
-  useGetTrapsMaps,
-  useGetToxicity,
-  useGetVendorApis,
-} from "../hooks/useCa0104Queries";
+import React from "react";
+import { FiAlertTriangle, FiCalendar, FiClock, FiDroplet, FiMapPin, FiTruck, FiHome } from "react-icons/fi";
+import QualityModuleWorkspace, { dateLabel } from "../components/QualityModuleWorkspace";
 
-const laneCards = [
-  {
-    key: "traps_map",
-    title: "Traps Map",
-    description: "Mapa de trampas, cobertura por area y trazabilidad operativa.",
-    accent: "from-cyan-500 to-sky-500",
-    icon: FiTarget,
+/*
+ * CA-01-04 Control de plagas (procedimiento V09).
+ * - Visitas: bodega 4 al año (2 proveedor externo + 2 control interno), camioneta 2 al año (7.2.4).
+ *   En cada una se revisa lámpara, trampas y ausencia de plagas; el responsable técnico revisa el informe (7.2.5).
+ * - Estaciones: plano de trampas (Anexo 2): estaciones fijas para roedores y lámparas atrapa moscas.
+ * - Productos químicos: fichas técnicas / MSDS del proveedor (7.1).
+ */
+const SITES = [{ value: "bodega", label: "Bodega" }, { value: "camioneta", label: "Camioneta" }];
+const VISIT_TYPES = [{ value: "proveedor_externo", label: "Proveedor externo" }, { value: "control_interno", label: "Control interno" }];
+const LEVELS = [{ value: "low", label: "Bajo" }, { value: "medium", label: "Medio" }, { value: "high", label: "Alto" }, { value: "critical", label: "Crítico" }];
+const label = (list, v) => list.find((o) => o.value === v)?.label || v || "";
+const GOAL = { bodega: 4, camioneta: 2 };
+const thisYear = (r) => new Date(r.inspection_date || r.created_at).getFullYear() === new Date().getFullYear();
+const today = () => new Date().toISOString().slice(0, 10);
+
+const config = {
+  code: "ca0104",
+  base: "/calidad/pest-control",
+  eyebrow: "CA-01-04 · Calidad",
+  title: "Control de plagas",
+  subtitle: "Visitas del proveedor y controles internos, estaciones del plano y fichas de los productos químicos.",
+  icon: FiAlertTriangle,
+  accents: [FiCalendar, FiMapPin, FiDroplet],
+  chips: (d) => {
+    const pest = (d.visitas || []).filter((v) => v.pest_evidence && thisYear(v)).length;
+    return [pest ? { icon: FiAlertTriangle, label: `${pest} visita${pest === 1 ? "" : "s"} con indicios de plagas este año` } : null];
   },
-  {
-    key: "inspections",
-    title: "Inspections",
-    description: "Inspecciones de campo, hallazgos, verificaciones y cierre QA.",
-    accent: "from-emerald-500 to-teal-500",
-    icon: FiLayers,
+  indicators: (d) => {
+    const v = (d.visitas || []).filter(thisYear);
+    const count = (site) => v.filter((x) => x.site === site).length;
+    const pending = ["visitas", "estaciones", "quimicos"].reduce((n, k) => n + (d[k] || []).filter((r) => r.status === "draft" || r.status === "review").length, 0);
+    return [
+      { label: "Visitas a bodega", value: `${count("bodega")} de ${GOAL.bodega}`, hint: "Este año", icon: FiHome, tone: count("bodega") >= GOAL.bodega ? "bg-emerald-50 text-emerald-600" : "bg-amber-50 text-amber-600", lane: "visitas" },
+      { label: "Visitas a camioneta", value: `${count("camioneta")} de ${GOAL.camioneta}`, hint: "Este año", icon: FiTruck, tone: count("camioneta") >= GOAL.camioneta ? "bg-emerald-50 text-emerald-600" : "bg-amber-50 text-amber-600", lane: "visitas" },
+      { label: "Con indicios de plagas", value: v.filter((x) => x.pest_evidence).length, hint: "Este año", icon: FiAlertTriangle, tone: "bg-rose-50 text-rose-600", lane: "visitas" },
+      { label: "Por revisar", value: pending, hint: "Registros sin aprobar", icon: FiClock, tone: "bg-blue-50 text-blue-600" },
+    ];
   },
-  {
-    key: "vendor_api",
-    title: "Vendor API",
-    description: "Integraciones con proveedores y puntos de contacto externos.",
-    accent: "from-violet-500 to-fuchsia-500",
-    icon: FiTool,
-  },
-  {
-    key: "toxicity",
-    title: "Toxicity",
-    description: "Control de quimicos, toxicidad y notas de exposicion.",
-    accent: "from-amber-500 to-orange-500",
-    icon: FiAlertCircle,
-  },
-];
-
-const summaryCards = [
-  {
-    title: "Flujos activos",
-    value: "4",
-    helper: "Traps map, inspections, vendor api y toxicity preparados.",
-    icon: FiTrendingUp,
-  },
-  {
-    title: "RBAC",
-    value: "Privado",
-    helper: "Rutas protegidas para calidad, gerencia y equipos delegados.",
-    icon: FiShield,
-  },
-  {
-    title: "Trazabilidad",
-    value: "GXP",
-    helper: "Persistencia, state machine y worker SLA listos para integrar.",
-    icon: FiTool,
-  },
-];
-
-const CA0104Workspace = () => {
-  const { user } = useAuth();
-  const [activeFlow, setActiveFlow] = useState("traps_map");
-  const [status, setStatus] = useState("draft");
-  const [activeRecord, setActiveRecord] = useState({
-    id: "ca0104-demo-001",
-    status: "draft",
-    notes: "Registro de demostracion para Control de Plagas.",
-    updatedAt: new Date().toISOString(),
-  });
-
-  const statusLabel = useMemo(
-    () => ({
-      draft: "Borrador",
-      review: "Revision",
-      approved: "Aprobado",
-      archived: "Archivado",
-    }),
-    [],
-  );
-
-  const nextStatus = useMemo(() => {
-    if (status === "draft") return "review";
-    if (status === "review") return "approved";
-    if (status === "approved") return "archived";
-    return "draft";
-  }, [status]);
-
-  const { data: trapsMaps = [] } = useGetTrapsMaps({ status });
-  const { data: inspections = [] } = useGetInspections({ status });
-  const { data: vendorApis = [] } = useGetVendorApis({ status });
-  const { data: toxicity = [] } = useGetToxicity({ status });
-
-  return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-        <header className="mb-8 rounded-3xl border border-white/10 bg-white/5 p-6 shadow-2xl backdrop-blur-xl">
-          <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
-            <div className="space-y-3">
-              <div className="inline-flex items-center gap-2 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 text-xs font-semibold uppercase tracking-[0.28em] text-cyan-200">
-                <FiShield />
-                CA-01-04 | Control de Plagas
-              </div>
-              <div>
-                <h1 className="text-3xl font-black tracking-tight text-white sm:text-4xl">
-                  Command Center de bioseguridad y control sanitario
-                </h1>
-                <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-300">
-                  Administra mapas de trampas, inspecciones, integraciones de proveedores y
-                  trazabilidad quimica con un tablero listo para stepper y hooks.
-                </p>
-              </div>
-            </div>
-
-            <div className="rounded-2xl border border-white/10 bg-slate-900/70 px-4 py-3">
-              <p className="text-xs uppercase tracking-[0.24em] text-slate-400">Operador activo</p>
-              <p className="mt-1 text-lg font-semibold text-white">{user?.name || "Auditor GXP"}</p>
-              <p className="text-sm text-cyan-300">{user?.role || "calidad"}</p>
-            </div>
-          </div>
-        </header>
-
-        <section className="grid gap-4 md:grid-cols-3">
-          {summaryCards.map((card) => {
-            const Icon = card.icon;
-            return (
-              <div key={card.title} className="rounded-2xl border border-white/10 bg-slate-900/80 p-5">
-                <div className="flex items-center gap-3 text-slate-300">
-                  <Icon className="text-cyan-300" />
-                  <span className="text-sm font-semibold uppercase tracking-[0.24em]">{card.title}</span>
-                </div>
-                <p className="mt-4 text-3xl font-black text-white">{card.value}</p>
-                <p className="mt-1 text-xs text-slate-400">{card.helper}</p>
-              </div>
-            );
-          })}
-        </section>
-
-        <section className="mt-8 grid gap-6 lg:grid-cols-[1.25fr_0.75fr]">
-          <div className="rounded-3xl border border-white/10 bg-white/5 p-6 shadow-2xl backdrop-blur-xl">
-            <div className="mb-6 flex items-center justify-between gap-4">
-              <div>
-                <h2 className="text-lg font-bold text-white">Flows disponibles</h2>
-                <p className="text-sm text-slate-400">
-                  Cada carril representa un componente del epic CA-01-04.
-                </p>
-              </div>
-              <div className="rounded-full border border-cyan-500/20 bg-cyan-500/10 px-3 py-1 text-xs font-semibold uppercase tracking-[0.24em] text-cyan-200">
-                Ready for stepper
-              </div>
-            </div>
-
-            <div className="grid gap-4 md:grid-cols-2">
-              {laneCards.map((lane) => {
-                const Icon = lane.icon;
-                return (
-                  <article
-                    key={lane.key}
-                    className="rounded-2xl border border-white/10 bg-slate-950/70 p-5 transition hover:border-cyan-400/30 hover:bg-slate-950"
-                  >
-                    <div className={`mb-4 inline-flex rounded-2xl bg-gradient-to-br ${lane.accent} p-3 text-white shadow-lg`}>
-                      <Icon size={20} />
-                    </div>
-                    <h3 className="text-lg font-bold text-white">{lane.title}</h3>
-                    <p className="mt-2 text-sm leading-6 text-slate-300">{lane.description}</p>
-                    <div className="mt-4 rounded-xl border border-dashed border-white/10 px-3 py-2 text-xs uppercase tracking-[0.22em] text-slate-500">
-                      Stepper pendiente de integracion
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-
-            <div className="mt-6 rounded-2xl border border-white/10 bg-slate-950/70 p-5">
-              <div className="flex flex-wrap items-center gap-3">
-                <label className="grid gap-2">
-                  <span className="text-xs font-semibold uppercase tracking-[0.24em] text-slate-400">
-                    Flujo
-                  </span>
-                  <select
-                    value={activeFlow}
-                    onChange={(event) => setActiveFlow(event.target.value)}
-                    className="rounded-xl border border-white/10 bg-slate-900/70 px-3 py-2 text-sm text-white outline-none"
-                  >
-                    <option value="traps_map">Traps Map</option>
-                    <option value="inspections">Inspections</option>
-                    <option value="vendor_api">Vendor API</option>
-                    <option value="toxicity">Toxicity</option>
-                  </select>
-                </label>
-                <button
-                  type="button"
-                  onClick={() => setStatus(nextStatus)}
-                  className="rounded-xl border border-cyan-500/20 bg-cyan-500/10 px-4 py-2 text-sm font-semibold text-cyan-100 transition hover:bg-cyan-500/20"
-                >
-                  Simular siguiente estado
-                </button>
-              </div>
-
-              <div className="mt-4 grid gap-3 md:grid-cols-3">
-                <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-3">
-                  <p className="text-[10px] uppercase tracking-[0.24em] text-slate-500">Flujo activo</p>
-                  <p className="mt-1 text-sm font-bold text-white">{activeFlow}</p>
-                </div>
-                <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-3">
-                  <p className="text-[10px] uppercase tracking-[0.24em] text-slate-500">Estado actual</p>
-                  <p className="mt-1 text-sm font-bold text-white">{statusLabel[status]}</p>
-                </div>
-                <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-3">
-                  <p className="text-[10px] uppercase tracking-[0.24em] text-slate-500">RBAC</p>
-                  <p className="mt-1 text-sm font-bold text-white">calidad / gerencia</p>
-                </div>
-              </div>
-
-              <CA0104Stepper
-                flowName={activeFlow}
-                record={activeRecord}
-                currentUser={user}
-                onTransitionSuccess={({ toStatus, notes: nextNotes }) =>
-                  setActiveRecord((current) => ({
-                    ...current,
-                    status: toStatus,
-                    notes: nextNotes,
-                    updatedAt: new Date().toISOString(),
-                  }))
-                }
-              />
-
-              <div className="mt-6 grid gap-3 md:grid-cols-4">
-                <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-xs text-slate-300">
-                  <p className="uppercase tracking-[0.24em] text-slate-500">Traps Map</p>
-                  <p className="mt-1 text-sm font-bold text-white">{trapsMaps.length}</p>
-                </div>
-                <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-xs text-slate-300">
-                  <p className="uppercase tracking-[0.24em] text-slate-500">Inspections</p>
-                  <p className="mt-1 text-sm font-bold text-white">{inspections.length}</p>
-                </div>
-                <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-xs text-slate-300">
-                  <p className="uppercase tracking-[0.24em] text-slate-500">Vendor API</p>
-                  <p className="mt-1 text-sm font-bold text-white">{vendorApis.length}</p>
-                </div>
-                <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-xs text-slate-300">
-                  <p className="uppercase tracking-[0.24em] text-slate-500">Toxicity</p>
-                  <p className="mt-1 text-sm font-bold text-white">{toxicity.length}</p>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <aside className="space-y-6">
-            <div className="rounded-3xl border border-white/10 bg-slate-900/80 p-6">
-              <h3 className="text-sm font-semibold uppercase tracking-[0.24em] text-slate-400">
-                Estado del modulo
-              </h3>
-              <div className="mt-4 space-y-3">
-                <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 px-4 py-3">
-                  <span className="text-sm text-slate-300">State machine</span>
-                  <span className="text-sm font-bold text-emerald-300">Activa</span>
-                </div>
-                <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 px-4 py-3">
-                  <span className="text-sm text-slate-300">Controller</span>
-                  <span className="text-sm font-bold text-emerald-300">Listo</span>
-                </div>
-                <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 px-4 py-3">
-                  <span className="text-sm text-slate-300">Routes</span>
-                  <span className="text-sm font-bold text-emerald-300">Privadas</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="rounded-3xl border border-white/10 bg-gradient-to-br from-cyan-500/10 to-emerald-500/10 p-6">
-              <h3 className="text-lg font-bold text-white">Siguiente entrega</h3>
-              <p className="mt-2 text-sm leading-6 text-slate-300">
-                El siguiente paso es el stepper de transicion para traps map, inspections,
-                vendor api y toxicity, y luego la integracion de hooks de datos.
-              </p>
-            </div>
-          </aside>
-        </section>
-      </div>
-    </div>
-  );
+  lanes: [
+    {
+      key: "visitas",
+      flow: "inspections",
+      endpoint: "inspections",
+      label: "Visitas",
+      singular: "Visita",
+      icon: FiCalendar,
+      description: "Cada visita del proveedor o control interno, con lo revisado y su informe",
+      empty: "Aún no hay visitas registradas",
+      formIntro: "Bodega: 2 visitas del proveedor externo y 2 controles internos al año. Camioneta: 2 al año. El responsable técnico revisa el informe.",
+      fields: [
+        { name: "inspectionDate", label: "Fecha de la visita", type: "date", required: true, default: today },
+        { name: "site", label: "Lugar", type: "select", options: SITES, required: true, default: "bodega" },
+        { name: "visitType", label: "Tipo de visita", type: "select", options: VISIT_TYPES, required: true, default: "proveedor_externo" },
+        { name: "inspectorName", label: "Quién la hizo", required: true, placeholder: "Proveedor o responsable de bodega" },
+        { name: "checks", label: "Lo revisado", type: "checks", options: [
+          { value: "lampara_ok", label: "Lámpara atrapa moscas funcionando" },
+          { value: "trampas_ok", label: "Estaciones para roedores en buen estado" },
+          { value: "sin_plagas", label: "Sin presencia de plagas" },
+        ] },
+        { name: "pestEvidence", label: "Se encontraron indicios de plagas (avisar al responsable técnico)", type: "checkbox" },
+        { name: "findings", label: "Hallazgos y acciones", type: "textarea", placeholder: "Qué se encontró y qué se hizo" },
+        { name: "reportUrl", label: "Enlace al informe", type: "url", wide: true, placeholder: "https://drive.google.com/…", hint: "Informe del proveedor o del control interno" },
+      ],
+      toPayload: (f) => ({ ...f, findings: f.findings || null, reportUrl: f.reportUrl || null }),
+      row: (r) => ({
+        title: `${label(SITES, r.site)} · ${label(VISIT_TYPES, r.visit_type)}`,
+        detail: `${dateLabel(r.inspection_date)} · ${r.inspector_name || ""}`,
+        note: r.findings,
+        link: r.report_url,
+        tags: [
+          r.pest_evidence ? { label: "Indicios de plagas", tone: "bg-rose-50 text-rose-700", alert: true } : null,
+          r.checks && Object.keys(r.checks).length ? { label: `${Object.values(r.checks).filter(Boolean).length} de 3 puntos conformes`, tone: "bg-slate-100 text-slate-700" } : null,
+        ],
+      }),
+    },
+    {
+      key: "estaciones",
+      flow: "traps_map",
+      endpoint: "traps-map",
+      label: "Estaciones",
+      singular: "Estación",
+      icon: FiMapPin,
+      description: "Plano de estaciones para roedores y lámparas atrapa moscas (Anexo 2)",
+      empty: "Aún no hay estaciones en el plano",
+      fields: [
+        { name: "trapCode", label: "Código", required: true, placeholder: "Ej. E-1 o L-1" },
+        { name: "pestType", label: "Tipo", type: "select", required: true, options: [{ value: "Roedores", label: "Estación fija para roedores" }, { value: "Insectos voladores", label: "Lámpara atrapa moscas" }] },
+        { name: "areaName", label: "Ubicación", required: true, placeholder: "Ej. Bodega interior, exterior, camioneta" },
+        { name: "riskLevel", label: "Nivel de riesgo", type: "select", options: LEVELS, required: true, default: "medium" },
+        { name: "coordinates", label: "Referencia en el plano", wide: true, placeholder: "Ej. junto a la puerta de ingreso" },
+        { name: "description", label: "Notas", type: "textarea" },
+      ],
+      row: (r) => ({
+        title: `${r.trap_code} · ${r.pest_type === "Insectos voladores" ? "Lámpara atrapa moscas" : "Estación para roedores"}`,
+        detail: [r.area_name, r.coordinates?.texto].filter(Boolean).join(" · "),
+        note: r.description,
+        tags: [{ label: `Riesgo ${label(LEVELS, r.risk_level).toLowerCase()}`, tone: ["high", "critical"].includes(r.risk_level) ? "bg-rose-50 text-rose-700" : "bg-slate-100 text-slate-700" }],
+      }),
+    },
+    {
+      key: "quimicos",
+      flow: "toxicity",
+      endpoint: "toxicity",
+      label: "Productos químicos",
+      singular: "Producto",
+      icon: FiDroplet,
+      description: "Cebos e insecticidas que usa el proveedor, con su ficha técnica (MSDS)",
+      empty: "Aún no hay productos registrados",
+      fields: [
+        { name: "chemicalName", label: "Producto", required: true, placeholder: "Nombre comercial y principio activo" },
+        { name: "toxicityLevel", label: "Toxicidad", type: "select", options: LEVELS, required: true },
+        { name: "exposureNotes", label: "Precauciones de la ficha técnica", type: "textarea" },
+      ],
+      row: (r) => ({
+        title: r.chemical_name,
+        detail: r.inspection_date ? `Usado en la visita del ${dateLabel(r.inspection_date)}` : "",
+        note: r.exposure_notes,
+        tags: [{ label: `Toxicidad ${({ low: "baja", medium: "media", high: "alta", critical: "crítica" })[r.toxicity_level] || r.toxicity_level}`, tone: ["high", "critical"].includes(r.toxicity_level) ? "bg-rose-50 text-rose-700" : "bg-slate-100 text-slate-700" }],
+      }),
+    },
+  ],
 };
 
-export default CA0104Workspace;
+export default function CA0104Workspace() {
+  return <QualityModuleWorkspace config={config} />;
+}

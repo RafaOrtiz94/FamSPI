@@ -23,6 +23,7 @@ const {
   getUsersByRoles,
   notifyUsers,
 } = require("./ceacDispatch.service");
+const { SERVICE_TEAM_ROLES, notifyServiceUsers } = require("./serviceNotifications");
 const {
   ensureCorrectiveSparePartsTable,
   listCaseSpareParts,
@@ -1267,6 +1268,8 @@ async function updateCorrectiveCaseAction({ caseId, action, payload = {}, actorU
   let notifyTechnicalEscalation = null;
   let notifyCommercialRequest = null;
   let notifyTechnicalPartApproved = null;
+  // Aviso directo al especialista/dispatcher asignado (campana + push + correo).
+  let notifyAssignee = null;
   try {
     await client.query("BEGIN");
     let current = await getCaseBase(client, caseId);
@@ -1406,6 +1409,13 @@ async function updateCorrectiveCaseAction({ caseId, action, payload = {}, actorU
         },
         eventType: "classified",
       });
+      if (specialistUserId) {
+        notifyAssignee = {
+          userIds: [specialistUserId],
+          title: `Caso correctivo asignado ${current.code || ""}`.trim(),
+          message: `Te asignaron el correctivo de ${current.client_name || "cliente"}${current.equipment_name ? ` (${current.equipment_name})` : ""}.`,
+        };
+      }
     } else if (normalizedAction === "register_dispatch_milestone") {
       const milestone = normalizeText(payload.milestone);
       if (!["qualify", "dispatch", "attend"].includes(normalize(milestone))) {
@@ -1439,6 +1449,13 @@ async function updateCorrectiveCaseAction({ caseId, action, payload = {}, actorU
       }
       if (normalize(milestone) === "attend") {
         patch.attended_at = at;
+      }
+      if (normalize(milestone) === "dispatch") {
+        notifyAssignee = {
+          userIds: [current.assigned_specialist_user_id, patch.dispatcher_user_id],
+          title: `Visita correctiva agendada ${current.code || ""}`.trim(),
+          message: `Visita a ${current.client_name || "cliente"} el ${new Date(patch.scheduled_visit_at).toLocaleString("es-EC", { dateStyle: "full", timeStyle: "short" })}.`,
+        };
       }
       current = await transitionCaseStatus(client, {
         caseRow: current,
@@ -1619,6 +1636,11 @@ async function updateCorrectiveCaseAction({ caseId, action, payload = {}, actorU
         },
         eventType: "revisit_scheduled",
       });
+      notifyAssignee = {
+        userIds: [current.assigned_specialist_user_id, current.dispatcher_user_id],
+        title: `Nueva visita correctiva ${current.code || ""}`.trim(),
+        message: `Volver a ${current.client_name || "cliente"} para cambio de parte el ${new Date(scheduledVisitAt).toLocaleString("es-EC", { dateStyle: "full", timeStyle: "short" })}.`,
+      };
     } else if (normalizedAction === "record_part_replacement") {
       const sparePartId = normalizeInt(payload.spare_part_id || payload.sparePartId);
       if (!sparePartId) {
@@ -1765,13 +1787,18 @@ async function updateCorrectiveCaseAction({ caseId, action, payload = {}, actorU
       console.warn("No se pudo sincronizar workflow de caso correctivo:", workflowError?.message || workflowError);
     }
 
+    if (notifyAssignee) {
+      await notifyServiceUsers({
+        ...notifyAssignee,
+        skipUserId: actorUser?.id,
+        source: "corrective_cases.assigned",
+        priority: 2,
+        meta: { corrective_case_id: current.id, corrective_case_code: current.code },
+      });
+    }
+
     if (notifyTechnicalEscalation) {
-      const users = await getUsersByRoles([
-        "jefe_tecnico",
-        "jefe_servicio_tecnico",
-        "servicio_tecnico",
-        "tecnico",
-      ]);
+      const users = await getUsersByRoles(SERVICE_TEAM_ROLES);
       await notifyUsers({
         users,
         title: `Nuevo escalamiento correctivo ${notifyTechnicalEscalation.caseCode}`,
@@ -1801,7 +1828,7 @@ async function updateCorrectiveCaseAction({ caseId, action, payload = {}, actorU
     }
 
     if (notifyTechnicalPartApproved) {
-      const users = await getUsersByRoles(["jefe_tecnico", "jefe_servicio_tecnico", "servicio_tecnico", "tecnico"]);
+      const users = await getUsersByRoles(SERVICE_TEAM_ROLES);
       await notifyUsers({
         users,
         title: `Repuesto aprobado ${notifyTechnicalPartApproved.caseCode}`,

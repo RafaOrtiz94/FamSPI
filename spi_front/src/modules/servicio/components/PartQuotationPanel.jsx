@@ -1,227 +1,212 @@
 import React, { useMemo, useState } from "react";
-import { FiCheckCircle, FiDollarSign, FiPackage, FiPlusCircle, FiTruck, FiXCircle } from "react-icons/fi";
-import Card from "../../../core/ui/components/Card";
+import { AnimatePresence, motion } from "framer-motion";
+import { FiCheck, FiCheckCircle, FiDollarSign, FiPackage, FiPlus, FiShield, FiThumbsDown, FiThumbsUp, FiTool, FiX, FiXCircle } from "react-icons/fi";
 import Button from "../../../core/ui/components/Button";
+import { Field, Segmented, StatChip } from "../workspace/forms/FormKit";
 
-const chipByStatus = (status) => {
- const value = String(status || "").toLowerCase();
- if (["approved", "installed", "not_required"].includes(value)) return "bg-emerald-100 text-emerald-700";
- if (["requested", "issued"].includes(value)) return "bg-amber-100 text-amber-700";
- if (["rejected", "cancelled"].includes(value)) return "bg-rose-100 text-rose-700";
- return "bg-slate-100 text-slate-700";
+const WARRANTY = {
+  in_warranty: { label: "En garantía", tone: "success" },
+  out_of_warranty: { label: "Fuera de garantía", tone: "warning" },
+};
+const STATUS = {
+  not_required: "Sin cotización",
+  pending: "Por cotizar",
+  requested: "Cotización solicitada",
+  issued: "Cotización emitida",
+  approved: "Aprobada",
+  ordered: "Pedido",
+  installed: "Instalado",
+  rejected: "Rechazada",
+  cancelled: "Cancelada",
+};
+// Avance del repuesto: los repuestos en garantía saltan directo de requerido a instalado.
+const TRACK = ["requested", "issued", "approved", "installed"];
+const TRACK_LABELS = ["Solicitada", "Emitida", "Aprobada", "Instalado"];
+const trackIndex = (s) => (s === "ordered" ? 2 : TRACK.indexOf(s));
+
+const emptyPart = { part_code: "", part_description: "", quantity: 1, warranty_status: "out_of_warranty", removed_part_requires_disinfection: false, notes: "" };
+
+const Track = ({ status }) => {
+  const idx = trackIndex(status);
+  return (
+    <div className="mt-3 flex items-center gap-1" aria-label={`Avance: ${STATUS[status] || status}`}>
+      {TRACK_LABELS.map((label, i) => {
+        const on = i <= idx;
+        return (
+          <div key={label} className="flex-1">
+            <motion.div className="h-1.5 rounded-full" initial={false} animate={{ background: on ? "var(--st-success)" : "var(--st-surface-sunken)" }} transition={{ delay: i * 0.08 }} />
+            <p className="mt-1 truncate text-[10px] font-semibold" style={{ color: on ? "var(--st-success)" : "var(--st-text-faint)" }}>{label}</p>
+          </div>
+        );
+      })}
+    </div>
+  );
 };
 
-const labelWarranty = (value) => {
- const normalized = String(value || "").toLowerCase();
- if (normalized === "in_warranty") return "En garantía";
- if (normalized === "out_of_warranty") return "Fuera de garantía";
- return "Garantía no definida";
+/** Formulario en línea de una acción sobre un repuesto (reemplaza los prompt/confirm del navegador). */
+const PartAction = ({ kind, part, busy, onCancel, onDone }) => {
+  const [v, setV] = useState({ total: "", reference: "", decision: "approved", notes: "", disinfection: Boolean(part.removed_part_requires_disinfection) });
+  const set = (k) => (e) => setV((s) => ({ ...s, [k]: e.target.value }));
+  const total = Number(v.total);
+  const invalid = kind === "issue" && (!String(v.total).trim() || !Number.isFinite(total) || total < 0);
+
+  const submit = (e) => {
+    e.preventDefault();
+    if (invalid) return;
+    if (kind === "issue") {
+      onDone("issue_commercial_quote", { spare_part_id: part.id, total_price: total, pricing_currency: "USD", quotation_reference: v.reference.trim() });
+    } else if (kind === "decide") {
+      const approved = v.decision === "approved";
+      onDone("record_client_quote_decision", { spare_part_id: part.id, decision: v.decision, notes: v.notes.trim() || (approved ? "Cliente aprobó cotización" : "Cliente rechazó cotización") });
+    } else {
+      onDone("record_part_replacement", { spare_part_id: part.id, removed_part_requires_disinfection: v.disinfection, notes: v.notes.trim() || (v.disinfection ? "Cambio con desinfección obligatoria" : "Cambio sin desinfección adicional") });
+    }
+  };
+
+  return (
+    <motion.form onSubmit={submit} initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
+      <div className="mt-3 space-y-3 rounded-xl border p-3" style={{ borderColor: "var(--st-accent)", background: "var(--st-accent-soft)" }}>
+        {kind === "issue" ? (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label="Monto total (USD)" required><input type="number" min="0" step="0.01" value={v.total} onChange={set("total")} /></Field>
+            <Field label="Referencia de la cotización"><input value={v.reference} onChange={set("reference")} /></Field>
+          </div>
+        ) : null}
+        {kind === "decide" ? (
+          <>
+            <Segmented value={v.decision} onChange={(d) => setV((s) => ({ ...s, decision: d }))} options={[
+              { value: "approved", label: "Cliente aprueba", Icon: FiThumbsUp, tone: "success" },
+              { value: "rejected", label: "Cliente rechaza", Icon: FiThumbsDown, tone: "danger" },
+            ]} />
+            <Field label="Notas"><input value={v.notes} onChange={set("notes")} /></Field>
+          </>
+        ) : null}
+        {kind === "install" ? (
+          <>
+            <label className="flex items-center gap-2 text-sm" style={{ color: "var(--st-text)" }}>
+              <input type="checkbox" checked={v.disinfection} onChange={(e) => setV((s) => ({ ...s, disinfection: e.target.checked }))} />
+              La parte retirada requiere desinfección y trazabilidad F.ST-02
+            </label>
+            <Field label="Notas del cambio"><input value={v.notes} onChange={set("notes")} /></Field>
+          </>
+        ) : null}
+        <div className="flex justify-end gap-2">
+          <Button size="sm" variant="secondary" leftIcon={FiX} onClick={onCancel}>Cancelar</Button>
+          <Button size="sm" type="submit" leftIcon={FiCheck} loading={busy} disabled={invalid}>Confirmar</Button>
+        </div>
+      </div>
+    </motion.form>
+  );
 };
 
-const emptyPartForm = {
- part_code: "",
- part_description: "",
- quantity: 1,
- warranty_status: "out_of_warranty",
- removed_part_requires_disinfection: false,
- notes: "",
-};
+/** Repuestos del caso: garantía, cotización comercial, decisión del cliente y cambio. */
+const PartQuotationPanel = ({ caseItem, busy = false, onAction, canRegisterParts = true, canRequestQuote = true, canIssueQuote = true, canDecideQuote = true, canMarkInstalled = true }) => {
+  const [form, setForm] = useState(emptyPart);
+  const [adding, setAdding] = useState(false);
+  const [open, setOpen] = useState(null);
+  const parts = useMemo(() => caseItem?.spare_parts || [], [caseItem?.spare_parts]);
+  const setF = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
-const PartQuotationPanel = ({
- caseItem,
- busy = false,
- onAction,
- canRegisterParts = true,
- canRequestQuote = true,
- canIssueQuote = true,
- canDecideQuote = true,
- canMarkInstalled = true,
-}) => {
- const [form, setForm] = useState(emptyPartForm);
- const spareParts = useMemo(() => caseItem?.spare_parts || [], [caseItem?.spare_parts]);
+  const addPart = async (e) => {
+    e.preventDefault();
+    if (!form.part_description.trim()) return;
+    await onAction?.("register_spare_part_requirement", { ...form, quantity: Number(form.quantity) || 1 });
+    setForm(emptyPart);
+    setAdding(false);
+  };
+  const done = async (action, payload) => {
+    await onAction?.(action, payload);
+    setOpen(null);
+  };
 
- const submitNewPart = async () => {
- if (!form.part_description.trim()) return;
- await onAction?.("register_spare_part_requirement", form);
- setForm(emptyPartForm);
- };
+  return (
+    <div className="st-form space-y-3">
+      {canRegisterParts ? (
+        <AnimatePresence mode="wait">
+          {adding ? (
+            <motion.form key="form" onSubmit={addPart} initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="space-y-3 rounded-2xl border p-4" style={{ borderColor: "var(--st-border)", background: "var(--st-surface-sunken)" }}>
+              <p className="flex items-center gap-2 text-sm font-semibold" style={{ color: "var(--st-text)" }}><FiPackage size={14} /> Nuevo repuesto requerido</p>
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                <Field label="Descripción" required><input value={form.part_description} onChange={setF("part_description")} /></Field>
+                <Field label="Código de parte"><input value={form.part_code} onChange={setF("part_code")} /></Field>
+                <Field label="Cantidad"><input type="number" min={1} value={form.quantity} onChange={setF("quantity")} /></Field>
+                <Field label="Garantía">
+                  <select value={form.warranty_status} onChange={setF("warranty_status")}>
+                    <option value="in_warranty">En garantía</option>
+                    <option value="out_of_warranty">Fuera de garantía</option>
+                    <option value="unknown">No definida</option>
+                  </select>
+                </Field>
+                <Field label="Notas técnicas" span><textarea rows={2} value={form.notes} onChange={setF("notes")} /></Field>
+              </div>
+              <label className="flex items-center gap-2 text-sm" style={{ color: "var(--st-text)" }}>
+                <input type="checkbox" checked={form.removed_part_requires_disinfection} onChange={(e) => setForm((f) => ({ ...f, removed_part_requires_disinfection: e.target.checked }))} />
+                La parte retirada requiere F.ST-02
+              </label>
+              <div className="flex justify-end gap-2">
+                <Button size="sm" variant="secondary" onClick={() => setAdding(false)}>Cancelar</Button>
+                <Button size="sm" type="submit" leftIcon={FiPlus} loading={busy} disabled={!form.part_description.trim()}>Agregar repuesto</Button>
+              </div>
+            </motion.form>
+          ) : (
+            <motion.div key="btn" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+              <Button size="sm" variant="secondary" leftIcon={FiPlus} onClick={() => setAdding(true)}>Registrar repuesto requerido</Button>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      ) : null}
 
- const requestQuote = async (part) => {
- await onAction?.("request_commercial_quote", {
- spare_part_id: part.id,
- notes: `Solicitud de cotización para ${part.part_description}`,
- });
- };
-
- const issueQuote = async (part) => {
- const totalText = window.prompt("Monto total cotizado (USD)");
- if (!totalText) return;
- const total = Number(totalText);
- if (!Number.isFinite(total)) return;
- const reference = window.prompt("Referencia/código de cotización") || "";
- await onAction?.("issue_commercial_quote", {
- spare_part_id: part.id,
- total_price: total,
- pricing_currency: "USD",
- quotation_reference: reference,
- });
- };
-
- const decideQuote = async (part) => {
- const approved = window.confirm(
- `¿Cliente aprobó la cotización para "${part.part_description}"?\n\nAceptar = Aprobado\nCancelar = Rechazado`,
- );
- await onAction?.("record_client_quote_decision", {
- spare_part_id: part.id,
- decision: approved ? "approved" : "rejected",
- notes: approved ? "Cliente aprobó cotización" : "Cliente rechazó cotización",
- });
- };
-
- const markInstalled = async (part) => {
- const needsDisinfection = window.confirm(
- "¿La parte retirada requiere desinfección y trazabilidad F.ST-02?",
- );
- await onAction?.("record_part_replacement", {
- spare_part_id: part.id,
- removed_part_requires_disinfection: needsDisinfection,
- notes: needsDisinfection
- ? "Cambio con desinfección obligatoria"
- : "Cambio sin desinfección adicional",
- });
- };
-
- return (
- <Card className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
- <div>
- <h4 className="text-sm font-semibold text-slate-900">Repuestos y cotizaciones</h4>
- <p className="text-xs text-slate-500">
- Flujo de garantía, cotización comercial, decisión cliente y reemplazo.
- </p>
- </div>
-
- {canRegisterParts ? (
- <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
- <p className="text-xs font-semibold text-slate-700">Registrar parte requerida</p>
- <div className="mt-2 grid grid-cols-1 gap-2 md:grid-cols-2">
- <input
- value={form.part_code}
- onChange={(event) => setForm((prev) => ({ ...prev, part_code: event.target.value }))}
- className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
- placeholder="Código de parte"
- />
- <input
- value={form.part_description}
- onChange={(event) => setForm((prev) => ({ ...prev, part_description: event.target.value }))}
- className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
- placeholder="Descripción de la parte"
- />
- <input
- type="number"
- min={1}
- value={form.quantity}
- onChange={(event) => setForm((prev) => ({ ...prev, quantity: Number(event.target.value || 1) }))}
- className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
- placeholder="Cantidad"
- />
- <select
- value={form.warranty_status}
- onChange={(event) => setForm((prev) => ({ ...prev, warranty_status: event.target.value }))}
- className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
- >
- <option value="in_warranty">En garantía</option>
- <option value="out_of_warranty">Fuera de garantía</option>
- <option value="unknown">No definido</option>
- </select>
- <textarea
- rows={2}
- value={form.notes}
- onChange={(event) => setForm((prev) => ({ ...prev, notes: event.target.value }))}
- className="md:col-span-2 rounded-lg border border-slate-300 px-3 py-2 text-xs"
- placeholder="Notas técnicas del repuesto"
- />
- <label className="md:col-span-2 inline-flex items-center gap-2 text-xs text-slate-700">
- <input
- type="checkbox"
- checked={form.removed_part_requires_disinfection}
- onChange={(event) =>
- setForm((prev) => ({ ...prev, removed_part_requires_disinfection: event.target.checked }))
- }
- />
- Parte retirada requiere F.ST-02
- </label>
- </div>
- <div className="mt-2 flex justify-end">
- <Button
- size="sm"
- icon={FiPlusCircle}
- loading={busy}
- onClick={submitNewPart}
- >
- Agregar repuesto
- </Button>
- </div>
- </div>
- ) : null}
-
- {spareParts.length === 0 ? (
- <p className="mt-3 text-xs text-slate-500">Aún no hay repuestos registrados para este caso.</p>
- ) : (
- <div className="mt-3 space-y-2">
- {spareParts.map((part) => (
- <div key={part.id} className="rounded-xl border border-slate-200 bg-white px-3 py-3">
- <div className="flex flex-wrap items-center justify-between gap-2">
- <p className="inline-flex items-center gap-2 text-xs font-semibold text-slate-900">
- <FiPackage size={14} />
- {part.part_description}
- </p>
- <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${chipByStatus(part.quotation_status)}`}>
- {part.quotation_status}
- </span>
- </div>
- <p className="mt-1 text-[11px] text-slate-600">
- Código: {part.part_code || "N/D"} · Cantidad: {part.quantity} · {labelWarranty(part.warranty_status)}
- </p>
- {part.total_price !== null ? (
- <p className="mt-1 text-[11px] text-slate-600">
- Cotización: {part.pricing_currency || "USD"} {part.total_price}
- </p>
- ) : null}
-
- <div className="mt-2 flex flex-wrap gap-2">
- {canRequestQuote && part.warranty_status === "out_of_warranty" && !["requested", "issued", "approved", "rejected"].includes(part.quotation_status) ? (
- <Button size="sm" variant="secondary" icon={FiDollarSign} loading={busy} onClick={() => requestQuote(part)}>
- Solicitar cotización
- </Button>
- ) : null}
- {canIssueQuote && ["requested"].includes(part.quotation_status) ? (
- <Button size="sm" variant="secondary" icon={FiDollarSign} loading={busy} onClick={() => issueQuote(part)}>
- Emitir cotización
- </Button>
- ) : null}
- {canDecideQuote && ["issued"].includes(part.quotation_status) ? (
- <Button size="sm" variant="secondary" icon={FiCheckCircle} loading={busy} onClick={() => decideQuote(part)}>
- Decisión cliente
- </Button>
- ) : null}
- {canMarkInstalled && ["approved", "ordered"].includes(part.quotation_status) ? (
- <Button size="sm" variant="secondary" icon={FiTruck} loading={busy} onClick={() => markInstalled(part)}>
- Registrar cambio
- </Button>
- ) : null}
- {part.quotation_status === "rejected" ? (
- <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-1 text-[11px] font-semibold text-rose-700">
- <FiXCircle size={12} />
- Sin cambio por rechazo cliente
- </span>
- ) : null}
- </div>
- </div>
- ))}
- </div>
- )}
- </Card>
- );
+      {!parts.length ? (
+        <p className="py-6 text-center text-sm" style={{ color: "var(--st-text-faint)" }}>Este caso todavía no tiene repuestos registrados.</p>
+      ) : (
+        <ul className="space-y-2">
+          {parts.map((part, i) => {
+            const s = part.quotation_status;
+            const w = WARRANTY[part.warranty_status] || { label: "Garantía no definida", tone: "neutral" };
+            const actions = [
+              canRequestQuote && part.warranty_status === "out_of_warranty" && !["requested", "issued", "approved", "rejected", "ordered", "installed"].includes(s)
+                && { key: "request", label: "Solicitar cotización", Icon: FiDollarSign, run: () => onAction?.("request_commercial_quote", { spare_part_id: part.id, notes: `Solicitud de cotización para ${part.part_description}` }) },
+              canIssueQuote && s === "requested" && { key: "issue", label: "Emitir cotización", Icon: FiDollarSign },
+              canDecideQuote && s === "issued" && { key: "decide", label: "Decisión del cliente", Icon: FiCheckCircle },
+              canMarkInstalled && ["approved", "ordered"].includes(s) && { key: "install", label: "Registrar cambio", Icon: FiTool },
+            ].filter(Boolean);
+            const isOpen = open?.id === part.id;
+            return (
+              <motion.li key={part.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.04 }} className="rounded-2xl border p-3" style={{ borderColor: s === "rejected" ? "var(--st-danger)" : "var(--st-border)", background: "var(--st-surface)" }}>
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg" style={{ background: "var(--st-accent-soft)", color: "var(--st-accent)" }}><FiPackage size={16} /></span>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold" style={{ color: "var(--st-text)" }}>{part.part_description}</p>
+                      <p className="text-xs" style={{ color: "var(--st-text-muted)" }}>
+                        {part.part_code || "Sin código"} · {part.quantity} u.
+                        {part.total_price !== null && part.total_price !== undefined ? ` · ${part.pricing_currency || "USD"} ${part.total_price}` : ""}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <StatChip icon={FiShield} value={w.label} tone={w.tone} />
+                    {s === "rejected" ? <StatChip icon={FiXCircle} value="Rechazada por el cliente" tone="danger" /> : <StatChip value={STATUS[s] || s || "Registrado"} tone={s === "installed" ? "success" : "info"} />}
+                  </div>
+                </div>
+                {part.warranty_status === "out_of_warranty" && s !== "rejected" ? <Track status={s} /> : null}
+                {actions.length && !isOpen ? (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {actions.map((a) => (
+                      <Button key={a.key} size="sm" variant="secondary" leftIcon={a.Icon} loading={Boolean(busy && a.run)} onClick={a.run || (() => setOpen({ id: part.id, kind: a.key }))}>{a.label}</Button>
+                    ))}
+                  </div>
+                ) : null}
+                <AnimatePresence>
+                  {isOpen ? <PartAction key={open.kind} kind={open.kind} part={part} busy={busy} onCancel={() => setOpen(null)} onDone={done} /> : null}
+                </AnimatePresence>
+              </motion.li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
 };
 
 export default PartQuotationPanel;

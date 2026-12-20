@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import {
   FiClock,
-  FiCheck,
   FiFileText,
   FiDownload,
   FiAlertCircle,
@@ -10,22 +9,33 @@ import {
   FiEye,
   FiShield,
 } from "react-icons/fi";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion } from "framer-motion";
 import Card from "../../../../core/ui/components/Card";
+import { EmptyIllustrated, SectionCard } from "../../../../core/ui/components/PageKit";
 import Button from "../../../../core/ui/components/Button";
 import { useUI } from "../../../../core/ui/UIContext";
 import { useAuth } from "../../../../core/auth/AuthContext";
-import { STATUS_META, getTipoLabel, formatDateShort, hasJustificantes } from "../utils/solicitudesHelpers";
+import {
+  STATUS_META,
+  getTipoLabel,
+  formatDateShort,
+  formatTimeRange,
+  getVacationShiftLabel,
+  hasJustificantes,
+  hasExternalCoordinationEvidence,
+  JUSTIFICANTE_STATUS_META,
+  ESCALATION_STATUS_META,
+  PROVISIONAL_STATUS_META,
+} from "../utils/solicitudesHelpers";
 import { formatVacationDaysHours } from "../utils/vacationDisplay";
 import {
   getMisSolicitudes,
   cancelarSolicitud,
   updateRecoveryPlan,
+  resolverRegularizacion,
 } from "../../../../core/api/permisosApi";
 import UploadJustificantesModal from "../modals/UploadJustificantesModal";
-import { getActiveException } from "../../../../core/api/attendanceApi";
 import { DATA_UPDATE_SCOPES, useScopedAutoUpdate } from "../../../../core/api";
-import { formatTimeSafe } from "../../../../shared/utils/dateUtils";
 
 const normalizeRole = (value = "") => value.toLowerCase();
 
@@ -34,32 +44,6 @@ const formatDateTime = (value) => {
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return "N/A";
   return parsed.toLocaleString();
-};
-
-const formatTimeRange = (solicitud = {}) => {
-  const start = solicitud?.fecha_inicio_hora || solicitud?.start_time || null;
-  const end = solicitud?.fecha_fin_hora || solicitud?.end_time || null;
-  if (!start || !end) return null;
-  const startDate = new Date(start);
-  const endDate = new Date(end);
-  if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) return null;
-  const startLabel = startDate.toLocaleTimeString("es-EC", { hour: "2-digit", minute: "2-digit", hour12: false });
-  const endLabel = endDate.toLocaleTimeString("es-EC", { hour: "2-digit", minute: "2-digit", hour12: false });
-  return `${startLabel} - ${endLabel}`;
-};
-
-const getVacationShiftLabel = (solicitud = {}) => {
-  const start = solicitud?.start_time || solicitud?.fecha_inicio_hora || null;
-  const end = solicitud?.end_time || solicitud?.fecha_fin_hora || null;
-  if (!start || !end) return null;
-  const startDate = new Date(start);
-  const endDate = new Date(end);
-  if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) return null;
-  const startHour = startDate.getHours();
-  const endAsDecimal = endDate.getHours() + endDate.getMinutes() / 60;
-  if (startHour < 13 && endAsDecimal <= 13) return "Mañana";
-  if (startHour >= 13) return "Tarde";
-  return "Horario mixto";
 };
 
 const normalizeDateOnly = (value) => {
@@ -72,31 +56,14 @@ const normalizeDateOnly = (value) => {
   return parsed.toISOString().slice(0, 10);
 };
 
-const getTodayLocalDate = () => {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-};
 
-const canCancelByDateRule = (solicitud = {}) => {
-  const startDate = normalizeDateOnly(solicitud?.fecha_inicio || solicitud?.fecha_inicio_hora);
-  if (!startDate) return false;
-  return getTodayLocalDate() <= startDate;
-};
+
 
 const isSameEmail = (a, b) =>
   String(a || "").trim().toLowerCase() !== "" &&
   String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
 
-const APPROVED_CANCEL_FLOW_STATUSES = new Set(["approved", "aprobado"]);
-const DIRECT_CANCELABLE_STATUSES = new Set([
-  "pending",
-  "pendiente",
-  "partially_approved",
-  "pending_final",
-]);
+const NON_CANCELABLE_STATUSES = new Set(["rejected", "rechazado", "cancelled", "cancelado"]);
 
 const RECOVERY_COORDINATION_LABELS = {
   not_required: "No requiere coordinación",
@@ -114,7 +81,7 @@ const INITIAL_VISIBLE_COUNTS = {
 const getRecoveryCoordinationLabel = (solicitud = {}) => {
   const coordinationStatus = String(solicitud?.recovery_coordination_status || "not_required").toLowerCase();
   if (coordinationStatus === "finalized_by_approver" && solicitud?.charged_to_vacation) {
-    return "Sin acuerdo; cargado a vacaciones";
+    return "Sin acuerdo; cierre administrativo";
   }
   return RECOVERY_COORDINATION_LABELS[coordinationStatus] || RECOVERY_COORDINATION_LABELS.not_required;
 };
@@ -173,10 +140,12 @@ const PermisosStatusWidget = () => {
   const [cancelReason, setCancelReason] = useState("");
   const [visibleItemsBySection, setVisibleItemsBySection] = useState(INITIAL_VISIBLE_COUNTS);
   const [recoveryRows, setRecoveryRows] = useState([]);
-  const [activeException, setActiveException] = useState(null);
+  const [recoveryModalAction, setRecoveryModalAction] = useState("propose");
+  const [regularizacionModal, setRegularizacionModal] = useState({ open: false, solicitudId: null, action: null });
+  const [regularizacionReason, setRegularizacionReason] = useState("");
   const refreshPromiseRef = useRef(null);
 
-  const isTalentRole = ["talento_humano", "jefe_talento_humano", "talento-humano", "jefe_financiero", "jefe_finanzas"].includes(scope);
+  const isTalentRole = ["talento_humano", "jefe_talento_humano", "talento-humano", "gerencia_general", "gerente_general", "gerencia", "gerente", "director", "admin", "administrador"].includes(scope);
 
   const normalizeDateValue = (value) => {
     if (!value) return null;
@@ -222,27 +191,10 @@ const PermisosStatusWidget = () => {
     updated_at: normalizeDateValue(solicitud?.updated_at),
   });
 
-  const isApprovedSolicitud = (solicitud) =>
-    ["approved", "aprobado"].includes(String(solicitud?.status || "").toLowerCase());
-
   const canCoordinateRecoveryByStatus = (solicitud) =>
     ["partially_approved", "pending_final", "approved", "aprobado"].includes(
       String(solicitud?.status || "").toLowerCase()
     );
-
-  const fetchActiveException = async () => {
-    try {
-      const response = await getActiveException();
-      if (response?.ok) {
-        setActiveException(response.data || null);
-      } else {
-        setActiveException(null);
-      }
-    } catch (error) {
-      console.error("Error fetching active exception:", error);
-      setActiveException(null);
-    }
-  };
 
   const loadData = async ({ silent = false } = {}) => {
     if (refreshPromiseRef.current) return refreshPromiseRef.current;
@@ -258,9 +210,6 @@ const PermisosStatusWidget = () => {
         console.error("Error loading permisos:", error);
         if (!silent) showToast("Error al cargar solicitudes", "error");
       } finally {
-        if (!isTalentRole) {
-          await fetchActiveException();
-        }
         if (!silent) setLoading(false);
       }
     })();
@@ -324,20 +273,64 @@ const PermisosStatusWidget = () => {
     });
   };
 
-  const openRecoveryEditor = (solicitud) => {
+  const openRecoveryEditor = (solicitud, action = "propose") => {
     const currentPlan = Array.isArray(solicitud?.recovery_plan) ? solicitud.recovery_plan : [];
     setSelectedSolicitud(solicitud);
+    setRecoveryModalAction(action);
+    // log_progress always starts with a blank row to enter new execution entries
     setRecoveryRows(
-      currentPlan.length > 0
-        ? currentPlan.map((row) => ({
-          date: String(row?.date || ""),
-          start_time: normalizeTimeText(row?.start_time),
-          end_time: normalizeTimeText(row?.end_time),
-          notes: String(row?.notes || ""),
-        }))
-        : [{ date: "", start_time: "", end_time: "", notes: "" }]
+      action === "log_progress"
+        ? [{ date: "", start_time: "", end_time: "", notes: "" }]
+        : currentPlan.length > 0
+          ? currentPlan.map((row) => ({
+            date: String(row?.date || ""),
+            start_time: normalizeTimeText(row?.start_time),
+            end_time: normalizeTimeText(row?.end_time),
+            notes: String(row?.notes || ""),
+          }))
+          : [{ date: "", start_time: "", end_time: "", notes: "" }]
     );
     setShowRecoveryModal(true);
+  };
+
+  const handleCloseRecovery = async (solicitudId) => {
+    await runActionWithLoader(`close-recovery-${solicitudId}`, "Confirmando recuperación completada...", async () => {
+      try {
+        const response = await updateRecoveryPlan(solicitudId, [], "close");
+        if (response?.ok) {
+          showToast("Recuperación marcada como completada", "success");
+          await loadData();
+        }
+      } catch (error) {
+        showToast(error.response?.data?.message || "Error al cerrar la recuperación", "error");
+      }
+    });
+  };
+
+  const openRegularizacionModal = (solicitudId, action) => {
+    setRegularizacionReason("");
+    setRegularizacionModal({ open: true, solicitudId, action });
+  };
+
+  const handleConfirmRegularizacion = async () => {
+    const { solicitudId, action } = regularizacionModal;
+    if (!solicitudId || !action) return;
+    if (!regularizacionReason.trim()) {
+      showToast("Debes ingresar un motivo para continuar.", "error");
+      return;
+    }
+    await runActionWithLoader(`regularizacion-${solicitudId}`, "Procesando regularización...", async () => {
+      try {
+        const response = await resolverRegularizacion(solicitudId, action, regularizacionReason.trim());
+        if (response?.ok) {
+          showToast("Regularización procesada correctamente.", "success");
+          setRegularizacionModal({ open: false, solicitudId: null, action: null });
+          await loadData();
+        }
+      } catch (error) {
+        showToast(error.response?.data?.message || "Error al procesar la regularización", "error");
+      }
+    });
   };
 
   const handleSaveRecoveryPlan = async (action = "propose") => {
@@ -408,24 +401,10 @@ const PermisosStatusWidget = () => {
     ((userId && selectedSolicitud?.user_id && Number(userId) === Number(selectedSolicitud.user_id)) ||
       isSameEmail(userEmail, selectedSolicitud?.user_email));
 
-  const canSelectedUserApproveRecovery =
-    Boolean(selectedSolicitud) &&
-    ["pending_requester_acceptance", "pending_approver_proposal"].includes(selectedRecoveryStatus) &&
-    isSelectedRequester;
   const canSelectedRequesterCounterPropose =
     selectedRecoveryStatus === "pending_requester_acceptance" &&
     isSelectedRequester;
-  const selectedStatus = String(selectedSolicitud?.status || "").toLowerCase();
-  const selectedIsApprover =
-    Boolean(selectedSolicitud) &&
-    ((userId &&
-      selectedSolicitud?.approver_user_id &&
-      Number(userId) === Number(selectedSolicitud.approver_user_id)) ||
-      isSameEmail(userEmail, selectedSolicitud?.approver_email));
-  const selectedRequiresCancellationRequestFlow =
-    APPROVED_CANCEL_FLOW_STATUSES.has(selectedStatus) &&
-    isSelectedRequester &&
-    !selectedIsApprover;
+  const selectedRequiresCancellationRequestFlow = false;
 
   const pendientesDeJustificante = useMemo(
     () =>
@@ -444,45 +423,6 @@ const PermisosStatusWidget = () => {
       ),
     [misSolicitudes]
   );
-
-  const exceptionStatus = activeException?.status || "NONE";
-  const exceptionStepLabel =
-    {
-      ACTIVE: "En ruta",
-      ON_SITE: "En sitio",
-      RETURNING: "Regresando",
-      COMPLETED: "Completada",
-      NONE: "Sin salidas inesperadas",
-    }[exceptionStatus] || "Sin salidas inesperadas";
-
-  const exceptionTimeEntries = activeException
-    ? [
-      {
-        label: "Salida inesperada",
-        value: activeException.start_time,
-        colors: "bg-amber-50 border-amber-200 text-amber-800",
-        note: activeException.type ? activeException.type.replace(/_/g, " ").toUpperCase() : "Sin motivo",
-      },
-      {
-        label: "Llegada a destino",
-        value: activeException.arrival_time,
-        colors: "bg-orange-50 border-orange-200 text-orange-800",
-        note: exceptionStatus === "ON_SITE" ? "Llegaste" : "Pendiente",
-      },
-      {
-        label: "Salida del destino",
-        value: activeException.departure_time,
-        colors: "bg-yellow-50 border-yellow-200 text-yellow-800",
-        note: exceptionStatus === "RETURNING" ? "Regresando" : "Pendiente",
-      },
-      {
-        label: "Regreso a oficina",
-        value: activeException.return_time,
-        colors: "bg-emerald-50 border-emerald-200 text-emerald-800",
-        note: exceptionStatus === "COMPLETED" ? "Completado" : "Pendiente",
-      },
-    ]
-    : [];
 
   const tabs = useMemo(() => {
     return [
@@ -600,9 +540,6 @@ const PermisosStatusWidget = () => {
     const isRequesterOfSolicitud =
       Boolean(userId && solicitud?.user_id && Number(userId) === Number(solicitud.user_id)) ||
       isSameEmail(userEmail, solicitud?.user_email);
-    const isApproverOfSolicitud =
-      (userId && solicitud?.approver_user_id && Number(userId) === Number(solicitud.approver_user_id)) ||
-      isSameEmail(userEmail, solicitud?.approver_email);
     const normalizedStatus = String(solicitud?.status || "").toLowerCase();
 
     const canEditRecovery =
@@ -619,15 +556,11 @@ const PermisosStatusWidget = () => {
 
     const cancellationStatus = String(solicitud?.cancellation_status || "none").toLowerCase();
     const hasPendingCancellation = cancellationStatus === "pending";
-    const isApprovedCancellationFlowStatus = APPROVED_CANCEL_FLOW_STATUSES.has(normalizedStatus);
-    const isDirectCancelableStatus = DIRECT_CANCELABLE_STATUSES.has(normalizedStatus);
     const canCancelThis =
       cancellationStatus !== "pending" &&
       isRequesterOfSolicitud &&
-      (isDirectCancelableStatus ||
-        (isApprovedCancellationFlowStatus && canCancelByDateRule(solicitud)));
-    const requiresCancellationRequestFlow =
-      isApprovedCancellationFlowStatus && isRequesterOfSolicitud && !isApproverOfSolicitud;
+      !NON_CANCELABLE_STATUSES.has(normalizedStatus);
+    const requiresCancellationRequestFlow = false;
 
     const signatureSummary = solicitud.firma_avanzada_resumen || null;
     const isVacation = solicitud.tipo_solicitud === "vacaciones";
@@ -648,19 +581,23 @@ const PermisosStatusWidget = () => {
         key={solicitud.id}
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
-        className="relative rounded-xl border border-gray-200 bg-white p-4 shadow-sm hover:shadow-md transition"
+        className="relative rounded-2xl border border-slate-200 bg-white p-4 transition hover:shadow-md hover:shadow-sky-100"
       >
         <div
-          className={`absolute left-0 top-0 h-full w-1 rounded-l-xl ${
-            solicitud.status === "approved" || solicitud.status === "aprobado"
-              ? "bg-green-500"
-              : solicitud.status === "partially_approved"
-                ? "bg-blue-500"
-                : solicitud.status === "pending_final"
-                  ? "bg-purple-500"
-                  : solicitud.status === "rejected"
-                    ? "bg-red-500"
-                    : "bg-amber-400"
+          className={`absolute left-0 top-0 h-full w-1 rounded-l-2xl ${
+            solicitud.provisional_status === "pendiente_regularizacion"
+              ? "bg-rose-500"
+              : solicitud.provisional_status === "salida_provisional_autorizada"
+                ? "bg-orange-400"
+                : solicitud.status === "approved" || solicitud.status === "aprobado"
+                  ? "bg-green-500"
+                  : solicitud.status === "partially_approved"
+                    ? "bg-blue-500"
+                    : solicitud.status === "pending_final"
+                      ? "bg-purple-500"
+                      : solicitud.status === "rejected"
+                        ? "bg-red-500"
+                        : "bg-amber-400"
           }`}
         />
 
@@ -673,7 +610,7 @@ const PermisosStatusWidget = () => {
                 const Icon = meta.icon;
                 return (
                   <span
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-semibold rounded-md ${meta.color}`}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-md ${meta.color}`}
                   >
                     <Icon className="w-3 h-3" />
                     {meta.label}
@@ -681,6 +618,31 @@ const PermisosStatusWidget = () => {
                 );
               })()}
             </div>
+            {solicitud.is_urgent && (
+              <span className="mt-1 inline-flex items-center px-2 py-0.5 text-xs font-semibold rounded border bg-red-100 text-red-800 border-red-200">
+                URGENTE
+              </span>
+            )}
+            {(() => {
+              const prov = String(solicitud.provisional_status || "").toLowerCase();
+              const provMeta = PROVISIONAL_STATUS_META[prov];
+              if (!provMeta) return null;
+              return (
+                <span className={`mt-1 inline-flex items-center px-2 py-0.5 text-xs font-semibold rounded border ${provMeta.badge}`}>
+                  {provMeta.label}
+                </span>
+              );
+            })()}
+            {(() => {
+              const esc = String(solicitud.escalation_status || "").toLowerCase();
+              const escMeta = ESCALATION_STATUS_META[esc];
+              if (!escMeta) return null;
+              return (
+                <span className={`mt-1 inline-flex items-center px-2 py-0.5 text-xs font-semibold rounded border ${escMeta.badge}`}>
+                  {escMeta.label}
+                </span>
+              );
+            })()}
             <div className="flex items-center gap-3 text-xs text-gray-500">
               <span>
                 {formatDateShort(solicitud.fecha_inicio)} - {formatDateShort(solicitud.fecha_fin)}
@@ -693,7 +655,7 @@ const PermisosStatusWidget = () => {
               )}
             </div>
           </div>
-          <div className="text-right text-[10px] text-gray-400 whitespace-nowrap">
+          <div className="text-right text-xs text-slate-500 whitespace-nowrap">
             ID: #{solicitud.requester_sequence || solicitud.id}
           </div>
         </div>
@@ -716,15 +678,15 @@ const PermisosStatusWidget = () => {
                 </Button>
               )}
             </div>
-            <p className="text-[11px] text-emerald-800 mt-1">Estado: {getRecoveryCoordinationLabel(solicitud)}</p>
+            <p className="text-xs text-emerald-800 mt-1">Estado: {getRecoveryCoordinationLabel(solicitud)}</p>
             {recoveryCoordinationDeadline && (
-              <p className="text-[11px] text-emerald-800 mt-1">
+              <p className="text-xs text-emerald-800 mt-1">
                 Coordinar hasta: {formatDateShort(recoveryCoordinationDeadline)}
               </p>
             )}
             {solicitud?.charged_to_vacation && (
-              <p className="text-[11px] text-amber-800 mt-1">
-                Descuento aplicado a vacaciones: {Number(solicitud?.charged_vacation_hours || 0) || recoveryTotal || 0}h
+              <p className="text-xs text-amber-800 mt-1">
+                Registro histórico de descuento: {Number(solicitud?.charged_vacation_hours || 0) || recoveryTotal || 0}h
                 {Number(solicitud?.charged_vacation_days || 0)
                   ? ` (${formatVacationDaysHours(Number(solicitud?.charged_vacation_days || 0)).text})`
                   : ""}
@@ -733,20 +695,20 @@ const PermisosStatusWidget = () => {
             {recoveryPlan.length > 0 ? (
               <div className="mt-1 space-y-1">
                 {recoveryPlan.slice(0, 3).map((row, idx) => (
-                  <p key={`${solicitud.id}-recovery-${idx}`} className="text-[11px] text-emerald-800">
+                  <p key={`${solicitud.id}-recovery-${idx}`} className="text-xs text-emerald-800">
                     {row?.date || "N/A"} · {row?.start_time || "--:--"} - {row?.end_time || "--:--"}
                   </p>
                 ))}
                 {recoveryPlan.length > 3 && (
-                  <p className="text-[11px] text-emerald-700">+{recoveryPlan.length - 3} tramo(s) adicionales</p>
+                  <p className="text-xs text-emerald-700">+{recoveryPlan.length - 3} tramo(s) adicionales</p>
                 )}
               </div>
             ) : (
-              <p className="text-[11px] text-emerald-800 mt-1">Sin tramos definidos aún.</p>
+              <p className="text-xs text-emerald-800 mt-1">Sin tramos definidos aún.</p>
             )}
             {canApproveRecoveryProposal && (
               <div className="mt-2">
-                <p className="text-[11px] text-emerald-800 mb-2">
+                <p className="text-xs text-emerald-800 mb-2">
                   Existe una propuesta de coordinación pendiente de tu aceptación.
                 </p>
                 <Button
@@ -763,24 +725,24 @@ const PermisosStatusWidget = () => {
         )}
 
         <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg border border-gray-100 bg-gray-50 p-2.5">
-          <div className="text-[11px]">
+          <div className="text-xs">
             <p className="text-gray-500">Creado</p>
             <p className="font-medium text-gray-800">{formatDateTime(solicitud.created_at)}</p>
           </div>
-          <div className="text-[11px]">
+          <div className="text-xs">
             <p className="text-gray-500">Aprobador</p>
             <p className="font-medium text-gray-800 truncate">
               {solicitud.approver_email || solicitud.approver_role || "No asignado"}
             </p>
           </div>
           {isVacation && solicitud.periodo_vacaciones && (
-            <div className="text-[11px]">
+            <div className="text-xs">
               <p className="text-gray-500">Periodo</p>
               <p className="font-medium text-gray-800">{solicitud.periodo_vacaciones}</p>
             </div>
           )}
           {vacationShift && (
-            <div className="text-[11px]">
+            <div className="text-xs">
               <p className="text-gray-500">Jornada</p>
               <p className="font-medium text-gray-800">{vacationShift}</p>
             </div>
@@ -789,9 +751,9 @@ const PermisosStatusWidget = () => {
 
         {Array.isArray(solicitud.observaciones) && solicitud.observaciones.length > 0 && (
           <div className="mt-2 bg-rose-50 border border-rose-200 rounded-lg p-2">
-            <p className="text-[11px] font-semibold text-rose-900 mb-1">Notas de revisión:</p>
+            <p className="text-xs font-semibold text-rose-900 mb-1">Notas de revisión:</p>
             {solicitud.observaciones.map((obs, idx) => (
-              <p key={`${solicitud.id}-obs-${idx}`} className="text-[11px] text-rose-800 italic">
+              <p key={`${solicitud.id}-obs-${idx}`} className="text-xs text-rose-800 italic">
                 - {obs}
               </p>
             ))}
@@ -800,12 +762,33 @@ const PermisosStatusWidget = () => {
 
         {hasPendingCancellation && (
           <div className="mt-2 bg-amber-50 border border-amber-200 rounded-lg p-2">
-            <p className="text-[11px] font-semibold text-amber-900">Cancelación pendiente de revisión:</p>
-            <p className="text-[11px] text-amber-800 italic">
+            <p className="text-xs font-semibold text-amber-900">Cancelación pendiente de revisión:</p>
+            <p className="text-xs text-amber-800 italic">
               {solicitud.cancellation_request_reason || "Sin motivo registrado"}
             </p>
           </div>
         )}
+
+        {(() => {
+          const jStatus = String(solicitud.justificante_status || "").toLowerCase();
+          const jMeta = JUSTIFICANTE_STATUS_META[jStatus];
+          if (!jMeta || jStatus === "aceptado") return null;
+          return (
+            <div className={`mt-2 rounded-lg border p-2 ${jMeta.bg} ${jMeta.border}`}>
+              <p className={`text-xs font-semibold ${jMeta.text}`}>{jMeta.label}</p>
+              {solicitud.justificante_observations && (
+                <p className={`text-xs italic mt-1 ${jMeta.text}`}>
+                  {solicitud.justificante_observations}
+                </p>
+              )}
+              {solicitud.justificante_deadline && (
+                <p className={`text-xs mt-1 ${jMeta.text}`}>
+                  Plazo: {formatDateShort(solicitud.justificante_deadline)}
+                </p>
+              )}
+            </div>
+          );
+        })()}
 
         {hasJustificantes(solicitud) && (
           <div className="mt-2 flex flex-wrap gap-1.5">
@@ -815,10 +798,27 @@ const PermisosStatusWidget = () => {
                 href={url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 px-2 py-1 bg-blue-50 border border-blue-200 rounded text-[10px] font-medium text-blue-700 hover:bg-blue-100 transition-colors"
+                className="inline-flex items-center gap-1 px-2 py-1 bg-blue-50 border border-blue-200 rounded-lg min-h-[36px] text-xs font-medium text-blue-700 hover:bg-blue-100 transition-colors"
               >
                 <FiEye className="w-3 h-3" />
                 Justificante {idx + 1}
+              </a>
+            ))}
+          </div>
+        )}
+
+        {hasExternalCoordinationEvidence(solicitud) && (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {solicitud.external_coordination_urls.map((url, idx) => (
+              <a
+                key={`${solicitud.id}-coord-${idx}`}
+                href={url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg min-h-[36px] text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors"
+              >
+                <FiEye className="w-3 h-3" />
+                Coordinación externa {idx + 1}
               </a>
             ))}
           </div>
@@ -830,7 +830,7 @@ const PermisosStatusWidget = () => {
               href={solicitud.pdf_generado_url}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 px-2 py-1 bg-emerald-50 border border-emerald-200 rounded text-[10px] font-medium text-emerald-700 hover:bg-emerald-100 transition-colors"
+              className="inline-flex items-center gap-1 px-2 py-1 bg-emerald-50 border border-emerald-200 rounded-lg min-h-[36px] text-xs font-medium text-emerald-700 hover:bg-emerald-100 transition-colors"
             >
               <FiDownload className="w-3 h-3" />
               {isCancelledStatus ? "Descargar F.RH-10 cancelado" : "Descargar F.RH-10"}
@@ -840,11 +840,11 @@ const PermisosStatusWidget = () => {
 
         {signatureSummary && !isRejectedStatus && (
           <div className={`mt-2 rounded-lg border p-2 ${signatureStatusColor}`}>
-            <p className="text-[10px] font-semibold mb-1 flex items-center gap-1">
+            <p className="text-xs font-semibold mb-1 flex items-center gap-1">
               <FiShield className="w-3 h-3" />
               FamSign workflow ({signatureSummary.estado || "pendiente"})
             </p>
-            <div className="grid grid-cols-2 gap-2 text-[9px]">
+            <div className="grid grid-cols-2 gap-2 text-xs">
               <div>
                 <p className="text-gray-500">Mi firma</p>
                 <p className="font-medium">
@@ -865,90 +865,135 @@ const PermisosStatusWidget = () => {
           </div>
         )}
 
-        <div className="mt-3 flex gap-2">
-          {canCancelThis && (
-            <Button
-              variant="secondary"
-              onClick={() => {
-                setSelectedSolicitud(solicitud);
-                setCancelReason("");
-                setShowCancelModal(true);
-              }}
-              className="flex-1 text-[10px] py-1.5 text-rose-600 border-rose-100 hover:bg-rose-50"
-            >
-              {requiresCancellationRequestFlow ? "Solicitar cancelacion" : "Cancelar solicitud"}
-            </Button>
-          )}
-        </div>
+        {(() => {
+          const provStatus = String(solicitud.provisional_status || "").toLowerCase();
+          const showRegularizacionActions =
+            isTalentRole && provStatus === "pendiente_regularizacion";
+          if (!showRegularizacionActions) return null;
+          const provMeta = PROVISIONAL_STATUS_META.pendiente_regularizacion;
+          return (
+            <div className={`mt-2 rounded-lg border p-2.5 ${provMeta.bg} ${provMeta.border}`}>
+              <p className={`text-xs font-semibold mb-2 ${provMeta.text}`}>
+                Ausencia urgente no procedente — requiere acción de regularización
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="flex-1 min-h-[40px] text-xs border-rose-300 text-rose-800 hover:bg-rose-100"
+                  onClick={() => openRegularizacionModal(solicitud.id, "rechazar_formalmente")}
+                  disabled={!!actionLoading}
+                >
+                  Rechazar formalmente
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="flex-1 min-h-[40px] text-xs border-emerald-300 text-emerald-800 hover:bg-emerald-100"
+                  onClick={() => openRegularizacionModal(solicitud.id, "aceptar_excepcion")}
+                  disabled={!!actionLoading}
+                >
+                  Aceptar por excepción
+                </Button>
+              </div>
+            </div>
+          );
+        })()}
+
+        {(() => {
+          const jStatus = String(solicitud.justificante_status || "").toLowerCase();
+          const showResubmit = jStatus === "observado" && isRequesterOfSolicitud;
+          const showLogProgress =
+            Boolean(solicitud.es_recuperable) &&
+            coordinationStatus === "execution_in_progress" &&
+            isRequesterOfSolicitud;
+          const showCloseRecovery =
+            Boolean(solicitud.es_recuperable) &&
+            coordinationStatus === "pending_verification" &&
+            isRequesterOfSolicitud;
+          const hasAnyAction = canCancelThis || showResubmit || showLogProgress || showCloseRecovery;
+          if (!hasAnyAction) return null;
+          return (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {showResubmit && (
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    setSelectedSolicitud(solicitud);
+                    setShowUploadModal(true);
+                  }}
+                  className="flex-1 min-h-[40px] text-xs bg-amber-600 hover:bg-amber-700"
+                >
+                  Resubmitir justificante
+                </Button>
+              )}
+              {showLogProgress && (
+                <Button
+                  variant="secondary"
+                  onClick={() => openRecoveryEditor(solicitud, "log_progress")}
+                  className="flex-1 min-h-[40px] text-xs"
+                >
+                  Registrar progreso
+                </Button>
+              )}
+              {showCloseRecovery && (
+                <Button
+                  variant="primary"
+                  onClick={() => handleCloseRecovery(solicitud.id)}
+                  disabled={!!actionLoading}
+                  className="flex-1 min-h-[40px] text-xs bg-emerald-600 hover:bg-emerald-700"
+                >
+                  Confirmar recuperación
+                </Button>
+              )}
+              {canCancelThis && (
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setSelectedSolicitud(solicitud);
+                    setCancelReason("");
+                    setShowCancelModal(true);
+                  }}
+                  className="flex-1 min-h-[40px] text-xs text-rose-600 border-rose-100 hover:bg-rose-50"
+                >
+                  {requiresCancellationRequestFlow ? "Solicitar cancelacion" : "Cancelar solicitud"}
+                </Button>
+              )}
+            </div>
+          );
+        })()}
       </motion.div>
     );
   };
 
   return (
+    <>
     <div className="space-y-4">
-      {/* Widget de Salida Inesperada */}
-      {!isTalentRole && (
-        <Card className="p-4 border-amber-100 bg-gradient-to-br from-amber-50/50 to-white">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h3 className="text-sm font-bold text-gray-900">Gestión de Salidas Inesperadas</h3>
-              <p className="text-xs text-gray-500 mt-0.5">Control de excepciones de asistencia en tiempo real</p>
-            </div>
-            <div className={`px-2.5 py-1 rounded-full text-[10px] font-bold border ${
-              activeException ? "bg-amber-100 border-amber-200 text-amber-800 animate-pulse" : "bg-gray-100 border-gray-200 text-gray-500"
-            }`}>
-              {exceptionStepLabel.toUpperCase()}
-            </div>
-          </div>
-
-          {activeException ? (
-            <div className="space-y-3">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {exceptionTimeEntries.map((entry, idx) => (
-                  <div key={`exc-time-${idx}`} className={`p-2 rounded-lg border ${entry.colors} transition-all`}>
-                    <p className="text-[10px] font-semibold opacity-80 mb-1 uppercase tracking-wider">{entry.label}</p>
-                    <p className="text-xs font-bold font-mono">
-                      {entry.value ? formatTimeSafe(entry.value) : "--:--"}
-                    </p>
-                    <p className="text-[9px] mt-1 font-medium italic opacity-70">{entry.note}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <div className="py-4 text-center border-2 border-dashed border-gray-100 rounded-xl bg-gray-50/30">
-              <FiClock className="w-8 h-8 text-gray-200 mx-auto mb-2" />
-              <p className="text-xs text-gray-400 font-medium">No tienes salidas inesperadas activas en este momento</p>
-            </div>
-          )}
-        </Card>
-      )}
-
       {/* Widget de Carga de Justificantes */}
       {pendientesDeJustificante.length > 0 && (
-        <Card className="p-4 border-blue-100 bg-gradient-to-br from-blue-50/50 to-white">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-sm font-bold text-blue-900 flex items-center gap-2">
-              <FiUpload className="w-4 h-4" />
-              Justificantes pendientes ({pendientesDeJustificante.length})
-            </h3>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <SectionCard
+          index={1}
+          icon={FiUpload}
+          tone="bg-amber-50 text-amber-600"
+          title={`Te toca subir justificantes (${pendientesDeJustificante.length})`}
+          subtitle="Sube el documento de cada permiso para que pueda cerrarse"
+        >
+          <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">
             {pendientesDeJustificante.slice(0, getVisibleCountForSection("upload_docs")).map((sol) => (
-              <div key={`upload-card-${sol.id}`} className="bg-white rounded-lg border border-blue-100 p-3 shadow-sm">
+              <div key={`upload-card-${sol.id}`} className="rounded-2xl border border-slate-200 bg-white p-3">
                 <div className="flex justify-between items-start mb-2">
-                  <span className="text-[10px] font-bold text-gray-500">ID #{sol.requester_sequence || sol.id}</span>
-                  <span className="text-[10px] font-medium text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded">
+                  <span className="text-xs font-bold text-gray-500">ID #{sol.requester_sequence || sol.id}</span>
+                  <span className="text-xs font-medium text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded">
                     {getTipoLabel(sol)}
                   </span>
                 </div>
-                <p className="text-[11px] text-gray-600 mb-2">
+                <p className="text-xs text-gray-600 mb-2">
                   {formatDateShort(sol.fecha_inicio)} - {formatDateShort(sol.fecha_fin)}
                 </p>
                 <Button
                   size="sm"
                   variant="primary"
-                  className="w-full text-xs py-1 bg-blue-600 hover:bg-blue-700"
+                  className="min-h-[40px] w-full text-sm"
                   onClick={() => {
                     setSelectedSolicitud(sol);
                     setShowUploadModal(true);
@@ -959,42 +1004,43 @@ const PermisosStatusWidget = () => {
               </div>
             ))}
           </div>
-          {renderListControls("upload_docs", pendientesDeJustificante.length)}
-        </Card>
+          <div className="px-4 pb-4">{renderListControls("upload_docs", pendientesDeJustificante.length)}</div>
+        </SectionCard>
       )}
 
       {/* Listado Principal de Mis Solicitudes */}
-      <Card className="overflow-hidden border-gray-200">
-        <div className="border-b border-gray-100 bg-gray-50/50 px-4 py-3 flex items-center justify-between">
-          <h3 className="text-sm font-bold text-gray-900 flex items-center gap-2">
-            <FiFileText className="w-4 h-4 text-gray-400" />
-            Mis solicitudes de permisos y vacaciones
-          </h3>
-          <span className="text-[11px] font-semibold text-gray-500 bg-gray-200/50 px-2 py-0.5 rounded-full">
-            {misSolicitudes.length} total
-          </span>
-        </div>
+      <SectionCard
+        index={2}
+        icon={FiFileText}
+        tone="bg-indigo-50 text-indigo-600"
+        title="Mis permisos y vacaciones"
+        subtitle="El estado de cada solicitud y lo que falta para cerrarla"
+        actions={<span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600">{misSolicitudes.length} en total</span>}
+      >
 
         <div className="p-4">
           {loading ? (
-            <div className="py-12 flex justify-center">
-              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600" />
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true">
+              {[0, 1, 2].map((i) => <div key={i} className="h-40 animate-pulse rounded-2xl bg-slate-100" />)}
             </div>
           ) : misSolicitudes.length === 0 ? (
-            <div className="py-12 text-center bg-gray-50/30 rounded-xl border border-dashed border-gray-100">
-              <FiClock className="w-12 h-12 text-gray-200 mx-auto mb-3" />
-              <p className="text-sm text-gray-400 font-medium">Aún no has registrado ninguna solicitud</p>
-            </div>
+            <EmptyIllustrated
+              icon={FiClock}
+              accents={[FiFileText]}
+              tone="sky"
+              title="Aún no has pedido permisos ni vacaciones"
+              description="Cuando registres una solicitud, aquí verás su estado y lo que falta."
+            />
           ) : (
             <>
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {misSolicitudes.slice(0, getVisibleCountForSection("mine")).map(renderSolicitudCard)}
               </div>
               {renderListControls("mine", misSolicitudes.length)}
             </>
           )}
         </div>
-      </Card>
+      </SectionCard>
 
       {/* Modales */}
       <UploadJustificantesModal
@@ -1062,10 +1108,15 @@ const PermisosStatusWidget = () => {
               <div className="p-2 bg-emerald-50 rounded-lg">
                 <FiClock className="w-6 h-6" />
               </div>
-              <h3 className="text-lg font-bold">Plan de recuperación</h3>
+              <h3 className="text-lg font-bold">
+                {recoveryModalAction === "log_progress" ? "Registrar progreso de recuperación" : "Plan de recuperación"}
+              </h3>
             </div>
             <p className="text-sm text-gray-600 mb-4">
-              Coordinación de tramos para cubrir <span className="font-bold text-emerald-700">{requestedRecoveryHours}h</span> pendientes.
+              {recoveryModalAction === "log_progress"
+                ? <>Ingresa las horas ya ejecutadas. Total a recuperar: <span className="font-bold text-emerald-700">{requestedRecoveryHours}h</span>.</>
+                : <>Coordinación de tramos para cubrir <span className="font-bold text-emerald-700">{requestedRecoveryHours}h</span> pendientes.</>
+              }
             </p>
 
             <div className="mt-4 space-y-3 max-h-[40vh] overflow-auto pr-1">
@@ -1073,8 +1124,8 @@ const PermisosStatusWidget = () => {
                 const computedHours = computeRecoveryHours(row.start_time, row.end_time);
                 return (
                   <div key={`rec-row-${idx}`} className="grid grid-cols-12 gap-2 items-end p-3 bg-gray-50 rounded-xl border border-gray-100">
-                    <div className="col-span-4">
-                      <label className="text-[10px] font-bold text-gray-500 uppercase ml-1">Fecha</label>
+                    <div className="col-span-12 sm:col-span-4">
+                      <label className="text-xs font-bold text-gray-500 uppercase ml-1">Fecha</label>
                       <input
                         type="date"
                         value={row.date || ""}
@@ -1082,8 +1133,8 @@ const PermisosStatusWidget = () => {
                         className="w-full border-gray-200 rounded-lg text-sm"
                       />
                     </div>
-                    <div className="col-span-3">
-                      <label className="text-[10px] font-bold text-gray-500 uppercase ml-1">Inicio</label>
+                    <div className="col-span-6 sm:col-span-3">
+                      <label className="text-xs font-bold text-gray-500 uppercase ml-1">Inicio</label>
                       <input
                         type="time"
                         value={row.start_time || ""}
@@ -1091,8 +1142,8 @@ const PermisosStatusWidget = () => {
                         className="w-full border-gray-200 rounded-lg text-sm"
                       />
                     </div>
-                    <div className="col-span-3">
-                      <label className="text-[10px] font-bold text-gray-500 uppercase ml-1">Fin</label>
+                    <div className="col-span-6 sm:col-span-3">
+                      <label className="text-xs font-bold text-gray-500 uppercase ml-1">Fin</label>
                       <input
                         type="time"
                         value={row.end_time || ""}
@@ -1100,8 +1151,8 @@ const PermisosStatusWidget = () => {
                         className="w-full border-gray-200 rounded-lg text-sm"
                       />
                     </div>
-                    <div className="col-span-2 flex flex-col items-center">
-                      <span className="text-[10px] font-bold text-gray-500 uppercase">Horas</span>
+                    <div className="col-span-12 flex items-center justify-between sm:col-span-2 sm:flex-col">
+                      <span className="text-xs font-bold text-gray-500 uppercase">Horas</span>
                       <span className="text-sm font-bold text-emerald-600 py-1.5">{computedHours || "-"}</span>
                     </div>
                     <div className="col-span-12 mt-2">
@@ -1110,13 +1161,13 @@ const PermisosStatusWidget = () => {
                         placeholder="Notas adicionales..."
                         value={row.notes || ""}
                         onChange={(e) => setRecoveryRows(prev => prev.map((it, i) => i === idx ? { ...it, notes: e.target.value } : it))}
-                        className="w-full border-gray-100 rounded-lg text-[11px] bg-white"
+                        className="w-full border-gray-100 rounded-lg text-xs bg-white"
                       />
                     </div>
                     <div className="col-span-12 mt-2 flex justify-end">
                       <button
                         onClick={() => setRecoveryRows(prev => prev.filter((_, i) => i !== idx))}
-                        className="text-[10px] font-bold text-rose-500 hover:text-rose-700 uppercase tracking-wider"
+                        className="text-xs font-bold text-rose-500 hover:text-rose-700 uppercase tracking-wider"
                       >
                         Eliminar tramo
                       </button>
@@ -1156,14 +1207,24 @@ const PermisosStatusWidget = () => {
               >
                 Cancelar
               </Button>
-              {canSelectedRequesterCounterPropose && (
+              {recoveryModalAction === "log_progress" && (
+                <Button
+                  variant="primary"
+                  onClick={() => handleSaveRecoveryPlan("log_progress")}
+                  disabled={actionLoading === `recovery-${selectedSolicitud?.id}`}
+                  className="flex-1 bg-blue-600 hover:bg-blue-700 rounded-xl"
+                >
+                  Guardar progreso
+                </Button>
+              )}
+              {isSelectedRequester && recoveryModalAction !== "log_progress" && (
                 <Button
                   variant="primary"
                   onClick={() => handleSaveRecoveryPlan("propose")}
                   disabled={actionLoading === `recovery-${selectedSolicitud?.id}`}
                   className="flex-1 bg-emerald-600 hover:bg-emerald-700 rounded-xl"
                 >
-                  Enviar propuesta
+                  {canSelectedRequesterCounterPropose ? "Enviar contrapropuesta" : "Enviar propuesta"}
                 </Button>
               )}
             </div>
@@ -1171,6 +1232,52 @@ const PermisosStatusWidget = () => {
         </div>
       )}
     </div>
+
+    {/* Modal de razón para regularización urgente */}
+    {regularizacionModal.open && (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+        <div className="w-full max-w-md rounded-xl bg-white shadow-xl p-5">
+          <h3 className="text-sm font-semibold text-gray-900 mb-1">
+            {regularizacionModal.action === "rechazar_formalmente"
+              ? "Rechazar formalmente la ausencia urgente"
+              : "Aceptar ausencia urgente por excepción"}
+          </h3>
+          <p className="text-xs text-gray-500 mb-3">
+            {regularizacionModal.action === "rechazar_formalmente"
+              ? "Esta acción cierra la solicitud como rechazada. Indica el motivo formal del rechazo."
+              : "Esta acción acepta la ausencia por excepción y la envía a aprobación final. Indica el motivo de la excepción."}
+          </p>
+          <textarea
+            className="w-full rounded-lg border border-gray-200 text-xs p-2.5 resize-none focus:outline-none focus:ring-2 focus:ring-indigo-400"
+            rows={3}
+            placeholder="Motivo obligatorio..."
+            value={regularizacionReason}
+            onChange={(e) => setRegularizacionReason(e.target.value)}
+          />
+          <div className="mt-3 flex gap-2 justify-end">
+            <Button
+              size="sm"
+              variant="secondary"
+              className="text-xs"
+              onClick={() => setRegularizacionModal({ open: false, solicitudId: null, action: null })}
+              disabled={!!actionLoading}
+            >
+              Cancelar
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              className={`text-xs ${regularizacionModal.action === "rechazar_formalmente" ? "bg-rose-600 hover:bg-rose-700" : "bg-emerald-600 hover:bg-emerald-700"}`}
+              onClick={handleConfirmRegularizacion}
+              disabled={!!actionLoading || !regularizacionReason.trim()}
+            >
+              {actionLoading ? "Procesando..." : "Confirmar"}
+            </Button>
+          </div>
+        </div>
+      </div>
+    )}
+    </>
   );
 };
 

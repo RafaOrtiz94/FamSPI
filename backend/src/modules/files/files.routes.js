@@ -24,10 +24,11 @@ router.post(
 );
 
 // Listar adjuntos por solicitud
+// jefe_financiero: decide el credito F.VE-02 y necesita ver los documentos del cliente.
 router.get(
   "/by-request/:requestId",
   verifyToken,
-  requireRole(["tecnico", "comercial", "gerencia"]),
+  requireRole(["tecnico", "comercial", "gerencia", "jefe_financiero"]),
   ctrl.listByRequest
 );
 

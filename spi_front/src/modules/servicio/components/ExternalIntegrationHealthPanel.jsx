@@ -1,139 +1,73 @@
 import React from "react";
-import { FiActivity, FiAlertTriangle, FiCheckCircle, FiRefreshCw, FiSlash } from "react-icons/fi";
-import Button from "../../../core/ui/components/Button";
+import { motion } from "framer-motion";
+import { FiActivity, FiAlertTriangle, FiCheckCircle, FiFileText, FiInbox, FiSlash, FiToggleLeft, FiToggleRight, FiXCircle } from "react-icons/fi";
+import { TONE_STYLE } from "../workspace/activityModel";
 
+// "Sin contrato" no es una falla del sistema: es un proveedor pendiente de firma comercial (estado esperado).
+// Se muestra neutro, distinto del error de configuración, que sí es una falla.
 const statusMeta = (status) => {
-  const normalized = String(status || "").toLowerCase();
-  if (normalized === "healthy_mock" || normalized === "stub_ready") {
-    return {
-      label: normalized === "healthy_mock" ? "Operativo (mock)" : "Stub listo",
-      icon: FiCheckCircle,
-      className: "border-emerald-200 bg-emerald-50 text-emerald-700",
-    };
-  }
-  if (normalized === "disabled") {
-    return {
-      label: "Deshabilitado",
-      icon: FiSlash,
-      className: "border-slate-200 bg-slate-50 text-slate-600",
-    };
-  }
-  if (normalized === "blocked_contract") {
-    return {
-      label: "Bloqueado por contrato",
-      icon: FiAlertTriangle,
-      className: "border-amber-200 bg-amber-50 text-amber-700",
-    };
-  }
-  if (normalized === "degraded") {
-    return {
-      label: "Configuración incompleta",
-      icon: FiAlertTriangle,
-      className: "border-rose-200 bg-rose-50 text-rose-700",
-    };
-  }
-  return {
-    label: "Sin estado",
-    icon: FiActivity,
-    className: "border-slate-200 bg-slate-50 text-slate-600",
-  };
+  const value = String(status || "").toLowerCase();
+  if (value === "healthy_mock") return { label: "Operativo (simulado)", Icon: FiCheckCircle, tone: "success", live: true };
+  if (value === "stub_ready") return { label: "Listo para conectar", Icon: FiCheckCircle, tone: "success", live: true };
+  if (value === "disabled") return { label: "Deshabilitado", Icon: FiSlash, tone: "neutral" };
+  if (value === "blocked_contract") return { label: "Pendiente de firma comercial", Icon: FiFileText, tone: "neutral" };
+  if (value === "degraded") return { label: "Error de configuración", Icon: FiAlertTriangle, tone: "danger", live: true };
+  return { label: "Sin estado", Icon: FiActivity, tone: "neutral" };
 };
+const TITLES = { navify: "Navify", online_support: "Online Support", rexis: "REXIS", goapp: "GoApp" };
 
-const titleMap = {
-  navify: "Navify",
-  online_support: "Online Support",
-  rexis: "REXIS",
-  goapp: "GoApp",
-};
+const Chip = ({ icon: Icon, children, tone = "neutral" }) => (
+  <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: TONE_STYLE[tone].soft, color: TONE_STYLE[tone].color }}>
+    <Icon size={11} /> {children}
+  </span>
+);
 
-const ExternalIntegrationHealthPanel = ({
-  providers = [],
-  loading = false,
-  onRefresh = null,
-}) => {
-  const safeProviders = Array.isArray(providers) ? providers : [];
+/** Estado de cada integración externa: activación, contrato, cola y datos faltantes. */
+const ExternalIntegrationHealthPanel = ({ providers = [] }) => {
+  const list = Array.isArray(providers) ? providers : [];
+  if (!list.length) return <p className="py-6 text-center text-sm" style={{ color: "var(--st-text-faint)" }}>No hay información de salud disponible.</p>;
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-base font-semibold text-slate-900">Salud de Integraciones</h2>
-          <p className="text-xs text-slate-500">
-            Estado de feature flag, contrato y cola por proveedor externo.
-          </p>
-        </div>
-        {onRefresh ? (
-          <Button
-            variant="secondary"
-            size="sm"
-            icon={FiRefreshCw}
-            onClick={onRefresh}
-            loading={loading}
+    <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+      {list.map((provider, i) => {
+        const meta = statusMeta(provider?.status);
+        const tone = TONE_STYLE[meta.tone];
+        const missingConfig = Array.isArray(provider?.missing_config) ? provider.missing_config : [];
+        const missingContract = Array.isArray(provider?.missing_contract_data) ? provider.missing_contract_data : [];
+        return (
+          <motion.article
+            key={provider?.provider || i}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: i * 0.06 }}
+            className="rounded-[var(--st-radius-md)] border p-4"
+            style={{ borderColor: meta.tone === "danger" ? "var(--st-danger)" : "var(--st-border)", background: "var(--st-surface)" }}
           >
-            Recargar salud
-          </Button>
-        ) : null}
-      </div>
-
-      <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
-        {safeProviders.map((provider) => {
-          const meta = statusMeta(provider?.status);
-          const StatusIcon = meta.icon;
-          const missingConfig = Array.isArray(provider?.missing_config) ? provider.missing_config : [];
-          const missingContractData = Array.isArray(provider?.missing_contract_data)
-            ? provider.missing_contract_data
-            : [];
-
-          return (
-            <article
-              key={provider?.provider || Math.random()}
-              className="rounded-xl border border-slate-200 bg-slate-50 p-3"
-            >
-              <div className="flex items-center justify-between gap-2">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-3">
+                <span className="relative flex h-10 w-10 items-center justify-center rounded-xl" style={{ background: tone.soft, color: tone.color }}>
+                  <meta.Icon size={18} />
+                  {meta.live ? (
+                    <motion.span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full" style={{ background: tone.color }} animate={{ opacity: [1, 0.25, 1] }} transition={{ duration: 1.6, repeat: Infinity }} />
+                  ) : null}
+                </span>
                 <div>
-                  <p className="text-sm font-semibold text-slate-900">
-                    {titleMap[provider?.provider] || provider?.provider || "Proveedor"}
-                  </p>
-                  <p className="text-xs text-slate-500">
-                    Pendientes cola: {provider?.pending_jobs || 0} · Fallidos: {provider?.failed_jobs || 0}
-                  </p>
+                  <p className="text-sm font-semibold" style={{ color: "var(--st-text)" }}>{TITLES[provider?.provider] || provider?.provider || "Proveedor"}</p>
+                  <p className="text-xs" style={{ color: tone.color }}>{meta.label}</p>
                 </div>
-                <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-1 text-xs font-medium ${meta.className}`}>
-                  <StatusIcon size={13} />
-                  {meta.label}
-                </span>
               </div>
-
-              <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
-                <span className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-slate-600">
-                  Feature flag: {provider?.enabled ? "ON" : "OFF"}
-                </span>
-                <span className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-slate-600">
-                  Contrato: {provider?.contract_approved ? "Aprobado" : "Pendiente"}
-                </span>
-              </div>
-
-              {missingConfig.length > 0 ? (
-                <p className="mt-2 text-xs text-rose-700">
-                  Config faltante: {missingConfig.join(", ")}
-                </p>
-              ) : null}
-
-              {missingContractData.length > 0 ? (
-                <p className="mt-2 text-xs text-amber-700">
-                  Datos externos faltantes: {missingContractData.join(" · ")}
-                </p>
-              ) : null}
-            </article>
-          );
-        })}
-
-        {safeProviders.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4 text-sm text-slate-500">
-            No hay información de salud disponible.
-          </p>
-        ) : null}
-      </div>
-    </section>
+            </div>
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              <Chip icon={provider?.enabled ? FiToggleRight : FiToggleLeft} tone={provider?.enabled ? "success" : "neutral"}>{provider?.enabled ? "Activado" : "Desactivado"}</Chip>
+              <Chip icon={FiFileText} tone={provider?.contract_approved ? "success" : "neutral"}>{provider?.contract_approved ? "Contrato aprobado" : "Contrato pendiente"}</Chip>
+              <Chip icon={FiInbox} tone={(provider?.pending_jobs || 0) ? "info" : "neutral"}>{provider?.pending_jobs || 0} en cola</Chip>
+              <Chip icon={FiXCircle} tone={(provider?.failed_jobs || 0) ? "danger" : "neutral"}>{provider?.failed_jobs || 0} fallidos</Chip>
+            </div>
+            {missingConfig.length ? <p className="mt-2 text-xs" style={{ color: "var(--st-danger)" }}>Falta configurar: {missingConfig.join(", ")}</p> : null}
+            {missingContract.length ? <p className="mt-2 text-xs leading-relaxed" style={{ color: "var(--st-text-muted)" }}>Datos del proveedor pendientes: {missingContract.join(" · ")}</p> : null}
+          </motion.article>
+        );
+      })}
+    </div>
   );
 };
 

@@ -1,0 +1,6 @@
+# Solo afecta a ripgrep/búsquedas (no a git): copias y respaldos que inflan los resultados.
+.codex-deploy-*/
+**/backups/
+.playwright-mcp/
+docs/validation/
+*.sql.gz

@@ -47,6 +47,8 @@ const trackFst07WorkflowDocument = async ({
   result = null,
   followUpDate = null,
   isReinspection = false,
+  // Conforme pero sin el documento firmado por el cliente: la inspeccion aun no queda cerrada.
+  clientSignaturePending = false,
   clientName = null,
   equipmentName = null,
   user = null,
@@ -62,6 +64,12 @@ const trackFst07WorkflowDocument = async ({
 
     const stageKey = "fst07_recorded";
     const normalizedResult = String(result || "").trim().toLowerCase() || null;
+    const compliantClosed = normalizedResult === "compliant" && !clientSignaturePending;
+    const siteStatus = compliantClosed
+      ? "ready_for_installation"
+      : normalizedResult === "compliant"
+        ? "pending_client_signature"
+        : "non_compliant_reinspection_pending";
     const docMetadata = {
       document_origin: "fst07_site_inspection",
       result: normalizedResult,
@@ -140,7 +148,7 @@ const trackFst07WorkflowDocument = async ({
         .catch((error) => logger.warn({ error }, "No se pudo resolver integridad de F.ST-07 en workflow"));
     }
 
-    const workflowGlobalStatus = normalizedResult === "compliant" ? "in_progress" : "blocked";
+    const workflowGlobalStatus = compliantClosed ? "in_progress" : "blocked";
     await upsertWorkflow({
       sourceType: normalizedSourceType,
       sourceId: normalizedSourceId,
@@ -151,7 +159,7 @@ const trackFst07WorkflowDocument = async ({
       globalStatus: workflowGlobalStatus,
       currentStage: stageKey,
       metadata: {
-        inspection_site_status: normalizedResult === "compliant" ? "ready_for_installation" : "non_compliant_reinspection_pending",
+        inspection_site_status: siteStatus,
         inspection_site_follow_up_date: followUpDate || null,
         inspection_site_reinspection: Boolean(isReinspection),
         last_document_code: "F.ST-07",
@@ -164,7 +172,11 @@ const trackFst07WorkflowDocument = async ({
       sourceType: normalizedSourceType,
       sourceId: normalizedSourceId,
       procedureCode: "ST-01-01",
-      eventType: normalizedResult === "compliant" ? "site_inspection_completed" : "site_inspection_requires_reinspection",
+      eventType: compliantClosed
+        ? "site_inspection_completed"
+        : normalizedResult === "compliant"
+          ? "site_inspection_pending_client_signature"
+          : "site_inspection_requires_reinspection",
       stageKey,
       actor: user,
       payload: {

@@ -100,7 +100,7 @@ const SolicitudesGrid = ({
 
  if (!items.length) {
  return (
- <div className="py-10 text-center text-gray-500 dark:text-gray-400">
+ <div className="py-10 text-center text-gray-500">
  {emptyMessage}
  </div>
  );
@@ -109,21 +109,21 @@ const SolicitudesGrid = ({
  return (
  <div className="space-y-6">
  <div className="flex items-center justify-between">
- <p className="text-sm font-semibold text-gray-600 dark:text-gray-300">
+ <p className="text-sm font-semibold text-gray-600">
  Página {page + 1} de {totalPages}
  </p>
  {totalPages > 1 && (
  <div className="flex items-center gap-2">
  <button
  onClick={prevPage}
- className="rounded-full border border-gray-300 p-2 text-gray-600 transition hover:bg-gray-100 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-800"
+ className="rounded-full border border-gray-300 p-2 text-gray-600 transition hover:bg-gray-100"
  aria-label="Anterior"
  >
  ‹
  </button>
  <button
  onClick={nextPage}
- className="rounded-full border border-gray-300 p-2 text-gray-600 transition hover:bg-gray-100 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-800"
+ className="rounded-full border border-gray-300 p-2 text-gray-600 transition hover:bg-gray-100"
  aria-label="Siguiente"
  >
  ›
@@ -169,14 +169,14 @@ const SolicitudesGrid = ({
  <div
  key={s.id}
  onClick={() => onView?.(s)}
- className="group relative flex min-h-[220px] cursor-pointer flex-col justify-between rounded-3xl border border-blue-50 bg-gradient-to-br from-blue-50 to-white px-5 py-4 text-sm shadow-lg transition duration-200 hover:-translate-y-0.5 hover:shadow-xl dark:border-blue-900/40 dark:bg-slate-900/70 overflow-hidden"
+ className="group relative flex min-h-[220px] cursor-pointer flex-col justify-between rounded-3xl border border-blue-50 bg-gradient-to-br from-blue-50 to-white px-5 py-4 text-sm shadow-lg transition duration-200 hover:-translate-y-0.5 hover:shadow-xl overflow-hidden"
  >
  <div className="flex items-start justify-between gap-3">
  <div>
- <p className="text-[11px] font-semibold uppercase tracking-[0.3em] text-blue-500">
+ <p className="text-xs font-semibold uppercase tracking-[0.3em] text-blue-500">
  REG #{s.id}
  </p>
- <h3 className="text-xl font-semibold text-gray-900 dark:text-white line-clamp-1">
+ <h3 className="text-xl font-semibold text-gray-900 line-clamp-1">
  {requester}
  </h3>
  </div>
@@ -185,27 +185,27 @@ const SolicitudesGrid = ({
  </span>
  </div>
 
- <div className="grid gap-3 text-gray-600 dark:text-gray-300 text-sm mt-4 md:grid-cols-2">
+ <div className="grid gap-3 text-gray-600 text-sm mt-4 md:grid-cols-2">
  <div>
  <p className="text-xs uppercase tracking-wide text-gray-500">RUC / Cédula</p>
- <p className="font-semibold text-gray-900 dark:text-white break-words">{s.ruc_cedula || "No disponible"}</p>
+ <p className="font-semibold text-gray-900 break-words">{s.ruc_cedula || "No disponible"}</p>
  </div>
  <div>
  <p className="text-xs uppercase tracking-wide text-gray-500">Solicitante</p>
- <p className="font-semibold text-gray-900 dark:text-white break-words">{s.created_by || "Sin responsable"}</p>
+ <p className="font-semibold text-gray-900 break-words">{s.created_by || "Sin responsable"}</p>
  </div>
  <div>
  <p className="text-xs uppercase tracking-wide text-gray-500">Creada</p>
- <p className="font-semibold text-gray-900 dark:text-white text-sm">{createdAt}</p>
+ <p className="font-semibold text-gray-900 text-sm">{createdAt}</p>
  </div>
  <div>
  <p className="text-xs uppercase tracking-wide text-gray-500">Estado</p>
- <p className="font-semibold text-gray-900 dark:text-white">{label}</p>
+ <p className="font-semibold text-gray-900">{label}</p>
  </div>
  </div>
 
- <div className="mt-4 flex flex-wrap items-center justify-between border-t border-blue-100 pt-3 text-xs text-blue-600 dark:border-blue-900">
- <span className="text-[11px] font-semibold uppercase tracking-widest text-blue-500/80">
+ <div className="mt-4 flex flex-wrap items-center justify-between border-t border-blue-100 pt-3 text-xs text-blue-600">
+ <span className="text-xs font-semibold uppercase tracking-widest text-blue-500/80">
  Solicitud de cliente
  </span>
  <button
@@ -214,7 +214,7 @@ const SolicitudesGrid = ({
  e.stopPropagation();
  onView?.(s);
  }}
- className="rounded-full border border-blue-200 bg-white/60 px-3 py-1 font-semibold transition hover:border-blue-300 dark:border-blue-700 dark:bg-blue-900/40"
+ className="rounded-full border border-blue-200 bg-white/60 px-3 py-1 font-semibold transition hover:border-blue-300"
  >
  Ver solicitud
  </button>
@@ -228,14 +228,14 @@ const SolicitudesGrid = ({
  <div
  key={s.id}
  onClick={() => onView?.(s)}
- className="group relative flex min-h-[220px] cursor-pointer flex-col justify-between rounded-2xl border border-gray-200 bg-gradient-to-br from-white to-gray-50 p-5 text-sm shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-lg dark:border-gray-700 dark:bg-gray-900/40"
+ className="group relative flex min-h-[220px] cursor-pointer flex-col justify-between rounded-2xl border border-gray-200 bg-gradient-to-br from-white to-gray-50 p-5 text-sm shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-lg"
  >
  <div className="flex items-start justify-between gap-4">
  <div className="space-y-1">
- <p className="text-[11px] font-semibold uppercase tracking-[0.3em] text-gray-500">
+ <p className="text-xs font-semibold uppercase tracking-[0.3em] text-gray-500">
  Solicitud #{s.id}
  </p>
- <p className="text-lg font-semibold text-gray-900 dark:text-white line-clamp-1">
+ <p className="text-lg font-semibold text-gray-900 line-clamp-1">
  {requester}
  </p>
  <p className="text-xs text-gray-500">
@@ -247,39 +247,39 @@ const SolicitudesGrid = ({
  </span>
  </div>
 
- <div className="mt-5 grid gap-3 text-gray-700 dark:text-gray-200">
+ <div className="mt-5 grid gap-3 text-gray-700">
  <div className="flex items-center justify-between text-xs uppercase tracking-wide text-gray-500">
  <span>Solicitante</span>
- <span className="text-sm font-semibold text-gray-900 dark:text-white">{requester}</span>
+ <span className="text-sm font-semibold text-gray-900">{requester}</span>
  </div>
  <div className="flex items-center justify-between text-xs uppercase tracking-wide text-gray-500">
  <span>Estado actual</span>
- <span className="text-sm font-semibold text-gray-900 dark:text-white">{label}</span>
+ <span className="text-sm font-semibold text-gray-900">{label}</span>
  </div>
  <div className="flex items-center justify-between text-xs uppercase tracking-wide text-gray-500">
  <span>Creada</span>
- <span className="text-sm font-semibold text-gray-900 dark:text-white">{createdAt}</span>
+ <span className="text-sm font-semibold text-gray-900">{createdAt}</span>
  </div>
  </div>
 
- <div className="mt-4 flex flex-col gap-4 border-t border-gray-200 pt-4 text-sm text-gray-700 dark:text-gray-200 md:flex-row md:items-center md:justify-between">
+ <div className="mt-4 flex flex-col gap-4 border-t border-gray-200 pt-4 text-sm text-gray-700 md:flex-row md:items-center md:justify-between">
  <div className="flex items-center gap-2">
  <FiCpu className="text-blue-500" />
  <div>
  <p className="text-xs uppercase tracking-wide text-gray-500">Equipo principal</p>
- <p className="text-sm font-semibold text-gray-900 dark:text-white line-clamp-1">{mainEquipment}</p>
+ <p className="text-sm font-semibold text-gray-900 line-clamp-1">{mainEquipment}</p>
  </div>
  </div>
  <div className="flex items-center gap-2">
  <FiUser className="text-gray-600" />
  <div>
  <p className="text-xs uppercase tracking-wide text-gray-500">Asignado a</p>
- <p className="text-sm font-semibold text-gray-900 dark:text-white line-clamp-1">{assignedTo}</p>
+ <p className="text-sm font-semibold text-gray-900 line-clamp-1">{assignedTo}</p>
  </div>
  </div>
  </div>
 
- <div className="mt-3 border-t border-gray-100 pt-3 text-xs text-blue-600 dark:border-gray-700">
+ <div className="mt-3 border-t border-gray-100 pt-3 text-xs text-blue-600">
  <button
  type="button"
  onClick={(e) => {
@@ -299,7 +299,7 @@ const SolicitudesGrid = ({
  <div
  key={s.id}
  onClick={() => onView?.(s)}
- className="group relative flex min-h-[200px] cursor-pointer flex-col gap-4 rounded-2xl border border-gray-100 bg-white p-5 text-sm shadow-sm transition duration-200 hover:-translate-y-1 hover:shadow-lg dark:border-gray-800 dark:bg-gray-900 overflow-hidden"
+ className="group relative flex min-h-[200px] cursor-pointer flex-col gap-4 rounded-2xl border border-gray-100 bg-white p-5 text-sm shadow-sm transition duration-200 hover:-translate-y-1 hover:shadow-lg overflow-hidden"
  >
  <span
  className={`absolute right-4 top-4 h-2.5 w-2.5 rounded-full shadow-sm ${dot}`}
@@ -308,10 +308,10 @@ const SolicitudesGrid = ({
 
  <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
  <div>
- <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+ <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
  #{s.id} · {s.type_title || "Solicitud"}
  </p>
- <p className="text-lg font-semibold text-gray-900 dark:text-white line-clamp-1">
+ <p className="text-lg font-semibold text-gray-900 line-clamp-1">
  {requester}
  </p>
  </div>
@@ -322,31 +322,31 @@ const SolicitudesGrid = ({
  </span>
  </div>
 
- <div className="grid gap-3 text-gray-600 dark:text-gray-300 sm:grid-cols-2">
+ <div className="grid gap-3 text-gray-600 sm:grid-cols-2">
  <div className="flex items-center gap-3">
- <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 dark:bg-blue-900/30 dark:text-blue-300">
+ <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-blue-50 text-blue-600">
  <FiActivity />
  </div>
  <div>
- <p className="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">Detalle</p>
- <p className="text-sm font-semibold text-gray-900 dark:text-white line-clamp-1">{mainEquipment}</p>
+ <p className="text-xs uppercase tracking-wide text-gray-500">Detalle</p>
+ <p className="text-sm font-semibold text-gray-900 line-clamp-1">{mainEquipment}</p>
  </div>
  </div>
  <div className="flex items-center gap-3">
- <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gray-50 text-gray-600 dark:bg-gray-900/40 dark:text-gray-200">
+ <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gray-50 text-gray-600">
  <FiUser />
  </div>
  <div>
- <p className="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">Asignado a</p>
- <p className="text-sm font-semibold text-gray-900 dark:text-white line-clamp-1 break-words">{assignedTo}</p>
+ <p className="text-xs uppercase tracking-wide text-gray-500">Asignado a</p>
+ <p className="text-sm font-semibold text-gray-900 line-clamp-1 break-words">{assignedTo}</p>
  </div>
  </div>
  </div>
 
- <div className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-100 pt-3 text-xs text-gray-500 dark:border-gray-700 dark:text-gray-400">
+ <div className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-100 pt-3 text-xs text-gray-500">
  <div className="flex items-center gap-2">
  <FiClock className="text-blue-500" />
- <span className="font-semibold text-gray-700 dark:text-gray-200">{createdAt}</span>
+ <span className="font-semibold text-gray-700">{createdAt}</span>
  </div>
  <button
  type="button"
@@ -354,7 +354,7 @@ const SolicitudesGrid = ({
  e.stopPropagation();
  onView?.(s);
  }}
- className="flex items-center gap-1 rounded-full border border-gray-200 px-3 py-1 text-xs font-semibold text-gray-700 transition hover:border-gray-300 hover:text-gray-900 dark:border-gray-700 dark:text-gray-200 dark:hover:border-gray-500"
+ className="flex items-center gap-1 rounded-full border border-gray-200 px-3 py-1 text-xs font-semibold text-gray-700 transition hover:border-gray-300 hover:text-gray-900"
  aria-label="Ver detalle"
  >
  <FiInfo /> Más info
@@ -372,8 +372,8 @@ const SolicitudesGrid = ({
  key={idx}
  onClick={() => setPage(idx)}
  className={`h-2 w-8 rounded-full transition ${idx === page
- ? "bg-primary"
- : "bg-gray-300 dark:bg-gray-700 hover:bg-gray-400 dark:hover:bg-gray-600"
+ ? "bg-blue-600"
+ : "bg-gray-300 hover:bg-gray-400"
  }`}
  aria-label={`Ir a la página ${idx + 1}`}
  />

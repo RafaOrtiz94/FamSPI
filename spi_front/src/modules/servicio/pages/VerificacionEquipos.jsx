@@ -1,8 +1,6 @@
 import React from "react";
-import VerificacionStepper from "../components/VerificacionStepper";
+import FieldFormPage from "../workspace/FieldFormPage";
 
-const VerificacionEquipos = () => {
-  return <VerificacionStepper />;
-};
+const VerificacionEquiposPage = () => <FieldFormPage formKey="verificacion" />;
 
-export default VerificacionEquipos;
+export default VerificacionEquiposPage;

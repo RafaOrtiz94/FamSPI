@@ -1,107 +1,70 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { FiClock, FiRefreshCw } from "react-icons/fi";
-import Button from "../../../core/ui/components/Button";
-import Card from "../../../core/ui/components/Card";
-import { getWorkflowRegistry, getWorkflowTimeline } from "../../../core/api/servicioApi";
-import { formatDateTimeEs, getStatusBadgeClass, toStatusLabel } from "../../../core/utils/workflowUi";
+import React, { useEffect, useState } from "react";
+import { motion } from "framer-motion";
+import { FiActivity, FiAlertTriangle, FiFileText, FiRefreshCw, FiUser } from "react-icons/fi";
+import { getWorkflowTimeline } from "../../../core/api/servicioApi";
+import { toStatusLabel } from "../../../core/utils/workflowUi";
+import { formatDateTime } from "../workspace/forms/FormKit";
 
-const getStatusColor = (status) => {
- return getStatusBadgeClass(status, {
-  success: ["completed", "done", "closed"],
-  warning: ["blocked", "in_progress", "pending", "review"],
-  error: ["cancelled", "error", "failed"],
- });
+const EVENT_META = {
+  document_generated: { label: "Documento generado", Icon: FiFileText, color: "var(--st-success)" },
+  workflow_upserted: { label: "Flujo actualizado", Icon: FiActivity, color: "var(--st-accent)" },
+  template_incompatibility_detected: { label: "Plantilla incompatible", Icon: FiAlertTriangle, color: "var(--st-warning)" },
 };
 
-const getEventLabel = (eventType) => {
- const value = String(eventType || "").toLowerCase();
- if (value === "document_generated") return "Documento generado";
- if (value === "workflow_upserted") return "Workflow actualizado";
- if (value === "template_incompatibility_detected") return "Incompatibilidad de plantilla";
- return toStatusLabel(value, "Evento");
-};
-
+/** Historial del flujo: línea vertical con los últimos eventos. */
 const WorkflowTimeline = ({ sourceType, sourceId, procedureCode = "ST-01-01" }) => {
- const [workflow, setWorkflow] = useState(null);
- const [timeline, setTimeline] = useState([]);
- const [loading, setLoading] = useState(false);
- const [error, setError] = useState("");
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
 
- const loadData = async () => {
- if (!sourceType || !sourceId) return;
- setLoading(true);
- setError("");
- try {
- const [workflowRow, timelineRows] = await Promise.all([
- getWorkflowRegistry({ source_type: sourceType, source_id: sourceId, procedure_code: procedureCode }),
- getWorkflowTimeline({ source_type: sourceType, source_id: sourceId, procedure_code: procedureCode, limit: 50 }),
- ]);
- setWorkflow(workflowRow || null);
- setTimeline(Array.isArray(timelineRows) ? timelineRows : []);
- } catch (err) {
- setError(err?.message || "No se pudo cargar el timeline del workflow");
- } finally {
- setLoading(false);
- }
- };
+  const load = async () => {
+    if (!sourceType || !sourceId) return;
+    setLoading(true);
+    setError("");
+    try {
+      const data = await getWorkflowTimeline({ source_type: sourceType, source_id: sourceId, procedure_code: procedureCode, limit: 50 });
+      setRows(Array.isArray(data) ? data.slice(0, 10) : []);
+    } catch (err) {
+      setError(err?.message || "No se pudo cargar el historial");
+    } finally {
+      setLoading(false);
+    }
+  };
 
- useEffect(() => {
- loadData();
- // eslint-disable-next-line react-hooks/exhaustive-deps
- }, [sourceType, sourceId, procedureCode]);
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sourceType, sourceId, procedureCode]);
 
- const topEvents = useMemo(() => timeline.slice(0, 8), [timeline]);
-
- return (
- <Card className="rounded-xl border border-slate-200 bg-white p-3 shadow-none">
- <div className="flex items-center justify-between gap-2">
- <div>
- <p className="text-xs uppercase tracking-wide text-slate-500">Timeline del workflow</p>
- <h4 className="text-sm font-semibold text-slate-900">{procedureCode}</h4>
- </div>
- <Button size="sm" variant="secondary" icon={FiRefreshCw} onClick={loadData} loading={loading}>
- Recargar
- </Button>
- </div>
-
- <div className="mt-2 flex flex-wrap gap-2">
- <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-700">
- Etapa: {workflow?.current_stage || "N/D"}
- </span>
- <span className={`rounded-full px-2 py-0.5 text-xs ${getStatusColor(workflow?.global_status)}`}>
- Estado: {toStatusLabel(workflow?.global_status, "N/D")}
- </span>
- {workflow?.request_id ? (
- <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-700">
- Request #{workflow.request_id}
- </span>
- ) : null}
- </div>
-
- {error ? (
- <p className="mt-2 text-xs text-rose-700">{error}</p>
- ) : topEvents.length === 0 ? (
- <p className="mt-2 text-xs text-slate-500">No hay eventos de timeline para este workflow.</p>
- ) : (
- <div className="mt-3 space-y-2">
- {topEvents.map((event) => (
- <div key={event.id} className="rounded-lg border border-slate-200 px-2 py-2">
- <div className="flex items-center justify-between gap-2">
- <p className="text-xs font-medium text-slate-900">{getEventLabel(event.event_type)}</p>
- <span className="inline-flex items-center gap-1 text-xs text-slate-500">
- <FiClock size={12} />
- {formatDateTimeEs(event.event_at, "N/D")}
- </span>
- </div>
- <p className="mt-1 text-xs text-slate-600">
- Etapa: {event.stage_key || "N/D"} · Actor: {event.actor_email || "sistema"}
- </p>
- </div>
- ))}
- </div>
- )}
- </Card>
- );
+  if (error) return <p className="text-xs" style={{ color: "var(--st-danger)" }}>{error}</p>;
+  if (!rows.length) {
+    return <p className="py-4 text-center text-sm" style={{ color: "var(--st-text-faint)" }}>{loading ? "Cargando historial…" : "Todavía no hay movimientos en este flujo."}</p>;
+  }
+  return (
+    <div>
+      <ol className="relative ml-3 space-y-3 border-l pl-5" style={{ borderColor: "var(--st-border)" }}>
+        {rows.map((row, i) => {
+          const meta = EVENT_META[String(row.event_type || "").toLowerCase()] || { label: toStatusLabel(row.event_type, "Evento"), Icon: FiActivity, color: "var(--st-text-muted)" };
+          return (
+            <motion.li key={row.id || i} initial={{ opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: i * 0.04 }} className="relative">
+              <span className="absolute -left-[33px] flex h-6 w-6 items-center justify-center rounded-full" style={{ background: "var(--st-surface)", border: `2px solid ${meta.color}`, color: meta.color }}>
+                <meta.Icon size={11} />
+              </span>
+              <p className="text-sm font-semibold" style={{ color: "var(--st-text)" }}>{meta.label}</p>
+              <p className="flex flex-wrap items-center gap-x-2 text-xs" style={{ color: "var(--st-text-muted)" }}>
+                <span>{formatDateTime(row.event_at)}</span>
+                {row.stage_key ? <span>· {toStatusLabel(row.stage_key)}</span> : null}
+                <span className="inline-flex items-center gap-1">· <FiUser size={11} /> {row.actor_email || "sistema"}</span>
+              </p>
+            </motion.li>
+          );
+        })}
+      </ol>
+      <button type="button" onClick={load} className="mt-3 inline-flex items-center gap-1 text-xs font-semibold" style={{ color: "var(--st-accent)" }}>
+        <FiRefreshCw size={12} className={loading ? "animate-spin" : ""} /> Recargar
+      </button>
+    </div>
+  );
 };
 
 export default WorkflowTimeline;

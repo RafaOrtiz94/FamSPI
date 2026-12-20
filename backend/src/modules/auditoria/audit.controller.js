@@ -23,6 +23,7 @@ exports.listAudits = asyncHandler(async (req, res) => {
     action,
     date_from,
     date_to,
+    only_changes,
     request_id,
     mantenimiento_id,
     inventario_id,
@@ -38,6 +39,7 @@ exports.listAudits = asyncHandler(async (req, res) => {
     action,
     date_from,
     date_to,
+    only_changes,
     request_id,
     mantenimiento_id,
     inventario_id,
@@ -66,6 +68,11 @@ exports.listAudits = asyncHandler(async (req, res) => {
 // 🔹 Obtener detalle de un registro de auditoría
 // GET /api/auditoria/:id
 // ============================================================
+exports.getSummary = asyncHandler(async (req, res) => {
+  const data = await svc.getSummary({ days: req.query?.days });
+  res.json({ ok: true, data });
+});
+
 exports.getDetail = asyncHandler(async (req, res) => {
   const { id } = req.params;
 

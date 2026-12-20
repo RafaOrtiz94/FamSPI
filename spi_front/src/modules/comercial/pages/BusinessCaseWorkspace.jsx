@@ -1,6 +1,8 @@
-import React, { useCallback, useState, useEffect, useRef } from "react";
-import { useParams } from "react-router-dom";
-import { FiAlertTriangle } from "react-icons/fi";
+import React, { useCallback, useState, useEffect, useMemo, useRef } from "react";
+import api from "../../../core/api";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { FiAlertTriangle, FiArrowLeft, FiBriefcase, FiRefreshCw } from "react-icons/fi";
+import { EmptyIllustrated, HeroButton } from "../../../core/ui/components/PageKit";
 import {
  getBusinessCase,
  getUIGuidance,
@@ -16,13 +18,20 @@ import { getApiErrorMessage } from "../../../core/utils/apiErrors";
 import CaseHeader from "../components/workspace/CaseHeader";
 import WorkspaceContent from "../components/workspace/WorkspaceContent";
 import UIGuidancePanel from "../components/workspace/UIGuidancePanel";
+import BusinessCaseToolsFab from "../components/workspace/BusinessCaseToolsFab";
+import ProcessNotesFab from "../../../core/ui/components/ProcessNotesFab";
 import BusinessCasePicker from "../components/BusinessCasePicker";
 import ErrorBoundary from "../../../core/ui/components/ErrorBoundary";
 import { BusinessCaseWorkspaceProviders } from "../components/workspace/BusinessCaseWorkspaceContext";
 import Modal from "../../../core/ui/components/Modal";
 import Button from "../../../core/ui/components/Button";
-import { resolveRoleSectionConfig } from "../components/workspace/roleSectionConfig";
+import { getVisibleSections } from "../components/workspace/roleSectionConfig";
+import { SECTION_LABELS, getSectionLabel } from "../../../core/utils/businessCaseSections";
 
+// BC-21: Orden canónico de secciones — incluye investment_values para roles que las ven
+// "Resumen" (consumption_export) va al final: no tiene estado propio (es
+// solo lectura, no un formulario a completar), asi que debe quedar despues
+// de todo lo demas en vez de intercalado entre secciones editables.
 const WORKSPACE_SECTION_ORDER = [
  "general",
  "lab",
@@ -31,45 +40,121 @@ const WORKSPACE_SECTION_ORDER = [
  "lis",
  "determinations",
  "investments",
- "consumption_export",
- "dispatch_workspace",
+ "investment_values",
+ "pricing_lab",
  "feasibility",
+ // offer_workspace faltaba aqui (ver skill bc-workspace-tabs): si aparece en
+ // el tab pero no en esta lista, se rompe el auto-avance ("siguiente
+ // seccion") y la reapertura de esa seccion para los roles que si la tienen
+ // habilitada (comercial, jefe_comercial, acp_comercial).
+ "offer_workspace",
+ "dispatch_workspace",
+ "consumption_export",
 ];
 const LEGACY_DEV_SECTIONS = new Set(["prices", "calculations", "rentability"]);
-const SECTION_LABELS = {
- general: "Datos Generales",
- lab: "Entorno Laboratorio",
- requirement: "Condiciones del BC",
- equipment: "Equipamiento",
- lis: "Integracion LIS",
- determinations: "Determinaciones",
- investments: "Inversiones",
- consumption_export: "Sincronizacion",
- dispatch_workspace: "Cantidades Maximas",
- feasibility: "Factibilidad",
+
+// Un BC puede crear o estar vinculado a un expediente de compras publico o
+// privado. Las notas pertenecen al proceso operativo comun, sin copiar ni
+// mezclar cadenas.
+// compras. En ese caso las notas pertenecen al proceso operativo comun: se
+// usa la misma entidad que el Workspace de Compras, sin copiar ni mezclar
+// cadenas de notas. Se conservan las notas propias de BC cuando no existe un
+// enlace publico verificable.
+const resolveProcessNotesScope = (businessCase, businessCaseId) => {
+ const metadata = businessCase?.modern_bc_metadata || {};
+ const workspace = metadata.purchase_workspace || {};
+ const workspaceType = String(workspace.type || "").trim().toLowerCase();
+ const preflowType = String(metadata.preflow_process_type || "").trim().toLowerCase();
+ const linkedPublicPurchaseId =
+  (["public", "public_purchase"].includes(workspaceType) && workspace.purchase_id) ||
+  (preflowType === "public_purchase" && metadata.preflow_process_id) ||
+  null;
+ const linkedPrivatePurchaseId =
+  (["private", "private_purchase", "private_comodato"].includes(workspaceType) && workspace.purchase_id) ||
+  (["private_purchase", "private_comodato", "comodato_privado"].includes(preflowType) && metadata.preflow_process_id) ||
+  metadata.private_purchase_id ||
+  null;
+
+ if (linkedPublicPurchaseId) {
+  return {
+   entityType: "public_purchase",
+   entityId: linkedPublicPurchaseId,
+   title: "Notas del proceso de compra",
+  };
+ }
+
+ if (linkedPrivatePurchaseId) {
+  return {
+   entityType: "private_purchase",
+   entityId: linkedPrivatePurchaseId,
+   title: "Notas del proceso de compra",
+  };
+ }
+
+ return {
+  entityType: "business_case",
+  entityId: businessCaseId,
+  title: "Notas del Business Case",
+ };
 };
 
-const getVisibleSectionsByRole = (role = "") => {
- const config = resolveRoleSectionConfig(String(role || "").toLowerCase());
- if (config?.visible === "all") return WORKSPACE_SECTION_ORDER;
- if (Array.isArray(config?.visible) && config.visible.length) {
- return config.visible.filter((section) => WORKSPACE_SECTION_ORDER.includes(section));
- }
- return WORKSPACE_SECTION_ORDER;
+// BC-21: Usa la función exportada del config para obtener secciones visibles por rol
+// permissions (ui-guidance): actingRole suma las secciones de backoffice_comercial cuando la persona
+// lo tiene como rol adicional en un BC privado; la oferta se muestra si el backend deja verla.
+const getVisibleSectionsByRole = (role = "", hasAssignedInvestmentQuotation = false, permissions = null) => {
+ if (hasAssignedInvestmentQuotation) return ["investment_values"];
+ const normalizedRole = String(role || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+ const extraSections = new Set([
+  ...(permissions?.actingRole ? getVisibleSections(permissions.actingRole, WORKSPACE_SECTION_ORDER) : []),
+  ...(permissions?.canViewOfferWorkspace ? ["offer_workspace"] : []),
+ ]);
+ const ownSections = new Set(getVisibleSections(role, WORKSPACE_SECTION_ORDER));
+ const visible = WORKSPACE_SECTION_ORDER.filter((section) => ownSections.has(section) || extraSections.has(section));
+ return ["jefe_ti", "jefe_de_ti"].includes(normalizedRole)
+  ? visible
+  : visible.filter((section) => section !== "pricing_lab");
 };
+
+const normalizeWorkspaceSection = (sectionId = "") => (
+ sectionId === "investment_values_op" || sectionId === "investment_values_fin"
+  ? "investment_values"
+  : sectionId
+);
 
 const getNextSectionId = (currentSection, role = "") => {
  const visible = getVisibleSectionsByRole(role);
- const currentIndex = visible.indexOf(currentSection);
+ const currentIndex = visible.indexOf(normalizeWorkspaceSection(currentSection));
  if (currentIndex < 0) return null;
  if (currentIndex >= visible.length - 1) return null;
  return visible[currentIndex + 1] || null;
 };
 
+// BC-21: Roles que ven inversiones después de determinaciones
+// (ampliado con analista_comercial, asesor_comercial, jefe_ti)
+const ROLE_FORCE_INVESTMENTS_AFTER_DETERMINATIONS = new Set([
+ "comercial",
+ "asesor_comercial",
+ "analista_comercial",
+ "acp_comercial",
+ "backoffice",
+ "backoffice_comercial",
+ "jefe_ti",
+]);
+
 const BusinessCaseWorkspace = () => {
  const { id: bcId } = useParams();
+ const navigate = useNavigate();
  const { showToast } = useUI();
- const [selectedSection, setSelectedSection] = useState("general");
+ // ?section=<id> (enlaces de notificaciones) abre el workspace en esa seccion; si el rol no la
+ // ve, la carga del workspace cae a la primera seccion visible.
+ const [searchParams] = useSearchParams();
+ const linkedSection = searchParams.get("section");
+ const [selectedSection, setSelectedSection] = useState(linkedSection || "general");
+ useEffect(() => {
+  if (linkedSection) setSelectedSection(normalizeWorkspaceSection(linkedSection));
+ }, [linkedSection]);
+ const [autoEditSection, setAutoEditSection] = useState(null);
+ const autoEditInitialized = useRef(false);
  const [businessCase, setBusinessCase] = useState(null);
  const [uiGuidance, setUiGuidance] = useState(null);
  const [loading, setLoading] = useState(true);
@@ -91,12 +176,17 @@ const BusinessCaseWorkspace = () => {
  sections: [],
  submitting: false,
  });
- const workspaceShellClass = "min-h-screen bg-gray-50 px-4 py-4 sm:px-6 sm:py-5 lg:px-8 lg:py-6";
- const workspaceContainerClass = "mx-auto w-full max-w-[1440px] space-y-5 lg:space-y-6";
+ // El layout general ya da el margen lateral: aqui solo ancho y separacion (skill diseno-ui-spi).
+ const workspaceShellClass = "pb-24";
+ const workspaceContainerClass = "mx-auto flex w-full max-w-[1440px] flex-col gap-4";
 
  // Autosave manager ref
  const autosaveManagerRef = useRef(null);
  const confirmResolverRef = useRef(null);
+ const processNotesScope = useMemo(
+  () => resolveProcessNotesScope(businessCase, bcId),
+  [businessCase, bcId],
+ );
 
  const handleSectionSelect = (sectionId) => {
  if (LEGACY_DEV_SECTIONS.has(sectionId)) {
@@ -119,7 +209,7 @@ const BusinessCaseWorkspace = () => {
  }, [bcId]);
 
  const requestSectionConfirm = useCallback((section) => {
- const sectionLabel = String(section || "seccion").replace(/_/g, " ");
+ const sectionLabel = getSectionLabel(section);
  setConfirmState({ open: true, sectionLabel });
  return new Promise((resolve) => {
  confirmResolverRef.current = resolve;
@@ -140,6 +230,11 @@ const BusinessCaseWorkspace = () => {
 
  const startedAt = Date.now();
  try {
+ console.log("[BC_AUDIT][FE][WORKSPACE_SAVE_START]", {
+ bcId,
+ options,
+ selectedSection,
+ });
  let sectionCompleted = false;
  const shouldMarkComplete = options?.markComplete !== false;
  if (bcId && options?.section && shouldMarkComplete) {
@@ -154,9 +249,26 @@ const BusinessCaseWorkspace = () => {
  const normalizedUIGuidance = await refreshWorkspaceState();
  if (sectionCompleted && options?.section) {
  const userRole = normalizedUIGuidance?.permissions?.userRole || "comercial";
- const nextSection = getNextSectionId(options.section, userRole);
+ const hasAssignedInvestmentQuotation = Boolean(normalizedUIGuidance?.permissions?.canEditAssignedInvestmentValues);
+ const visible = getVisibleSectionsByRole(userRole, hasAssignedInvestmentQuotation, normalizedUIGuidance?.permissions);
+ let nextSection = getNextSectionId(options.section, userRole);
+ if (
+ options.section === "determinations" &&
+ ROLE_FORCE_INVESTMENTS_AFTER_DETERMINATIONS.has(String(userRole || "").toLowerCase()) &&
+ visible.includes("investments")
+ ) {
+ nextSection = "investments";
+ }
+ console.log("[BC_AUDIT][FE][WORKSPACE_SECTION_COMPLETE]", {
+ bcId,
+ section: options.section,
+ userRole,
+ visible,
+ nextSection,
+ });
  if (nextSection) {
  setSelectedSection(nextSection);
+ setAutoEditSection(nextSection);
  }
  }
  showToast("Seccion guardada y datos actualizados", "success");
@@ -176,6 +288,7 @@ const BusinessCaseWorkspace = () => {
  success: false,
  });
  }
+ // eslint-disable-next-line react-hooks/exhaustive-deps
  }, [bcId, refreshWorkspaceState, requestSectionConfirm, showToast, uiGuidance]);
 
  // Initialize autosave manager and fetch data on mount and when bcId changes
@@ -203,13 +316,28 @@ const BusinessCaseWorkspace = () => {
  // Normalize UI guidance response
  const normalizedUIGuidance = normalizeUIGuidanceResponse(uiGuidanceData);
  const userRole = normalizedUIGuidance?.permissions?.userRole || "comercial";
- const visibleSections = getVisibleSectionsByRole(userRole);
- if (!visibleSections.includes(selectedSection)) {
+ // BC cerrado no factible: solo el Resumen queda accesible, ninguna otra
+ // seccion (edicion no tiene sentido sobre un caso ya descartado).
+ const isClosedNoFactible = normalizedUIGuidance?.workflowState?.currentStage === "cerrado_no_factible";
+ const hasAssignedInvestmentQuotation = Boolean(normalizedUIGuidance?.permissions?.canEditAssignedInvestmentValues);
+ const visibleSections = isClosedNoFactible ? ["consumption_export"] : getVisibleSectionsByRole(userRole, hasAssignedInvestmentQuotation, normalizedUIGuidance?.permissions);
+ const normalizedSelectedSection = normalizeWorkspaceSection(selectedSection);
+ if (normalizedSelectedSection !== selectedSection && visibleSections.includes(normalizedSelectedSection)) {
+ setSelectedSection(normalizedSelectedSection);
+ } else if (!visibleSections.includes(normalizedSelectedSection)) {
  setSelectedSection(visibleSections[0] || "general");
  }
 
  setBusinessCase(businessCaseData);
  setUiGuidance(normalizedUIGuidance);
+
+ if (!autoEditInitialized.current) {
+ autoEditInitialized.current = true;
+ const sectionDetails = normalizedUIGuidance?.sectionOwnership?.completionSummary?.sectionDetails || {};
+ const firstIncomplete = visibleSections.find((s) => !sectionDetails[s]?.completed);
+ setAutoEditSection(firstIncomplete || null);
+ }
+
  recordBusinessCaseTelemetry({
  section: "workspace",
  type: "initial_load_success",
@@ -229,6 +357,7 @@ const BusinessCaseWorkspace = () => {
  } finally {
  setLoading(false);
  }
+ // eslint-disable-next-line react-hooks/exhaustive-deps
  }, [bcId, showToast]);
 
  useEffect(() => {
@@ -243,12 +372,34 @@ const BusinessCaseWorkspace = () => {
  };
  }, [fetchWorkspaceData]);
 
+ // Cambios sin guardar: se marca al escribir/cambiar cualquier campo y se
+ // limpia con el primer guardado exitoso (POST/PUT/PATCH/DELETE a business-case).
+ const hasUnsavedChangesRef = useRef(false);
  useEffect(() => {
- const preflow = uiGuidance?.preflow;
- const shouldWarn = Boolean(preflow?.isActive && !preflow?.readyToStartProcess && !preflow?.processCreated);
- if (!shouldWarn) return undefined;
+ const markDirty = (event) => {
+ const field = event.target?.closest?.("input, textarea, select, [contenteditable]");
+ // Buscadores/filtros no son datos del BC.
+ if (field && field.type !== "search" && !/^buscar/i.test(field.placeholder || "")) hasUnsavedChangesRef.current = true;
+ };
+ document.addEventListener("input", markDirty, true);
+ document.addEventListener("change", markDirty, true);
+ const interceptorId = api.interceptors.response.use((response) => {
+ const method = String(response?.config?.method || "").toLowerCase();
+ if (method !== "get" && String(response?.config?.url || "").includes("business-case")) {
+ hasUnsavedChangesRef.current = false;
+ }
+ return response;
+ });
+ return () => {
+ document.removeEventListener("input", markDirty, true);
+ document.removeEventListener("change", markDirty, true);
+ api.interceptors.response.eject(interceptorId);
+ };
+ }, []);
 
+ useEffect(() => {
  const handler = (event) => {
+ if (!hasUnsavedChangesRef.current) return undefined;
  event.preventDefault();
  event.returnValue = "";
  return "";
@@ -256,7 +407,7 @@ const BusinessCaseWorkspace = () => {
 
  window.addEventListener("beforeunload", handler);
  return () => window.removeEventListener("beforeunload", handler);
- }, [uiGuidance?.preflow]);
+ }, []);
 
  const handleRefresh = async () => {
  if (!bcId) return;
@@ -270,18 +421,31 @@ const BusinessCaseWorkspace = () => {
  }
  };
 
- const visibleSections = getVisibleSectionsByRole(uiGuidance?.permissions?.userRole || "comercial");
+ const visibleSections = getVisibleSectionsByRole(
+  uiGuidance?.permissions?.userRole || "comercial",
+  Boolean(uiGuidance?.permissions?.canEditAssignedInvestmentValues),
+  uiGuidance?.permissions,
+ );
  const pendingReopenRequest = uiGuidance?.preflow?.extensionRequest || null;
+ const isTechnicalReviewExpired = Boolean(
+  uiGuidance?.preflow?.isActive &&
+  String(uiGuidance?.preflow?.activePhase || "").toLowerCase() === "review" &&
+  String(uiGuidance?.preflow?.activeRole || "").toLowerCase() === "jefe_servicio" &&
+  uiGuidance?.preflow?.isExpired,
+ );
+ const reopenSectionOptions = isTechnicalReviewExpired ? ["determinations"] : visibleSections;
 
  const openReopenRequestModal = useCallback(() => {
- const defaultSections = visibleSections.includes(selectedSection) ? [selectedSection] : [];
+ const defaultSections = isTechnicalReviewExpired
+  ? ["determinations"]
+  : (visibleSections.includes(selectedSection) ? [selectedSection] : []);
  setReopenRequestState({
  open: true,
  reason: "",
  sections: defaultSections,
  submitting: false,
  });
- }, [selectedSection, visibleSections]);
+ }, [isTechnicalReviewExpired, selectedSection, visibleSections]);
 
  const closeReopenRequestModal = useCallback(() => {
  setReopenRequestState({ open: false, reason: "", sections: [], submitting: false });
@@ -290,12 +454,12 @@ const BusinessCaseWorkspace = () => {
  const openReopenDecisionModal = useCallback(() => {
  setReopenDecisionState({
  open: true,
- additionalHours: "",
+ additionalHours: isTechnicalReviewExpired ? "24" : "",
  notes: "",
  sections: Array.isArray(pendingReopenRequest?.sections) ? pendingReopenRequest.sections : [],
  submitting: false,
  });
- }, [pendingReopenRequest?.sections]);
+ }, [isTechnicalReviewExpired, pendingReopenRequest?.sections]);
 
  const closeReopenDecisionModal = useCallback(() => {
  setReopenDecisionState({ open: false, additionalHours: "", notes: "", sections: [], submitting: false });
@@ -341,8 +505,10 @@ const BusinessCaseWorkspace = () => {
  setReopenDecisionState((prev) => ({ ...prev, submitting: true }));
  try {
  await resolveBusinessCasePreflowReopen(bcId, {
- approved,
- additional_hours: approved ? reopenDecisionState.additionalHours : 0,
+  approved,
+  additional_hours: approved
+   ? (isTechnicalReviewExpired ? 24 : reopenDecisionState.additionalHours)
+   : 0,
  notes: reopenDecisionState.notes,
  sections: reopenDecisionState.sections,
  });
@@ -353,95 +519,49 @@ const BusinessCaseWorkspace = () => {
  setReopenDecisionState((prev) => ({ ...prev, submitting: false }));
  showToast(getApiErrorMessage(err, "No se pudo resolver la solicitud"), "error");
  }
- }, [bcId, closeReopenDecisionModal, refreshWorkspaceState, reopenDecisionState.additionalHours, reopenDecisionState.notes, reopenDecisionState.sections, showToast]);
+ }, [bcId, closeReopenDecisionModal, isTechnicalReviewExpired, refreshWorkspaceState, reopenDecisionState.additionalHours, reopenDecisionState.notes, reopenDecisionState.sections, showToast]);
 
  // Show picker when no bcId is provided
  if (!bcId) {
  return <BusinessCasePicker />;
  }
 
- // Loading state
+ // Carga: esqueletos con la forma de la cabecera, el estado y las secciones.
  if (loading) {
  return (
- <div className={workspaceShellClass}>
+ <div className={workspaceShellClass} aria-busy="true">
  <div className={workspaceContainerClass}>
- <div className="flex items-center justify-between gap-3 flex-wrap">
- <div>
- <p className="text-sm uppercase tracking-wide text-gray-500 font-semibold">
- Business Case Workspace
- </p>
- <h1 className="text-2xl font-bold text-gray-900 tracking-tight">Workspace Moderno</h1>
- <p className="text-sm text-gray-600">
- Gestión colaborativa de casos de negocio por secciones
- </p>
- </div>
- </div>
- <div className="flex items-center justify-center py-24">
- <div className="text-center">
- <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mx-auto mb-4"></div>
- <p className="text-gray-600 font-medium">Cargando workspace...</p>
- </div>
+ <div className="h-32 animate-pulse rounded-3xl bg-slate-100" />
+ <div className="h-40 animate-pulse rounded-3xl bg-slate-100" />
+ <div className="grid gap-4 lg:grid-cols-[280px_1fr]">
+ <div className="hidden h-96 animate-pulse rounded-3xl bg-slate-100 lg:block" />
+ <div className="h-96 animate-pulse rounded-3xl bg-slate-100" />
  </div>
  </div>
  </div>
  );
  }
 
- // Error state
- if (error) {
+ if (error || !uiGuidance) {
  return (
  <div className={workspaceShellClass}>
  <div className={workspaceContainerClass}>
- <div className="flex items-center justify-between gap-3 flex-wrap">
- <div>
- <p className="text-sm uppercase tracking-wide text-gray-500 font-semibold">
- Business Case Workspace
- </p>
- <h1 className="text-2xl font-bold text-gray-900 tracking-tight">Workspace Moderno</h1>
- <p className="text-sm text-gray-600">
- Gestión colaborativa de casos de negocio por secciones
- </p>
+ <section className="rounded-3xl border border-slate-200 bg-white">
+ <EmptyIllustrated
+ icon={error ? FiAlertTriangle : FiBriefcase}
+ tone={error ? "rose" : "slate"}
+ title={error ? "No se pudo abrir este Business Case" : "No hay datos para este Business Case"}
+ description={error
+  ? "Revisa tu conexión e intenta de nuevo. Si sigue fallando, vuelve a la lista y ábrelo otra vez."
+  : "Puede que el caso ya no exista o que no tengas acceso. Vuelve a la lista para elegir otro."}
+ action={(
+ <div className="flex flex-wrap justify-center gap-2">
+ <HeroButton icon={FiArrowLeft} onClick={() => navigate("/dashboard/business-case")}>Volver a la lista</HeroButton>
+ {error && <HeroButton primary icon={FiRefreshCw} onClick={fetchWorkspaceData}>Reintentar</HeroButton>}
  </div>
- </div>
- <div className="bg-red-50 border border-red-100 rounded-2xl p-8 text-center shadow-sm">
- <div className="text-red-500 mb-4 bg-red-100 w-16 h-16 rounded-full flex items-center justify-center mx-auto">
- <svg className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
- <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.732-.833-2.5 0L4.268 16.5c-.77.833.192 2.5 1.732 2.5z" />
- </svg>
- </div>
- <h3 className="text-lg font-bold text-red-900 mb-2">Error cargando workspace</h3>
- <p className="text-red-700 mb-6">{error}</p>
- <button
- onClick={() => window.location.reload()}
- className="bg-red-600 text-white px-4 py-2 rounded-lg hover:bg-red-700"
- >
- Reintentar
- </button>
- </div>
- </div>
- </div>
- );
- }
-
- // No data state
- if (!uiGuidance) {
- return (
- <div className={workspaceShellClass}>
- <div className={workspaceContainerClass}>
- <div className="flex items-center justify-between gap-3 flex-wrap">
- <div>
- <p className="text-sm uppercase tracking-wide text-gray-500 font-semibold">
- Business Case Workspace
- </p>
- <h1 className="text-2xl font-bold text-gray-900">Workspace Moderno</h1>
- <p className="text-sm text-gray-600">
- Gestión colaborativa de casos de negocio por secciones
- </p>
- </div>
- </div>
- <div className="text-center py-12">
- <p className="text-gray-600">No se encontraron datos del workspace.</p>
- </div>
+ )}
+ />
+ </section>
  </div>
  </div>
  );
@@ -455,6 +575,8 @@ const BusinessCaseWorkspace = () => {
  uiGuidance,
  onSectionSave: handleSectionSave,
  onRefresh: handleRefresh,
+ autoEditSection,
+ clearAutoEdit: () => setAutoEditSection(null),
  };
 
  const documentsContextValue = {
@@ -482,33 +604,24 @@ const BusinessCaseWorkspace = () => {
  >
  <div className={workspaceShellClass}>
  <div className={workspaceContainerClass}>
- {/* Header Area */}
- <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
- <div>
- <p className="text-xs uppercase tracking-wider text-gray-500 font-semibold mb-1">
- Business Case Workspace
- </p>
- <h1 className="text-3xl font-bold text-gray-900 tracking-tight">Workspace Moderno</h1>
- <p className="text-sm text-gray-500 mt-1">
- Gestión colaborativa de casos de negocio por secciones
- </p>
- {(businessCase?.modern_bc_metadata?.source_module === "equipment_purchases" ||
- businessCase?.modern_bc_metadata?.auto_created === true) && (
- <div className="mt-2 inline-flex items-center gap-2 rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-800">
- <span>Auto desde Compras Publicas</span>
- {businessCase?.modern_bc_metadata?.source_purchase_request_id && (
- <span>#{String(businessCase.modern_bc_metadata.source_purchase_request_id).slice(0, 8)}</span>
- )}
- </div>
- )}
- </div>
- </div>
-
  <CaseHeader
  uiGuidance={uiGuidance}
  onRefresh={handleRefresh}
  onOpenReopenRequest={openReopenRequestModal}
  onOpenReopenDecision={openReopenDecisionModal}
+ headerActions={
+  // El BC es una herramienta del expediente de compras: retorno siempre visible si hay vinculo.
+  processNotesScope.entityType !== "business_case" ? (
+   <HeroButton
+    icon={FiArrowLeft}
+    onClick={() => navigate(`/dashboard/purchases/workspace?tab=${processNotesScope.entityType === "private_purchase" ? "private" : "public"}&requestType=${processNotesScope.entityType === "private_purchase" ? "private" : "public"}&requestId=${processNotesScope.entityId}`)}
+   >
+    Expediente de compras
+   </HeroButton>
+  ) : (
+   <HeroButton icon={FiArrowLeft} onClick={() => navigate("/dashboard/business-case")}>Volver a la lista</HeroButton>
+  )
+ }
  />
 
  <div className="space-y-6">
@@ -526,6 +639,14 @@ const BusinessCaseWorkspace = () => {
  businessCaseId={bcId}
  selectedSection={selectedSection}
  />
+ </ErrorBoundary>
+
+ <ErrorBoundary title="Herramientas del Business Case" message="Error en las herramientas flotantes.">
+ <BusinessCaseToolsFab linkedPurchaseScope={processNotesScope} />
+ </ErrorBoundary>
+
+ <ErrorBoundary title="Notas del Business Case" message="Error en las notas del proceso.">
+ <ProcessNotesFab {...processNotesScope} />
  </ErrorBoundary>
 
  <Modal
@@ -571,7 +692,9 @@ const BusinessCaseWorkspace = () => {
  >
  <div className="space-y-4">
  <p className="text-sm text-slate-600">
- La solicitud se enviara a Jefe Comercial para decidir si amplia la ventana y que secciones quedaran nuevamente editables.
+ {isTechnicalReviewExpired
+  ? "El SLA de Jefe de Servicio vencio. Solicita a Jefe Comercial una prorroga fija de 24 horas para completar calibradores, controles y materiales."
+  : "La solicitud se enviara a Jefe Comercial para decidir si amplia la ventana y que secciones quedaran nuevamente editables."}
  </p>
  <div>
  <label className="mb-2 block text-sm font-medium text-slate-700">Motivo</label>
@@ -584,9 +707,11 @@ const BusinessCaseWorkspace = () => {
  />
  </div>
  <div>
- <p className="mb-2 text-sm font-medium text-slate-700">Secciones a reabrir</p>
+ <p className="mb-2 text-sm font-medium text-slate-700">
+ {isTechnicalReviewExpired ? "Apartado técnico a reabrir" : "Secciones a reabrir"}
+ </p>
  <div className="grid gap-2 sm:grid-cols-2">
- {visibleSections.map((sectionId) => (
+ {reopenSectionOptions.map((sectionId) => (
  <label key={sectionId} className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-700">
  <input
  type="checkbox"
@@ -626,15 +751,22 @@ const BusinessCaseWorkspace = () => {
  <p className="mt-1"><span className="font-semibold">Motivo:</span> {pendingReopenRequest?.reason || "Sin detalle"}</p>
  </div>
  <div>
- <label className="mb-2 block text-sm font-medium text-slate-700">Horas adicionales</label>
+ <label className="mb-2 block text-sm font-medium text-slate-700">
+ {isTechnicalReviewExpired ? "Prorroga asignada" : "Horas adicionales"}
+ </label>
  <input
  type="number"
  min="1"
  value={reopenDecisionState.additionalHours}
  onChange={(event) => setReopenDecisionState((prev) => ({ ...prev, additionalHours: event.target.value }))}
+ readOnly={isTechnicalReviewExpired}
+ disabled={isTechnicalReviewExpired}
  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-slate-500"
- placeholder="Ej. 12"
+ placeholder={isTechnicalReviewExpired ? "24 horas" : "Ej. 12"}
  />
+ {isTechnicalReviewExpired && (
+ <p className="mt-1 text-xs text-slate-500">Para esta etapa la prorroga esta definida en 24 horas.</p>
+ )}
  </div>
  <div>
  <label className="mb-2 block text-sm font-medium text-slate-700">Notas</label>
@@ -647,9 +779,11 @@ const BusinessCaseWorkspace = () => {
  />
  </div>
  <div>
- <p className="mb-2 text-sm font-medium text-slate-700">Secciones a reabrir</p>
+ <p className="mb-2 text-sm font-medium text-slate-700">
+ {isTechnicalReviewExpired ? "Apartado técnico a reabrir" : "Secciones a reabrir"}
+ </p>
  <div className="grid gap-2 sm:grid-cols-2">
- {visibleSections.map((sectionId) => (
+ {reopenSectionOptions.map((sectionId) => (
  <label key={sectionId} className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-700">
  <input
  type="checkbox"
